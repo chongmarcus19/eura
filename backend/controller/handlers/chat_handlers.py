@@ -176,8 +176,34 @@ _SHOP_INTENSIFIERS = re.compile(r"\b(?:damn|goddamn|freaking|frickin'?|bloody)\b
 # spend 200" / "spend up to 200" (board #4 Q1).
 _SHOP_BUDGET = re.compile(
     r"\b(?:under|below|less than|max(?:imum)?|up to|around|about|for under|no more than|cheaper than"
-    r"|can do|could do|spend(?:\s+up\s+to)?)\s*"
+    r"|can do|could do|spend(?:\s+up\s+to)?"
+    # A VOICE PRODUCT CANNOT REQUIRE A DOLLAR SIGN (2026-08-26, board Goal 5). Measured before
+    # the fix: "nothing over $200" parsed to 200 and "nothing over 200" parsed to NOTHING,
+    # because the bare-price fallback needs the sign and no cue covered the phrase. That single
+    # gap is the root cause of P1-9 AND of the `in_budget None` confusion in the batch — no
+    # ceiling ever reached the search, so nothing filtered the $532 Stone Island, and the report
+    # then said the budget was unset rather than that the parse had failed.
+    r"|nothing (?:over|above|past|more than)|no(?:t)? (?:over|above|past)"
+    r"|keep it (?:under|below|to)|stay (?:under|below)|cap it at|top(?:ping)? out at"
+    r"|budget (?:is|of)|my budget)\s*"
     r"\$?\s*(\d[\d,]*)\b",
+    re.IGNORECASE,
+)
+# NOT A BUDGET, WHATEVER THE CUE SAYS. `_parse_shop_budget` runs on EVERY turn
+# (mira_controller.py:1009), and `under`/`max`/`about` are ordinary English before ordinary
+# nouns. Two false positives were live before this round and are fixed by it rather than by the
+# new cues: "keep it under 30 minutes" parsed to 30.0 and "about 40 people" parsed to 40.0.
+#
+# The money-signal guard cannot catch either, and that is worth stating because it looks like it
+# should: `_MONEY_SIGNAL` itself contains "under" and "max", so an utterance with one of these
+# cues satisfies it by construction. The UNIT is the only thing that separates them.
+#
+# "pounds" is deliberately absent — it is a currency as often as a weight, and reading GBP as a
+# unit would silently drop a real ceiling. "lbs" is unambiguous and is here.
+_NON_MONEY_UNIT = re.compile(
+    r"^\s*(?:degrees?|°|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?"
+    r"|people|guests|folks|persons?|inches|inch|in\b|cm|feet|foot|ft|lbs|kg"
+    r"|percent|%|times|miles|km|steps|calories)\b",
     re.IGNORECASE,
 )
 # Range — "100 to 150", "between 100 and 150", "$100-150", "100 to 200 dollars". Takes the
@@ -363,23 +389,36 @@ def _parse_shop_budget(text: str) -> float | None:
     # Normalize spoken numbers to digits first (board #12 Problem 2) so voice
     # transcripts like "under a hundred bucks" reach the digit-based regexes below.
     text = _normalize_spoken_numbers(text)
+
+    def _amount(m: "re.Match", group: int = 1) -> float | None:
+        """The number a match found, or None when the thing after it is not money.
+
+        See `_NON_MONEY_UNIT`. Applied to every branch rather than only to the new cues,
+        because the two live false positives predate them."""
+        if _NON_MONEY_UNIT.match(text[m.end(group) :]):
+            return None
+        return _to_float(m.group(group))
+
     # Range — take the upper bound, but ONLY when the utterance carries a money signal
     # (board #12): a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
     # read as a budget now that this runs on every turn. Also ignore implausibly-low ranges
     # (sizing, not budget).
     mr = _SHOP_BUDGET_RANGE.search(text)
     if mr and _MONEY_SIGNAL.search(text):
-        a, b = _to_float(mr.group(1)), _to_float(mr.group(2))
+        a, b = _to_float(mr.group(1)), _amount(mr, 2)
         if a is not None and b is not None and max(a, b) >= _MIN_PLAUSIBLE_BUDGET:
             return max(a, b)
-    # Post-positioned cue — "150 max".
+    # Post-positioned cue — "150 max". The unit can't follow the number here (the cue does),
+    # so this branch needs no unit guard.
     mp = _SHOP_BUDGET_POST_CUE.search(text)
     if mp:
         return _to_float(mp.group(1))
-    # Pre-positioned cue — "under 150".
+    # Pre-positioned cue — "under 150", "nothing over 200".
     m = _SHOP_BUDGET.search(text)
     if m:
-        return _to_float(m.group(1))
+        amt = _amount(m)
+        if amt is not None:
+            return amt
     # Bare price — "$200" / "200 dollars".
     m2 = _SHOP_PRICE_PLAIN.search(text)
     if m2:
@@ -691,7 +730,11 @@ def _parse_shop_count(text: str) -> tuple[int | None, bool]:
 # small: enough for Eura to read back retailer + price and for the future sidecar card to render,
 # without holding image bytes or the full SerpAPI payload in session state. `source_type`
 # (Problem 8 R2 FIX 2) rides along so a later turn can still frame a pick as secondhand.
-_SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url")
+# `engine` rides along (board NON-OUTFIT-SCENARIOS-2026-08-26 item 4): which lane served the
+# row — catalog or serpapi. Without it a stashed pick cannot be attributed to a lane after the
+# fact, and "was this the vouched surface or the open web" is the first question asked of any
+# commerce artifact.
+_SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url", "engine")
 
 
 def _compact_shop_products(products: list) -> list[dict]:
@@ -1126,6 +1169,7 @@ Top colors: {color_summary}.
             _data: dict = {"question": user_input}
             if _cards:
                 _data["reference_cards"] = _cards
+            _data["reference_card_outcomes"] = self._reference_card_outcomes()
             return {"response": response_text, "data": _data}
 
         except Exception as e:
@@ -1402,6 +1446,7 @@ Top colors: {color_summary}.
         _data: dict = {"research": research}
         if _cards:
             _data["reference_cards"] = _cards
+        _data["reference_card_outcomes"] = self._reference_card_outcomes()
         return {"response": response_text, "data": _data}
 
     async def _handle_weather_check(self, params: dict, user_input: str, context: dict) -> dict:
@@ -1667,6 +1712,7 @@ Top colors: {color_summary}.
         _data: dict = {"research": research}
         if _cards:
             _data["reference_cards"] = _cards
+        _data["reference_card_outcomes"] = self._reference_card_outcomes()
         return {"response": response_text, "data": _data}
 
     def _maybe_arm_shop_offer(self, response_text: str) -> None:
@@ -1721,13 +1767,50 @@ Top colors: {color_summary}.
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
-            return await resolve_reference_cards(
+            cards = await resolve_reference_cards(
                 response_text,
                 recent_user_text(user_input, getattr(state, "conversation_history", None)),
                 gender=gender,
+                recent_card_images=getattr(state, "recent_card_images", None),
             )
+            # REMEMBER WHAT HE SAW. Written here rather than inside the resolver because the
+            # resolver is a pure function of one reply and the memory is a property of the
+            # session — the same split `last_shop_products` uses. Only carding turns push an
+            # entry, so the window counts turns that showed something rather than turns that
+            # happened, which is what "the same picture three turns running" actually means.
+            # GUARDED ON THE PICTURES, NOT ON THE CARDS. `cards` being truthy does not mean any
+            # of them carries an image, and an entry with no images burns one of the three
+            # window slots while suppressing nothing — so a genuine picture ages out a turn
+            # early. `_lookup` rejects an imageless row today, which is what keeps this
+            # unreachable in production and is exactly why it would not have been noticed.
+            shown = [str(c.get("image_url") or "").strip() for c in (cards or []) if isinstance(c, dict)]
+            shown = [u for u in shown if u]
+            if shown and state is not None:
+                from services.mart.reference_card import CARD_MEMORY_TURNS
+
+                state.recent_card_images = [
+                    *(getattr(state, "recent_card_images", None) or []),
+                    shown,
+                ][-CARD_MEMORY_TURNS:]
+            return cards
         except Exception as e:
             logger.warning(f"reference cards skipped (non-fatal): {e}")
+            return []
+
+    @staticmethod
+    def _reference_card_outcomes() -> list[dict]:
+        """Why this turn's visual channel is as full or as empty as it is. Never raises.
+
+        Attached to `data` on EVERY carding turn including the ones that carded nothing, which
+        is the whole point: an empty strip means "no honest illustration exists", a suppressed
+        one means "a gate declined", and a missing key means the turn never ran the gate at all.
+        Those three were one indistinguishable silence before this.
+        """
+        try:
+            from services.mart.reference_card import card_outcomes
+
+            return card_outcomes()
+        except Exception:
             return []
 
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:

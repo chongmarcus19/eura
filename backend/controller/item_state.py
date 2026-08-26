@@ -97,6 +97,12 @@ class ItemState:
     #: lose what the wardrobe row already holds — an A.P.C. pair and a Levi's pair
     #: both key `::jeans`, and brand is what tells them apart for this user.
     brand: str | None = None
+    #: WHERE THE CLOSET LEARNED IT — `bought` | `seen` | `heard`, or None for a row that
+    #: did not come from the closet at all. `seed_from_wardrobe` read `confidence` and
+    #: `brand` off the wardrobe row and dropped this one on the floor (fixed 2026-08-26),
+    #: which left `speech_tier` and the prompt's own wardrobe block reading two different
+    #: things about the same garment on the same turn. See `wardrobe_speech_tier`.
+    source: str | None = None
 
     # --- T1 PREDICATION AXES (2026-08-25) -------------------------------------
     #
@@ -176,13 +182,10 @@ class ItemState:
         if self.raised_by == "user":
             # He said it this session. Nothing outranks that.
             return "natural"
-        if self.confidence is None:
-            return "natural"
-        if self.confidence >= HEDGE_ABOVE:
-            return "natural"
-        if self.confidence >= SILENT_ABOVE:
-            return "hedged"
-        return "silent"
+        # The closet half of the rule lives in `wardrobe_speech_tier` because the prompt's own
+        # wardrobe block has to answer the same question about the same garment, and the two
+        # used to disagree.
+        return wardrobe_speech_tier(self.source, self.confidence)
 
     def to_dict(self) -> dict:
         return {
@@ -199,6 +202,7 @@ class ItemState:
             "evidence": self.evidence,
             "confidence": self.confidence,
             "brand": self.brand,
+            "source": self.source,
             "speech_tier": self.speech_tier,
             # T1 — rendered even when empty. A projection that omits an axis is a
             # projection in which that axis does not exist, which is the defect this
@@ -238,6 +242,74 @@ SILENT_ABOVE = 0.55
 #: keeps its own value; only the default anchor is lifted.
 CLOSET_FLOOR = 0.9
 STALE_BELOW = 0.5
+
+
+def closet_confidence(confidence: float | None) -> float | None:
+    """A CLOSET row's confidence, floored. The INPUT half of the one-rule fix.
+
+    Unifying `wardrobe_speech_tier` was not enough, and self-review caught why: the two readers
+    shared the rule and did not share its input. `seed_from_wardrobe` applied `CLOSET_FLOOR`
+    before asking, and `_format_wardrobe_for_prompt` asked with the row's raw value — so a
+    fresh heard row got `natural` from the projection and "hedge — 'I think you have...'" from
+    the prompt block. The same contradiction the unification was meant to end, one layer down,
+    on the commonest case there is: `HEARD_DEFAULT` is 0.6, so that is EVERY declared row.
+
+    SCOPED TO CLOSET ROWS, deliberately. The floor is P1-2's rule about rows that PERSISTED —
+    it is not a statement about confidence in general, and pushing it into `speech_tier`
+    itself would make a directly-constructed 0.6 row assert too, which is a different and
+    larger change than the defect calls for. Four tests said so when I tried it.
+    """
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        return CLOSET_FLOOR
+    if STALE_BELOW <= confidence < CLOSET_FLOOR:
+        return CLOSET_FLOOR
+    return confidence
+
+
+def wardrobe_speech_tier(source: str | None, confidence: float | None) -> str:
+    """How assertively a CLOSET row may be spoken: `natural` | `hedged` | `silent`.
+
+    ONE RULE, TWO READERS. `ItemState.speech_tier` and
+    `prompts.eura_coaching_system._format_wardrobe_for_prompt` both answer this question about
+    the same garment on the same turn, and until 2026-08-26 they answered it differently: the
+    prompt's wardrobe block buckets on raw `source`, so a `heard` row renders under "Mentioned
+    in conversation (hedge — 'I think you have...')", while `seed_from_wardrobe` floored the
+    same row's confidence to `CLOSET_FLOOR` and `speech_tier` read that as assert-plainly.
+
+    That is not a tuning disagreement, it is two contradictory instructions in one prompt, and
+    the model resolves it by picking one — in the directness re-baseline it picked assert, and
+    said "You've got the white oxford, the navy polo, brown loafers" about seeded rows.
+
+    THE RULE IS P1-2's, UNCHANGED, and that is deliberate rather than incidental. A row that
+    persisted into `closet_items` as ACTIVE survived a session; that is a stronger claim than
+    "he mentioned it once", which is what the heard anchor is for. Keying the tier on
+    provenance alone hedges every seeded row and produces the hedge cascade P1-2 was arbitrated
+    to prevent — and board 13 is explicit that Goal 2 must not become a softening pass.
+
+    So the floor stands and the PROMPT moves to agree with it. What still hedges is a row whose
+    confidence has genuinely DECAYED below the stale line, which is the tier CLAUDE.md defines
+    as "not proactively referenced, but available for matching".
+
+    NAMED FOR CD: this resolves the contradiction in the direction of asserting. The opposite
+    resolution — hedge everything the closet only ever heard about — is defensible on doctrine
+    and is a product call rather than an engineering one, and it would move directness. Flagged
+    rather than taken.
+    """
+    # COERCED, NOT ASSUMED. Both readers hand this whatever their source held: the prompt
+    # formatter passes `entry.get("confidence")` straight off a wardrobe row, and
+    # `states_from_snapshot` passes `row.get("confidence")` straight off a replay fixture —
+    # neither coerces, and only `seed_from_wardrobe` does. A string in that field used to raise
+    # a TypeError inside a @property that `to_dict`, `state_summary` and the prompt block all
+    # read, so one bad row took out the whole projection and the controller turned it into a
+    # generic api_error. Pre-existing in both readers; centralising the rule is what made it
+    # fixable in one place, so it is fixed here rather than noted.
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        return "natural"
+    if confidence >= HEDGE_ABOVE:
+        return "natural"
+    if confidence >= SILENT_ABOVE:
+        return "hedged"
+    return "silent"
 
 
 # --- vocabulary ---------------------------------------------------------------
@@ -1452,8 +1524,39 @@ def _nearest_cue(
     return val
 
 
-def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]]]:
-    """(ownership cues, stance cues, fit-concern cues) in one clause, each as (offset, value).
+#: HE IS REPLACING IT (2026-08-26, CD's local probe). `wants_replacement` was MODEL-ONLY by
+#: design — `item_extractor` documents it as one of four axes whose entire guard is the prompt —
+#: so when the extractor misses the sentence, or falls back, the axis is silently lost and
+#: nothing downstream can tell that from "he never said it".
+#:
+#: Measured on the deterministic path before this: every phrasing came back False.
+#:
+#:     "i am replacing my work jacket"     -> wants_replacement False
+#:     "my work jacket needs replacing"    -> False
+#:     "i need to replace my work jacket"  -> False
+#:
+#: The deterministic path can only ADD — `item_extractor.merge` already folds this axis with
+#: `existing.wants_replacement or row.wants_replacement`, so a floor here cannot un-set what
+#: the model found, only catch what it missed.
+#:
+#: FIRST-PERSON INTENT ONLY, not the bare verb. "I'd replace the tie with a knit" is a styling
+#: swap and "replace the battery" is not about clothes; what fires is him saying HE is doing
+#: it, or that the garment needs it. The interrogative guard in `_cues` returns before this
+#: runs, so "should i replace it?" settles nothing — the same rule ownership and stance follow.
+_REPLACE_CUE_RE = re.compile(
+    r"\b(?:i'?m\s+replacing|i\s+am\s+replacing|replacing\s+(?:my|the|these|those|it|them)"
+    r"|need(?:s)?\s+replacing|needs?\s+(?:to\s+be\s+)?replaced"
+    r"|(?:need|want|have|looking|gonna|going)\s+(?:to\s+)?replace"
+    r"|time\s+(?:to\s+replace|for\s+a\s+new)|due\s+for\s+a\s+new"
+    r"|ready\s+for\s+a\s+new)\b",
+    re.I,
+)
+
+
+def _cues(
+    clause: str,
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]], list[int]]:
+    """(ownership cues, stance cues, fit-concern cues, replacement-cue offsets) in one clause.
 
     NOT_OWN is matched first and its spans mask the OWN scan, so "i don't own a
     field jacket" cannot also register the bare "own".
@@ -1493,7 +1596,7 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], li
     # named after — surviving the round because the fixture that would have caught it
     # had punctuation and the user did not.
     if clause.rstrip().endswith("?") or _INTERROGATIVE_LEAD_RE.match(clause.strip()):
-        return [], stance, fit
+        return [], stance, fit, []
 
     # T1 — the fit pass runs FIRST and masks what it claims, so the stance scan below
     # never sees a negated constraint. A bare `too X` is deliberately NOT masked: it is
@@ -1513,7 +1616,8 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], li
         stance.append((m.start(), REJECTED))
     for m in _ACCEPT_CUE_RE.finditer(stance_input):
         stance.append((m.start(), ACCEPTED))
-    return own, stance, fit
+    replace = [m.start() for m in _REPLACE_CUE_RE.finditer(clause)]
+    return own, stance, fit, replace
 
 
 def _scope(clause: str) -> str | None:
@@ -1830,8 +1934,8 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
         conf = float(conf) if isinstance(conf, (int, float)) else None
         brand = row.get("brand") if isinstance(row, dict) else None
         # See CLOSET_FLOOR. The closet asserts unless it has genuinely gone stale.
-        if conf is None or STALE_BELOW <= conf < CLOSET_FLOOR:
-            conf = CLOSET_FLOOR
+        #
+        conf = closet_confidence(conf)
         # ONE ROW IS ONE GARMENT, so `wardrobe_garment` resolves it — including the
         # unknown-head fallback, which the plain extractor cannot do because in free
         # text the same rule would mint "yesterday" as a garment.
@@ -1860,6 +1964,13 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
                 evidence="seeded closet",
                 confidence=conf,
                 brand=brand if isinstance(brand, str) and brand.strip() else None,
+                # DROPPED UNTIL 2026-08-26, and it was the field that made two renderers
+                # disagree. `_format_wardrobe_for_prompt` buckets by `source` and puts a
+                # `heard` row under "Mentioned in conversation (hedge)"; this loop floored
+                # the same row's confidence to CLOSET_FLOOR, which `speech_tier` reads as
+                # `natural` — assert plainly. One garment, one prompt, opposite
+                # instructions, on every warm run.
+                source=(row.get("source") if isinstance(row, dict) else None),
                 # T1 — WHAT THE LAST SESSION LEARNED ABOUT THIS GARMENT. Seeded rows are
                 # UNCONSIDERED because owning something is not choosing it — but the
                 # predication axes are not choices, they are properties, and they carry.
@@ -1894,7 +2005,7 @@ def observe_user_turn(
     for clause in _CLAUSE_SPLIT_RE.split(user_text):
         if not clause or not clause.strip():
             continue
-        own_cues, stance_cues, fit_cues = _cues(clause)
+        own_cues, stance_cues, fit_cues, replace_cues = _cues(clause)
         scope = _scope(clause)
         phrases = extract_item_phrases(clause)
 
@@ -1933,6 +2044,14 @@ def observe_user_turn(
                 fit = _nearest_cue(pos, fit_cues, clause, end)
                 if fit:
                     st.fit_concern = fit
+                    st.evidence = clause.strip()[:160]
+                # T1 — HE IS REPLACING IT. See `_REPLACE_CUE_RE`: a floor under the
+                # model-only axis, never a veto. Clause-scoped rather than
+                # position-scoped, because "I'm replacing my work jacket" puts the cue
+                # before the garment and "my work jacket needs replacing" puts it after,
+                # and both are the same statement about the same piece.
+                if replace_cues:
+                    st.wants_replacement = True
                     st.evidence = clause.strip()[:160]
                 touched.append(st)
             if touched:
@@ -2000,6 +2119,20 @@ def observe_user_turn(
         for st in referents:
             if own_cues and not _shopping_only and not _asking:
                 st.ownership = own_cues[0][1]
+                # ROUTE A (2026-08-26). The ownership was written and `raised_by` was left
+                # alone, so a garment SHE proposed became OWNED while still reading `eura` —
+                # which `speech_tier` correctly renders `silent`, so she could not say it, and
+                # `state_summary()["owns"]` rendered it anyway. The row was owned for every
+                # reader that asks "does he have it" and unspeakable for the one that asks
+                # "may she say so", which is a state nothing in the model means.
+                #
+                # A bare "yeah I already have that" IS evidence — board Goal 2 says so
+                # explicitly — so the fix is to RECORD the promotion rather than suppress it.
+                # Scoped to an OWNERSHIP cue: "yeah that works" is a stance and settles
+                # nothing about who owns what, and the evidence line below carries the clause
+                # so a reviewer can see which sentence did it.
+                if st.raised_by == "eura" and own_cues[0][1] == OWNED:
+                    st.raised_by = "user"
             # The same rule as ownership above, for the same reason. "what do i already
             # have that works with it" carries `that works` — an ACCEPT cue — and he is
             # asking which of his clothes work, not accepting one. A question settles
@@ -2405,6 +2538,17 @@ def state_summary(states: dict[str, ItemState]) -> dict:
         "owns": owned,
         "owns_hedged": hedged,
         "owns_unspoken": unspoken,
+        # GOAL 2 (2026-08-26) — WHAT SHE PUT ON THE TABLE AND HE HAS NOT CONFIRMED. The
+        # `assistant_proposed` bucket the action plan asked for, and it already existed as a
+        # value of `raised_by` with no projection reading it: her proposals were simply ABSENT
+        # from every bucket here, so the prompt could see what he owns, what he lacks and what
+        # he declined, and could not see what SHE had proposed. A row she cannot distinguish
+        # from his is a row she will eventually speak as his.
+        "you_proposed": [
+            st.name
+            for st in states.values()
+            if st.raised_by == "eura" and st.stance != REJECTED and st.ownership != NOT_OWNED
+        ],
         "not_owned": missing,
         "rejected": rejected,
         "needs_purchase": buy,
@@ -2438,6 +2582,7 @@ def states_from_snapshot(rows: Iterable[dict]) -> dict[str, ItemState]:
             evidence=row.get("evidence") or "",
             confidence=row.get("confidence"),
             brand=row.get("brand"),
+            source=row.get("source"),
             # T1 — a replay fixture that drops an axis replays a different conversation.
             fit_concern=row.get("fit_concern"),
             condition_issue=row.get("condition_issue"),

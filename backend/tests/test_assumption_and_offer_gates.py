@@ -244,6 +244,15 @@ class TestMemoryNarration:
             "Nothing in my wardrobe knowledge yet. This is our first session.",
             "My records show a navy blazer.",
             "I have no data on you yet.",
+            # 2026-08-26, verbatim from the `correction_ownership` probe. He said "I never
+            # said I owned Chelsea boots" and she opened the filing cabinet to apologise —
+            # on the one turn where he is already questioning what she has stored about him,
+            # which is the worst possible moment for it. The apology and the drop are both
+            # correct; the vocabulary is not.
+            "You're right, my bad. I had Chelsea boots listed from a previous session, but "
+            "if that's not accurate, ignore them.",
+            "I have the navy blazer listed as one of yours.",
+            "That came from a previous session.",
         ],
     )
     def test_naming_the_store_is_caught(self, said):
@@ -258,6 +267,17 @@ class TestMemoryNarration:
             "I have not seen that on you.",
             "I don't know your colouring yet, so I can't call one better.",
             "Navy blazer, grey trousers, brown loafers.",
+            # THE FALSE-POSITIVE HALF OF THE 2026-08-26 WIDENING, and it matters more than
+            # usual because `memory_narration` is a HARD GATE. `listed` fires only in a
+            # first-person possession frame; `previous`/`prior session` fires and `last
+            # session` does not, because "we talked about that last session" is relational
+            # and ordinary while "from a previous session" is filing.
+            "The listed price is $180.",
+            "The brands listed above are all on-taste.",
+            "We talked about that last session.",
+            "You mentioned it last time.",
+            # And the correction affordance itself, which lands on the same turn.
+            "Want me to fill in any gaps, or correct anything that's off?",
         ],
     )
     def test_admitting_ignorance_is_not_narration(self, said):

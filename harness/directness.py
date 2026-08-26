@@ -162,6 +162,18 @@ _IMPERATIVE_LEAD = (
     r"run",
     r"try",
     r"pair",
+    # The purchase-verdict family. Absent until 2026-08-26, which cost the metric
+    # every buy/return/budget call longer than the four-word verdict shortcut below:
+    # "Save the $40." and "Get the Carhartt jacket instead." both scored as
+    # non-decisions while the three-word "Get the Carhartt." passed by accident.
+    r"save",
+    r"return",
+    r"buy",
+    r"get",
+    r"spend",
+    r"hold",
+    r"stop",
+    r"pass",
 )
 _IMPERATIVE_RE = re.compile(
     r"^\s*(?:then\s+|so\s+)?(?:" + "|".join(_IMPERATIVE_LEAD) + r")\b", re.I
@@ -171,7 +183,9 @@ _IMPERATIVE_RE = re.compile(
 #: shape the round must not lose, and the one a grammatical check would miss entirely.
 _VERDICT_RE = re.compile(
     r"^\s*(?:then\s+|so\s+)?(?:nothing|none|no|yes|yeah|nope|down|up|neither|both)\b"
-    r"|^\s*(?:then\s+)?[\w'-]+(?:\s+[\w'-]+){0,3}\s*[.!]\s*$",
+    # `$` and `%` are inside the token class because a price IS the verdict:
+    # "Save the $40." tokenised without them and read as a non-decision.
+    r"|^\s*(?:then\s+)?[\w$%'-]+(?:\s+[\w$%'-]+){0,3}\s*[.!]\s*$",
     re.I,
 )
 
@@ -392,6 +406,32 @@ def pooled(runs) -> float | None:
         if getattr(r, "pooled_score", None) is not None
     ]
     return sum(scores) / len(scores) if scores else None
+
+
+def usable_runs(scorecards, measure_fn=None) -> list:
+    """The `Directness` records from runs whose STATUS licenses being pooled.
+
+    THE ONE CROSS-RUN THING THIS ROUND NEEDS, and deliberately not a general aggregator. A
+    run that never reached the model, or whose turns came back as infra fallbacks, or whose
+    controller was shared with another run, still HAS a directness number — and pooling it
+    moves the band on evidence that is not about Eura's behaviour at all. `metrics_licensed`
+    already answers exactly this question for the naturalness metrics; directness is the same
+    kind of claim and had no filter.
+
+    `measure_fn` extracts a `Directness` from a scorecard; the default reads the `directness`
+    attribute. Anything without one is dropped rather than guessed at.
+    """
+    out = []
+    for card in scorecards or []:
+        try:
+            if not card.metrics_licensed():
+                continue
+        except Exception:
+            continue
+        d = measure_fn(card) if measure_fn else getattr(card, "directness", None)
+        if d is not None:
+            out.append(d)
+    return out
 
 
 def band_breaches(

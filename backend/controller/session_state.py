@@ -125,6 +125,23 @@ class SessionState:
     and on session reset. Session-only, NEVER persisted. Kept armed across coaching turns until
     the next search overwrites it — no one-turn TTL (purchase intent is anaphoric to the picks)."""
 
+    recent_card_images: list[list[str]] = field(default_factory=list)
+    """The pictures already shown as reference cards, most recent turn LAST, one inner list per
+    carding turn and at most `CARD_MEMORY_TURNS` of them (services/mart/reference_card.py).
+
+    There was no card memory on session state at all until 2026-08-26, and the 20-run batch
+    found the consequence: the same photograph three turns running. The gate is per-turn by
+    construction — `resolve_reference_cards` sees one reply — so nothing could have known.
+
+    Identity is the IMAGE URL rather than a product id, because the image is the only thing the
+    user actually sees now that the card carries no brand and no link: two different SKUs with
+    the same press photo ARE the same card to him, and the same SKU under a different photo is
+    not a repeat.
+
+    A repeat DEMOTES the row rather than silencing the garment — the next-best row for the same
+    phrase is carded instead, and only an exhausted shelf produces nothing. Session-only, never
+    persisted; cleared with the rest of the temporary state."""
+
     last_shop_query: str | None = None
     """The cleaned garment phrase of the most recent NON-EMPTY shop turn (board R3 P2). Written
     at narration (alongside last_shop_products) so only successful searches carry forward, and
@@ -706,6 +723,9 @@ class SessionState:
         # Clear the prior shop query (board R3 P2) so an expired session can't resolve an
         # adjustment ("cheaper", "in olive") against a stale garment type.
         self.last_shop_query = None
+        # Clear the card memory so a fresh session can't suppress a picture the user has never
+        # seen. The window is short by design, and a session boundary is the shortest of all.
+        self.recent_card_images = []
 
     def is_duplicate_request(self, user_input: str, window_seconds: int = 5) -> bool:
         """

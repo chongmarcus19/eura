@@ -11,6 +11,7 @@ defects (a card is only as good as the phrase behind it).
 
 from __future__ import annotations
 
+import re
 import sys
 import types
 from pathlib import Path
@@ -40,8 +41,24 @@ ROW = {
 }
 
 
+def _img(title: str) -> str:
+    """A row's image url derived from its title.
+
+    THE CARD NO LONGER CARRIES `title` OR `brand` (2026-08-26): the label is Eura's own phrase,
+    and the brand went entirely, so `item_name` can no longer tell you WHICH ROW selection
+    picked. Every row-selection test below still needs to say that — gender, age, lane, the
+    constraint fallback — so the picture, which is the one field left, carries the identity.
+    """
+    return "https://cdn.example.com/" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") + ".jpg"
+
+
 def _row(title="Item", brand="Brand"):
-    return {**ROW, "title": title, "brand": brand}
+    return {**ROW, "title": title, "brand": brand, "image_url": _img(title)}
+
+
+def _picked(cards) -> list[str]:
+    """The titles of the rows that won, read back off the pictures. See `_img`."""
+    return [c["image_url"] for c in cards]
 
 
 @pytest.fixture
@@ -276,10 +293,14 @@ async def test_one_failing_lookup_does_not_cost_the_others(on):
 @pytest.mark.asyncio
 async def test_the_card_carries_exactly_the_whitelisted_fields(on):
     cards = await resolve_reference_cards("A camp collar shirt would work here.", "drinks")
-    assert set(cards[0]) == {"item_name", "image_url", "product_url", "brand"}, (
-        "the internal slot key must not survive onto the card"
-    )
+    assert set(cards[0]) == {"item_name", "image_url"}, "the internal slot key must not survive onto the card"
     assert "price" not in cards[0] and "source" not in cards[0]
+    # THE OFFER FIELDS, asserted absent by name rather than only by the set equality above, so
+    # a future field addition cannot quietly re-open the storefront (2026-08-26, CD board 13).
+    assert "product_url" not in cards[0], "the card is a picture, never an offer"
+    assert "brand" not in cards[0], "a visible brand on every card is a mismatch waiting to happen"
+    # And the label is HER phrase, not the SKU title — the title is where the brand lives.
+    assert cards[0]["item_name"] == "camp collar shirt"
 
 
 @pytest.mark.asyncio
@@ -434,7 +455,7 @@ async def test_the_wide_fallback_keeps_a_partial_modifier_match(on):
     card to a title that says black but not fitted, which is a perfectly good illustration."""
     on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Pocket T-Shirt ~ Black")])
     cards = await resolve_reference_cards("A black fitted tee works.", "drinks")
-    assert [c["item_name"] for c in cards] == ["Pocket T-Shirt ~ Black"]
+    assert _picked(cards) == [_img("Pocket T-Shirt ~ Black")]
 
 
 @pytest.mark.asyncio
@@ -451,7 +472,7 @@ async def test_a_womens_product_never_reaches_a_mens_profile(on):
     Cruiser Coat" is the most obviously wrong card this feature can produce."""
     on(lambda spec, **kw: [_row(title="Women's Wool Long Cruiser Coat"), _row(title="Mariner Coat")])
     cards = await resolve_reference_cards("A wool coat would work.", "cold out")
-    assert [c["item_name"] for c in cards] == ["Mariner Coat"]
+    assert _picked(cards) == [_img("Mariner Coat")]
 
 
 @pytest.mark.asyncio
@@ -466,7 +487,7 @@ async def test_the_gender_guard_runs_the_other_way_too(on):
     row from a women's profile."""
     on(lambda spec, **kw: [_row(title="Women's Wool Cruiser Coat"), _row(title="Men's Mackinaw")])
     cards = await resolve_reference_cards("A wool coat would work.", "cold out", gender="women")
-    assert [c["item_name"] for c in cards] == ["Women's Wool Cruiser Coat"]
+    assert _picked(cards) == [_img("Women's Wool Cruiser Coat")]
 
 
 # ---------------------------------------------------------------------------
@@ -500,7 +521,7 @@ def test_a_constraint_is_not_a_silhouette(mods, must):
 async def test_a_silhouette_modifier_still_falls_back_to_the_family(on):
     on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Basketball Sneaker")])
     cards = await resolve_reference_cards("A chunky sneaker finishes it.", "streetwear fit")
-    assert [c["item_name"] for c in cards] == ["Basketball Sneaker"]
+    assert _picked(cards) == [_img("Basketball Sneaker")]
 
 
 @pytest.mark.asyncio
@@ -515,32 +536,32 @@ async def test_the_shelf_follows_the_stated_aesthetic(on):
     streetwear shelf, and that is the half the user actually noticed."""
     on(
         lambda spec, **kw: [
-            {**ROW, "title": "Competition Momentum Graphic Tee", "brand": "Belstaff"},
-            {**ROW, "title": "Classic Logo Graphic Tee", "brand": "Kith"},
+            _row(title="Competition Momentum Graphic Tee", brand="Belstaff"),
+            _row(title="Classic Logo Graphic Tee", brand="Kith"),
         ]
     )
     cards = await resolve_reference_cards("A graphic tee works.", "make me a streetwear outfit")
-    assert cards[0]["brand"] == "Kith"
+    assert _picked(cards) == [_img("Classic Logo Graphic Tee")], "the Kith row, on the streetwear shelf"
 
 
 @pytest.mark.asyncio
 async def test_the_shelf_follows_the_occasion_when_no_aesthetic_is_stated(on):
     on(
         lambda spec, **kw: [
-            {**ROW, "title": "Cargo Pant", "brand": "Stüssy"},
-            {**ROW, "title": "Officer Trouser", "brand": "Drake's"},
+            _row(title="Cargo Pant", brand="Stüssy"),
+            _row(title="Officer Trouser", brand="Drake's"),
         ]
     )
     cards = await resolve_reference_cards("Dark trousers would work.", "what do I wear to a wedding")
-    assert cards[0]["brand"] == "Drake's"
+    assert _picked(cards) == [_img("Officer Trouser")], "the Drake's row, for a wedding"
 
 
 @pytest.mark.asyncio
 async def test_a_turn_with_no_lane_keeps_the_querys_own_order(on):
     """Stating no lane must not invent one — the first row stands."""
-    on(lambda spec, **kw: [{**ROW, "title": "A", "brand": "Belstaff"}, {**ROW, "title": "B", "brand": "Kith"}])
+    on(lambda spec, **kw: [_row(title="A", brand="Belstaff"), _row(title="B", brand="Kith")])
     cards = await resolve_reference_cards("A tee works.", "what should I wear tonight")
-    assert cards[0]["item_name"] == "A"
+    assert _picked(cards) == [_img("A")], "the first row stands"
 
 
 @pytest.mark.asyncio
@@ -557,10 +578,156 @@ async def test_a_childrens_product_never_reaches_an_adult(on):
     """Prod served a "Kith Baby Sunset Palm Graphic Tee" to an adult asking for streetwear."""
     on(lambda spec, **kw: [_row(title="Kith Baby Sunset Palm Graphic Tee"), _row(title="Classic Tee")])
     cards = await resolve_reference_cards("A graphic tee works.", "streetwear fit")
-    assert [c["item_name"] for c in cards] == ["Classic Tee"]
+    assert _picked(cards) == [_img("Classic Tee")]
 
 
 def test_cargos_are_a_garment():
     """Streetwear vocabulary the shared noun set did not carry — "wide-leg cargos" extracted
     nothing at all, while "cargo pants" worked only because `pants` is the noun."""
     assert extract_garments("Wide-leg cargos and a graphic tee.") == ["wide-leg cargos", "graphic tee"]
+
+
+# ---------------------------------------------------------------------------
+# 9. A GARMENT SHE NAMED IS NOT A GARMENT SHE RECOMMENDED (2026-08-26).
+#
+# Four ways a card ended up illustrating the OPPOSITE of the sentence beside it. Three are
+# extraction (she told him to omit it, she said he already owns it, the word is a description
+# of another piece) and one is memory (the same photograph three turns running). Every case
+# below was measured against the live extractor before the fix, and the ownership one is turn
+# 4 of run coach-directness-warm-e1608fe5: "do i need to buy anything" -> "Nothing. You've got
+# the white oxford, the navy polo, brown loafers." and three cards.
+#
+# THE FALSE-POSITIVE LIST COMES FIRST, per house policy. Suppressing a real recommendation is
+# the failure that matters here — the visual channel is thin already, and a rule that eats good
+# cards is worse than the defect it fixes.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # NEGATION — she told him to leave it off.
+        ("Lose the blazer. The shirt is doing the work.", ["shirt"]),
+        ("Skip the watch.", []),
+        ("Not the blazer for this one.", []),
+        ("Don't wear the tie.", []),
+        ("No blazer. A chore coat instead.", ["chore coat"]),
+        # The comma does NOT end a verb-cued negation: all three are off.
+        ("Lose the blazer, the tie and the pocket square.", []),
+        # ATTRIBUTED OWNERSHIP — she said it is already his. Every item in the list, not just
+        # the one next to the cue: the possessive lookback only ever reached the first.
+        ("Nothing. You've got the white oxford, the navy polo, brown loafers.", []),
+        ("You already own a navy blazer.", []),
+        # A POSTMODIFIER, which a rightward span cannot see at all.
+        ("The chore coat in your closet works here.", []),
+        ("The navy blazer that you own is the move.", []),
+        # A DESCRIPTION OF ANOTHER PIECE — same clause, same body slot, across a copula.
+        ("Boots are the natural shoe for all of it.", ["boots"]),
+        ("A loafer is the right shoe here.", ["loafer"]),
+    ],
+)
+def test_a_garment_she_named_is_not_always_one_she_recommended(reply, expected):
+    assert extract_garments(reply) == expected
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # THE ADVERBIAL CUES STOP AT A COMMA, because they are ambiguous. "No question" is not
+        # a negated question and must not swallow the clause after it.
+        ("No question, the navy blazer works.", ["navy blazer"]),
+        # "leave" is deliberately not a negation cue: these are instructions ABOUT a piece.
+        ("Leave the jacket open.", ["jacket"]),
+        # `drop` needs its determiner — without it, it matches inside a silhouette word.
+        ("A drop-shoulder tee works here.", ["drop-shoulder tee"]),
+        # A DIFFERENT BODY SLOT IS A DIFFERENT PIECE, which is what keeps the copula rule from
+        # eating real recommendations.
+        ("A tee is fine under the jacket.", ["tee", "jacket"]),
+        ("Dark jeans and a chore coat are the base.", ["dark jeans", "chore coat"]),
+        # A copula in a LATER clause is not a predicate about the first garment.
+        ("The chore coat is your outer layer, and boots finish it.", ["chore coat", "boots"]),
+        # The plain recommendation this whole feature exists for.
+        ("A camp collar shirt would work here.", ["camp collar shirt"]),
+        ("Wide-leg cargos and a graphic tee.", ["wide-leg cargos", "graphic tee"]),
+        # The backward span stops at the comma, so a piece in the PRIOR clause survives.
+        ("You need a jacket, and the chore coat in your closet works.", ["jacket"]),
+    ],
+)
+def test_the_suppressions_do_not_eat_a_real_recommendation(reply, expected):
+    assert extract_garments(reply) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_picture_he_has_already_seen_is_not_shown_again(on):
+    """The same photograph three turns running. There was no card memory on session state at
+    all, so the per-turn gate could not have known."""
+    on(lambda spec, **kw: [_row(title="Mariner Coat")])
+    cards = await resolve_reference_cards(
+        "A wool coat would work.",
+        "cold out",
+        recent_card_images=[[_img("Mariner Coat")]],
+    )
+    assert cards == []
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_demotes_the_row_rather_than_silencing_the_garment(on):
+    """Silencing the garment would punish the user for her recommending the same thing twice,
+    which is often the correct advice. The next-best row carries the picture instead."""
+    on(lambda spec, **kw: [_row(title="Mariner Coat"), _row(title="Mackinaw Coat")])
+    cards = await resolve_reference_cards(
+        "A wool coat would work.",
+        "cold out",
+        recent_card_images=[[_img("Mariner Coat")]],
+    )
+    assert _picked(cards) == [_img("Mackinaw Coat")]
+
+
+@pytest.mark.asyncio
+async def test_the_card_memory_window_is_three_turns_deep(on):
+    """A picture from six turns ago is fair to show again — a session-long memory would empty a
+    thin index on any conversation that circles back."""
+    on(lambda spec, **kw: [_row(title="Mariner Coat")])
+    stale = [[_img("Mariner Coat")], ["a"], ["b"], ["c"]]
+    cards = await resolve_reference_cards("A wool coat would work.", "cold out", recent_card_images=stale)
+    assert _picked(cards) == [_img("Mariner Coat")], "the fourth turn back no longer suppresses"
+
+
+def test_the_outcome_record_does_not_leak_between_turns():
+    """A mutable default on a ContextVar is ONE SHARED LIST for every context that never calls
+    `.set()`, so it accumulates forever. Found in self-review, and the blast radius today is
+    nil — `resolve_reference_cards` is `extract_garments`'s only production caller and it
+    resets — which is exactly why it would have gone unnoticed until something else called the
+    extractor and started poisoning the next real turn's record.
+    """
+    import contextvars
+
+    from services.mart.reference_card import _CARD_OUTCOMES, card_outcomes
+
+    # Clear the AMBIENT var first. `copy_context()` copies whatever the current context holds,
+    # and an earlier test in this file has already run the resolver — so without this the
+    # first "turn" inherits that test's record and the assertion measures the wrong thing.
+    _CARD_OUTCOMES.set(None)
+
+    def one_turn(text):
+        ctx = contextvars.copy_context()
+        return ctx.run(lambda: (extract_garments(text), card_outcomes())[1])
+
+    assert [o["outcome"] for o in one_turn("Lose the blazer.")] == ["negated"]
+    assert [o["outcome"] for o in one_turn("Skip the watch.")] == ["negated"], "turn B must not carry turn A's record"
+    assert one_turn("A camp collar shirt works.") == [], "and a clean turn is clean"
+
+
+@pytest.mark.asyncio
+async def test_every_suppression_says_why_on_the_turn_record(on):
+    """A gate that silently declines is indistinguishable from a feature that is switched off —
+    the module docstring's own rule, now readable from the artifact rather than only from
+    Railway. Five suppression rules landed this round; an unattributable silence would make
+    every one of them unreadable."""
+    from services.mart.reference_card import card_outcomes
+
+    on(lambda spec, **kw: [])
+    await resolve_reference_cards("Lose the blazer. A camp collar shirt would work here.", "drinks")
+    outcomes = [o["outcome"] for o in card_outcomes()]
+    assert "negated" in outcomes, "the blazer was declined, and the record says why"
+    assert "index_miss" in outcomes, "the shirt reached the index and found nothing"

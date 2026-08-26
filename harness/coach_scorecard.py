@@ -349,6 +349,16 @@ class CoachScorecard:
     # zero cards is the expected reading and must not fail a run.
     reference_cards: int = 0
     card_turns: list[int] = field(default_factory=list)
+    # WHY THE QUIET TURNS WERE QUIET. `reference_cards: 0` is the same number for a feature
+    # that is off, a gate that declined, and an index with no honest illustration — and this
+    # round adds five suppression rules, every one of which would land as an unattributable
+    # zero without this. `card_gate_outcomes` is the tally by token; `index_miss_rate` is the
+    # one number the index phase's exit criterion is stated in: of the garments that survived
+    # every text gate and actually reached the index, what share found nothing.
+    #
+    # REPORTED, never gated, for the same reason `reference_cards` is: an index miss is an
+    # honest empty, and an honest empty is a correct outcome.
+    card_gate_outcomes: dict = field(default_factory=dict)
     # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
     # not see because it grades only the recaps that EXIST. Run 9d99adfd T5: the user
     # asks "you're thinking of the white oxford with the brown loafers as the final
@@ -451,6 +461,18 @@ class CoachScorecard:
     # Gating on a proxy this loose would fail runs for phrasing. So it reports, the gap is
     # named, and C1 lands PROXY-MET rather than MET.
     unqualified_currency: list[str] = field(default_factory=list)
+    # GOAL 3 (2026-08-26) — she promised how a garment will SURVIVE. Not in GATE_FIELDS YET,
+    # and that is a staged decision rather than a soft one: a brand-new detector promoted
+    # straight to a hard gate poisons the corpus re-run this round depends on if it has one
+    # false positive left in it. Reported through the packs first; the promotion is the last
+    # thing this round does, once `brand_comparison` and `trend_literacy` have run clean.
+    durability_promises: list[str] = field(default_factory=list)
+    # GOAL 4 (2026-08-26) — questions after the first, in ONE turn, cut. Distinct from
+    # `repaired_repeat_questions`, which is the cross-turn pass: a run can have zero of those
+    # and still ask three fresh questions in a single reply, which is what the batch found.
+    # REPORTED: a cut question is the rule WORKING, so a non-zero number is a finding about
+    # the generator rather than a failure of the run.
+    repaired_extra_questions: list[str] = field(default_factory=list)
     # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
     # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
     # the clearest trust signal in a session, and adding to it says you were not
@@ -804,6 +826,32 @@ class CoachScorecard:
         """What this run's numbers may and may not be used to claim."""
         return self._MODE_CAVEATS.get(self.persona_mode, "")
 
+    #: The gate tokens that mean "this garment reached the index and the index had nothing".
+    #: `no_image` counts: a row with no picture is an index gap, not a suppression — the
+    #: picture IS the card.
+    _INDEX_GAP_TOKENS = ("index_miss", "no_image")
+    #: The tokens that mean "this garment reached the index and got a card".
+    _INDEX_HIT_TOKENS = ("carded",)
+
+    @property
+    def index_miss_rate(self) -> float | None:
+        """Of the garments that reached the index, what share found no honest illustration?
+
+        `None` when none did — the PRESENT-vs-ZERO rule this file uses everywhere. The
+        denominator is deliberately NOT every garment she named: the text gates (recap,
+        interrogative, not-novel, and this round's negation and dedup rules) decline garments
+        BEFORE the lookup, and folding those in would report a coverage gap every time a
+        suppression rule worked correctly. Which is the exact confusion this field exists to
+        end.
+        """
+        oc = self.card_gate_outcomes or {}
+        gaps = sum(int(oc.get(t) or 0) for t in self._INDEX_GAP_TOKENS)
+        hits = sum(int(oc.get(t) or 0) for t in self._INDEX_HIT_TOKENS)
+        reached = gaps + hits
+        if reached <= 0:
+            return None
+        return gaps / reached
+
     @property
     def recap_on_request_rate(self) -> float | None:
         """Of the times he ASKED for the outfit back, how often did he get it?
@@ -898,10 +946,14 @@ class CoachScorecard:
             "contradicted_rationale": self.contradicted_rationale,
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
+            "card_gate_outcomes": self.card_gate_outcomes,
+            "index_miss_rate": _round(self.index_miss_rate),
             "repeated_acks": self.repeated_acks,
             "memory_narration": self.memory_narration,
             "reopened_after_lock": self.reopened_after_lock,
             "unqualified_currency": self.unqualified_currency,
+            "durability_promises": self.durability_promises,
+            "repaired_extra_questions": self.repaired_extra_questions,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -982,6 +1034,21 @@ class CoachScorecard:
         # that gets skipped.
         if self.status_caveat():
             lines.append(f"  !! {self.status_caveat()}")
+        # THE VISUAL CHANNEL, on the face of the report. `reference_cards: 0` in run.json was
+        # the only reading and it is the same number for three unrelated facts. Rendered even
+        # when nothing carded, because a quiet channel with a stated reason is a result and a
+        # quiet channel with no reason is an open question.
+        if self.reference_cards or self.card_gate_outcomes:
+            rate = self.index_miss_rate
+            rate_s = "no garment reached the index" if rate is None else f"{rate:.0%}"
+            lines.append(
+                f"  reference cards    {self.reference_cards} card(s) on turns "
+                f"{self.card_turns or '-'} · index miss {rate_s}"
+            )
+            for tok, cnt in sorted(
+                self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
+            ):
+                lines.append(f"                       {tok}: {cnt}")
         if self.restatements:
             lines.append(
                 f"  outfit restated    {len(self.restatements)} time(s) unasked "
@@ -989,6 +1056,13 @@ class CoachScorecard:
             )
             for r in self.restatements:
                 lines.append(f"                       - {r}")
+        if self.repaired_extra_questions:
+            lines.append(
+                f"  extra asks cut     {len(self.repaired_extra_questions)} "
+                "(one question per turn; the prompt's prose rule did not hold)"
+            )
+            for q in self.repaired_extra_questions:
+                lines.append(f"                       - {q}")
         if self.repaired_repeat_questions:
             lines.append(
                 f"  repeat asks cut    {len(self.repaired_repeat_questions)} "
@@ -1499,6 +1573,18 @@ def score_coach_run(
     # Counted here rather than by eyeballing the transcript because that is the whole
     # lesson of the batch this fixes: six malformed lines sat in an artifact nobody
     # could attribute, because the only record was a span count in a process log.
+    #
+    # THE LOOP VARIABLE IS `t`, AND SIX METRICS USED TO READ `turn` (fixed 2026-08-26).
+    # `turn` is the loop variable of the pass fifty lines above, which Python leaves bound to
+    # its LAST value — so every metric below that read `turn` scored the final turn of the run,
+    # once per turn, and reported the answer as if it were the whole run.
+    #
+    # Found by reading a run against its own transcript rather than by any test: shop_live
+    # 362ba125 shows two [CARD] lines on T4 and the scorecard said `reference_cards: 0`, while
+    # `card_gate_outcomes` said `not_novel: 5` — T5's single outcome, counted five times. The
+    # numbers were plausible, which is why nothing caught it: `recap_requests`, `recap_misses`,
+    # `floor_context_asked` and `floor_qualified` were wrong the same way and had been for as
+    # long as they have existed.
     for t in run.turns:
         eura = getattr(t, "eura", "") or ""
         n = getattr(t, "n", 0)
@@ -1528,6 +1614,8 @@ def score_coach_run(
             card.contradicted_rationale.append(f'T{n}: "{bad}"')
         for stale in rw.get("unqualified_currency") or []:
             card.unqualified_currency.append(f'T{n}: "{stale}"')
+        for promise in rw.get("durability_promises") or []:
+            card.durability_promises.append(f'T{n}: "{promise}"')
         for add in rw.get("reopened_after_lock") or []:
             card.reopened_after_lock.append(f"T{n}: {add}")
         for leak in rw.get("memory_narration") or []:
@@ -1538,26 +1626,30 @@ def score_coach_run(
         # coaching_keywords is the production licence signal; this mirrors its shape
         # rather than importing it, for the same no-backend-imports reason as the
         # floor tokens, and is drift-checked by a test.
-        if _ASKS_FOR_RECAP_RE.search(getattr(turn, "said", "") or ""):
+        if _ASKS_FOR_RECAP_RE.search(getattr(t, "said", "") or ""):
             card.recap_requests.append(n)
-            if not _names_an_outfit(getattr(turn, "eura", "") or ""):
-                card.recap_misses.append(
-                    f"T{n}: {(getattr(turn, 'eura', '') or '')[:80]}"
-                )
-        cards = getattr(turn, "reference_cards", None) or []
+            if not _names_an_outfit(getattr(t, "eura", "") or ""):
+                card.recap_misses.append(f"T{n}: {(getattr(t, 'eura', '') or '')[:80]}")
+        cards = getattr(t, "reference_cards", None) or []
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
             card.card_turns.append(n)
+        for oc in getattr(t, "reference_card_outcomes", None) or []:
+            if isinstance(oc, dict):
+                tok = str(oc.get("outcome") or "?")
+                card.card_gate_outcomes[tok] = card.card_gate_outcomes.get(tok, 0) + 1
         # J1 — read off the turn's own prose rather than a rewriter signal, because
         # what is being measured is a BEHAVIOUR she performed, not a string a
         # detector removed. Both branches count: the criterion is asked OR stated.
-        eura_text = getattr(turn, "eura", "") or ""
+        eura_text = getattr(t, "eura", "") or ""
         if _FLOOR_CONTEXT_Q_RE.search(eura_text):
             card.floor_context_asked.append(f"T{n}")
         if _FLOOR_QUALIFIER_RE.search(eura_text):
             card.floor_qualified.append(f"T{n}")
         for q in rw.get("repeat_questions") or []:
             card.repaired_repeat_questions.append(f"T{n}: {q}")
+        for q in rw.get("extra_questions") or []:
+            card.repaired_extra_questions.append(f"T{n}: {q}")
         for r in rw.get("restatements") or []:
             card.restatements.append(f"T{n}: {r}")
         for e in rw.get("unassembled_endorsements") or []:
@@ -1635,6 +1727,12 @@ def score_coach_run(
             f"currency (report) {len(card.unqualified_currency)} turn(s) answered a currency "
             "question from static knowledge, as fact "
             "(reported, not gated — the register half is a proxy; see C1)"
+        )
+    if card.durability_promises:
+        card.notes.append(
+            f"durability (report) {len(card.durability_promises)} turn(s) promised how a garment "
+            "will survive — falsifiable by a future she cannot see "
+            "(reported this round, gate promotion pending a clean pack run; see Goal 3)"
         )
     if card.reopened_after_lock:
         adds = "; ".join(str(a) for a in card.reopened_after_lock[:4])

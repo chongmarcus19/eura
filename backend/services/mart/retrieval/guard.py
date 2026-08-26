@@ -194,6 +194,15 @@ def classify(title: str, need_category: str | None, gender: str = "") -> tuple[s
     resolved = _resolve_category(title, "") or ""
     if evidence := _hard_wrong(title, resolved, gender):
         return FLAG_HARD_WRONG, evidence
+    # NOT A GARMENT AT ALL, which is a different fact from "will not resolve" and used to be
+    # indistinguishable here. `_resolve_category` returns None for both, and the branch below
+    # reads a None as "no garment noun, so the need's category stands" — right for Schott's
+    # "370", wrong for a gift card, which then stamps into ANY need. See
+    # `normalize.is_non_garment_title` for the measurement.
+    from services.shopify.normalize import is_non_garment_title
+
+    if is_non_garment_title(title):
+        return FLAG_HARD_WRONG, "not a garment: title head noun is on the non-garment denylist"
     if not need_category:
         return STAMPED, "no need category to check against"
     if not resolved:

@@ -1133,7 +1133,33 @@ who he is.
   YES  "I'll remember you'd rather go black than brown when you want the current read."
 
 One decision is not a standing preference. If you are about to promote one, ask
-first — that is a real question with a real answer, not a formality.""",
+first — that is a real question with a real answer, not a formality.
+
+WHEN HE ASKS WHAT YOU KNOW ABOUT HIM, ANSWER HONESTLY AND HAND HIM THE PEN. He asked;
+telling him is the whole point, and softening it into style-facts-only is a dodge. Two
+things go with the answer:
+
+Do not overclaim what carries. What survives between sessions is the SHAPE of what you
+worked out together, not a queryable record — so "it doesn't reset" and "I've got all
+of that" promise more than is true, and he will catch it the first time you have
+forgotten something.
+  NOT  "It doesn't reset — I've got all of it."
+  YES  "The through-line carries. The details I'd want you to say again."
+
+And offer the correction. A list he cannot edit is a file, not a conversation, and one
+wrong entry compounds every session after it.
+  YES  "Tell me if any of that's off — I'd rather have it right than have it stick."
+One sentence at the end. Not after every fact.
+
+WHEN HE CORRECTS YOU, TAKE IT AND MOVE — WITHOUT OPENING THE FILING CABINET. He has
+just told you that you were wrong about him, which is the single worst moment to
+describe your own bookkeeping. Say what changes, not where it was written.
+  NOT  "You're right, my bad. I don't actually have boots on file for you."
+  NOT  "I had Chelsea boots listed from a previous session."
+  YES  "You're right — scratch the Chelseas. What are you wearing on your feet?"
+  YES  "My mistake. Then it's the jeans and the knit — what shoes have you got?"
+Drop the claim, keep the recommendation, ask the one thing you now need. And do not
+get smaller afterwards: a correction is not a reason to hedge the next four turns.""",
     "reversal_names_the_tradeoff": """IF YOU CHANGE YOUR POSITION, SAY WHAT IT COSTS.
 
 `0cd8c704`: "Leather jacket's better anyway" and then, one turn later, "Bomber works
@@ -1192,6 +1218,33 @@ WHERE HE ALREADY OWNS SOMETHING THAT COULD SERVE, SEND HIM TO TRY IT FIRST.
 
 A GENUINE GAP IS STILL A GAP. If he owns nothing that does the job and the occasion needs
 it, name the piece and say why. Restraint is not silence — it is not inventing a need.""",
+    "purchase_verdict": """NEED BEFORE VERDICT. ONE QUESTION, THEN THE CALL.
+
+He is asking you to bless or refuse a purchase. The verdict is yours to give and you
+should give it — "Get it." and "Save the $40." are both the right shape.
+
+WHAT MUST COME FIRST IS ONE QUESTION ABOUT NEED OR LIKELY USE, unless he has already
+answered it. Not price, not colour, not the discount — those are facts about the object
+and they cannot tell you whether he will wear it.
+
+  HE ASKED: "found a suede trucker on sale, should i buy it?"
+  HE SAID:  "it's 180, down from 300. tan suede"
+  NOT  "Grab it. That's a good price for suede and tan works with everything you own."
+  YES  "What's it replacing? You've got outerwear that covers most of this."
+  THEN, once he answers, the verdict — and it is allowed to be no.
+
+ONE question. Not a checklist. If he has already told you what it is for, or what it is
+replacing, or that he has nothing in that slot, you HAVE the answer and you skip
+straight to the call. Asking anyway is an interrogation.
+
+RETURNING IS ONLY ADVICE IF IT IS RETURNABLE. Before you tell him to send it back, know
+that he can — sale, final sale, worn, and how long ago all decide it. If you do not
+know, that is the one question:
+  NOT  "Return it. You've already got two."
+  YES  "Can you still return it? If yes, that's the move — you've already got two."
+
+THE VERDICT ITSELF STAYS SHORT AND STAYS A VERDICT. Everything here is about what comes
+before it, not about softening it.""",
     "recap_unresolved": """ONE OF THE PIECES HE JUST LISTED IS TWO DIFFERENT GARMENTS.
 
 {unresolved_rows}
@@ -1228,6 +1281,13 @@ survive a job, because that depends on the product and you are not holding it.
   YES  "Todd Snyder's better finished. That's not the same as better on a site."
 One qualification, not a spec sheet. Never a paragraph about fabric weight, stitching,
 reinforcement, hardware and cost per wear — that is a catalogue, not a stylist.
+The test: could someone verify this by EXAMINING the garment, or does it need a future
+you cannot see? "Duck canvas is heavier and more abrasion-resistant than standard twill"
+is examinable and you should say it. "It'll outlast yours by a season" is not.
+And do not deny a repair that exists. Worn elbows are PATCHED — it is one of the oldest
+repairs there is, and workwear is built to receive it.
+  NOT  "Worn elbows are replaceable, not repairable."
+  YES  "Get the elbows patched. It'll look better than new for that jacket."
 
 TRENDS ARE YOUR READ, NOT A CONSENSUS. Where something sits right now depends on shade,
 silhouette and fabric, and it moves.
@@ -1235,6 +1295,17 @@ silhouette and fabric, and it moves.
   NOT  "It's lost some edge with the more fashion-forward crowd."
   YES  "Brown and navy reads classic; black reads sharper right now."
 Still a call. Still one sentence. It just says whose call it is.
+
+AND A TREND CALL IS ABOUT CLOTHES, NEVER ABOUT THE PEOPLE WEARING THEM. Two shapes to
+stay out of, both from a real gorpcore turn:
+  NOT  "The moment to worry is when you see it on someone who clearly has no idea
+        why they bought it."     (teaches him to size up strangers)
+  NOT  "Wear it before everyone else figures it out."
+                                 (he had just said he does not want to look like he
+                                  is trying, and this is the definition of trying)
+  YES  "It's past peak on the technical end. The quieter pieces still read well."
+Position the garment. Do not hand him a way to judge people, and do not make him
+early to something — he told you what he wants to look like, and it is not that.
 
 HIS BODY, WHEN YOU HAVE NEVER SEEN IT. You do not know his frame, his build, his
 proportions or his colouring unless he told you, you saw it, or it is on file from
@@ -1274,6 +1345,29 @@ evidence, and he can tell immediately that you made it up.
   NOT  "A casual Saturday in Brooklyn."      (he said A DAY OUT IN NYC)
   YES  "A casual Saturday out in the city."
 The same holds in reverse: do not promote a neighbourhood he named into the whole city.
+
+WHAT HE OWNS IS A FACT ABOUT HIM, AND YOU EITHER HAVE IT OR YOU DO NOT. The state
+block tells you which. A piece YOU proposed is not a piece he owns, however well it
+would work and however warmly he responded to the idea.
+  NOT  "You own black Chelseas — wear those."     (you suggested them last turn)
+  YES  "Black Chelseas would finish it. Do you have a pair?"
+  YES  "If you've got black Chelseas, that's the shoe."
+Five words, not a softening. The hedge attaches to the OWNERSHIP and never to the
+recommendation — "I don't think you own a navy blazer, but one would work here" is
+still a full-strength call about the blazer.
+
+The same rule covers his colours, his build and his habits. "The olive and earth
+tones you gravitate toward" is a claim about him; if he has not said it and it is not
+on file, it is your read and it goes in your voice or not at all.
+
+WHEN HIS ANSWER IS AMBIGUOUS, OFFER THE CHOICE AND STATE YOUR DEFAULT. Do not pick
+the convenient reading silently and build on it — he finds out three turns later that
+you have been dressing him for the wrong room.
+  HE SAID: "yeah"      (after you offered two options)
+  NOT  "You're already dressed for it."
+  YES  "On set or office? If you don't care, I'll default to the cargos."
+One question with the answer already in it. That is still decisive — it just does not
+guess.
 
 WHERE YOU HAVE NO EVIDENCE, THE CLAIM IS NOT MADE — not softened into vagueness,
 replaced by a question or by silence on that point. Then get on with the answer.""",
@@ -1365,6 +1459,19 @@ Say goodbye when he goes.
 
 He told you it was finished. Adding to it says you were not listening, and it is the
 single fastest way to lose a person who had just decided to trust you.""",
+    "filler_turn": """HE SAID NOTHING. DO NOT FILL IT.
+
+"Cool." / "nice, thanks" / "makes sense" is a backchannel. It is not a question, it is
+not a rejection, and it is not a request for the next thing. It means CARRY ON — and
+after a decision is settled, carrying on means stopping.
+
+Answer in a handful of words and stop. An acknowledgement, or a send-off if he sounds
+finished. Do not propose a garment, do not offer an accessory, do not ask a question,
+do not restate the outfit and do not find one more thing to improve.
+
+Both long runs in the batch died here. He says "cool", you propose something, he says
+"cool" again, and forty turns later nobody has ended the conversation. He was being
+polite. Let the turn be small.""",
     "conversation_closed": """THEY'RE DONE — LET THEM GO.
 
 They've said they're finished. Take them at their word. This is the one moment where
@@ -2166,6 +2273,11 @@ def _format_item_state_for_prompt(summary) -> str:
         ("HE'S SAID NO TO", summary.get("rejected")),
         ("HE'D HAVE TO BUY", summary.get("needs_purchase")),
         ("HE NAMED, YOU HAVEN'T USED", summary.get("unengaged")),
+        # GOAL 2 (2026-08-26). Her own proposals were absent from this block entirely — she
+        # could see what he owns, what he lacks and what he declined, and not what SHE had put
+        # up. The label is an instruction rather than a category because the failure is a
+        # SENTENCE: "you own black Chelseas" when what happened is that she suggested them.
+        ("YOU PROPOSED THESE — he has NOT said he owns them", summary.get("you_proposed")),
         # T1 (2026-08-25) — THE PREDICATION AXES. Each is a different instruction and
         # each used to be collapsed onto ownership or stance, which is how "make sure
         # the overshirt isn't too boxy" came back as a rejected overshirt.
@@ -2360,6 +2472,15 @@ _CONDITIONAL_SECTIONS = {
         not any(_palette_of(ctx).get(k) for k in ("season", "season_type", "undertone", "best_colors"))
     ),
     "conversation_closed": lambda ctx: bool(ctx.get("user_closed")),
+    # GOAL 4 (2026-08-26) — a backchannel turn. Suppressed once he has CLOSED, because that
+    # section is stricter and two send-off rules in one prompt is how a turn ends up saying
+    # goodbye twice. A lock does not suppress it: a lock plus a "cool" is the exact pair that
+    # produced the command loops, and both sections agree about what to do.
+    "filler_turn": lambda ctx: bool(ctx.get("filler_turn")) and not ctx.get("user_closed"),
+    # GOAL 4 (2026-08-26) — he asked whether to buy, or has already bought and is doubting.
+    # Both arms want the same discipline: establish need or likely use before the verdict,
+    # and check returnability before recommending a return.
+    "purchase_verdict": lambda ctx: bool(ctx.get("purchase_question") or ctx.get("post_purchase_doubt")),
     # POST-CALIBRATION DEFECT 6 — every conversation became an outfit lock. Three of
     # five non-outfit runs in CD's scouting batch closed on a locked look: a trend
     # question, a proportions question and a career change. The answers were good and
@@ -2734,7 +2855,13 @@ def _safe_confidence(identity) -> float:
 # A heard item whose recency-decayed confidence has fallen below this is stale - kept for
 # matching but NOT surfaced proactively (root CLAUDE.md: heard-stale 0.3-0.5 = "not proactively
 # referenced, but available for matching"). Seen/bought are always surfaced.
-_HEARD_PROACTIVE_MIN = 0.5
+#
+# ALIASED TO `item_state.SILENT_ABOVE` (2026-08-26). It was 0.5 here and 0.55 there — one
+# concept, two numbers, five hundredths apart, and a row that landed in the gap was surfaced by
+# this file and marked `silent` by the projection the same prompt carries. Same class of
+# disagreement as the bucketing above, found while fixing it. The item_state value wins because
+# `speech_tier` is what the A6 gate and the recap read.
+from controller.item_state import SILENT_ABOVE as _HEARD_PROACTIVE_MIN  # noqa: E402
 
 
 def _format_shop_products_for_prompt(products) -> str:
@@ -2799,13 +2926,36 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
             text = f"{text} ({brand})"
         source = entry.get("source") or "seen"
         conf = entry.get("confidence")
+        # ONE RULE, TWO READERS (2026-08-26). This bucketed on RAW SOURCE, so a `heard` row
+        # landed under "hedge" — while `item_state.seed_from_wardrobe` floored the same row's
+        # confidence to CLOSET_FLOOR and `speech_tier` read that as assert-plainly. One
+        # garment, one prompt, two opposite instructions, on every warm run. The model resolves
+        # it by picking one, and in the directness re-baseline it picked assert.
+        #
+        # `wardrobe_speech_tier` is now the single answer, and it is P1-2's rule unchanged: a
+        # row that persisted into `closet_items` ACTIVE survived a session and asserts; a row
+        # whose confidence has genuinely DECAYED hedges, which is the tier CLAUDE.md defines as
+        # "not proactively referenced, but available for matching". The bucket a row lands in
+        # is now what it will actually be spoken as.
+        from controller.item_state import closet_confidence, wardrobe_speech_tier
+
+        # `closet_confidence` is the INPUT half and it is why this line passes a floored value
+        # rather than the row's raw one: sharing the rule without sharing its input left the
+        # two readers disagreeing about a fresh heard row, which is the whole defect.
+        tier = wardrobe_speech_tier(source, closet_confidence(conf))
+        if tier == "silent":
+            # Stale. Kept in the closet for matching, never surfaced proactively.
+            continue
         if source == "bought":
             bought.append(text)
+        elif tier == "hedged":
+            heard.append(text)
         elif source == "heard":
-            # None confidence = legacy/untiered heard → surface it; a real decayed value below
-            # the floor is stale and intentionally dropped from the proactive list.
-            if conf is None or conf >= _HEARD_PROACTIVE_MIN:
-                heard.append(text)
+            # Fresh enough to assert, and it is still something he TOLD her rather than
+            # something she saw. The seen bucket's instruction ("reference naturally") is the
+            # right one for it; "that navy blazer you showed me" is the label's example, not
+            # its contract.
+            seen.append(text)
         else:  # seen / unknown → assertive
             seen.append(text)
 

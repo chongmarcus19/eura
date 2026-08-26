@@ -524,6 +524,8 @@ def trigger_coach(
     messy: bool = False,
     scripted_persona: bool = False,
     onboarding: bool = False,
+    shop: str = "default",
+    shop_async: str = "immediate",
 ) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
 
@@ -601,6 +603,12 @@ def trigger_coach(
         + (f" --pack {shlex.quote(pack)}" if pack else "")
         + (" --messy" if messy and not pack else "")
         + (" --scripted-persona" if scripted_persona and not pack else "")
+        # X3 — THE COMMERCE GATE. Forwarded for the same reason `--pack` had to be (X1
+        # above): the flag exists on the driver and there was no path to it from a
+        # trigger, so every EC2 run inherited EURA_SHOP_ENABLED (off on the box) and a
+        # commerce pack could only ever measure the deflection arm.
+        + (f" --shop {shlex.quote(shop)}" if shop and shop != "default" else "")
+        + (f" --shop-async {shlex.quote(shop_async)}" if shop_async != "immediate" else "")
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
         f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )
@@ -624,6 +632,8 @@ def trigger_coach(
         "server": server,
         "turns": int(turns),
         "ref": ref,
+        "shop": shop,
+        "shop_async": shop_async,
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",

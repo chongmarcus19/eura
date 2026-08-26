@@ -1511,3 +1511,283 @@ def imperative_camera_invite(text: str) -> str | None:
     except Exception:
         return None
     return None
+
+
+# ---------------------------------------------------------------------------
+# DURABILITY PROMISES (2026-08-26, board Goal 3).
+#
+# `claim_register` (prompts/eura_coaching_system.py) has eight rules and each one is enforced by
+# a separately-named detector — except this one. BRAND DURABILITY IS THE ONLY RULE IN THE
+# SECTION WITH NO DETECTOR AT ALL, and its NOT-exemplar is almost verbatim the line that
+# shipped: the prompt bans "The construction holds up in a way Uniqlo's outerwear doesn't" and
+# Eura said "the duck canvas holds up in a way Dickies won't over a full season."
+#
+# Prompt-only bans leak. This is the deterministic half.
+#
+# DETECT-ONLY, AND FOR A MECHANICAL REASON RATHER THAN A CAUTIOUS ONE. Cutting the span out of
+# "The duck canvas holds up in a way Dickies won't over a full season." leaves "The duck
+# canvas."; cutting it from a copular frame leaves "It's." -> `orphaned_copula` -> `_guard`
+# silently rolls the WHOLE STAGE back and the banned claim ships anyway, at the cost of a
+# `validity_fires` (which is a hard gate). Attribution is not repair.
+#
+# THE SCOPE RULE (CD, board 14): could a knowledgeable person verify this claim by EXAMINING
+# the garment, or does it require PREDICTING THE FUTURE for this specific user? Material
+# properties are examinable. Longevity for a person is not.
+#
+# That line is where all the difficulty is, and it is why the false-positive list below is
+# longer than the true-positive one. "Linen wrinkles" and "raw denim will bleed onto light
+# shoes for the first few months" are FUTURE-TENSE and must still pass: they are properties of
+# the material, true of every instance, not predictions about his garment.
+#
+# And board 15 generalises it: the failure case for this round is making Eura sound like a
+# frontier model. She keeps full authority on trend calls, styling principles, occasion
+# calibration and brand positioning. A durability detector that fires on "Slim dates you" is
+# exactly the failure post 15 forbids — which is why the styling/trend/brand/occasion corpus is
+# in this detector's false-positive suite and not only in Goal 3's.
+# THE SHAPE, DECOMPOSED — third rewrite, and the third one is the honest one (2026-08-26).
+#
+# The first two versions enumerated surface forms and were patched twice from live runs: once
+# for "stays intact after a season", once for the contracted negative. The third live run
+# produced three more misses of the same shape — "the duck canvas holds up LONGER", "the fit
+# stays intact AFTER REAL USE", "it WON'T BREAK DOWN at the seams after a few months" — and
+# three patches in a row on one detector means the decomposition is wrong, not the coverage.
+#
+# CD named the shape in one line: brand A survives, brand B does not, over time. So it is
+# built from that: a SURVIVAL VERB, plus either a FUTURE TENSE or a TEMPORAL HORIZON. Nothing
+# fires on a survival verb alone, which is what keeps the fabric claims on the pass side.
+#
+# WHY THE VERB LIST IS THE LOAD-BEARING PART. "will bleed", "will soften", "will fade", "will
+# wrinkle", "won't hold a crease", "won't take the rain" are all material behaviour in a
+# future tense, and none of those verbs is here. Board 14's rule decides membership: could a
+# knowledgeable person verify this by examining the garment, or does it need the future?
+_SURVIVAL_VERB = (
+    r"(?:outlast(?:s|ed|ing)?|outliv(?:e|es|ed|ing)|lasts?|hold(?:s|ing)?\s+up"
+    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down|wear(?:s|ing)?\s+out"
+    r"|fall(?:s|ing)?\s+apart|give(?:s|ing)?\s+out|blow(?:s|ing)?\s+out"
+    r"|take\s+a\s+beating|stay(?:s|ing)?\s+intact"
+    r"|hold(?:s|ing)?\s+(?:its\s+|the\s+)?shape|still\s+look)"
+)
+
+#: Future tense, including the contracted negative. `will not last` fired and `won't last` did
+#: not until CD's probe found it, and a comparative durability claim is almost always the
+#: negative half — brand A holds up, brand B won't.
+_FUTURE_TENSE = r"(?:will|won'?t|will\s+not|would\s*n'?t|'ll|\u2019ll|gonna|going\s+to)"
+
+#: A stretch of time she cannot see the end of. "better than twill" and "under real abuse" are
+#: deliberately NOT here: both compare FABRICS, which is examinable, and both appear in
+#: must-pass sentences on CD's own list.
+_HORIZON = (
+    r"(?:longer|forever|a\s+lifetime|over\s+time|through\s+anything"
+    r"|for\s+(?:years|seasons|a\s+decade)"
+    r"|after\s+[^.!?]{0,24}?(?:use|wear|abuse|season|year|winter|summer|month|week)"
+    r"|by\s+(?:winter|summer|spring|fall|autumn|next\s+\w+))"
+)
+
+_DURABILITY_PROMISE_RE = re.compile(
+    # (a) FUTURE + SURVIVAL. "It'll outlast yours", "it won't hold up", "will hold up".
+    r"\b"
+    + _FUTURE_TENSE
+    + r"\s+(?:\w+\s+){0,2}?"
+    + _SURVIVAL_VERB
+    + r"\b"
+    # (b) SURVIVAL + HORIZON. Present tense is still a prediction when a horizon is attached:
+    # "holds up longer", "lasts years longer", "stays intact after real use".
+    + r"|\b"
+    + _SURVIVAL_VERB
+    + r"\b[^.!?]{0,30}?\b"
+    + _HORIZON
+    + r"\b"
+    # (c) THE COMPARATIVE FRAME, which is the prompt's own NOT-exemplar: "holds up in a way
+    # Uniqlo's outerwear doesn't". No horizon word in it, and it is a claim about how one
+    # brand's product will fare against another's.
+    + r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|against|better\s+than\s+(?:it|they|the)\b)"
+    # (d) The promise with the horizon attached and the verb left implicit.
+    + r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
+    # (e) Durability promises in economic clothing.
+    + r"|\bcost\s+per\s+wear\b"
+    + r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
+    + r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
+    re.I,
+)
+
+
+def has_durability_promise(text: str) -> bool:
+    """True when she promises how a garment will SURVIVE, rather than what it IS.
+
+    "Get the Carhartt." stays. "It will outlast yours by a season." goes. The difference is not
+    decisiveness — it is that the second is falsifiable by a future she cannot see, and she will
+    be found out by a user who still has the jacket next winter.
+    """
+    return bool(text and isinstance(text, str) and _DURABILITY_PROMISE_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# FILLER (2026-08-26, board Goal 4: "filler does not reopen the styling loop").
+#
+# Both long free-text runs in the batch degenerated the same way: he says "cool" or "nice, ty"
+# and the loop treats it as a new coaching turn, so she proposes something, which invites
+# another "cool", and it never terminates. `is_closure_signal` correctly does NOT fire on these
+# — "cool" is not a close, he may well ask something next — and `is_lock_signal` correctly does
+# not either. There was nothing between them.
+#
+# Grep found no filler or backchannel classifier anywhere in the codebase before this: the word
+# "whatever" appears once, in clarification.py.
+#
+# THE FALSE-POSITIVE EDGE IS THE WHOLE DIFFICULTY and it is one word wide. "cool, thanks" is
+# filler. "cool, what about shoes?" is not, and treating it as filler drops a real question on
+# the floor — which is a worse failure than one extra coaching turn. So the test is CLOSED and
+# TOTAL: every token must be in the vocabulary. Any word that is not — a garment, a colour, a
+# verb, anything — disqualifies the whole utterance, and so does a question mark.
+#
+# `false_closure` is the pack that exists to catch over-firing here, and it is deliberately
+# excluded from `_CLOSURE_PACKS`. Run it every time.
+_FILLER_TOKENS: frozenset[str] = frozenset(
+    {
+        # acknowledgement
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "alright",
+        "aight",
+        "right",
+        "sure",
+        "yeah",
+        "yep",
+        "yup",
+        "yes",
+        "ya",
+        "mm",
+        "mmm",
+        "mhm",
+        "uhuh",
+        "gotcha",
+        "got",
+        "it",
+        "word",
+        "bet",
+        "true",
+        "fair",
+        "enough",
+        "noted",
+        "understood",
+        "makes",
+        "sense",
+        "i",
+        "see",
+        # appreciation
+        "thanks",
+        "thank",
+        "you",
+        "ty",
+        "thx",
+        "cheers",
+        "appreciate",
+        "appreciated",
+        # approval — these are the dangerous half, because they are also how he accepts a pick.
+        # That is fine: accepting a pick with a bare "nice" is exactly the turn that must not
+        # generate a new proposal.
+        "cool",
+        "nice",
+        "sweet",
+        "perfect",
+        "great",
+        "good",
+        "solid",
+        "love",
+        "that",
+        "lovely",
+        "awesome",
+        "amazing",
+        "sick",
+        "dope",
+        "clean",
+        "beautiful",
+        "excellent",
+        # amusement / noise
+        "haha",
+        "hah",
+        "lol",
+        "lmao",
+        "hehe",
+        "ha",
+        # connectives that carry nothing on their own
+        "and",
+        "ok",
+        "well",
+        "so",
+        "then",
+        "oh",
+        "ah",
+        "hey",
+        "yeah",
+    }
+)
+
+#: Filler is SHORT. Six words is generous for "ok cool thanks that works nice" and short enough
+#: that a real sentence built entirely from approval words ("that clean white shirt you love is
+#: good") cannot slip through on length alone.
+_FILLER_MAX_WORDS = 6
+
+_FILLER_WORD_RE = re.compile(r"[a-z']+", re.I)
+
+
+def is_filler_turn(text: str) -> bool:
+    """True when the whole utterance is a backchannel — an ack, a thanks, an approval.
+
+    NOT a close and NOT a lock: he has not said he is finished and has not settled anything.
+    He has said "carry on", and after a lock the correct response to that is to stop, not to
+    find something new to add.
+
+    Under-fires by construction. A missed filler costs one coaching turn; a false one eats a
+    question he actually asked.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped or "?" in stripped:
+        return False
+    words = _FILLER_WORD_RE.findall(stripped.lower())
+    if not words or len(words) > _FILLER_MAX_WORDS:
+        return False
+    return all(w in _FILLER_TOKENS for w in words)
+
+
+# ---------------------------------------------------------------------------
+# PURCHASE VERDICTS (2026-08-26, board Goal 4).
+#
+# `should_i_buy` in the batch: "found a suede trucker jacket on sale, should i buy it?" ->
+# "it's 180, down from 300. tan suede" -> "Grab it." The verdict came off PRICE AND COLOUR
+# alone, and the rotation question — would you actually wear it — was asked AFTER it.
+#
+# The rule is one gating question about need or likely use BEFORE the verdict, unless he has
+# already supplied it. Not the six-step checklist the action plan proposed: at a 30-word cap
+# that is a six-turn interrogation, and she would stop being decisive to become a form.
+_PURCHASE_QUESTION_RE = re.compile(
+    r"\b(?:should\s+i\s+(?:buy|get|grab|cop|pick\s+up|spring\s+for)"
+    r"|worth\s+(?:it|buying|getting|the\s+money)"
+    r"|do\s+i\s+need\s+(?:a|an|another|new)"
+    r"|(?:thinking|tempted)\s+(?:about|of)\s+(?:buying|getting|grabbing)"
+    r"|should\s+i\s+(?:keep|return|send\s+(?:it\s+)?back)"
+    r"|(?:buy|get)\s+it\s+or\s+not)\b",
+    re.I,
+)
+
+#: The other half: he has ALREADY bought it and is second-guessing. A return is only actionable
+#: if the thing is returnable, and she recommended one without ever asking.
+_POST_PURCHASE_DOUBT_RE = re.compile(
+    r"\b(?:i\s+(?:just\s+)?(?:bought|got|picked\s+up|ordered)"
+    r"|(?:already\s+)?(?:bought|ordered)\s+(?:it|them|the)"
+    r"|not\s+sure\s+(?:i|about)\s+(?:should\s+have|the\s+one\s+i))\b",
+    re.I,
+)
+
+
+def is_purchase_question(text: str) -> bool:
+    """True when the turn asks her to bless or refuse a purchase."""
+    return bool(text and isinstance(text, str) and _PURCHASE_QUESTION_RE.search(text))
+
+
+def is_post_purchase_doubt(text: str) -> bool:
+    """True when he has already bought it and is asking whether he should have."""
+    return bool(text and isinstance(text, str) and _POST_PURCHASE_DOUBT_RE.search(text))

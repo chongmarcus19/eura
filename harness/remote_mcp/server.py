@@ -10,6 +10,7 @@ instead of a stack trace.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -290,6 +291,63 @@ def get_transcript(run_id: str, filename: str = "transcript.md") -> str:
 
 
 @mcp.tool()
+def get_shop_report(run_id: str, format: str = "summary") -> dict:
+    """Fetch a coaching run's COMMERCE report — the product cards, retailer links and images
+    that shipped alongside what she said, as one self-contained HTML page.
+
+    THE ARTIFACT THAT DID NOT EXIST. Every review packet the harness produced was transcript
+    prose, so a commerce run graded the sentence and was blind to the list: "she named three
+    jackets" and "she named three jackets and two links were dead" were the same document.
+    `run.json` now carries the products per turn and this is the half a human can look at.
+
+    format:
+        "summary" (default) — counts and size, NO document. Cheapest; use it to find out
+            whether a run surfaced anything at all before paying to read it. A report with
+            zero products is a REAL RESULT (the gate was off, or the searches came back
+            empty) and the summary is where you see that for free.
+        "inline"  — the whole page. Baked images make these large (hundreds of KB), and the
+            only sane thing to do with it is publish it as an artifact.
+        "file"    — save it next to the other run artifacts locally and return the path.
+            Zero token cost, full fidelity; open it in a browser.
+
+    Reports live in the run's Drive folder as `shop_report.html`. A run that predates this
+    artifact, or one that never reached the publish step, has none — that is reported as a
+    miss rather than an error.
+    """
+    if format not in ("summary", "inline", "file"):
+        return {"error": f"format must be 'summary', 'inline' or 'file', got {format!r}"}
+    try:
+        html = drive_client.get_file_text(run_id, filename="shop_report.html")
+    except Exception as e:  # noqa: BLE001 — a harness door reports, never raises
+        return {
+            "error": f"{type(e).__name__}: {e}",
+            "hint": (
+                "no shop_report.html in that run folder. Runs before 2026-08-26 have none; "
+                "so does a run that died before publishing. list_runs() shows what is there."
+            ),
+        }
+    # Counted off the rendered page rather than tracked separately, so the number cannot
+    # disagree with the document it describes.
+    info = {
+        "run_id": run_id,
+        "kb": len(html.encode("utf-8")) // 1024,
+        "turns": html.count('<div class="turn">'),
+        "cards": html.count('<div class="card">'),
+        "empty_turns": html.count("no cards or products on this turn"),
+        "unresolved_links": html.count("google (unresolved)"),
+    }
+    if format == "summary":
+        info["hint"] = "format='file' to save it locally and open it; format='inline' to publish it as an artifact."
+        return info
+    if format == "inline":
+        return {**info, "html": html}
+    out = Path(__file__).resolve().parents[1] / "runs" / run_id / "shop_report.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return {**info, "path": str(out), "hint": "open this in a browser — full-size cards, zero token cost."}
+
+
+@mcp.tool()
 def run_pipeline_audit(
     count: int = 10,
     mix_rate: float = 0.3,
@@ -376,6 +434,9 @@ def run_coach(
     pack: str = "",
     messy: bool = False,
     onboarding: bool = False,
+    shop: str = "default",
+    shop_async: str = "immediate",
+    dry_run: bool = False,
 ) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
 
@@ -399,6 +460,16 @@ def run_coach(
                  Until this argument existed, every pack was laptop-only — the
                  scenario-coverage packs could not reach the batch they were built
                  for.
+        shop:    the COMMERCE GATE for the run — "default" | "on" | "off". "default"
+                 inherits EURA_SHOP_ENABLED, which is OFF both in main and on the box, so
+                 every run before this argument existed measured the deflection arm and
+                 nothing else. "on" runs the real product search: REAL SerpAPI CALLS, one
+                 per shop turn, and the products land in run.json and shop_report.html.
+        shop_async: "immediate" (default) awaits the background search and narrates the
+                 products INSIDE the turn, so a five-turn pack actually observes them.
+                 "deferred" is the prod-shaped later-turn narration and normally ends the
+                 run before anything is returned — correct for testing the bridge, useless
+                 for grading products.
         messy:   brief Qwen to be terse, vague and self-contradictory. Ignored with a
                  pack, which carries its own words.
         occasion: overrides the seeded occasion.
@@ -409,6 +480,24 @@ def run_coach(
                   "getting ready for: a funeral service / working on: figuring out a
                   first date outfit". That is why all 14 runs in the 2026-08-20 batch
                   opened on a dual occasion.
+
+        dry_run: VALIDATE AND STOP. Runs every argument check and returns what WOULD be
+                 fired — persona, pack, closet, gate, ref — without starting the instance,
+                 without vLLM, and without a coaching call. `{"dry_run": true}` in the
+                 return is the marker that nothing ran.
+
+                 WHY IT EXISTS (board NON-OUTFIT-SCENARIOS-2026-08-26, posts 7 and 8). This
+                 door validates its arguments and THEN boots a machine, with no way to reach
+                 the first half without paying for the second. A unit test written to check
+                 that nine new packs were reachable called it expecting a validation error,
+                 did not get one — a registered pack passes, and none of those packs bound a
+                 persona — and fired NINE detached runs at the box. They died in argparse on
+                 `main`, which did not have the packs, so nothing was spent; against a branch
+                 that HAD them it would have been nine full runs, one with commerce on. The
+                 saving grace was luck.
+
+                 So: anything that wants to know whether a call is well-formed asks with
+                 dry_run=True. Nothing else in the harness should have to guess.
 
     Returns immediately with a run handle; the run is detached and outlives the SSH
     session. Poll ec2_status(), then tail_run_log(log_path) for the scorecard —
@@ -423,15 +512,25 @@ def run_coach(
         # module's rule is that a harness door reports, never raises into the client.
         if server not in ("eura", "sandbox"):
             return {"error": f"server must be 'eura' or 'sandbox', got {server!r}"}
+        # Validated here with the rest, and for the same reason: the run is DETACHED, so a
+        # bad value would boot an instance, report "started", and die on the box.
+        if shop not in ("default", "on", "off"):
+            return {"error": f"shop must be 'default', 'on' or 'off', got {shop!r}"}
+        if shop_async not in ("immediate", "deferred"):
+            return {"error": f"shop_async must be 'immediate' or 'deferred', got {shop_async!r}"}
+        # `sandbox_coach` has no shop_async argument — it owns its own job lifecycle. Saying
+        # so here beats a run whose products silently never arrive.
+        if server == "sandbox" and shop_async != "immediate":
+            return {"error": "shop_async applies to server='eura' only; sandbox_coach has no such argument"}
         if int(turns) < 1 and not pack:
             return {"error": f"turns must be at least 1, got {turns}"}
         # Validated HERE, before the box boots, for the reason the comment above
         # gives: the run is detached, so a bad argument would otherwise start an
         # instance, report "started", and die on the box with the caller none the
         # wiser. A pack name is the easiest thing in this signature to typo.
-        if pack:
-            from harness.coach_drive import PACKS
+        from harness.coach_drive import PACKS
 
+        if pack:
             if pack not in PACKS:
                 return {
                     "error": f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
@@ -445,6 +544,25 @@ def run_coach(
                         "incoherent against any other, and measures nothing."
                     )
                 }
+        # EVERY CHECK ABOVE THIS LINE IS FREE; EVERYTHING BELOW IT COSTS MONEY. The boundary is
+        # deliberate and is the whole point of the flag — see the docstring.
+        if dry_run:
+            return {
+                "dry_run": True,
+                "would_run": {
+                    "persona": persona,
+                    "pack": pack or None,
+                    "turns": len(PACKS[pack]["replies"]) if pack else int(turns),
+                    "closet": "onboarded" if onboarding else ("cold" if cold else "warm"),
+                    "server": server,
+                    "shop": shop,
+                    "shop_async": shop_async,
+                    "ref": ref,
+                    "occasion": (PACKS[pack]["occasion"] if pack else occasion) or None,
+                },
+                "note": "validated only — no instance started, no vLLM, no coaching call, nothing spent.",
+            }
+
         cfg = _cfg()
         # See run_scenario: `state == running` is NOT proof the box is usable.
         boot = ec2_lifecycle.start(cfg, wait=True)
@@ -475,6 +593,8 @@ def run_coach(
             pack=pack,
             messy=messy,
             onboarding=onboarding,
+            shop=shop,
+            shop_async=shop_async,
         )
         if boot.get("action") == "started":
             result["boot"] = boot

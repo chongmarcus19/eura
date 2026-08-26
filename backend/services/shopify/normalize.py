@@ -278,28 +278,104 @@ _DROP_HEADS: frozenset[str] = frozenset(
         "books",
         "zine",
         "zines",
+        # D12 (2026-08-26) — A GIFT CARD IS NOT A BLAZER, and the brand name is what made it
+        # one. Measured:
+        #
+        #     canonical_garment("Rowing Blazers Gift Card") -> 'blazer'
+        #     canonical_garment("Gift Card")                -> ''
+        #
+        # The head-final scan found nothing in "gift card", walked left, and hit the BRAND. So
+        # the row keyed `blazer`, passed the apparel gate, and reached a user asking for a
+        # blazer with a picture of a gift card. Fourth instance of the class this block is
+        # named for, with a new cause — and the class comment's own extension path is one
+        # entry here, which is what this is.
+        "card",
+        "cards",
+        "voucher",
+        "vouchers",
+        "certificate",
+        "certificates",
     }
 )
 
 # D10: kids/youth/junior sizing has no place in a men's pool and the gender field doesn't catch it
 # (Sporty & Rich tags these as men/unisex). Match the plural "kids" (not singular "kid", which is the
 # fabric "kid mohair"/"kidskin") plus youth/junior, word-bounded.
-_KIDS_RE = re.compile(r"\b(?:kids|youth|junior)\b", re.IGNORECASE)
+# 2026-08-26: `juniors` was missed — `\bjunior\b` does not match the plural, and the very
+# first product Dickies' /products.json returns is "Juniors Ribbed Tank". Found while probing
+# the breadth candidates, before a single row was synced.
+_KIDS_RE = re.compile(r"\b(?:kids|youth|juniors?)\b", re.IGNORECASE)
 
 
-def _resolve_category(title: str, product_type: str) -> str | None:
+def is_non_garment_title(title: str) -> bool:
+    """True when the title's head noun is a KNOWN non-garment — a gift card, a sock, a mug.
+
+    `_resolve_category` returns None for two different facts and this separates them: a title
+    that will not RESOLVE ("Schott's 370", 3sixteen's "RS-203x") and a title that resolves to
+    something we have deliberately dropped. The sync path treats both as "not for the feed",
+    which is correct there; `retrieval.guard.classify` treats a None as "no garment noun, so
+    the need's category stands" and STAMPS it, which is correct for the first and wrong for
+    the second.
+
+    Found in self-review, and it is a side effect of this round's own D12 fix rather than a
+    pre-existing hole widened by accident. Measured, "Rowing Blazers Gift Card" against six
+    need categories:
+
+        before D12   flag_silhouette x5, stamped_confirmed x1   (it resolved to `blazer`,
+                                                                 and disagreeing with the
+                                                                 need is what dropped it)
+        after D12    stamped x6                                 (resolves to None now)
+
+    So the wrong resolution had been accidentally protecting the retrieval path, and fixing it
+    at the sync layer let gift cards through at the retrieval one. The whole `_DROP_HEADS`
+    family — socks, pins, mugs, candles, stickers — was already stamping through for the same
+    reason; this closes the class rather than the instance.
+    """
+    return _head_noun(title or "") in _DROP_HEADS
+
+
+def _strip_brand(title: str, brand_name: str) -> str:
+    """The title with a leading brand name removed. "" when nothing is left.
+
+    D12's structural half. Dropping "card" above kills the instance; this kills the CLASS —
+    any brand whose name contains a garment noun poisoning any title whose own head noun is
+    not one. "Rowing Blazers", "Buck Mason", "Todd Snyder Shirt Shop" all sit in front of
+    titles the vocabulary would otherwise resolve honestly.
+
+    LEADING ONLY, and word-bounded. A brand name that appears mid-title is usually a
+    collaboration ("Noah x Rowing Blazers Rugby") where the garment noun after it is real, and
+    a bare substring strip would eat the word "blazer" out of a genuine blazer title.
+    """
+    t = (title or "").strip()
+    b = (brand_name or "").strip()
+    if not t or not b:
+        return t
+    if t.lower().startswith(b.lower()):
+        rest = t[len(b) :].lstrip(" -–—:·,")
+        return rest or ""
+    return t
+
+
+def _resolve_category(title: str, product_type: str, brand_name: str = "") -> str | None:
     """Resolve the canonical garment category, or None to drop. See the class comment above.
 
     (1) The TRUE head noun (last word of the colorway-stripped base) re-keys (tote/pouch->bag,
-    gaiter->scarf) or drops (sock/pin/...). (2) canonical_garment on the colorway-stripped BASE, so a
-    colorway suffix's noun can't set the garment (D11), FALLBACK to the full title when the base yields
-    NULL. (3) the product_type umbrella map. (4) else NULL (dropped by the gate)."""
+    gaiter->scarf) or drops (sock/pin/card/...). (2) canonical_garment on the BRAND-STRIPPED,
+    colorway-stripped BASE, so neither a colorway suffix's noun (D11) nor the brand's own name
+    (D12) can set the garment, FALLBACK to the full title when the base yields NULL. (3) the
+    product_type umbrella map. (4) else NULL (dropped by the gate)."""
     head = _head_noun(title)
     if head in _REKEY_HEADS:
         return _REKEY_HEADS[head]
     if head in _DROP_HEADS:
         return None
-    cat = canonical_garment(_SLEEVE_RE.sub(" ", _title_base(title))) or canonical_garment(_SLEEVE_RE.sub(" ", title))
+    base = _strip_brand(_title_base(title), brand_name)
+    # The fallback deliberately keeps the BRAND-stripped full title rather than the raw one:
+    # falling back to the raw title would hand the brand name a second chance to set the
+    # category, which is the defect this argument exists to close.
+    cat = canonical_garment(_SLEEVE_RE.sub(" ", base)) or canonical_garment(
+        _SLEEVE_RE.sub(" ", _strip_brand(title, brand_name))
+    )
     if cat:
         return cat
     cat = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")
@@ -344,27 +420,45 @@ def _extract_colors(product: dict[str, Any]) -> list[str]:
 # gender. Measured on the live index: 546 of 9,903 men/unisex rows were titled "Women's" (5.5%),
 # almost all of them Filson and Rowing Blazers, whose /products.json carries no gender tag at all.
 # A card path then showed a man a "Women's Wool Cruiser Coat".
-_TITLE_GENDER = re.compile(r"\b(?:wo?m[ae]n(?:'|\u2019)?s|ladies)\b|\bwomens\b", re.IGNORECASE)
+# THE POSSESSIVE WAS REQUIRED AND IT IS NOT ALWAYS THERE (2026-08-26). Measured on the live
+# 19,551-row index: 239 rows are tagged `men` and say "women" in their own title. Kith writes
+# "Kith Women Convertible Scarf Top" with no apostrophe-s, and this pattern missed every one.
+# Bare "women"/"woman" now counts. Asymmetric on purpose — `_TITLE_MENS` stays possessive-only,
+# because the failure direction that matters is a man being shown womenswear.
+_TITLE_GENDER = re.compile(r"\b(?:wo?m[ae]n(?:'|\u2019)?s|womens|women|woman|ladies)\b", re.IGNORECASE)
 _TITLE_MENS = re.compile(r"\bm[ae]n(?:'|\u2019)?s\b", re.IGNORECASE)
 
 
 def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
-    """Per-product tag (mens/womens) wins, then an explicit gender in the TITLE, then the brand
-    default.
+    """An explicit WOMEN in the title wins, then a per-product tag, then a men's title, then
+    the brand default.
 
-    The title is trusted over the brand default and nothing else: it is the merchant's own words
-    about that specific product, so it is strictly better evidence than a per-store fallback —
-    but it is still weaker than a real tag, which is why it sits second rather than first.
+    THE ORDER CHANGED ON 2026-08-26 and the measurement is in the body. The title used to sit
+    below the tag on the reasoning that a real tag is better evidence than the merchant's prose;
+    239 rows in the live index say otherwise, because a store that tags its whole catalogue one
+    way produces a tag that is not about the product at all.
+
+    Only the women branch was promoted. A men's title still loses to a women tag — the failure
+    that matters is a man shown womenswear, and the reverse costs a row.
     """
+    title = str(product.get("title") or "")
+    # AN EXPLICIT "WOMEN" IN THE TITLE OUTRANKS A MEN TAG (2026-08-26), which inverts the
+    # precedence this docstring used to claim, and the measurement is the reason.
+    #
+    # 239 rows in the live index are tagged `men` and say "women" in their own title. Rowing
+    # Blazers accounts for 29 of them — "Women's Striped Polo Maxi Dress" tagged men — because
+    # the store tags its whole catalogue one way and the tag won. A store-wide tag is not
+    # better evidence than the merchant's own words about THAT product; it is worse, and the
+    # rule that said otherwise was reasoned about rather than measured.
+    #
+    # Strictly one-directional. A men's title does NOT override a women tag, because the
+    # failure that matters is a man shown womenswear and the reverse costs a row.
+    if _TITLE_GENDER.search(title):
+        return "women"
     for tag in product.get("tags") or []:
         g = normalize_gender(str(tag))
         if g:
             return g
-    title = str(product.get("title") or "")
-    # Check women first: "Women's" contains "men's" as a substring, so the men pattern alone
-    # would claim every women's product in the catalogue.
-    if _TITLE_GENDER.search(title):
-        return "women"
     if _TITLE_MENS.search(title):
         return "men"
     return brand.default_gender
@@ -403,7 +497,7 @@ def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str,
     if _KIDS_RE.search(title):
         return None  # D10: kids/youth/junior sizing — not for a men's pool
 
-    category = _resolve_category(title, str(product.get("product_type") or ""))
+    category = _resolve_category(title, str(product.get("product_type") or ""), brand.canonical_brand)
     if not is_apparel(category):
         return None  # apparel gate: non-garment / unclassifiable → not for the feed
 

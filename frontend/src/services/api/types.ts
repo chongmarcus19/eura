@@ -146,8 +146,6 @@ export interface ReferenceCardsAttachment {
 export interface ReferenceCard {
   item_name: string;
   image_url: string;
-  product_url: string;
-  brand: string;
 }
 
 /** The parsed `products` attachment payload — what the text door JSON-encodes into `data`. */

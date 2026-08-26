@@ -282,6 +282,14 @@ def _blank_capture() -> dict:
         "reopened_after_lock": [],
         # C1 — a currency question answered from static knowledge, asserted as fact.
         "unqualified_currency": [],
+        # GOAL 3 (2026-08-26) — a promise about how a garment will SURVIVE. The only rule in
+        # the prompt's `claim_register` section with no detector, and its NOT-exemplar is
+        # almost verbatim the line that shipped. Declared here rather than created on first
+        # write so a turn that did not fire reads as MEASURED-AND-ZERO.
+        "durability_promises": [],
+        # GOAL 4 (2026-08-26) — questions after the first, in ONE turn. Distinct from
+        # `repeat_questions`, which is the cross-turn pass and cannot see this at all.
+        "extra_questions": [],
         # E5 — the store noun. Declared here rather than created on first write, for the
         # reason the block above gives: a turn where it did not fire must read as
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
@@ -1213,6 +1221,63 @@ def reduce_em_dash_density(response: str) -> str:
         result = _TIDY_DOUBLE_PUNCT_RE.sub("", result)
         result = _TIDY_DOUBLE_SPACE_RE.sub(" ", result).strip()
         return result
+    except Exception:
+        return response
+
+
+def suppress_extra_questions(response: str) -> str:
+    """Keep the FIRST question in a turn and cut the rest. Pure; never raises.
+
+    ONE QUESTION PER TURN IS A NEW CAPABILITY, NOT AN EXTENSION. `suppress_repeat_question`
+    above is CROSS-TURN de-duplication — it cuts a question this conversation already asked —
+    and it is blind to a turn that asks three fresh ones. There was no per-turn counter
+    anywhere in the codebase.
+
+    The rule exists only as prose today, in six prompt sites plus `eura_persona`, and
+    mira_controller.py records that THREE prose attempts at the neighbouring problem already
+    failed before the deterministic suppressor above was built. This follows that precedent
+    rather than adding a seventh prompt line.
+
+    THE FIRST QUESTION IS THE ONE KEPT, not the best one. Ranking them would need to know which
+    answer changes the recommendation, which is the thing a detector cannot see; she leads with
+    what she most wants to know, and taking her at her word is both simpler and right more often
+    than a heuristic would be.
+
+    A rationale sentence stranded by a cut goes with it — the same rule and the same pattern the
+    cross-turn pass uses, for the same reason.
+    """
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        sentences = _QUESTION_SPLIT_RE.split(response.strip())
+        kept, cut = [], []
+        seen_question = False
+        just_cut = False
+        for sentence in sentences:
+            if "?" in sentence:
+                if seen_question:
+                    cut.append(sentence)
+                    just_cut = True
+                    continue
+                seen_question = True
+                just_cut = False
+                kept.append(sentence)
+                continue
+            if just_cut and _DEPENDENT_RATIONALE_RE.match(sentence.strip()):
+                cut.append(sentence)
+                continue
+            just_cut = False
+            kept.append(sentence)
+        if not cut:
+            return response
+        out = " ".join(k for k in kept if k.strip()).strip()
+        if not out:
+            # Every sentence was a question and the first was cut with them — impossible by
+            # construction, but silence is the one output this may never produce.
+            return response
+        logger.info("[EXTRA_QUESTION] cut %d question(s) after the first", len(cut))
+        LAST_REWRITE_CAPTURE.setdefault("extra_questions", []).extend(x.strip() for x in cut)
+        return _guard("suppress_extra_questions", response, out, [x.strip()[:60] for x in cut])
     except Exception:
         return response
 
@@ -2855,6 +2920,12 @@ def suppress_repeat_farewell(response: str, prior_eura_turns=None, *, user_close
 
 
 # The one output this stage may never produce is silence.
+#
+# THIS USED TO BE THE VALUE AND IS NOW ONLY THE LAST RESORT (2026-08-26). It was returned
+# UNROTATED, while `_BASE_ROTATION` + `_next_base` sat twenty lines above serving the span-swap
+# path only — so a conversation that hit the whole-turn branch three times said "That's the
+# base." three times, verbatim, and the batch found exactly that. The rotation existed; this
+# path just never asked for it.
 _CLOSURE_WHOLE_TURN_FALLBACK = "That's the base."
 
 
@@ -2904,6 +2975,13 @@ def _defuse_once(response: str, base_phrase: str | None = None) -> tuple[str, li
     # being defused. The completion-claims already carry a grammatical stand-in for
     # this exact situation, so the whole-turn case swaps instead of cutting.
     if not out.strip():
+        # `base` is this turn's rotated phrase — the same one every span swap in this turn
+        # used, resolved by the caller for exactly that reason. Capitalised and terminated
+        # here because the rotation entries are span-shaped ("that's the base") and this one
+        # is a whole utterance.
+        whole = (base or "").strip()
+        if whole:
+            return whole[0].upper() + whole[1:] + ".", fired
         return _CLOSURE_WHOLE_TURN_FALLBACK, fired
     return out, fired
 
@@ -3091,6 +3169,22 @@ _MEMORY_NARRATION_PATTERNS = [
     re.compile(r"\bi\s*(?:'ve|have|haven'?t|had|hadn'?t)?\s*(?:not|never)?\s*logged\b", re.I),
     re.compile(r"\b(?:isn'?t|is|are|aren'?t|was|wasn'?t)\s+logged\b", re.I),
     re.compile(r"\bnothing\s+logged\b", re.I),
+    # `listed` and `previous session`, added 2026-08-26 from a live correction probe. On
+    # `correction_ownership` she answered "I never said I owned Chelsea boots" with:
+    #
+    #   "You're right, my bad. I had Chelsea boots LISTED FROM A PREVIOUS SESSION, but if
+    #    that's not accurate, ignore them."
+    #
+    # The apology and the drop are both correct — that is Goal 2 working. What is wrong is
+    # that she opened the filing cabinet to do it, on the one turn where the user is already
+    # questioning what she has stored about him, which is the worst possible moment for it.
+    #
+    # NARROW, because this key is a HARD GATE. `listed` fires only in a first-person
+    # possession frame, so "the listed price" and "the brands listed above" are untouched;
+    # `previous/prior session` fires and `last session` does not, because "we talked about
+    # that last session" is relational and ordinary and "from a previous session" is filing.
+    re.compile(r"\bi\s+(?:have|had|/'ve\s+got|had\s+it)\b[^.!?]{0,44}\blisted\b", re.I),
+    re.compile(r"\bfrom\s+(?:a\s+|the\s+|your\s+)?(?:previous|prior)\s+session\b", re.I),
 ]
 
 

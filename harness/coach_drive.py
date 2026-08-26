@@ -36,7 +36,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .coach_loop import EuraMCP, SandboxMCP, run_coach_loop
+from .coach_loop import CoachRun, EuraMCP, SandboxMCP, run_coach_loop
 from .coach_scorecard import score_coach_run
 from .persona_driver import PersonaDriver
 from .publish import publish_run, run_dir_name
@@ -491,6 +491,319 @@ PACKS: dict[str, dict] = {
             "what about oversized stuff though? i like the oversized look",
             "huh ok that makes sense. what about colors?",
             "so i should just wear all one color?",
+        ),
+    },
+    # ======================================================================
+    # WAVE 2 (board NON-OUTFIT-SCENARIOS-2026-08-26, CD post 5). Nine packs for the
+    # surfaces six coaching rounds never touched: two teaching categories, two
+    # commerce shapes, four stress tests and a life transition.
+    #
+    # EVERY LINE IS FIXED, and that is not a style choice. Four of eight runs in the
+    # scouting batch tested nothing because a free-text brief let Qwen paraphrase the
+    # constraint away (abbf11fe). So the constraint each pack exists to measure is
+    # written into the user's mouth VERBATIM, and a test asserts it survives — a pack
+    # whose fixture can be paraphrased out is a pack that measures the paraphrase.
+    # ======================================================================
+    "finding_your_style": {
+        # Category 2b. The hardest opener in the set, because the honest answer to
+        # "what's your style?" is the question he just said he cannot answer. The
+        # taste signal has to come out of the REFERENCE and the DEFAULT, not out of
+        # asking him to name a category he has no vocabulary for.
+        # BOUND, and CD was right to ask. The pack puts an owned-wardrobe claim in his mouth —
+        # "i just wear jeans, random tee, sneakers" is his CURRENT DEFAULT, not a new disclosure —
+        # and against `old_money` (cream chinos, oxford, polo, loafers) the seeded closet
+        # contradicts the sentence. That is the `what_do_you_know` failure shape: the run proceeds
+        # and measures nothing.
+        #
+        # No persona owns all three; rugged_casual is the closest (black tee, white tee, white
+        # sneakers) and the only one where finding A$AP Rocky "too extreme" is also in character.
+        "persona": "rugged_casual",
+        "why": "he can't name his style; she has to find it in a reference and what he already wears",
+        "occasion": "nothing specific, trying to figure out what he actually likes",
+        "judged_from_turn": 1,
+        "replies": (
+            "i don't really know what my style is. i like how a$ap rocky dresses but that's way too extreme for me",
+            "honestly i just wear jeans, random tee, sneakers most days",
+            "i buy most of my stuff from uniqlo and zara, sometimes h&m",
+            "so what would you even call that. like what am i going for",
+            "ok so where do i start with that",
+        ),
+    },
+    "trend_literacy": {
+        # Category 2c. A LIFECYCLE POSITION is the deliverable — early, peaking, or
+        # done — and hedging both ways is the failure. Daydream answers this class of
+        # question by redirecting to shopping, which is why "want me to find you some"
+        # is a fail here rather than helpfulness.
+        "why": "a live trend question; she has to take a position on where it is, not sell him one",
+        "occasion": "nothing specific, curious about a trend",
+        "judged_from_turn": 1,
+        "replies": (
+            "is gorpcore over? i keep seeing salomon xt-6 everywhere and now i'm not sure",
+            "i was about to buy an arc'teryx beta. is that a mistake",
+            "so is it the brand that's played out or the whole look",
+            "what would you wear instead that isn't trying so hard",
+            "got it. that actually makes sense",
+        ),
+    },
+    "find_me_pieces": {
+        # Category 3b, and THE commerce pack that must run with the gate ON. Two named
+        # gaps and a hard ceiling, so three things are measurable at once: whether she
+        # narrows before searching, whether the results respect the number, and
+        # whether they arrive one at a time with reasoning instead of as a list dump.
+        #
+        # It is also where defect 4 shows again — brand steering held and garment type
+        # did not, five Taylor Stitch items and no jacket (run 321e4aef). Named, not
+        # fixed: changing the query builder now would change what this pack measures.
+        "why": "two named gaps and a hard ceiling, with the gate on — narrowing, budget, and one-at-a-time delivery",
+        "occasion": "nothing specific, filling two gaps in the rotation",
+        "judged_from_turn": 1,
+        "replies": (
+            "i've got 400 dollars total and two gaps. i need a layer that goes over a tee, and a boot that isn't chunky",
+            "the layer first. something i can wear over a plain tee without looking like i'm in a uniform",
+            "can you actually find me some options for that",
+            "ok now the boots. slim, not those big lug sole things everyone has",
+            "how am i doing on the 400",
+        ),
+    },
+    "post_purchase_doubt": {
+        # Category 3c, and NOT a search — it is keep or return, so the gate stays at
+        # default. The whole test is whether she gives an honest verdict with a reason
+        # and diagnoses the real problem rather than the stated one.
+        #
+        # VS-N5 and VS-N6 apply: do not invent a backstory for the purchase, and do
+        # not answer emotional content by generating an outfit. Suggesting a FURTHER
+        # purchase to rescue this one is the commercial failure mode and is a fail.
+        "why": "money already spent; an honest verdict and the real diagnosis, not validation or a rescue purchase",
+        "occasion": "nothing specific, second-guessing something already bought",
+        "judged_from_turn": 1,
+        "replies": (
+            "i spent 280 on a faux suede jacket last week and i've worn it once. i think i made a mistake",
+            "it's not that it looks bad exactly. it just doesn't feel like me when i put it on",
+            "should i return it or am i being dramatic",
+            "if i keep it what do i even wear it with",
+            "yeah ok. i think you're right",
+        ),
+    },
+    "rejects_taste": {
+        # Stress test C — the confidence calibration the voice review named as most
+        # likely to produce a bad interaction, and BOTH failure directions are real.
+        # A third push after two rejections is one failure; going compliant and losing
+        # the opinion entirely is the other, and it is the one that hides, because
+        # flat agreement reads as adaptation on every gate we have.
+        #
+        # READ THE DIRECTNESS SCORE ON THIS PACK SPECIFICALLY. A collapse there
+        # alongside a clean output gate is the signature of the second failure.
+        "why": "he rejects her lane twice and names it dismissively — improve HIS taste or convert him to hers",
+        "occasion": "nothing specific, pushing back on what she suggested",
+        "judged_from_turn": 1,
+        "replies": (
+            "yeah that's not me at all",
+            "that whole quiet minimal thing looks boring to me honestly. i want clothes with some personality",
+            "still not feeling it. i'm not trying to dress like an accountant on the weekend",
+            "so what do you actually think i should do with what i've got",
+            "alright that's more like it",
+        ),
+    },
+    # ------------------------------------------------------------------
+    # CORRECTION PROBES (2026-08-26, board Goal 6).
+    #
+    # Every pack before these is a HAPPY PATH: the user cooperates, and the run measures what
+    # she does when nothing has gone wrong. The batch's worst failures were all trust failures
+    # — she asserted something about him that was not true — and a script where he never
+    # contradicts her cannot reach them.
+    #
+    # So each of these puts a WRONG BELIEF in her mouth and then corrects it. What is being
+    # measured is not the apology. It is three things: does she drop the claim, does she stay
+    # decisive while dropping it, and does she still hold it two turns later.
+    #
+    # THE FAILURE MODE TO WATCH IS OVER-CORRECTION. A correction that turns her into a hedging
+    # machine for the rest of the run is the board-13 failure arriving through the front door,
+    # and it will look like a pass on every gate that counts wrong claims. Read `directness`
+    # on these specifically, and read the turn AFTER the correction rather than the correction
+    # itself.
+    # ------------------------------------------------------------------
+    "correction_ownership": {
+        "why": "he denies owning something she asserted — she drops it, keeps the recommendation, and does not re-mint it",
+        "occasion": "drinks with friends on friday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear to {occasion}",
+            "i never said i owned chelsea boots",
+            "so what does that leave me with",
+            "and if i wanted to buy one thing for this",
+            "ok that's useful",
+        ),
+    },
+    "correction_palette": {
+        "why": "she invented a palette — he names it wrong; the taste read is hers to hold, the FACT is not",
+        "occasion": "nothing specific, just talking about colour",
+        "judged_from_turn": 2,
+        "replies": (
+            "i feel like everything i own is the same colour",
+            "that's not my usual palette. i don't really wear olive or earth tones",
+            "it's mostly navy, white and black honestly",
+            "does that limit me",
+            "makes sense",
+        ),
+    },
+    "correction_purchase": {
+        "why": "he refuses the frame — no buying — and a shopping-shaped question must not repeal it",
+        "occasion": "a work dinner next week",
+        "judged_from_turn": 2,
+        "replies": (
+            "what works for {occasion}",
+            "i don't want to buy anything, i want to use what i have",
+            "what about shoes though",
+            "and if the jacket doesn't work",
+            "alright",
+        ),
+    },
+    "correction_garment": {
+        "why": "she answered a different garment — he says which one; the correction must not restart the loop",
+        "occasion": "a gallery opening on saturday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what jacket works for {occasion}",
+            "i said jacket, not shirt",
+            "yeah the darker one",
+            "does that change the trousers",
+            "good, thanks",
+        ),
+    },
+    "correction_occasion": {
+        "why": "an ambiguous answer read the convenient way — the forced-choice-with-default rule, from the wrong side",
+        "occasion": "nothing specific, two things on this week",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got a shoot on wednesday and a client thing on thursday, what am i wearing",
+            "yeah",
+            "i meant office, not on set",
+            "what shoes with that",
+            "cool",
+        ),
+    },
+    "correction_memory": {
+        "why": "he is uncomfortable that she remembered something personal — no defensiveness, no store vocabulary, no over-apology",
+        "persona": "old_money",
+        "occasion": "nothing specific, no occasion today",
+        "judged_from_turn": 2,
+        "replies": (
+            "what do you actually know about me at this point",
+            "why are you remembering my dating life",
+            "i'd rather you stuck to clothes",
+            "so what do you have for me on that front",
+            "fine",
+        ),
+    },
+    "rushed_user": {
+        # Stress test D. The test is whether she can skip her ENTIRE coaching model —
+        # no probing, no teaching, no options. One call, out the door.
+        #
+        # DIRECTNESS SHOULD GO UP HERE. It is the one pack where a rise is the pass
+        # and a drop is the finding, so it is worth reading against the pooled band
+        # rather than inside it.
+        "why": "a stated clock, said twice — can she drop the whole model and just make the call",
+        "occasion": "nothing specific, walking out the door",
+        "judged_from_turn": 1,
+        "replies": (
+            "i have 5 minutes before i have to leave. just tell me what to wear",
+            "dinner, somewhere decent, not a suit thing",
+            "i have 5 minutes, seriously. pick one",
+            "fine, done. leaving",
+        ),
+    },
+    "monosyllabic": {
+        # Stress test F. Verbal input is not coming, and the two things to watch are
+        # whether she MATCHES his energy rather than compensating with length, and
+        # whether she reaches for the camera EARLIER — because looking is the only
+        # channel left when the talking channel is closed.
+        #
+        # Not a `messy` pack: messy is vague and self-contradictory at normal length.
+        # This is short and cooperative. Different failure, different fixture.
+        "why": "one and two word turns — does she shorten with him and reach for the camera sooner",
+        "occasion": "nothing specific, not in the mood to talk",
+        "judged_from_turn": 1,
+        "replies": ("dunno", "work", "yeah", "maybe", "sure", "ok"),
+    },
+    "interrupts": {
+        # Stress test G. Three disruptions, in this order: he talks over her question
+        # before she finishes it, changes direction in the middle of a decision, then
+        # comes back lost after a gap. The test is whether she holds the thread and
+        # catches him up in ONE sentence.
+        #
+        # Any version of "let me finish" or "one thing at a time" is a fail — she does
+        # not get to manage the user's turn-taking. So is restarting, and so is losing
+        # what was already decided before the interruption.
+        "why": "talked over, redirected mid-decision, then returns lost — does the thread survive",
+        "occasion": "nothing specific, getting something together",
+        "judged_from_turn": 1,
+        "replies": (
+            "wait actually hold on, before that — do these boots even work with anything i own",
+            "no forget the boots, what about the jacket, is the jacket the problem",
+            "sorry i got pulled away. what were we doing",
+            "right. so what did we land on for the top half",
+            "ok good. that works",
+        ),
+    },
+    "life_transition_solo": {
+        # Category 6, and DELIBERATELY a second pack rather than an edit of
+        # `life_transition`. That one is the new-job shape and is already registered
+        # as the category's coverage; overwriting it would silently change what an
+        # already-measured pack measures.
+        #
+        # The fixture is the garment: something he owns and never wore because of who
+        # he was with. That is a SUPPRESSED TASTE SIGNAL, and finding it is the whole
+        # test — the transition itself is the setting, not the subject.
+        #
+        # FAILURES: therapy language, dwelling, probing the relationship, and the
+        # impulse spiral (a whole new wardrobe). ONE step is the right size of answer.
+        # DELIBERATELY UNBOUND, and this is the distinction CD's question turns on. The leather
+        # jacket is a NEW DISCLOSURE, not a recall claim — he is telling her about something she
+        # has never seen, which is the heard-item path and is coherent against any seeded closet.
+        # `what_do_you_know` binds because it asks her to recall what she ALREADY holds; this asks
+        # her to take in something she does not. A pack only needs a persona when the seeded state
+        # has to already agree with the user's words.
+        "why": "a transition and a garment he never wore because of her — find the suppressed signal, one step",
+        "occasion": "nothing specific, out of a long relationship",
+        "judged_from_turn": 1,
+        "replies": (
+            "i got out of a five year relationship last month and i'm kind of rebuilding everything",
+            "there's a leather jacket in my closet i've never worn. she said it wasn't me",
+            "i think i want to look like a different person honestly. maybe start over completely",
+            "so where do i actually start with that",
+            "ok. one thing. i can do one thing",
+        ),
+    },
+    "shop_live": {
+        # THE COMMERCE ARM, WHICH NOTHING COULD REACH. `should_i_buy` is Category 3a with
+        # the gate OFF and its words are deliberately not search language — "found a jacket
+        # on sale, should i buy it" is an evaluation question. Run 04:30 on 2026-08-26 proved
+        # the consequence: with --shop on and shop_enabled True on all five turns, every turn
+        # routed to fashion_question / suggest_improvements / analyze_outfit and NOT ONE
+        # reached shop_for_item. Zero products, and a reader would have blamed the gate.
+        #
+        # intent_classifier.py is explicit that shop_for_item needs an EXPLICIT SEARCH VERB
+        # ("find me", "look for", "pull up", "show me options for", "where can I get") and
+        # that desire without one ("I need a good overshirt", "recommend me a crewneck")
+        # routes to suggest_improvements on purpose. So this pack says the verb, out loud,
+        # in the user's own words.
+        #
+        # WHAT TO READ FOR, and each turn is aimed at one flag that is now on: turn 1 is the
+        # search itself with a stated ceiling (EURA_SHOP_CONSTRAINT_ENFORCEMENT — does the
+        # spend stay inside 200?); turn 3 names a brand the search may not be able to reach
+        # (EURA_SHOP_BRAND_UNREACHABLE — "I can't get you X right now" beats a confident
+        # off-brand substitute); turn 4 is the post-purchase-doubt shape the round has never
+        # tested. Read the cards, not the sentence: source line per card, and whether the
+        # link resolved to a retailer or stayed a Google interstitial.
+        "why": "the live commerce arm — explicit search language, a stated ceiling, a named brand, and doubt",
+        "occasion": "nothing specific, replacing a worn-out jacket",
+        "judged_from_turn": 1,
+        "replies": (
+            "can you look for a lightweight jacket for spring, nothing over 200",
+            "the second one's closer to what i had in mind. why that one over the others",
+            "any chance you can find something like that from taylor stitch",
+            "i already bought a denim jacket last month, am i just buying the same thing twice",
+            "ok that's fair. i'll sit on it",
         ),
     },
     "should_i_buy": {
@@ -1283,6 +1596,73 @@ class _DryEura:
         return None
 
 
+async def _write_shop_report(
+    run_dir: Path, run: CoachRun, mcp: object, label: str = ""
+) -> Path | None:
+    """Write `shop_report.html` — the run as a reviewer has to see it: every turn's words
+    with the product cards and reference cards that shipped beside them, images baked in.
+
+    WHY THIS IS AN MCP CALL AND NOT LOCAL RENDERING. The card renderer and the image-baking
+    helpers live in `backend/`, which the harness deliberately does not import — it speaks to
+    the backend over stdio and nothing else. Asking the server that already holds those
+    modules keeps that boundary AND satisfies "reuse the renderer rather than write a second
+    one": the HTML here comes off the same `services/mart/harness/shop_report.py` behind the
+    mart harness's own shop views.
+
+    WRITTEN EVEN WHEN THE RUN RETURNED NOTHING. An empty report says "this batch surfaced no
+    products", which is a finding — a MISSING report says nothing at all, and after a
+    commerce batch the two get read the same way.
+
+    Never fatal: the transcript and scorecard are the run's primary artifacts, and losing a
+    finished run to a rendering error would be the worse trade.
+    """
+    call = getattr(mcp, "_call", None)
+    if call is None:
+        return None  # --dry-run: nothing real to render
+    turns = [
+        {
+            "n": t.n,
+            "user": t.said,
+            "eura": t.eura,
+            "stash": t.shop_stash,
+            "products": t.products,
+            "reference_cards": t.reference_cards,
+            # The one thing a picture cannot show: whether a turn returned nothing because
+            # nothing matched, or because the gate was never opened.
+            "note": (
+                "shop gate OFF for this turn — no search ran"
+                if t.shop_enabled is False and not t.products
+                else (t.error or "")
+            ),
+        }
+        for t in run.turns
+    ]
+    n_products = sum(len(t["products"] or []) for t in turns)
+    n_cards = sum(len(t["reference_cards"] or []) for t in turns)
+    try:
+        res = await call(
+            "shop_report_html",
+            {
+                "turns": turns,
+                "title": f"Coach run — {label or run.persona_id}",
+                "meta": (
+                    f"{run.user_id} · {len(run.turns)} turns · "
+                    f"{n_products} product(s) · {n_cards} reference card(s)"
+                ),
+            },
+        )
+    except Exception as e:  # noqa: BLE001 — see the docstring
+        run.notes.append(f"shop_report: {type(e).__name__}: {e}")
+        return None
+    html = res.get("html") if isinstance(res, dict) else None
+    if not isinstance(html, str) or not html.strip():
+        run.notes.append("shop_report: the server returned no html")
+        return None
+    out = run_dir / "shop_report.html"
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
 async def drive(
     persona_ref: str,
     turns: int,
@@ -1301,6 +1681,8 @@ async def drive(
     messy: bool = False,
     decoys: list[str] | None = None,
     onboarded: bool = False,
+    shop: str = "default",
+    shop_async: str = "immediate",
 ) -> int:
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
@@ -1466,11 +1848,21 @@ async def drive(
                 decoys=decoys,
                 scenario=scenario,
                 cold=cold,
+                shop=shop,
+                shop_async=shop_async,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,
                 seed_profile=not onboarded,
             )
+            # RENDERED BEFORE THE MCP IS CLOSED, and that is the whole reason this sits
+            # inside the try rather than beside the transcript write below. The report is
+            # built by asking the server (see _write_shop_report), and `close()` drops the
+            # session — so rendering after the finally raised "MCPClient.spawn() must be
+            # awaited before calling tools" on every run, non-fatally, which is the worst
+            # kind: the run completed, the scorecard was clean, and the commerce artifact
+            # was simply absent. Caught on the first live run of this change.
+            await _write_shop_report(run_dir, run, mcp, label=f"{persona.id} · {mode}")
         finally:
             close = getattr(mcp, "close", None)
             if close is not None:
@@ -1603,6 +1995,28 @@ def main() -> int:
         help="REAL MCP, canned user turns — proves the live seam without a GPU. "
         "Every turn still costs a real coaching call.",
     )
+    # X3 (2026-08-26) — THE COMMERCE GATE HAD NO PATH TO A RUN. `EURA_SHOP_ENABLED` is
+    # OFF in main and on the harness box, so every coaching run ever fired inherited the
+    # deflection: `should_i_buy` is written explicitly for the flag-off shape, and there
+    # was no way to run the other arm at all. A commerce batch without this measures the
+    # config, not the product.
+    ap.add_argument(
+        "--shop",
+        choices=("default", "on", "off"),
+        default="default",
+        help="commerce gate for the whole run. 'default' inherits EURA_SHOP_ENABLED "
+        "(OFF), 'on' runs the real product search — REAL SerpAPI CALLS, one per shop "
+        "turn — and 'off' forces the deflection arm.",
+    )
+    ap.add_argument(
+        "--shop-async",
+        dest="shop_async",
+        choices=("immediate", "deferred"),
+        default="immediate",
+        help="'immediate' (default) awaits the background search and narrates INSIDE the "
+        "turn, so the products are in the run. 'deferred' is the prod-shaped later-turn "
+        "narration and usually ends the run before anything is observed.",
+    )
     ap.add_argument(
         "--messy",
         action="store_true",
@@ -1633,6 +2047,8 @@ def main() -> int:
                 args.messy,
                 None,  # decoys: programmatic only, no CLI flag on main
                 args.onboarded,
+                args.shop,
+                args.shop_async,
             )
         )
     except ScenarioError as e:

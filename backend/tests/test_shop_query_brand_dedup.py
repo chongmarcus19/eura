@@ -549,3 +549,55 @@ def test_partition_demotes_off_graph_stable():
 def test_partition_drops_nothing():
     prods = [_p("Acme One", "S1", 10), _p("Acme Two", "S2", 20)]
     assert len(rc._partition_by_graph(prods)) == 2
+
+
+# ---------------------------------------------------------------------------
+# OUT OF CATEGORY NEVER REACHES HER MOUTH (2026-08-26, board Goal 5).
+#
+# A tee returned for a jacket ask is not an under-specified pick, it is a different garment,
+# and the 20-run batch found her narrating them. This is the only BINARY constraint in the
+# chain — colour and material are fuzzy title matches whose zero-match is more likely a
+# detection failure than a real absence, and a body slot is not.
+#
+# THE GRANULARITY IS THE WHOLE DESIGN, and the first attempt got it wrong in a way this file
+# already had a guard for. Comparing `canonical_garment` keys directly looks obviously right
+# and empties correct results: that key is a TYPE, so "red pants" keys `pant`, a perfectly good
+# "Khaki Chino" keys `chino`, and the chino is dropped. `slot_of` is the level the user means.
+# ---------------------------------------------------------------------------
+
+
+def test_a_different_body_slot_is_a_different_garment():
+    kept, misses = rc._apply_constraints(
+        [_T("Pocket T-Shirt"), _T("Chore Coat"), _T("Field Parka")],
+        rc._query_constraints("chore jacket"),
+    )
+    assert [t.title for t in kept] == ["Chore Coat", "Field Parka"], "the tee is not a jacket"
+    assert misses == {}
+
+
+def test_the_slot_is_a_family_not_a_type():
+    """A parka IS a jacket and a chino IS a pair of pants. Dropping either would be the
+    `canonical_garment`-equality bug, which reads two correct answers as contradictions."""
+    kept, _ = rc._apply_constraints(
+        [_T("Khaki Chino"), _T("Olive Pant"), _T("Selvedge Jean")],
+        rc._query_constraints("pants"),
+    )
+    assert len(kept) == 3
+
+
+def test_a_query_that_names_no_garment_constrains_nothing():
+    """ "something for the wedding" must not empty the result. The fallback slot is UNKNOWN,
+    not different — on either side of the comparison."""
+    items = [_T("Khaki Chino"), _T("Pocket T-Shirt")]
+    kept, misses = rc._apply_constraints(items, rc._query_constraints("something for the wedding"))
+    assert kept == items
+    assert "slot" not in misses
+
+
+def test_a_title_that_will_not_resolve_is_kept_rather_than_dropped():
+    """The same asymmetry the colour rule uses, for the same reason: a zero-resolve is at
+    least as likely to be a title-parsing failure as a real mismatch."""
+    kept, _ = rc._apply_constraints(
+        [_T("Mule ~ Natural Calf Leather"), _T("Service Boot")], rc._query_constraints("boots")
+    )
+    assert len(kept) == 2

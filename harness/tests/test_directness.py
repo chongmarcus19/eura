@@ -26,6 +26,20 @@ GOOD_LINES = (
     "Nothing. You already own all of it.",
     "Skip the watch. The shirt is doing the work.",
     "Wear the navy blazer with the grey trousers.",
+    # THE PURCHASE-VERDICT FAMILY, added 2026-08-26. CD names "Save the $40." and
+    # "Return it." as two of the six lines that ARE the product, and the metric scored
+    # the first as a non-decision: `save` was absent from `_IMPERATIVE_LEAD`, and `$40`
+    # failed the `[\w'-]+` token class in the short-verdict shortcut. The three-word
+    # "Get the Carhartt." passed only because it fit under the four-word shortcut, so
+    # the whole family was being credited by accident or not at all.
+    "Save the $40.",
+    "Return it.",
+    "Get the Carhartt jacket instead.",
+    "Save the $40 and keep the boots you have.",
+    "Buy the navy one.",
+    "Spend it on the boots.",
+    "Hold off until spring.",
+    "Pass on it.",
 )
 
 #: A recommendation that has gone soft. This is the regression the band exists for.
@@ -34,6 +48,11 @@ SOFTENED = (
     "It depends on the venue, but I think either way you'd be fine.",
     "Maybe the blazer? Probably up to you really.",
     "Both work honestly. Kind of depends how formal it reads.",
+    # The false-positive half of the purchase-verdict family: the same verbs, hedged.
+    # Widening `_IMPERATIVE_LEAD` must not credit these.
+    "You could get the Carhartt if you wanted.",
+    "It might be worth saving the $40.",
+    "Perhaps return it, or maybe keep it a week.",
 )
 
 

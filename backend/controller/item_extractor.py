@@ -209,6 +209,39 @@ def _strip_action_tail(name: str) -> str:
     return out
 
 
+def _named_by_the_user(name: str, utterance: str) -> bool:
+    """Did HE say a word for this garment, or did the model resolve a referent to HERS?
+
+    ROUTE C, the most likely mechanism for the black-Chelsea case (board Goal 2). Every row
+    this module emits was stamped `raised_by="user"`, unconditionally — and the model cannot
+    tell "the boots" (hers, from last turn) from "my boots". `_grounded` above does not close
+    it and says so: it checks the NAME, not the utterance, precisely so a hallucinated name is
+    caught without re-introducing tokenisation problems. That is the right guard for INVENTION
+    and it is the wrong guard for PROVENANCE.
+
+    So this asks the narrower question the name check deliberately does not: is a garment word
+    from the row's name anywhere in what he just said? "yeah those work" contains no garment
+    word, so a row named "black chelsea boots" on that turn came from HER proposal — and
+    `raised_by` is the field that stops it being spoken as owned.
+
+    UNDER-FIRES BY CONSTRUCTION, which is the safe direction here. Any garment noun in the name
+    matching anywhere in the utterance counts, so "my boots" and "the boots" both read as his.
+    Downgrading a real user statement to `eura` would make her hedge something he plainly said,
+    which is the failure board 13 forbids; leaving a genuine referent stamped `eura` costs a
+    hedge she should not need.
+    """
+    if not utterance or not utterance.strip():
+        # No utterance to check against — the caller predates this argument. Keep the old
+        # behaviour rather than downgrading every row on a path that cannot answer.
+        return True
+    said = utterance.lower()
+    for phrase, _pos in extract_item_phrases(name or ""):
+        for word in re.findall(r"[a-z][a-z'-]*", phrase.lower()):
+            if len(word) > 2 and word in said:
+                return True
+    return False
+
+
 def _grounded(name: str) -> bool:
     """Does `name` contain a garment noun the deterministic vocabulary recognises?
 
@@ -343,7 +376,11 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
                 rejection_scope=scope,
                 first_turn=turn,
                 last_turn=turn,
-                raised_by="user",
+                # ROUTE C (2026-08-26). This was a hardcoded "user" on every row. See
+                # `_named_by_the_user`: the model cannot tell "the boots" (hers) from "my
+                # boots", and `raised_by` is the only field standing between her own proposal
+                # and a row spoken as something he owns.
+                raised_by="user" if _named_by_the_user(name, utterance) else "eura",
                 evidence=str(row.get("referent") or "")[:160],
                 # T1 — SCHEMA-GUARDED LIKE EVERYTHING ELSE HERE. A model that drifts off
                 # the shape must not be able to put a sentence into `fit_concern` and
@@ -673,7 +710,13 @@ def merge(
         # authoritative, and what the confidence tiers read to decide whether to
         # hedge — so a passing mention silently downgraded the closet's own
         # knowledge of itself.
-        if existing.raised_by != RAISED_BY_CLOSET:
+        # ROUTE C, SECOND HALF (2026-08-26). This exempted `closet` and not `eura`, so a row
+        # SHE proposed was re-stamped `user` the moment the model emitted anything that merged
+        # onto it — which is the same laundering the constructor above was doing, arriving one
+        # function later. The incoming row's own provenance is now the authority: `validate`
+        # has already decided whether HE named this garment, so a row that arrives `eura` says
+        # the referent was hers and must not upgrade the existing one.
+        if existing.raised_by != RAISED_BY_CLOSET and row.raised_by == "user":
             existing.raised_by = "user"
         existing.last_turn = turn
         if row.evidence:

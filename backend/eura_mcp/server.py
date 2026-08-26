@@ -14,6 +14,7 @@ Requires the backend's own env (.env: DB_*, ANTHROPIC_API_KEY, OPENAI_API_KEY).
 from __future__ import annotations
 
 import asyncio
+import base64 as _b64_mod
 import contextlib
 import os
 import sys
@@ -728,6 +729,15 @@ async def send_message(
     # answer to half of A16. Flipping the flag is a product decision and not made here.
     cards = data.get("reference_cards") if isinstance(data, dict) else None
     out["reference_cards"] = cards if isinstance(cards, list) else []
+    # WHY THE STRIP IS AS FULL OR AS EMPTY AS IT IS. `reference_cards: []` answers half of
+    # A16 and the wrong half — it says a turn is quiet without saying whether the index had
+    # no honest illustration, a gate declined, or the feature is off. Every one of those
+    # already logged a grep-stable token on Railway; none of them reached an artifact. The
+    # key is ABSENT (rather than []) on a turn that never ran the gate at all, which is the
+    # third state and the one that used to look like the other two.
+    outcomes = data.get("reference_card_outcomes") if isinstance(data, dict) else None
+    if isinstance(outcomes, list):
+        out["reference_card_outcomes"] = outcomes
     # T4 — stage attribution for the turn that just ran, from the real path.
     out["context_timings"] = diagnostics.context_timings()
 
@@ -746,6 +756,95 @@ async def send_message(
             "call view_shop_results() / get_shop_results() / open_shop_results() (newest by default) to see the cards."
         )
     return out
+
+
+def _bake_row(row: dict) -> dict:
+    """Downscale + base64 one row's image so a saved report still renders next week.
+
+    SerpAPI thumbnails are Google-CDN hotlink-protected — linked directly they render as a
+    403 broken image — and the URLs go stale besides. Baking at capture is what makes the
+    artifact readable after the box it was produced on has powered off, which is the whole
+    point of publishing one. Never raises: a report with a grey box beats no report.
+    """
+    from services.mart.harness.preview import downscale_image, fetch_image_bytes
+
+    out = dict(row)
+    if out.get("image_b64"):
+        return out
+    try:
+        fetched = fetch_image_bytes(out.get("image_url") or "")
+        if fetched:
+            small = downscale_image(fetched[0], max_px=400, quality=72) or fetched
+            out["image_b64"] = "data:image/{};base64,{}".format(small[1], _b64_mod.b64encode(small[0]).decode("ascii"))
+    except Exception:
+        pass  # grey placeholder; see the docstring
+    return out
+
+
+@mcp.tool()
+async def shop_report_html(turns: list[dict], title: str = "coach run", meta: str = "") -> dict:
+    """Render a whole coaching run as ONE self-contained HTML page: every turn's words plus
+    the product cards and reference cards that shipped alongside them, images baked in.
+
+    THE PROBLEM THIS EXISTS FOR. Every review packet the harness has ever produced is
+    transcript prose. `send_message` returns `products` (title/brand/price/source/image_url/
+    product_url/retailer_url) and `reference_cards`, and a reviewer grading a commerce turn
+    needs to see the thing on the screen, not a sentence about it — "she named three jackets"
+    and "she named three jackets and two of the links were dead" read identically in prose.
+
+    `turns`: [{n, user, eura, products, reference_cards, stash, note}]. `stash` is the
+    filename `send_message` returned in `shop_stash` — when present its BAKED products are
+    used in preference to the passed list, because the stash baked them at capture time and
+    Google's thumbnail URLs go stale. Anything not already baked is fetched and baked here.
+
+    Reuses services/mart/harness/shop_report.py — the same card renderer behind the mart
+    harness's view_shop_results / get_shop_results, so a card cannot look one way in one
+    report and another way in the other. Returns {html, kb, turns, products, cards}.
+    """
+    import json as _json
+
+    from services.mart.harness.shop_report import run_shop_html
+
+    stash_dir = _BACKEND.parent / "evals" / "shop"
+    prepared: list[dict] = []
+    n_products = n_cards = 0
+    for t in turns or []:
+        if not isinstance(t, dict):
+            continue
+        products = [p for p in (t.get("products") or []) if isinstance(p, dict)]
+        # The stash wins: it was baked at capture, and by report time the Google thumbnail
+        # URLs on the passed rows may already 404.
+        name = str(t.get("stash") or "").strip()
+        if name and not name.startswith("(") and stash_dir.exists():
+            f = stash_dir / Path(name).name
+            if f.exists():
+                try:
+                    products = _json.loads(f.read_text(encoding="utf-8")).get("products") or products
+                except Exception:
+                    pass
+        cards = [c for c in (t.get("reference_cards") or []) if isinstance(c, dict)]
+        baked_p = await asyncio.to_thread(lambda rows=products: [_bake_row(r) for r in rows])
+        baked_c = await asyncio.to_thread(lambda rows=cards: [_bake_row(r) for r in rows])
+        n_products += len(baked_p)
+        n_cards += len(baked_c)
+        prepared.append(
+            {
+                "n": t.get("n"),
+                "user": t.get("user"),
+                "eura": t.get("eura"),
+                "note": t.get("note"),
+                "products": baked_p,
+                "reference_cards": baked_c,
+            }
+        )
+    html = run_shop_html(title, prepared, meta=meta)
+    return {
+        "html": html,
+        "kb": len(html.encode("utf-8")) // 1024,
+        "turns": len(prepared),
+        "products": n_products,
+        "cards": n_cards,
+    }
 
 
 @mcp.tool()

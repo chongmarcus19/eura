@@ -91,10 +91,21 @@ class SandboxMCP(MCPClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.dropped_profile_keys: list[str] = []
+        self.dropped_turn_keys: list[str] = []
+
+    #: `sandbox_coach` takes `shop` and `camera_result`, and NOT `shop_async` — the sandbox
+    #: owns its own job lifecycle, so the immediate/deferred choice is not its to make. Same
+    #: class of mismatch as `_CREATE_KEYS` above and handled the same way: filter and report,
+    #: because an unknown kwarg is a SCHEMA ERROR that kills the turn, and a run that dies on
+    #: turn 1 because the caller forwarded a flag this server never had is a harness defect
+    #: wearing a server error's clothes.
+    _COACH_KEYS = ("shop", "camera_result", "wait")
 
     async def send_message(self, user_id: str, text: str, **kwargs: Any) -> dict:
+        args = {k: v for k, v in kwargs.items() if k in self._COACH_KEYS}
+        self.dropped_turn_keys = sorted(k for k in kwargs if k not in self._COACH_KEYS)
         first = await self._call(
-            "sandbox_coach", {"user_id": user_id, "text": text, **kwargs}
+            "sandbox_coach", {"user_id": user_id, "text": text, **args}
         )
         job_id = first.get("job_id")
         if first.get("status") != "building" or not job_id:
@@ -169,6 +180,41 @@ REASONED_TURN_FIELDS: tuple[str, ...] = (
 )
 
 
+#: THE SECOND COPY, DELIBERATELY. The canonical one is
+#: `services/mart/harness/shop_report.link_status`, which the HTML report uses. The harness
+#: speaks to the backend over stdio and never imports it, so this predicate cannot be shared
+#: across that boundary — and the transcript is the artifact most people actually open, so it
+#: cannot go without. Kept to eight lines and gated on the same cases in both suites
+#: (harness/tests/test_commerce_capture.py and backend/tests/test_shop_report.py); if the two
+#: ever disagree about what a store link is, those tests are where it shows.
+_GOOGLE_HOSTS = ("google.com", "google.co.uk", "googleadservices.com")
+
+#: Mirrors services/mart/harness/shop_report.LANE_LABELS — the harness cannot import it (stdio
+#: boundary), and both suites pin the same mapping.
+_LANE_LABELS = {"catalog": "Shopify Catalog", "serpapi": "SerpAPI (open web)"}
+
+
+def _link_status(prod: dict[str, Any]) -> tuple[str, str]:
+    """Does this product's buy link go to a shop? -> (resolved|direct|interstitial|none, host).
+
+    NOT keyed on `retailer_url` alone, which is what it was and which was wrong in the
+    damaging direction: that field is stamped only on the Google-Shopping lane, so with
+    EURA_SHOP_OPENWEB_PRIMARY on, fifteen direct `taylorstitch.com/products/...` links all
+    read as "unresolved" in the first live commerce run. A reviewer told the links are broken
+    stops reading the cards.
+    """
+    from urllib.parse import urlparse
+
+    url = str(prod.get("product_url") or prod.get("url") or "").strip()
+    if not url:
+        return "none", ""
+    host = urlparse(url).netloc.lower()
+    host = host[4:] if host.startswith("www.") else host
+    if any(host == g or host.endswith("." + g) for g in _GOOGLE_HOSTS):
+        return "interstitial", host
+    return ("resolved" if prod.get("retailer_url") else "direct"), host
+
+
 @dataclass
 class CoachTurn:
     n: int
@@ -204,12 +250,87 @@ class CoachTurn:
     # turn produced no card; the flag being off is one reason for that and the trigger
     # not matching is another, which is why the field is recorded rather than inferred.
     reference_cards: list[Any] = field(default_factory=list)
+    # WHY the strip above is as full or as empty as it is. `reference_cards: []` was the only
+    # signal, and it is the same value for three different facts — the feature is off, a gate
+    # declined, the index had no honest illustration. This round adds five suppression rules on
+    # top of that, so an unattributable silence would have made every one of them unreadable.
+    # Empty list = the gate ran and said nothing; the key is only empty when the turn never
+    # reached the gate. Grep-stable tokens, same vocabulary as the Railway log line.
+    reference_card_outcomes: list[Any] = field(default_factory=list)
     # A6/A7 — what the session believed about his wardrobe and his calendar at the END
     # of this turn. Recorded per turn rather than once at the end because the interesting
     # question is almost always WHEN a fact arrived: "she recommended buying his polo at
     # T5" and "she never recorded the polo at all" read identically in prose, and they
     # are a behaviour bug and a state bug respectively.
     conversation_state: dict[str, Any] = field(default_factory=dict)
+    # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
+    # handler landed — `products` carries title/brand/price/source/image_url/product_url/
+    # retailer_url, `shop_stash` names the file where the images were baked at capture — and
+    # this loop copied an explicit key list that did not include any of them. So every review
+    # packet the harness has ever produced was transcript prose: a commerce run graded the
+    # SENTENCE and was blind to what was actually returned, which is the half that matters
+    # commercially. "She named three jackets" and "she named three jackets and two links were
+    # dead" are the same artifact without this.
+    #
+    # `shop_enabled` is recorded on EVERY turn, including the ones that returned nothing, and
+    # that is the point: with the gate off there are no products by construction, and without
+    # the flag on the record "the search was never run" is indistinguishable from "the search
+    # came back empty" — a config fact read as a product finding.
+    products: list[Any] = field(default_factory=list)
+    shop_grade: dict[str, Any] = field(default_factory=dict)
+    shop_stash: str = ""
+    shop_enabled: Any = None
+    # (a) — THE FULL PAYLOAD, once. Every key send_message returned that is not already
+    # promoted to a named field above. Named fields stay the interface the scorecards and
+    # gates read; this is the backstop for the next channel someone adds to the MCP and
+    # forgets to add here, which is exactly how the commerce keys above went missing for
+    # months. Prompt excerpts and the assembled user message are excluded by name — they
+    # would bloat every artifact and bury the signal.
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+#: Keys `payload` does NOT keep: already promoted to a named field, or big enough to bury
+#: the artifact. `prompt`/`user_message` run to tens of thousands of characters per turn.
+PAYLOAD_SKIP: frozenset[str] = frozenset(
+    {
+        "response",
+        "build_loop",
+        "intent",
+        "knowledge_fired",
+        "latency_ms",
+        "rewrite",
+        "reference_cards",
+        "reference_card_outcomes",
+        "conversation_state",
+        "products",
+        "shop_grade",
+        "shop_stash",
+        "shop_enabled",
+        "prompt",
+        "user_message",
+        "system_prompt",
+        "coaching_prompt",
+        *REASONED_TURN_FIELDS,
+    }
+)
+
+
+def _render_in_budget(grade) -> str:
+    """How `all_in_budget` reads in the transcript. Mirrors `eura_mcp.build_loop.render_in_budget`
+    rather than importing it — the harness deliberately takes no backend imports, the same reason
+    the floor tokens are mirrored here — and is drift-checked by a test.
+
+    "in_budget None" is not a value a reader can act on: it means either "he named no ceiling" or
+    "he named one and the parse dropped it", which are a non-finding and a P0. For the whole
+    20-run batch those were the same three characters.
+    """
+    g = grade or {}
+    v = g.get("all_in_budget")
+    if v is None:
+        return "no ceiling parsed"
+    ceiling = g.get("budget_max")
+    suffix = f" (${ceiling:g})" if isinstance(ceiling, (int, float)) else ""
+    return ("all within" if v else "SOME OVER") + suffix
 
 
 @dataclass
@@ -243,17 +364,81 @@ class CoachRun:
             for card in t.reference_cards or []:
                 if isinstance(card, dict):
                     name = card.get("item_name") or "?"
-                    brand = card.get("brand")
-                    out.append(f"  [CARD] {name}" + (f" — {brand}" if brand else ""))
+                    out.append(f"  [CARD] {name}")
                     # X2 — the URLs were captured in run.json and DROPPED from the
                     # human artifact, which made commerce curation — the widest
                     # competitive gap per the voice review — impossible to review
                     # from the thing a reviewer actually opens. A card you cannot
                     # see is a card nobody can judge.
-                    for label, key in (("img", "image_url"), ("buy", "product_url")):
-                        url = card.get(key)
-                        if isinstance(url, str) and url.strip():
-                            out.append(f"         {label}: {url.strip()}")
+                    # `buy` went with `product_url` on 2026-08-26 — a reference card is an
+                    # illustration and has no link to print. The picture is the only URL left,
+                    # and it is still printed because a card nobody can see is a card nobody
+                    # can judge.
+                    url = card.get("image_url")
+                    if isinstance(url, str) and url.strip():
+                        out.append(f"         img: {url.strip()}")
+            # AND WHY THE QUIET TURNS ARE QUIET. Rendered right under the cards so the two are
+            # read together: "she named a tan blazer, there was no picture, and the reason was
+            # index_miss" is one glance, where before it was a silence and a guess.
+            for oc in t.reference_card_outcomes or []:
+                if isinstance(oc, dict):
+                    phrase = str(oc.get("phrase") or "").strip()
+                    out.append(
+                        f"  [CARD-GATE] {oc.get('outcome') or '?'}"
+                        + (f" · {phrase}" if phrase else "")
+                    )
+            # THE PRODUCTS SHE ACTUALLY RETURNED, in the artifact a reviewer opens.
+            # Same argument as the [CARD] block above and a wider one: a commerce turn's
+            # whole content is the list, and the transcript rendered only the sentence
+            # about it. `retailer` is printed rather than a bare url because a Google
+            # Shopping interstitial and a real store page are the difference between a
+            # link that converts and one that dead-ends, and they look identical as text
+            # (services/mart/retailer_links.py stamps `retailer_url` only on a resolved one).
+            for i, prod in enumerate(t.products or [], 1):
+                if not isinstance(prod, dict):
+                    continue
+                bits = [str(prod.get("brand") or "?"), str(prod.get("price") or "?")]
+                if prod.get("source"):
+                    bits.append(str(prod["source"]))
+                # WHICH LANE SERVED THIS ROW. Branch B blends Catalog survivors with SerpAPI
+                # backfill inside ONE result set, so the lane is a property of the row and a
+                # per-run note could not be right even in principle. Two people reached opposite
+                # conclusions about which lane the first commerce runs measured by reading a flag
+                # name and inferring; nobody has to infer now.
+                bits.append(
+                    _LANE_LABELS.get(
+                        str(prod.get("engine") or "").lower(), "lane unknown"
+                    )
+                )
+                out.append(
+                    f"  [PRODUCT {i}] {str(prod.get('title') or '?')[:70]}  ({' · '.join(bits)})"
+                )
+                kind, host = _link_status(prod)
+                out.append(
+                    f"         buy: {prod.get('product_url') or '?'}"
+                    + {
+                        "resolved": f"  [store: {host}]",
+                        "direct": f"  [store: {host}]",
+                        "interstitial": "  [!! GOOGLE INTERSTITIAL — no store link]",
+                        "none": "  [!! NO LINK]",
+                    }[kind]
+                )
+                if prod.get("image_url"):
+                    out.append(f"         img: {prod['image_url']}")
+            g = t.shop_grade or {}
+            if g:
+                out.append(
+                    f"  [SHOP] count {g.get('count')} · all_image {g.get('all_have_image')} · "
+                    f"all_url {g.get('all_have_url')} · budget {_render_in_budget(g)}"
+                    + (f" · stash {t.shop_stash}" if t.shop_stash else "")
+                )
+            # A commerce turn that ran with the gate OFF returned nothing BY CONSTRUCTION.
+            # Saying so in the transcript is what stops a reviewer reading a config fact as
+            # a product finding — the failure this whole channel exists to prevent.
+            if t.shop_enabled is False and (t.intent or "").startswith("shop"):
+                out.append(
+                    "  [SHOP] gate OFF — no search ran; a deflection here is the flag, not her judgement"
+                )
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
@@ -279,8 +464,42 @@ class CoachRun:
             # turn with nothing recorded doesn't add noise to every transcript.
             cs = t.conversation_state or {}
             summary = cs.get("summary") or {}
+
+            # HOW LOUDLY SHE MAY SAY EACH ONE, on the same line as the fact itself
+            # (2026-08-26). `owns` is the flat list and it was the only thing printed, so the
+            # artifact could not show what the PROMPT was already suppressing: a heard item at
+            # 0.6 renders here identically to a bought item at 0.95, and Goal 2's whole subject
+            # is the gap between those two. `owns_hedged` and `owns_unspoken` were computed by
+            # `state_summary` the entire time with no reader on this side.
+            #
+            # The marks are inline rather than three separate buckets because the reviewer's
+            # question is per garment — "may she assert this one" — and splitting the line
+            # would make him cross-reference three lists to answer it.
+            _hedged = {
+                str(i).strip()
+                for i in (summary.get("owns_hedged") or [])
+                if isinstance(i, str)
+            }
+            _unspoken = {
+                str(i).strip()
+                for i in (summary.get("owns_unspoken") or [])
+                if isinstance(i, str)
+            }
+
+            def _owned_line() -> str:
+                marked = []
+                for name in summary.get("owns") or []:
+                    key = str(name).strip()
+                    if key in _unspoken:
+                        marked.append(f"{name} (silent)")
+                    elif key in _hedged:
+                        marked.append(f"{name} (hedged)")
+                    else:
+                        marked.append(str(name))
+                return ", ".join(marked)
+
             bits = [
-                f"{label} {', '.join(summary.get(key) or [])}"
+                f"{label} {_owned_line() if key == 'owns' else ', '.join(summary.get(key) or [])}"
                 for label, key in (
                     ("owns", "owns"),
                     ("lacks", "not_owned"),
@@ -395,6 +614,8 @@ async def run_coach_loop(
     cold: bool = False,
     reset_first: bool = True,
     seed_profile: bool = True,
+    shop: str = "default",
+    shop_async: str = "immediate",
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -407,6 +628,19 @@ async def run_coach_loop(
     `reset_first` defaults on because the controller is cached per user — a second
     run against a live controller answers from the previous seed, and the
     transcript reads like a stylist with a memory rather than a stale fixture.
+
+    `shop` is the build-loop commerce gate, forwarded to `send_message` — "default"
+    inherits EURA_SHOP_ENABLED (OFF in main), "on" runs the real product search for the
+    whole run, "off" forces the deflection. It is STICKY per test user on the server side
+    and cleared by `reset`, so passing it on every turn (rather than once) costs nothing
+    and survives a mid-run server restart. Until this argument existed there was no path
+    from a run trigger to that gate at all: every EC2 coaching run inherited the env
+    default, so a scripted commerce pack measured a deflection and the scorecard read clean.
+
+    `shop_async` stays "immediate" — the server then awaits the background search and
+    narrates the products INSIDE the turn, so `response` is the narration and not the
+    canned bridge. "deferred" is the production-shaped path (narrate on a later turn) and
+    makes a five-turn pack unscoreable, because the run usually ends first.
     """
     scenario = scenario or {}
     run = CoachRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario)
@@ -485,7 +719,9 @@ async def run_coach_loop(
             break  # no user turn means nothing to send; carrying on would fake it
 
         try:
-            result = await mcp.send_message(user_id, turn.said)
+            result = await mcp.send_message(
+                user_id, turn.said, shop=shop, shop_async=shop_async
+            )
             turn.eura = eura_text(result)
             if isinstance(result, dict):
                 bl = result.get("build_loop")
@@ -505,8 +741,21 @@ async def run_coach_loop(
                 turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
                 cards = result.get("reference_cards")
                 turn.reference_cards = cards if isinstance(cards, list) else []
+                outcomes = result.get("reference_card_outcomes")
+                turn.reference_card_outcomes = (
+                    outcomes if isinstance(outcomes, list) else []
+                )
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
+                prods = result.get("products")
+                turn.products = prods if isinstance(prods, list) else []
+                grade = result.get("shop_grade")
+                turn.shop_grade = grade if isinstance(grade, dict) else {}
+                turn.shop_stash = str(result.get("shop_stash") or "")
+                turn.shop_enabled = result.get("shop_enabled")
+                turn.payload = {
+                    k: v for k, v in result.items() if k not in PAYLOAD_SKIP
+                }
             if not turn.eura:
                 # Not fatal, but never silent: an empty reply is what an unread
                 # job handle looks like, and from the transcript alone it is
@@ -524,6 +773,15 @@ async def run_coach_loop(
             turn.error = f"eura: {type(e).__name__}: {e}"
             run.errors.append(f"turn {i}: {turn.error}")
         run.turns.append(turn)
+
+    # Said ONCE for the run rather than per turn: a forwarded flag this server does not
+    # have is a wiring fact, and repeating it six times buries the notes it sits in.
+    dropped_turn = getattr(mcp, "dropped_turn_keys", None)
+    if dropped_turn:
+        run.notes.append(
+            f"server ignored turn args: {', '.join(dropped_turn)} "
+            f"(not in {type(mcp).__name__}'s send_message)"
+        )
 
     # The pooled controller holds ONE fixed session_id and distill uses ON
     # CONFLICT DO NOTHING, so without eviction only the first session of a batch

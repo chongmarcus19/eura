@@ -45,7 +45,13 @@ RUN_FILES: dict[str, tuple[str, ...]] = {
         "raw_turns.json",
         "persona_system_prompt.txt",
     ),
-    "coach": ("transcript.md", "reader.md", "scorecard.json", "run.json"),
+    # `shop_report.html` is the COMMERCE artifact (2026-08-26): the run's product cards and
+    # reference cards with the images baked in. It has to travel to Drive because the images
+    # are baked on the EC2 box and the box powers itself off 15 minutes later — before this,
+    # the only renderer for them read a local `evals/shop/` directory the box never wrote to,
+    # so a commerce run's pictures were unreachable by construction. Missing files are
+    # skipped by `upload_run`, so a run that surfaced nothing costs nothing here.
+    "coach": ("transcript.md", "reader.md", "scorecard.json", "run.json", "shop_report.html"),
     "mart": ("scorecard.json", "run.json"),
     "review": ("transcript.md", "tokens.json", "run.json"),
     # Onboarding writes no artifact dir — its whole result is what it prints, so

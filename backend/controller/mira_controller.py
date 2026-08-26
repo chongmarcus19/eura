@@ -58,6 +58,7 @@ from controller.response_rewriter import (
     reduce_em_dash_density,
     rewrite_assertive_conversational,
     suppress_repeat_farewell,
+    suppress_extra_questions,
     suppress_repeat_question,
     suppress_restatement,
     scrub_phrase_tics,
@@ -75,6 +76,10 @@ from controller.coaching_keywords import (
     states_purchase_restraint,
 )
 from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
+from controller.coaching_keywords import has_durability_promise as _has_durability_promise
+from controller.coaching_keywords import is_filler_turn as _is_filler_turn
+from controller.coaching_keywords import is_post_purchase_doubt as _is_post_purchase_doubt
+from controller.coaching_keywords import is_purchase_question as _is_purchase_question
 from controller.coaching_keywords import has_perishable_claim as _has_perishable_claim
 from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
@@ -1600,6 +1605,13 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
 
+                # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
+                # de-duplication and is blind to a turn that asks three fresh questions; there
+                # was no per-turn counter anywhere. Runs AFTER it, so a turn whose first
+                # question is a repeat has that one cut and the second promoted, rather than
+                # keeping the repeat and cutting the fresh one.
+                final_response = suppress_extra_questions(final_response)
+
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
                 # sentence is correct on a lock-in, which is what A5 exists to produce.
@@ -1724,6 +1736,26 @@ class MiraController(
                 ):
                     _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(final_response.strip()[:160])
                     logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
+
+                # GOAL 3 (2026-08-26) — A PROMISE ABOUT A FUTURE SHE CANNOT SEE. The one rule
+                # in the prompt's `claim_register` section that had no detector, and the prompt's
+                # own NOT-exemplar is almost verbatim what shipped: it bans "The construction
+                # holds up in a way Uniqlo's outerwear doesn't" and she said "the duck canvas
+                # holds up in a way Dickies won't over a full season."
+                #
+                # DETECT-ONLY, and not out of caution. Cutting the span leaves "The duck
+                # canvas." — or "It's." from a copular frame — which trips `orphaned_copula`,
+                # and `_guard` then rolls the WHOLE STAGE back: the banned claim ships anyway
+                # AND it costs a `validity_fires`, which is a hard gate. Attribution is not
+                # repair.
+                #
+                # She keeps every fashion fact. "Duck canvas is heavier and more
+                # abrasion-resistant than standard twill" and "raw denim will bleed onto light
+                # shoes for the first few months" pass clean — see `has_durability_promise` for
+                # the scope rule and the corpus behind it.
+                if _has_durability_promise(final_response):
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("durability_promises", []).append(final_response.strip()[:160])
+                    logger.warning("[DURABILITY_PROMISE] a falsifiable claim about how it will survive")
 
                 # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
                 # visible only after the transport repair three commits ago:
@@ -2953,9 +2985,25 @@ class MiraController(
         # multiple network calls. Read via `LAST_CONTEXT_TIMINGS`.
         _t_ctx = time.monotonic()
         LAST_CONTEXT_TIMINGS.clear()
+        _t_stage = [_t_ctx]
 
         def _mark(stage: str) -> None:
-            LAST_CONTEXT_TIMINGS[stage] = round((time.monotonic() - _t_ctx) * 1000, 1)
+            """Milliseconds THIS STAGE took, plus a running `total`.
+
+            IT USED TO RECORD CUMULATIVE-FROM-START and call that a per-stage number, which
+            is what `diagnostics.context_timings` has always promised in its docstring and
+            never delivered. CD read `enrichment_await 487.4` off a live probe as a stalled
+            background task; it was 487ms of EVERYTHING BEFORE IT plus the await, on a turn
+            that took 5.8s. The name said one thing, the value meant another, and the only
+            way to get the stage's own cost was to subtract its neighbour by hand.
+
+            `total` carries the cumulative figure the old values were, so nothing that wanted
+            the wall-clock has to reconstruct it.
+            """
+            now = time.monotonic()
+            LAST_CONTEXT_TIMINGS[stage] = round((now - _t_stage[0]) * 1000, 1)
+            LAST_CONTEXT_TIMINGS["total"] = round((now - _t_ctx) * 1000, 1)
+            _t_stage[0] = now
 
         await self._ensure_tier1_loaded()
         _mark("tier1_await")
@@ -3129,6 +3177,13 @@ class MiraController(
             # E2 — the outfit is settled. Distinct from `user_closed`: no new garment,
             # accessory, purchase or camera invite, but the conversation stays open.
             "outfit_locked": bool(self.fsm and self.fsm.in_session_state.get("locked_at_turn")),
+            # GOAL 4 — this turn is a backchannel. Read off the utterance rather than off
+            # session state, because it is a property of THIS turn and nothing about it
+            # carries forward: the turn after "cool" may be a real question.
+            "filler_turn": _is_filler_turn(user_input or ""),
+            # GOAL 4 — a purchase verdict is being asked for. Both arms of it.
+            "purchase_question": _is_purchase_question(user_input or ""),
+            "post_purchase_doubt": _is_post_purchase_doubt(user_input or ""),
             # E4 — rows about to be locked whose identity is unresolved: he owns one
             # version and wants another, and his recap names it without saying which.
             # Read off `wants_variant` / `wants_replacement`, which were landing

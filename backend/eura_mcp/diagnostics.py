@@ -383,6 +383,8 @@ def rewrite_snapshot() -> dict:
         "reopened_after_lock": [],
         # C1 — a currency question answered from static knowledge, as fact.
         "unqualified_currency": [],
+        "durability_promises": [],
+        "extra_questions": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -505,17 +507,25 @@ def rewrite_snapshot() -> dict:
             "reopened_after_lock": list(cap.get("reopened_after_lock") or []),
             # C1 — a currency question answered from static knowledge, as fact.
             "unqualified_currency": list(cap.get("unqualified_currency") or []),
+            "durability_promises": list(cap.get("durability_promises") or []),
+            "extra_questions": list(cap.get("extra_questions") or []),
         }
     except Exception:
         return default
 
 
 def context_timings() -> dict:
-    """T4 — per-stage ms for the last `_build_coaching_context`. `{}` if unavailable.
+    """T4 — per-stage ms for the last `_build_coaching_context`, plus `total`. `{}` if
+    unavailable.
 
     Surfaced so the cold-turn-1 report can be written off a LIVE run rather than a
     reconstruction. The retracted 765ms claim came from a probe that called serially
     what production runs concurrently; this reads the real path's own timers.
+
+    PER-STAGE MEANS PER-STAGE SINCE 2026-08-26. This docstring said so from the start and
+    the values were cumulative-from-start, which is a whole class of misreading: a late
+    stage looks expensive because it inherits everything before it. `total` is the
+    cumulative wall-clock the old values were.
     """
     try:
         from controller.mira_controller import LAST_CONTEXT_TIMINGS
