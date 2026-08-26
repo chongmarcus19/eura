@@ -309,6 +309,7 @@ async def lifespan(app: FastAPI):
                 # The first Mart drop must be tied to the onboarding inputs that produced it.
                 # This monotonic counter makes a late style write detectable server-side.
                 "063_add_mart_profile_version.sql",
+                "064_add_apple_refresh_token.sql",
             ]
 
             with db.get_connection() as conn:

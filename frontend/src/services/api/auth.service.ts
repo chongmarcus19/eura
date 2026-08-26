@@ -103,10 +103,14 @@ export async function signInWithGoogle(idToken: string): Promise<SocialAuthRespo
 export async function signInWithApple(
   identityToken: string,
   fullName?: string | null,
+  authorizationCode?: string | null,
 ): Promise<SocialAuthResponse> {
+  // authorizationCode is single-use and expires in minutes, so the backend
+  // exchanges it for a refresh token right now — that token is the only thing
+  // that lets account deletion call Apple's revoke endpoint later (audit F5).
   const response = await http.post<SocialAuthResponse>(
     "/auth/apple",
-    { identityToken, fullName: fullName ?? null },
+    { identityToken, fullName: fullName ?? null, authorizationCode: authorizationCode ?? null },
     false,
   );
 

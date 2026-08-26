@@ -29,7 +29,11 @@ interface AuthContextType {
   login: (data: LoginRequest) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
   signInWithGoogle: (idToken: string) => Promise<SocialAuthResponse>;
-  signInWithApple: (identityToken: string, fullName?: string | null) => Promise<SocialAuthResponse>;
+  signInWithApple: (
+    identityToken: string,
+    fullName?: string | null,
+    authorizationCode?: string | null,
+  ) => Promise<SocialAuthResponse>;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   updateProfile: (data: Partial<User>) => Promise<void>;
@@ -233,12 +237,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signInWithApple = useCallback(
-    async (identityToken: string, fullName?: string | null): Promise<SocialAuthResponse> => {
+    async (
+      identityToken: string,
+      fullName?: string | null,
+      authorizationCode?: string | null,
+    ): Promise<SocialAuthResponse> => {
       setIsLoading(true);
       setError(null);
 
       try {
-        const response = await authService.signInWithApple(identityToken, fullName);
+        const response = await authService.signInWithApple(
+          identityToken,
+          fullName,
+          authorizationCode,
+        );
         if (response.isNewUser) {
           await clearOnboardingState();
         } else {

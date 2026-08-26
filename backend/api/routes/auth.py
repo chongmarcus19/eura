@@ -29,6 +29,7 @@ from api.schemas import (
     RegisterRequest,
     ResetPasswordRequest,
 )
+from services.apple import signin as apple_signin
 
 logger = logging.getLogger(__name__)
 
@@ -482,6 +483,26 @@ async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
 
         # Remove password hash if present
         user.pop("password_hash", None)
+
+        # 2b. Exchange the authorization code for a refresh token (audit F5).
+        #
+        # HAS to happen here: the code is single-use and expires in minutes, so
+        # there is no deferring it to deletion time, which is when we actually
+        # need the refresh token.
+        #
+        # Best-effort by design. A failure here must NEVER block a sign-in —
+        # the user came to talk to Eura, and the only thing lost is our ability
+        # to revoke later, which is recoverable on their next sign-in. Logged at
+        # warning so it is visible without being alarming.
+        if request.authorization_code and apple_signin.is_configured():
+            try:
+                apple_refresh = apple_signin.exchange_authorization_code(request.authorization_code)
+                if apple_refresh:
+                    user_model.set_apple_refresh_token(user["id"], apple_refresh)
+                else:
+                    logger.warning(f"Apple code exchange returned no refresh token for user {user['id']}")
+            except apple_signin.AppleSignInError as e:
+                logger.warning(f"Apple code exchange failed for user {user['id']}: {e}")
 
         # 3. Generate tokens
         access_token = create_access_token(user["id"], user["email"] or "")

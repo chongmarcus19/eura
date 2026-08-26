@@ -200,7 +200,14 @@ export function OnboardingScreen() {
         return;
       }
       const fullName = credential.fullName?.givenName ?? null;
-      const response = await signInWithApple(credential.identityToken, fullName);
+      // Pass the authorization code through: the backend trades it for a refresh
+      // token so deleting the account can unlink Eura from the user's Apple ID
+      // (audit F5). Apple only hands it out here, and only once.
+      const response = await signInWithApple(
+        credential.identityToken,
+        fullName,
+        credential.authorizationCode,
+      );
       await handleSocialAuthSuccess(response.isNewUser);
     } catch (err: any) {
       // User cancelled — code 1001
