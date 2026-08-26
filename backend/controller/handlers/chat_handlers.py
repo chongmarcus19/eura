@@ -572,11 +572,44 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
             return prior
         return _cap_query_words(f"{prior} {term}")
 
+    # BRAND STEER (2026-08-26). "any chance you can find something like that from taylor
+    # stitch" is an adjustment — he named a HOUSE and referred to the jacket under discussion —
+    # and it was the one adjustment shape with no branch here, so it fell through to normal
+    # extraction, found no garment noun, and deflected: "What are you hunting for? Name the
+    # piece." He had just named it, twice, over two turns.
+    #
+    # Worse than a miss: on the same pack that morning she searched Taylor Stitch and narrated
+    # the miss honestly, which is the better behaviour. And a question that does not change the
+    # recommendation, asked instead of acting, is precisely what Goal 4 exists to suppress.
+    #
+    # Placed after the attribute branches and before the general one, so "cheaper Taylor Stitch
+    # ones" still takes the budget path with the brand carried along in `prior`.
+    brand = _detect_shop_brand(text)
+    if brand:
+        if brand.lower() in prior.lower():
+            return prior
+        return _cap_query_words(f"{brand} {prior}")
+
     # Budget / general re-search: reuse prior verbatim.
     if _ADJ_BUDGET_RE.search(text) or _ADJ_GENERAL_RE.search(text):
         return prior
 
     return None
+
+
+def _detect_shop_brand(text: str) -> str:
+    """The brand-graph name the utterance names, or "". Never raises.
+
+    Reads the graph rather than a local list so a brand added to the curated data is steerable
+    the same day, and so this cannot drift from what the shop path already believes a brand is.
+    """
+    try:
+        from services.fashion.brand_graph import BrandGraph
+
+        hits = BrandGraph().detect_brands_in_text(text or "", max_brands=1)
+        return str((hits or [{}])[0].get("full_name") or "")
+    except Exception:
+        return ""
 
 
 # A PROACTIVE shop offer Eura volunteers mid-coaching ("...want me to find some?"). When
