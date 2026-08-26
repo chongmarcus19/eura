@@ -89,8 +89,6 @@ export default {
         NSMicrophoneUsageDescription:
           "Eura listens while you hold the orb so she can hear your styling questions and " +
           "answer out loud. The mic is off the rest of the time.",
-        NSSpeechRecognitionUsageDescription:
-          "Eura uses speech recognition to understand your styling requests and questions.",
         NSPhotoLibraryUsageDescription:
           "Eura reads a photo you pick so she can style what you're wearing in it.",
         NSLocationWhenInUseUsageDescription:
