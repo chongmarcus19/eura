@@ -213,8 +213,6 @@ export default {
           "answer out loud. The mic is off the rest of the time.",
         NSPhotoLibraryUsageDescription:
           "Eura reads a photo you pick so she can style what you're wearing in it.",
-        NSLocationWhenInUseUsageDescription:
-          "Eura uses your location to factor in the weather — so she never suggests a linen blazer on a 40-degree day.",
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
