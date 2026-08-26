@@ -508,4 +508,36 @@ class TestSpeakingForTheDead:
         assert "NEVER SAY WHAT THE DEAD PERSON WOULD HAVE THOUGHT" in body
         assert "He would have approved." in body
         assert "That's right for a church service." in body
-        assert "STYLING FACT" in body
+        # Was "STYLING FACT". CD's INPUT-versus-STANDARD framing replaced it and says the
+        # same thing more precisely — a fact about the person informs the CHOICE and is
+        # never the STANDARD. Asserted below in its own test.
+        assert "INPUT VERSUS STANDARD" in body
+
+    def test_input_versus_standard_is_stated_as_a_rule_not_a_pattern(self):
+        """CD board #34 item 5, and their call, not mine.
+
+        My own verification of the J5 fix turned up a residual: "Then the knit tie is
+        exactly right FOR HIM." The same move one word milder — the tie's correctness
+        measured against the dead man rather than the room.
+
+        I flagged it and said a regex was unshippable, because `him` is the USER on
+        nearly every other turn in the product. CD's read is better and it needs no
+        pattern: the line is INPUT versus STANDARD.
+
+          "he was a formal guy" as an INPUT     -> lean formal, silk over knit    ALLOWED
+          "he was a formal guy" as a STANDARD   -> "exactly right for him"        BANNED
+
+        Two problems with the standard, and only the first is an E1 violation: "formal
+        guy" is not a standard, so she cannot know the tie meets it; and putting the dead
+        man in the judge's chair is a weight to hang on a mourner. The second is a taste
+        failure and no detector was ever going to catch it — which is why this is a
+        fixture on the copy rather than a rule in the rewriter.
+        """
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        body = _PROMPT_SECTIONS["sensitive_occasion"]
+        assert "INPUT VERSUS STANDARD" in body
+        # The permitted use, and the banned one, both verbatim.
+        assert "go silk over the knit tie" in body
+        assert "The knit tie is exactly right for him." in body
+        assert "the thing an outfit is right FOR is the EVENT, never a person" in body

@@ -464,6 +464,46 @@ _CURRENCY_QUALIFIED_RE = re.compile(
 )
 
 
+#: A PERISHABLE CLAIM SHE VOLUNTEERED (CD live validation 3, 2026-08-26).
+#:
+#: C1 as first built arms off the QUERY: does what he asked have a shelf life. CD's probe
+#: found the hole from the other side — the user asked an ordinary shopping question and
+#: she offered, unprompted:
+#:
+#:     "Cable knits are having a real moment right now."
+#:
+#: `is_currency_query` was correctly False, so the disjunction never armed and nothing
+#: looked at the sentence.
+#:
+#: AND CORPUS GROUNDING IS NOT CURRENCY GROUNDING, which is CD's sharper point. The
+#: knowledge layer fired `ralph_laurenaissance_cable_knit_wave`, so the claim IS sourced —
+#: but the corpus is DURABLE content and "having a real moment right now" is a
+#: PRESENT-TENSE assertion about a moving target. A context entry licensing a perishable
+#: claim is the confidence-governance rule inverted: durable-bold, perishable-hedge.
+#:
+#: NARROW BY CONSTRUCTION. Trend-assertion frames only, not "right now" generally —
+#: "go black right now" is ordinary advice and must survive.
+_PERISHABLE_CLAIM_RE = re.compile(
+    r"\b(?:having\s+(?:a|its|their)\s+(?:real\s+|big\s+|proper\s+)?moment"
+    r"|is\s+having\s+a\s+moment|are\s+having\s+a\s+moment"
+    r"|(?:is|are|it'?s|they'?re)\s+(?:really\s+)?trending"
+    r"|everyone'?s\s+wearing|everybody'?s\s+wearing"
+    r"|the\s+move\s+right\s+now|big\s+right\s+now|huge\s+right\s+now"
+    r"|(?:is|are)\s+back\s+(?:in|this\s+(?:season|year))"
+    r"|blowing\s+up\s+right\s+now|all\s+over\s+(?:the\s+)?(?:runways?|feeds?))\b",
+    re.I,
+)
+
+
+def has_perishable_claim(text: str) -> bool:
+    """True when SHE asserts something about what is current, unprompted.
+
+    Distinct from `is_currency_query`, which asks what HE wanted. This asks what she
+    volunteered, and it is the half CD's third probe found missing.
+    """
+    return bool(text and isinstance(text, str) and _PERISHABLE_CLAIM_RE.search(text))
+
+
 def is_currency_query(text: str) -> bool:
     """True when the answer depends on what is true THIS MONTH."""
     return bool(text and isinstance(text, str) and _CURRENCY_QUERY_RE.search(text))

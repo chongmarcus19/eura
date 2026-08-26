@@ -141,3 +141,81 @@ class TestTheDisjunction:
             enriched=False,
             response="Olive takes brown better than black. Go tonal on top.",
         )
+
+
+class TestAPerishableClaimSheVolunteered:
+    """CD live validation 3, and it found C1's hole from the side I did not build for.
+
+    My gate armed off the QUERY: does what HE asked have a shelf life. The probe had him
+    ask an ordinary shopping question and got, unprompted:
+
+        "Cable knits are having a real moment right now."
+
+    `is_currency_query` was correctly False, so the disjunction never armed and nothing
+    looked at the sentence.
+
+    CORPUS GROUNDING IS NOT CURRENCY GROUNDING, which is the sharper half. The knowledge
+    layer fired `ralph_laurenaissance_cable_knit_wave`, so the claim IS sourced — but the
+    corpus is DURABLE content and "having a real moment right now" is a present-tense
+    assertion about a moving target. A context entry licensing a perishable claim inverts
+    the confidence-governance rule this round is built on: durable-bold, perishable-hedge.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Cable knits are having a real moment right now.",
+            "Barn jackets are having a moment.",
+            "Loafers are really trending.",
+            "Everyone's wearing wide leg.",
+            "That silhouette is the move right now.",
+            "Pleats are back this season.",
+            "Suede is big right now.",
+        ],
+    )
+    def test_a_volunteered_trend_assertion_is_caught(self, said):
+        from controller.coaching_keywords import has_perishable_claim
+
+        assert has_perishable_claim(said), said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # NARROW BY CONSTRUCTION — trend-assertion frames, not "right now" generally.
+            "Go black right now.",
+            "Right now you've got everything you need.",
+            "Wear it tonight.",
+            # A DURABLE claim about the same garment. This is the register the round WANTS
+            # and it must not be swept up with the perishable one.
+            "Cable knit is a durable classic.",
+            "Brown and navy reads classic.",
+            "The knit is warmer than the oxford.",
+        ],
+    )
+    def test_durable_talk_and_ordinary_advice_survive(self, said):
+        from controller.coaching_keywords import has_perishable_claim
+
+        assert not has_perishable_claim(said), said
+
+    def test_the_gate_now_arms_from_either_side(self):
+        """The disjunction, with the second arming path. A finding needs a currency TURN
+        — his question or her claim — plus no enrichment plus no qualification."""
+        from controller.coaching_keywords import (
+            has_currency_qualification,
+            has_perishable_claim,
+            is_currency_query,
+        )
+
+        def finding(*, query, said, enriched):
+            turn = is_currency_query(query) or has_perishable_claim(said)
+            return turn and not enriched and not has_currency_qualification(said)
+
+        ordinary = "what should i get for the gallery opening"
+        # CD's exact probe turn.
+        assert finding(query=ordinary, said="Cable knits are having a real moment right now.", enriched=False)
+        # Qualified: clean.
+        assert not finding(query=ordinary, said="My read is cable knits are having a moment.", enriched=False)
+        # Enriched: clean.
+        assert not finding(query=ordinary, said="Cable knits are having a moment.", enriched=True)
+        # Neither he nor she raised currency: clean.
+        assert not finding(query=ordinary, said="The charcoal knit under the chore coat.", enriched=False)

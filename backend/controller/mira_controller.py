@@ -74,6 +74,7 @@ from controller.coaching_keywords import (
     states_purchase_restraint,
 )
 from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
+from controller.coaching_keywords import has_perishable_claim as _has_perishable_claim
 from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
 from controller import item_state as _items
@@ -1680,7 +1681,18 @@ class MiraController(
                 # bare enrichment flag would turn a Tavily rate-limit into a red batch,
                 # and a batch that is red for infra reasons teaches everyone to ignore
                 # the colour.
-                if _is_currency_query(user_input) and not (_m or {}).get("enrichment_injected"):
+                # ARMS FROM EITHER SIDE (CD live validation 3). The first version armed
+                # only off the QUERY, and the probe found the hole from the other side:
+                # he asked an ordinary shopping question and she volunteered "cable knits
+                # are having a real moment right now". `is_currency_query` was correctly
+                # False, so nothing looked at the sentence.
+                #
+                # And the claim WAS corpus-grounded — the knowledge layer fired a cable-knit
+                # entry. Corpus grounding is not currency grounding: the corpus is durable
+                # content and "having a moment right now" is a present-tense claim about a
+                # moving target. Durable-bold, perishable-hedge.
+                _currency_turn = _is_currency_query(user_input) or _has_perishable_claim(final_response)
+                if _currency_turn and not (_m or {}).get("enrichment_injected"):
                     if not _has_currency_qualification(final_response):
                         _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(
                             final_response.strip()[:160]
