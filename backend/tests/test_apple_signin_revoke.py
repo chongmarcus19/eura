@@ -229,3 +229,112 @@ def test_a_failed_revoke_does_not_block_deletion(monkeypatch):
 
     assert result["success"] is True
     assert order == ["revoke:rt-1", "s3", "db"]
+
+
+# --- the wiring into the sign-in route --------------------------------------
+#
+# Everything above tests the SERVICE. None of it caught the exchange block
+# landing in the Google handler instead of the Apple one — the service was
+# correct, the deletion path was correct, and the route that had to call it
+# never did. CI caught it. These tests are what should have.
+
+
+@pytest.fixture
+def apple_client(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import auth as auth_routes
+
+    app = FastAPI()
+    app.include_router(auth_routes.router)
+    monkeypatch.setattr(auth_routes, "APPLE_CLIENT_ID", "com.eura.app")
+    monkeypatch.setattr(auth_routes, "create_access_token", lambda *a, **k: "access")
+    monkeypatch.setattr(auth_routes, "create_refresh_token", lambda *a, **k: ("refresh", None, "hash"))
+    monkeypatch.setattr(auth_routes, "token_model", MagicMock())
+    monkeypatch.setattr(auth_routes, "rate_limiter", MagicMock(is_rate_limited=lambda *a, **k: (False, 0, 0)))
+
+    # Apple verification imports jwt/requests INSIDE the function, so the source
+    # modules are the seam (same approach as test_apple_relay_nudge).
+    import jwt as pyjwt
+    import requests as http_requests
+    from jwt.algorithms import RSAAlgorithm
+
+    monkeypatch.setattr(pyjwt, "decode", lambda *a, **k: {"sub": "apple-sub", "email": "a@b.com"})
+    monkeypatch.setattr(pyjwt, "get_unverified_header", lambda *a, **k: {"kid": "k"})
+    monkeypatch.setattr(
+        http_requests, "get", lambda *a, **k: MagicMock(json=lambda: {"keys": [{"kid": "k", "kty": "RSA"}]})
+    )
+    monkeypatch.setattr(RSAAlgorithm, "from_jwk", staticmethod(lambda *a, **k: "key"))
+
+    users = MagicMock()
+    users.get_user_by_apple_id.return_value = {"id": "u-1", "email": "a@b.com"}
+    users.get_user_stats.return_value = {}
+    monkeypatch.setattr(auth_routes, "user_model", users)
+
+    return TestClient(app), auth_routes, users
+
+
+def test_apple_signin_exchanges_the_code_and_stores_the_token(apple_client, monkeypatch):
+    client, auth_routes, users = apple_client
+    monkeypatch.setattr(auth_routes.apple_signin, "is_configured", lambda: True)
+    monkeypatch.setattr(auth_routes.apple_signin, "exchange_authorization_code", lambda code: f"rt-for-{code}")
+
+    r = client.post("/auth/apple", json={"identityToken": "tok", "authorizationCode": "code-abc"})
+
+    assert r.status_code == 200
+    users.set_apple_refresh_token.assert_called_once_with("u-1", "rt-for-code-abc")
+
+
+def test_no_authorization_code_means_no_exchange(apple_client, monkeypatch):
+    """Builds that predate F5 keep working; they simply store nothing."""
+    client, auth_routes, users = apple_client
+    monkeypatch.setattr(auth_routes.apple_signin, "is_configured", lambda: True)
+
+    r = client.post("/auth/apple", json={"identityToken": "tok"})
+
+    assert r.status_code == 200
+    users.set_apple_refresh_token.assert_not_called()
+
+
+def test_a_failed_exchange_does_not_block_sign_in(apple_client, monkeypatch):
+    """The user came to talk to Eura. Losing revocation is recoverable on their
+    next sign-in; losing the sign-in is not."""
+    client, auth_routes, users = apple_client
+
+    def _boom(code):
+        raise signin.AppleSignInError("Apple code exchange returned 400")
+
+    monkeypatch.setattr(auth_routes.apple_signin, "is_configured", lambda: True)
+    monkeypatch.setattr(auth_routes.apple_signin, "exchange_authorization_code", _boom)
+
+    r = client.post("/auth/apple", json={"identityToken": "tok", "authorizationCode": "code-abc"})
+
+    assert r.status_code == 200
+    users.set_apple_refresh_token.assert_not_called()
+
+
+def test_unconfigured_deployment_skips_the_exchange_silently(apple_client, monkeypatch):
+    client, auth_routes, users = apple_client
+    monkeypatch.setattr(auth_routes.apple_signin, "is_configured", lambda: False)
+
+    r = client.post("/auth/apple", json={"identityToken": "tok", "authorizationCode": "code-abc"})
+
+    assert r.status_code == 200
+    users.set_apple_refresh_token.assert_not_called()
+
+
+def test_the_google_route_does_not_touch_apple(apple_client, monkeypatch):
+    """The regression this file exists for: the exchange block was originally
+    pasted into google_auth, whose request has no authorization_code at all."""
+    client, auth_routes, _ = apple_client
+    import inspect
+
+    google_source = inspect.getsource(auth_routes.google_auth)
+    assert "apple_signin" not in google_source
+    assert "authorization_code" not in google_source
+
+    apple_source = inspect.getsource(auth_routes.apple_auth)
+    assert "apple_signin.exchange_authorization_code" in apple_source
