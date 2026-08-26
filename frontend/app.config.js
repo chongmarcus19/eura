@@ -86,7 +86,9 @@ export default {
       infoPlist: {
         NSCameraUsageDescription:
           "Eura needs access to your camera to help you visualize and analyze your outfits.",
-        NSMicrophoneUsageDescription: "Eura uses your microphone for voice interaction.",
+        NSMicrophoneUsageDescription:
+          "Eura listens while you hold the orb so she can hear your styling questions and " +
+          "answer out loud. The mic is off the rest of the time.",
         NSSpeechRecognitionUsageDescription:
           "Eura uses speech recognition to understand your styling requests and questions.",
         NSPhotoLibraryUsageDescription:
