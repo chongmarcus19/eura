@@ -59,6 +59,7 @@ from controller.item_state import (
     _phrase_key,
     _promote_key,
     extract_item_phrases,
+    may_rename,
 )
 from controller.item_state import (
     denied_here as _denied_here,
@@ -655,7 +656,15 @@ def merge(
         existing.wants_replacement = existing.wants_replacement or row.wants_replacement
         existing.general_dislike = existing.general_dislike or row.general_dislike
         existing.shopping_interest = existing.shopping_interest or row.shopping_interest
-        if len(row.name) > len(existing.name):
+        # A RENAME MAY ADD AN IDENTIFYING COMPONENT AND MAY NEVER DELETE ONE.
+        #
+        # This was a bare longer-name assignment, and it is THE PATH PRODUCTION TAKES:
+        # S1 defect 1 was closed in `item_state._touch` and this second copy went
+        # untouched, so `name_collision` kept renaming a seeded `brown flannel shirt`
+        # to `heavier flannel from todd snyder` in live runs while the unit fixture
+        # passed. Found by re-running the pack after the board-43 widening and reading
+        # the row: key still `brown:flannel:shirt`, name Todd Snyder's.
+        if may_rename(existing.key, existing.name, row.key, row.name):
             existing.name = row.name
         # T1 — PROVENANCE IS NOT OVERWRITTEN BY A MERE MENTION. This line used to be
         # an unconditional `existing.raised_by = "user"`, which erased
