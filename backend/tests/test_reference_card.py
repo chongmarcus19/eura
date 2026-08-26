@@ -693,6 +693,31 @@ async def test_the_card_memory_window_is_three_turns_deep(on):
     assert _picked(cards) == [_img("Mariner Coat")], "the fourth turn back no longer suppresses"
 
 
+def test_the_outcome_record_does_not_leak_between_turns():
+    """A mutable default on a ContextVar is ONE SHARED LIST for every context that never calls
+    `.set()`, so it accumulates forever. Found in self-review, and the blast radius today is
+    nil — `resolve_reference_cards` is `extract_garments`'s only production caller and it
+    resets — which is exactly why it would have gone unnoticed until something else called the
+    extractor and started poisoning the next real turn's record.
+    """
+    import contextvars
+
+    from services.mart.reference_card import _CARD_OUTCOMES, card_outcomes
+
+    # Clear the AMBIENT var first. `copy_context()` copies whatever the current context holds,
+    # and an earlier test in this file has already run the resolver — so without this the
+    # first "turn" inherits that test's record and the assertion measures the wrong thing.
+    _CARD_OUTCOMES.set(None)
+
+    def one_turn(text):
+        ctx = contextvars.copy_context()
+        return ctx.run(lambda: (extract_garments(text), card_outcomes())[1])
+
+    assert [o["outcome"] for o in one_turn("Lose the blazer.")] == ["negated"]
+    assert [o["outcome"] for o in one_turn("Skip the watch.")] == ["negated"], "turn B must not carry turn A's record"
+    assert one_turn("A camp collar shirt works.") == [], "and a clean turn is clean"
+
+
 @pytest.mark.asyncio
 async def test_every_suppression_says_why_on_the_turn_record(on):
     """A gate that silently declines is indistinguishable from a feature that is switched off —

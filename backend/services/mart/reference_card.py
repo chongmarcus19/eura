@@ -983,8 +983,14 @@ def _spec_for(phrase: str) -> Any:
 #: and the backend serves more than one user at a time. Each gathered task gets a COPY of the
 #: context, so the var cannot be re-bound from inside one — but the copies share the list
 #: OBJECT, which is why the reset assigns a fresh list and the appends mutate in place.
-_CARD_OUTCOMES: contextvars.ContextVar[list[tuple[str, str]]] = contextvars.ContextVar(
-    "reference_card_outcomes", default=[]
+#: `default=None`, NOT `default=[]`. A mutable default on a ContextVar is one shared list for
+#: every context that never calls `.set()`, so it accumulates forever and leaks between turns.
+#: Proven in self-review: two direct `extract_garments` calls, never through the resolver, and
+#: the second one's outcomes sat on top of the first's. Production always resets — the resolver
+#: is `extract_garments`'s only prod caller — so the blast radius today is nil, which is
+#: exactly why it would have gone unnoticed until something else called the extractor.
+_CARD_OUTCOMES: contextvars.ContextVar[list[tuple[str, str]] | None] = contextvars.ContextVar(
+    "reference_card_outcomes", default=None
 )
 
 
@@ -994,13 +1000,19 @@ def card_outcomes() -> list[dict[str, str]]:
     Read by the harness capture path so a run artifact can say WHY a turn is quiet. Empty when
     `resolve_reference_cards` has not run in this context.
     """
-    return [{"outcome": o, "phrase": p} for o, p in _CARD_OUTCOMES.get()]
+    return [{"outcome": o, "phrase": p} for o, p in (_CARD_OUTCOMES.get() or [])]
 
 
 def _log(outcome: str, phrase: str, extra: str = "") -> None:
     logger.info("[REFCARD] outcome=%s phrase=%r%s", outcome, (phrase or "")[:60], extra)
     try:
-        _CARD_OUTCOMES.get().append((outcome, (phrase or "")[:60] + extra))
+        current = _CARD_OUTCOMES.get()
+        if current is None:
+            # A caller that did not come through `resolve_reference_cards`. Give it its own
+            # list rather than a shared one — see `_CARD_OUTCOMES`.
+            current = []
+            _CARD_OUTCOMES.set(current)
+        current.append((outcome, (phrase or "")[:60] + extra))
     except Exception:  # pragma: no cover - a diagnostic must never cost a card
         pass
 
