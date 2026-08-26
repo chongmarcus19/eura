@@ -106,6 +106,7 @@ from api.routes import (
     tracking_router,
     user_router,
     visual_qa_router,
+    voice_router,
     waitlist_router,
 )
 
@@ -308,6 +309,7 @@ async def lifespan(app: FastAPI):
                 # The first Mart drop must be tied to the onboarding inputs that produced it.
                 # This monotonic counter makes a late style write detectable server-side.
                 "063_add_mart_profile_version.sql",
+                "064_add_apple_refresh_token.sql",
             ]
 
             with db.get_connection() as conn:
@@ -572,6 +574,7 @@ app.include_router(style_signals_router)
 app.include_router(tracking_router)
 app.include_router(user_router)
 app.include_router(visual_qa_router)
+app.include_router(voice_router)
 app.include_router(waitlist_router)
 
 

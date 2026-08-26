@@ -15,6 +15,7 @@ from .profile import router as profile_router
 from .style_signals import router as style_signals_router
 from .tracking import router as tracking_router
 from .user import router as user_router
+from .voice import router as voice_router
 from .visual_qa import router as visual_qa_router
 from .waitlist import router as waitlist_router
 
@@ -32,6 +33,7 @@ __all__ = [
     "style_signals_router",
     "tracking_router",
     "user_router",
+    "voice_router",
     "visual_qa_router",
     "waitlist_router",
 ]

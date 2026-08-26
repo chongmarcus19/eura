@@ -292,6 +292,24 @@ class UserModel:
                 return self._row_to_user_dict(row)
             return None
 
+    def set_apple_refresh_token(self, user_id: str, refresh_token: str) -> None:
+        """Store the Apple refresh token so deletion can revoke it (audit F5)."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET apple_refresh_token = %s WHERE user_id = %s",
+                (refresh_token, user_id),
+            )
+
+    def get_apple_refresh_token(self, user_id: str) -> str | None:
+        """Read the stored Apple refresh token. None when the user never signed
+        in with Apple, or signed in before F5 shipped."""
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT apple_refresh_token FROM users WHERE user_id = %s", (user_id,))
+            row = cursor.fetchone()
+            return row["apple_refresh_token"] if row else None
+
     def delete_user(self, user_id: str) -> bool:
         """Delete user and all associated data."""
         with self.db.get_connection() as conn:

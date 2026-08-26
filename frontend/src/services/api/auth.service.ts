@@ -14,6 +14,7 @@ import {
 import { STORAGE_KEYS } from "./config";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getSecureItem } from "./secureStorage";
+import { clearHumeAccessToken } from "./voice.service";
 import {
   User,
   AuthResponse,
@@ -102,10 +103,14 @@ export async function signInWithGoogle(idToken: string): Promise<SocialAuthRespo
 export async function signInWithApple(
   identityToken: string,
   fullName?: string | null,
+  authorizationCode?: string | null,
 ): Promise<SocialAuthResponse> {
+  // authorizationCode is single-use and expires in minutes, so the backend
+  // exchanges it for a refresh token right now — that token is the only thing
+  // that lets account deletion call Apple's revoke endpoint later (audit F5).
   const response = await http.post<SocialAuthResponse>(
     "/auth/apple",
-    { identityToken, fullName: fullName ?? null },
+    { identityToken, fullName: fullName ?? null, authorizationCode: authorizationCode ?? null },
     false,
   );
 
@@ -132,6 +137,10 @@ export async function logout(): Promise<void> {
   } catch {
     // Best-effort — clearing local tokens is what matters
   } finally {
+    // The Hume token is account-scoped, not user-scoped, but it is still a live
+    // voice credential sitting in memory. Drop it with the session so the next
+    // user on this device does not inherit one (audit S5).
+    clearHumeAccessToken();
     await clearTokens();
   }
 }

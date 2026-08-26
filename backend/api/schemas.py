@@ -217,6 +217,10 @@ class AppleAuthRequest(BaseModel):
 
     identity_token: str = Field(..., alias="identityToken")
     full_name: str | None = Field(None, alias="fullName")
+    # Single-use and short-lived. Exchanged for a refresh token at sign-in so
+    # account deletion has something to revoke (audit F5). Optional: an older
+    # build that does not send it must still be able to sign in.
+    authorization_code: str | None = Field(None, alias="authorizationCode")
 
     class Config:
         populate_by_name = True

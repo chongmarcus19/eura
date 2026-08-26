@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from api.auth import get_current_user
 from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
+from services.apple import signin as apple_signin
 from services.onboarding.quiz_taste import normalize_quiz_preferences, synthesize_onboarding_anchor
 from services.storage import s3_storage
 from services.storage.closet_db import ClosetDatabase
@@ -414,6 +415,27 @@ async def delete_account(current_user: dict = Depends(get_current_user)) -> dict
     # — but it must not pass silently either, or the orphans are unrecoverable.
     # Loud log, then proceed: the prefix is in the log line, so a human can
     # finish the sweep by hand.
+    # Apple first, for the same reason S3 goes before the cascade: the refresh
+    # token lives on the users row, so once it is gone there is nothing left to
+    # revoke with (audit F5).
+    #
+    # Apple has required since June 2022 that an app offering account deletion
+    # and using Sign in with Apple call the REST revoke endpoint; reviewers have
+    # rejected under 5.1.1(v) for exactly this. Without it the user's Apple ID
+    # keeps Eura listed under Settings > Apple ID after the account is gone.
+    #
+    # Same failure posture as the S3 sweep: log and proceed. Deletion has to work.
+    try:
+        apple_refresh_token = user_model.get_apple_refresh_token(user_id)
+        if apple_refresh_token:
+            apple_signin.revoke_refresh_token(apple_refresh_token)
+            logger.info(f"Revoked Apple Sign-In token for user {user_id}")
+    except Exception as e:
+        logger.error(
+            f"APPLE REVOKE FAILED for user {user_id}: {e}. Proceeding with account deletion — "
+            f"Eura will remain listed under the user's Apple ID until they remove it by hand."
+        )
+
     try:
         removed = s3_storage.delete_user_objects(user_id)
         logger.info(f"Deleted {removed} S3 object(s) for user {user_id}")
