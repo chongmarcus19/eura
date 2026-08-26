@@ -239,3 +239,54 @@ class TestReplacementIntentBindsWithoutTheModel:
         states: dict = {}
         observe_user_turn(states, said, turn=1)
         assert not any(st.wants_replacement for st in states.values()), said
+
+
+class TestRouteCSecondHalfTheMergeRestamp:
+    """`merge` re-stamped provenance while exempting `closet` and not `eura`, so a row SHE
+    proposed became `user` the moment the model emitted anything that folded onto it.
+
+    Asserted in a commit message and never pinned by a test, which is the gap this closes. The
+    incoming row's own provenance is the authority — `validate` has already decided whether HE
+    named the garment — so the matrix is what matters, not any single case.
+    """
+
+    ROW = [{"name": "black chelsea boots", "ownership": "owned", "stance": "accepted"}]
+
+    def _merged(self, existing_raised_by: str, utterance: str):
+        from controller.item_extractor import merge, validate
+        from controller.item_state import ItemState
+
+        states = {
+            "black:chelsea:boot": ItemState(
+                name="black chelsea boots",
+                key="black:chelsea:boot",
+                ownership=OWNED,
+                raised_by=existing_raised_by,
+            )
+        }
+        merge(states, validate(self.ROW, turn=2, occasion=None, utterance=utterance), turn=2)
+        return states["black:chelsea:boot"]
+
+    def test_her_own_proposal_is_not_promoted_by_a_bare_confirm(self):
+        """The black-Chelsea case arriving through `merge` instead of through the constructor."""
+        st = self._merged("eura", "yeah those work")
+        assert st.raised_by == "eura"
+        assert st.speech_tier == "silent", "never spoken as owned"
+
+    def test_a_garment_he_names_does_promote_her_proposal(self):
+        """The upgrade is real evidence and must still happen — under-firing here would make
+        her hedge something he plainly said."""
+        st = self._merged("eura", "i have those boots")
+        assert st.raised_by == "user"
+        assert st.speech_tier == "natural"
+
+    @pytest.mark.parametrize("said", ["i have those boots", "yeah those work"])
+    def test_the_closet_is_never_downgraded_either_way(self, said):
+        """The exemption that was already there, pinned so the new condition cannot drop it:
+        a passing mention must not overwrite the closet's own knowledge of itself."""
+        from controller.item_state import RAISED_BY_CLOSET
+
+        assert self._merged(RAISED_BY_CLOSET, said).raised_by == RAISED_BY_CLOSET
+
+    def test_an_existing_user_row_stays_his(self):
+        assert self._merged("user", "yeah those work").raised_by == "user"

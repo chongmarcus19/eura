@@ -1778,13 +1778,19 @@ Top colors: {color_summary}.
             # session — the same split `last_shop_products` uses. Only carding turns push an
             # entry, so the window counts turns that showed something rather than turns that
             # happened, which is what "the same picture three turns running" actually means.
-            if cards and state is not None:
+            # GUARDED ON THE PICTURES, NOT ON THE CARDS. `cards` being truthy does not mean any
+            # of them carries an image, and an entry with no images burns one of the three
+            # window slots while suppressing nothing — so a genuine picture ages out a turn
+            # early. `_lookup` rejects an imageless row today, which is what keeps this
+            # unreachable in production and is exactly why it would not have been noticed.
+            shown = [str(c.get("image_url") or "").strip() for c in (cards or []) if isinstance(c, dict)]
+            shown = [u for u in shown if u]
+            if shown and state is not None:
                 from services.mart.reference_card import CARD_MEMORY_TURNS
 
-                shown = [str(c.get("image_url") or "") for c in cards if isinstance(c, dict)]
                 state.recent_card_images = [
                     *(getattr(state, "recent_card_images", None) or []),
-                    [u for u in shown if u],
+                    shown,
                 ][-CARD_MEMORY_TURNS:]
             return cards
         except Exception as e:

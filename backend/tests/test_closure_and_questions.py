@@ -145,6 +145,35 @@ class TestOneQuestionPerTurn:
         assert "indoors" not in out
         assert out.startswith("What shoes?")
 
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # Cutting leaves a fragment, or leaves nothing at all.
+            "What shoes? And?",
+            "Is it indoors? Or?",
+            "?",
+            "What shoes? What trousers? What jacket?",
+            "Navy. Sound right? Yeah?",
+            # And the ordinary shapes, which must come back unchanged rather than emptied.
+            "What about it?",
+            "",
+            "Navy chinos, white oxford, brown loafers.",
+        ],
+    )
+    def test_it_never_returns_silence_and_never_raises(self, said):
+        """THE INVARIANT FOR A MUTATING STAGE ON THE VOICE PATH, and the reason this is the one
+        rewriter change in the round that mutates rather than detects. An empty return is an
+        empty TTS utterance and the user simply hears nothing — strictly worse than the second
+        question shipping. A cut that empties the turn must give the turn back.
+
+        `_guard` is the backstop, but a stage that relies on the backstop for its ordinary
+        inputs is a stage that burns a `validity_fires` — which is a hard gate — every time it
+        fires."""
+        out = suppress_extra_questions(said)
+        assert isinstance(out, str)
+        assert out.strip() or not said.strip(), f"emptied {said!r}"
+        assert out.count("?") <= max(1, 0 if "?" not in said else 1)
+
     def test_the_first_question_is_the_one_kept_not_the_best_one(self):
         """Ranking them would need to know which answer changes the recommendation, which a
         detector cannot see. She leads with what she most wants to know."""
