@@ -15,9 +15,16 @@ THE SCOPE TRAP, because it decides whether hand-seeding works:
                 the refresh token once with the wider scope.
 
 This module works under EITHER. Under drive.file you see the app-uploaded set; re-mint with
-drive.readonly and the same code sees hand-seeded folders too, with no change here. list_folders()
-exists precisely so the failure is legible: if a folder you can see in the browser is missing from
-that listing, the scope is the reason, not the code.
+drive.readonly and the same code sees hand-seeded folders too, with no change here.
+
+AND THE SCOPE IS NOT ALWAYS THE ANSWER — that framing cost a week (board #520). "This folder is not
+visible" was written as though the scope were the only way to produce it, so when list_drive_images()
+said the Eura Test Images folder was invisible, everyone read the message and went to re-mint a token
+that had ALREADY carried drive.readonly since #516. The real cause was paging: name lookups scanned
+one 100-folder page of an account holding hundreds of `coach-*` run folders. Both causes are live,
+they are indistinguishable from the outside, and only one of them is the one in the error string —
+so before believing a scope diagnosis, run `python scripts/visual_qa_drive_auth.py --check`, which
+asks Google what the token actually holds instead of inferring it from a failure.
 
 WRITING (board #696): save_file() puts TEXT artifacts — audit reports and the shared state manifest
 — into Drive on the same credential. It is here rather than in its own module because the auth, the
@@ -74,25 +81,39 @@ def _client():
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
-def list_folders(svc: Any = None) -> list[dict[str, str]]:
+_MAX_FOLDER_PAGES = 20  # 100/page; a listing this long is a diagnostic, not a hot path
+
+
+def list_folders(svc: Any = None, name: str | None = None) -> list[dict[str, str]]:
     """Folders this credential can SEE. Under drive.file that is only app-created ones — which is the
     single most useful diagnostic here, because a folder visible in the browser but absent from this
     list means the scope is too narrow, not that the folder is missing.
+
+    PASS `name` WHENEVER YOU ARE LOOKING FOR ONE FOLDER. It filters SERVER-SIDE, and that is not an
+    optimization — it is the fix for board #520. This asked for a single page of 100 folders and let
+    callers scan it, which reads as "everything visible" only while the account is small. The mira
+    account now holds hundreds of app-created `coach-*` run folders, so "Eura Test Images" simply
+    fell off page one and every name lookup missed it: list_drive_images() reported the folder as
+    invisible and blamed the scope, on a token that had held drive.readonly since #516. The write
+    path failed worse — ensure_folder() would have CREATED a duplicate of a folder that already
+    existed. Unfiltered calls now page through (capped), so the diagnostic stops lying too.
 
     `svc` lets a caller that already built a client hand it in. Every _client() call REFRESHES THE
     TOKEN over the network, so a write that resolved its folder the naive way paid three round trips
     to Google's token endpoint before it sent a byte of the file."""
     svc = svc or _client()
-    res = (
-        svc.files()
-        .list(
-            q="mimeType='application/vnd.google-apps.folder' and trashed=false",
-            fields="files(id,name)",
-            pageSize=100,
-        )
-        .execute()
-    )
-    return [{"id": f["id"], "name": f["name"]} for f in res.get("files", [])]
+    q = "mimeType='application/vnd.google-apps.folder' and trashed=false"
+    if name:
+        q += f" and name = '{_q(name)}'"
+    out: list[dict[str, str]] = []
+    token = None
+    for _ in range(_MAX_FOLDER_PAGES):
+        res = svc.files().list(q=q, fields="nextPageToken,files(id,name)", pageSize=100, pageToken=token).execute()
+        out.extend({"id": f["id"], "name": f["name"]} for f in res.get("files", []))
+        token = res.get("nextPageToken")
+        if not token:
+            break
+    return out
 
 
 def _looks_like_id(folder: str) -> bool:
@@ -100,19 +121,24 @@ def _looks_like_id(folder: str) -> bool:
     return len(folder) > 25 and " " not in folder
 
 
-def resolve_folder(folder: str | None = None) -> str:
+def resolve_folder(folder: str | None = None, svc: Any = None) -> str:
     """Folder id from: an explicit id, a folder NAME, or EURA_TEST_IMAGES_FOLDER_ID. Names are
-    resolved so callers can say "Eura Test Images" without carrying an opaque id around."""
+    resolved so callers can say "Eura Test Images" without carrying an opaque id around.
+
+    The name goes to Drive as a filter rather than being matched against a page of folders here —
+    see list_folders() for why that distinction had teeth. The client-side comparison below stays,
+    because Drive's `name =` is not reliably case-sensitive and the caller's spelling is."""
     folder = folder or os.getenv("EURA_TEST_IMAGES_FOLDER_ID") or "Eura Test Images"
     if _looks_like_id(folder):
         return folder  # already an id
-    for f in list_folders():
+    for f in list_folders(svc, name=folder):
         if f["name"].lower() == folder.lower():
             return f["id"]
     raise DriveUnavailable(
         f"no folder named {folder!r} is visible to this credential. "
         "If it exists in the browser, the drive.file scope cannot see it — it only reaches "
-        "app-created folders. Re-mint the token with drive.readonly to reach hand-made ones."
+        "app-created folders. Re-mint the token with drive.readonly to reach hand-made ones "
+        "(scripts/visual_qa_drive_auth.py --check reports which scopes this token actually holds)."
     )
 
 
@@ -123,7 +149,7 @@ def list_images(folder: str | None = None) -> list[dict[str, str]]:
     if hit and time.time() - hit[0] < _CACHE_TTL:
         return hit[1]
     svc = _client()
-    fid = resolve_folder(folder)
+    fid = resolve_folder(folder, svc)  # same client: resolving used to refresh the token a second time
     q = f"'{fid}' in parents and trashed=false and (" + " or ".join(f"mimeType='{m}'" for m in _IMG_MIMES) + ")"
     # webViewLink is Drive's OWN canonical view URL — the one its web UI opens a file with — so the
     # caller never constructs drive.google.com/file/d/{id}/view by hand and never has to know that
@@ -181,7 +207,7 @@ def ensure_folder(folder: str, svc: Any = None) -> tuple[str, bool]:
     if _looks_like_id(folder):
         return folder, False  # an explicit id is taken at its word, same as resolve_folder
     svc = svc or _client()
-    for f in list_folders(svc):
+    for f in list_folders(svc, name=folder):
         if f["name"].lower() == folder.lower():
             return f["id"], False
     made = (
@@ -330,7 +356,7 @@ def read_file(filename: str, folder: str) -> dict[str, Any]:
 
     fid = folder if _looks_like_id(folder) else None
     if fid is None:
-        match = [f for f in list_folders(svc) if f["name"].lower() == folder.lower()]
+        match = [f for f in list_folders(svc, name=folder) if f["name"].lower() == folder.lower()]
         if not match:
             return {
                 "found": False,
