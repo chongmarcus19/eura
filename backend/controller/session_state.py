@@ -3,6 +3,7 @@ Tracks conversation context, recent actions, and temporary data.
 """
 
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -173,6 +174,17 @@ class SessionState:
     # ============================================
 
     current_frame: bytes | None = None
+    #: A2 — monotonic stamps for the ORDERING question (board #2 amendment 1): does the
+    #: invocation frame arrive before or after the utterance the verdict answers, and what
+    #: fraction of the prewarm is hidden behind the user speaking?
+    #:
+    #: NEITHER SIDE OF THAT QUESTION HAS EVER BEEN MEASURED. The round's headline latency
+    #: number treats `looked` and `spoke` as serial; the plan asserted they overlap. Both
+    #: were assumptions, and the topology baseline everyone cites measures phase DURATIONS,
+    #: not ordering. These three numbers are what settles it, and until they land neither
+    #: "13.8s is the wait" nor "the vision path is not the problem" is a finding.
+    frame_arrived_at: float | None = None
+    prewarm_completed_at: float | None = None
     """Latest camera frame for outfit rating"""
 
     frame_timestamp: datetime | None = None
@@ -533,6 +545,17 @@ class SessionState:
         self.current_frame = frame_data
         self.frame_timestamp = datetime.now()
         self.frame_provenance = provenance
+        # A2 (board CAMERA-AND-IMAGE-TESTING) — WHEN, on a monotonic clock. `frame_timestamp`
+        # above is a wall-clock datetime for display; this is for arithmetic against the
+        # turn clock, and a wall clock can step backwards under NTP mid-measurement.
+        #
+        # Written HERE rather than in hume.py because this is the ONE writer both prod and
+        # the sim reach (camera_transport.receive_invocation_frame -> set_frame -> here).
+        # The last time a camera fact lived only on the transport, the sim could not
+        # exercise speculative scoring at all and nobody noticed because the sim looked
+        # green.
+        self.frame_arrived_at = time.monotonic()
+        self.prewarm_completed_at = None
         self.touch()  # Update activity timestamp
 
     def set_frame(self, frame_data: bytes, provenance: str = "camera"):
@@ -604,6 +627,11 @@ class SessionState:
         self.latest_verdict = verdict
         self.verdict_timestamp = datetime.now()
         self.latest_verdict_frame_hash = frame_hash if verdict is not None else None
+        # A2 — when the prewarm finished, on the same monotonic clock as `frame_arrived_at`.
+        # Only on a real verdict: clearing is not a completion, and stamping it on a clear
+        # would report a prewarm that finished instantly.
+        if verdict is not None:
+            self.prewarm_completed_at = time.monotonic()
 
     def get_verdict(self) -> dict | None:
         """The verdict artifact to feed coaching THIS turn, or None. SESSION-LIVED: unlike
@@ -616,6 +644,45 @@ class SessionState:
     def get_verdict_frame_hash(self) -> str | None:
         """The fingerprint of the photo get_verdict()'s artifact was computed for, or None."""
         return self.latest_verdict_frame_hash
+
+    def prewarm_ordering(self, turn_started_at: float | None = None) -> dict | None:
+        """A2 — the ordering answer for THIS frame, or None when there is nothing to say.
+
+        THE QUESTION, verbatim from board #2 amendment 1: does the invocation frame arrive
+        before or after the utterance the verdict answers, and what fraction of the prewarm
+        is hidden behind the user speaking?
+
+        `turn_started_at` is the monotonic stamp taken when the coaching turn opened, which
+        is the best available proxy for END OF UTTERANCE — the CLM turn begins when Hume
+        delivers a transcript, and Hume delivers a transcript when the user stops talking.
+        It is a proxy and it is named as one: it includes Hume's own STT and end-of-turn
+        silence window, so `prewarm_hidden_ms` is a slight OVER-estimate of what hides.
+        Erring that way is deliberate — it biases against my own hypothesis rather than for
+        it, so a result that still says "mostly blocking" is trustworthy.
+
+        Returns monotonic-derived milliseconds only. No wall clock, no absolute times: the
+        question is about intervals, and a wall clock can step under NTP mid-measurement.
+        """
+        if self.frame_arrived_at is None:
+            return None
+        out: dict = {"frame_arrived": True}
+        if self.prewarm_completed_at is not None:
+            out["prewarm_ms"] = round((self.prewarm_completed_at - self.frame_arrived_at) * 1000)
+        if turn_started_at is None:
+            return out
+        gap_ms = round((turn_started_at - self.frame_arrived_at) * 1000)
+        # NEGATIVE means the turn opened BEFORE the photo landed — he spoke, she asked to
+        # look, and the frame arrived during her reply. That is the ordering CD predicted,
+        # and it must be reported as a signed number rather than clamped: clamping would
+        # make the two orderings indistinguishable, which is the whole question.
+        out["frame_before_utterance_end_ms"] = gap_ms
+        out["frame_arrived_first"] = gap_ms >= 0
+        if self.prewarm_completed_at is not None:
+            hidden = min(self.prewarm_completed_at, turn_started_at) - self.frame_arrived_at
+            out["prewarm_hidden_ms"] = max(0, round(hidden * 1000))
+            total = out.get("prewarm_ms") or 0
+            out["prewarm_hidden_share"] = round(out["prewarm_hidden_ms"] / total, 3) if total else None
+        return out
 
     # ---- camera trail ----
     _CAMERA_EVENTS_MAX = 60
@@ -699,6 +766,10 @@ class SessionState:
         self.current_frame = None
         self.frame_timestamp = None
         self.frame_provenance = None
+        # A2 — cleared with the frame they describe. A stamp that outlives its photo would
+        # report the NEXT frame as having arrived before the session started.
+        self.frame_arrived_at = None
+        self.prewarm_completed_at = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None
         # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it

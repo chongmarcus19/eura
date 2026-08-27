@@ -121,6 +121,37 @@ def _current_turn_index() -> int:
         return 0
 
 
+def _note_prewarm_ordering(state) -> dict | None:
+    """A2 — write this turn's frame-vs-utterance ordering onto the turn record.
+
+    THE QUESTION THIS SETTLES (board #2 amendment 1). The round's headline latency number
+    treats `looked` and `spoke` as serial; the approved plan asserted they overlap. Both
+    were assumptions. The topology baseline everyone cites measures phase DURATIONS and
+    says nothing about ordering, and the harness cannot settle it either — `verdict_photo`
+    pins the photo and the utterance to one turn, so a harness run answers "fully blocking"
+    by construction. It has to be measured HERE, on the live path, or not at all.
+
+    `TurnRecord.started_at` is the proxy for end-of-utterance and is named as one in
+    `prewarm_ordering`: the CLM turn opens when Hume delivers a transcript, and Hume
+    delivers a transcript when the user stops talking.
+
+    MODULE-LEVEL and never raises, for the same two reasons `_persist_verdict_artifact`
+    below is: it needs nothing from the instance, and a measurement added to answer a
+    question must never cost a user their coaching turn.
+    """
+    try:
+        from services.observability import turn_record
+
+        rec = turn_record.current()
+        ordering = state.prewarm_ordering(getattr(rec, "started_at", None) if rec else None)
+        if ordering is not None:
+            turn_record.note(prewarm_ordering=ordering)
+        return ordering
+    except Exception:  # noqa: BLE001 — detect-only; never costs the turn
+        logger.debug("[A2_ORDERING] skipped", exc_info=True)
+        return None
+
+
 def _persist_verdict_artifact(art, pending: list | None = None) -> None:
     """Write the finished read to verdict_artifacts. Fire-and-forget, isolated (board #586).
 
@@ -1311,6 +1342,16 @@ class RatingHandlersMixin:
         - Case B (occasion known): partial read gives warm reaction, no
           question. Next turn consumes the deep read.
         """
+        # A2 (board CAMERA-AND-IMAGE-TESTING, amendment 1) — THE ORDERING ANSWER, recorded
+        # at the top of the one handler every photo turn goes through. Detect-only: it reads
+        # two monotonic stamps and writes a payload key. Nothing branches on it.
+        #
+        # It goes BEFORE the frame check on purpose. A turn with no frame is exactly the case
+        # where "the photo never arrived" and "the photo arrived after she was asked" have to
+        # be distinguishable, and a note that only fires on the happy path would be blind to
+        # the more interesting half.
+        _note_prewarm_ordering(self.state)
+
         # Frame availability check
         if not self.state.current_frame:
             if not self.camera_active:
