@@ -53,7 +53,19 @@ _WEIGHTED_AXES: tuple[str, ...] = (
     "junk_rate",
     "legitimacy",
 )
-_DIAGNOSTIC_AXES: tuple[str, ...] = ("allowlist_compliance", "link_validity")
+# Reported, weighs nothing — for three different reasons, which is why they are commented
+# individually rather than treated as one bucket:
+#   allowlist_compliance — measures graph MEMBERSHIP, not brand quality (`4c16050f`).
+#   link_validity        — network-dependent; excluded by long-standing design.
+#   price_sanity         — NEW and deliberately unweighted ON ARRIVAL. It is a real quality
+#       signal and it is the provenance-independent one this workstream needed, but adding a
+#       weighted axis re-scores every historical run and breaks comparability with the locked
+#       `brand_gate_filtered` baseline (the +0.083/+0.075 pinned in engine.py) — the exact
+#       hazard the coverage guard below exists to catch. It ships as a reported axis and as a
+#       hard FLOOR (a widening step that lowers it is reverted), and weighting it is a separate
+#       decision that requires a re-baseline. Same discipline `legitimacy` was held to before it
+#       earned its 0.30.
+_DIAGNOSTIC_AXES: tuple[str, ...] = ("allowlist_compliance", "link_validity", "price_sanity")
 _ALL_AXES: tuple[str, ...] = _WEIGHTED_AXES + _DIAGNOSTIC_AXES
 
 # Bounded in-process cache so inspect_result() can re-open a recent run.
@@ -136,6 +148,7 @@ async def run_spec(
         grader.grade_retrieval(products, spec),
         grader.grade_constraints(products, spec),
         grader.grade_junk(products),
+        grader.grade_price_sanity(products, spec),
         grader.grade_allowlist(products),
         grader.grade_legitimacy(products),
         grader.grade_links(products, check_links=check_links),

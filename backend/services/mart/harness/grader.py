@@ -184,6 +184,77 @@ def grade_constraints(products: list[Product], spec: Any) -> AxisResult:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Axis — price sanity (deterministic, provenance-INDEPENDENT)
+# ---------------------------------------------------------------------------
+
+# Fraction of a category's authored band below which a listing is not plausibly the thing it
+# claims to be. MEASURED against the bands in `brand_gate._CATEGORY_PRICE_BAND`: `tees` bands at
+# $70, so the floor is $7 — below that a "merino tee" is a counterfeit, a doll-sized listing, or
+# a dropship bait price. `outerwear` bands at $300 -> $30, which a real coat clears everywhere
+# including deep clearance.
+#
+# DELIBERATELY LOOSE. The false-flag direction is the dangerous one, exactly as
+# `retrieval/guard.py` argues for silhouettes: a missed implausible price shows one bad card, a
+# false flag penalises a genuine sale item and nothing downstream can tell the two apart. One
+# tenth of the band is well under any legitimate clearance and still catches the $4 "wool coat".
+_PRICE_FLOOR_FRACTION = 0.10
+
+
+def grade_price_sanity(products: list[Product], spec: Any) -> AxisResult:
+    """Share of results whose price is PLAUSIBLE for the category they were retrieved for.
+
+    THE GAP THIS FILLS. `constraint_satisfaction` checks the CEILING (is it within budget) and
+    the engine's constraint filter enforces the same direction. Nothing checked the FLOOR — and
+    the floor is where counterfeits, dropship listings and mis-categorised accessories live. A
+    $12 "cashmere overcoat" passes every existing axis: it is in budget, it is not junk by
+    domain, its silhouette is right, and the taste judge sees a plausible title.
+
+    PROVENANCE-INDEPENDENT BY CONSTRUCTION, which is the reason it exists. It reads only the
+    listing's own price and the category's authored band — never the brand graph, never the
+    brand at all. So it is a quality signal that a widened, off-graph feed can win on, unlike
+    `allowlist_compliance`, which an off-graph result can only ever lose.
+
+    `unknown` (no price, or a category with no band) is NOT a failure — same discipline as
+    `_check_constraints`' size check. An unbanded category yields applicable=False rather than a
+    vacuous 1.0, so a missing band reads as "not measured" instead of "measured as perfect".
+    """
+    from services.mart.harness.brand_gate import price_band_for
+
+    category = getattr(spec, "category", None)
+    band = price_band_for(category)
+    if band is None:
+        return AxisResult(
+            "price_sanity",
+            applicable=False,
+            score=None,
+            detail={"reason": f"no authored price band for category {category!r}"},
+        )
+    floor = band * _PRICE_FLOOR_FRACTION
+    checked = [p for p in products if p.price_amount is not None and p.price_amount > 0]
+    if not checked:
+        return AxisResult(
+            "price_sanity",
+            applicable=False,
+            score=None,
+            detail={"reason": "no priced results", "band": band, "floor": floor, "total": len(products)},
+        )
+    implausible = [p for p in checked if p.price_amount < floor]
+    return AxisResult(
+        "price_sanity",
+        applicable=True,
+        score=1.0 - len(implausible) / len(checked),
+        detail={
+            "band": band,
+            "floor": round(floor, 2),
+            "checked": len(checked),
+            "unpriced": len(products) - len(checked),
+            "implausible": len(implausible),
+            "examples": [{"title": p.title[:60], "price": p.price_amount, "source": p.source} for p in implausible[:3]],
+        },
+    )
+
+
 def grade_junk(products: list[Product]) -> AxisResult:
     if not products:
         return AxisResult(

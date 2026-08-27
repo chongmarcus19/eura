@@ -1709,3 +1709,83 @@ def test_requery_omits_widening_for_a_category_aware_engine_that_does_not_take_i
     run_spec_through_engine(_thin_spec(), "brand_gate_filtered", fn, counters={})
     assert "widening" not in calls[1]["kwargs"]
     assert calls[1]["kwargs"]["need_category"] == "streetwear_sneakers"
+
+
+# ---------------------------------------------------------------------------
+# price_sanity — the FLOOR direction nothing else checked
+# ---------------------------------------------------------------------------
+
+
+def _priced(price, category_title="Wool Overcoat"):
+    return Product.from_raw(
+        {
+            "product_id": f"p{price}",
+            "title": category_title,
+            "brand": "Somebrand",
+            "price": f"${price}",
+            "source": "example.com",
+        }
+    )
+
+
+def _spec_for(category, **kw):
+    return ProductSpec(spec_id="ps", query="a coat", intent="vouched", category=category, **kw)
+
+
+def test_price_sanity_flags_implausibly_cheap_listing():
+    """A $12 'wool overcoat' passes every OTHER axis — in budget, not junk by domain,
+    right silhouette, plausible title. This is the axis that catches it."""
+    res = grader.grade_price_sanity([_priced(12), _priced(240)], _spec_for("outerwear"))
+    assert res.applicable
+    assert res.detail["band"] == 300.0 and res.detail["floor"] == 30.0
+    assert res.detail["implausible"] == 1
+    assert abs(res.score - 0.5) < 1e-9
+    assert res.detail["examples"][0]["price"] == 12.0
+
+
+def test_price_sanity_does_not_punish_a_genuine_sale():
+    """Deliberately loose: one tenth of the band clears any legitimate clearance price.
+    The false-flag direction is the dangerous one (see retrieval/guard.py's discipline)."""
+    res = grader.grade_price_sanity([_priced(35), _priced(31)], _spec_for("outerwear"))
+    assert res.applicable and res.score == 1.0
+
+
+def test_price_sanity_is_provenance_independent():
+    """The whole point of the axis: an off-graph brand can WIN on it. Identical prices,
+    one curated brand and one nobody has ever vouched for, must score identically —
+    otherwise it is allowlist_compliance wearing a different name."""
+    on_graph = Product.from_raw(
+        {"product_id": "a", "title": "Wool Overcoat", "brand": "Filson", "price": "$240", "source": "filson.com"}
+    )
+    off_graph = Product.from_raw(
+        {"product_id": "b", "title": "Wool Overcoat", "brand": "Nobody Ever Heard", "price": "$240", "source": "x.com"}
+    )
+    a = grader.grade_price_sanity([on_graph], _spec_for("outerwear"))
+    b = grader.grade_price_sanity([off_graph], _spec_for("outerwear"))
+    assert a.applicable and b.applicable and a.score == b.score == 1.0
+
+
+def test_price_sanity_unbanded_category_is_not_applicable_not_perfect():
+    """An unbanded category must read as 'not measured', never as 'measured as perfect' —
+    the same distinction feed.py's coverage block insists on."""
+    res = grader.grade_price_sanity([_priced(12)], _spec_for("dresses"))
+    assert res.applicable is False and res.score is None
+
+
+def test_price_sanity_unpriced_results_are_not_failures():
+    """No price is unknown, not a fail — same discipline as the size check in
+    _check_constraints. All-unpriced yields applicable=False rather than a vacuous score."""
+    unpriced = Product.from_raw({"product_id": "u", "title": "Wool Overcoat", "brand": "X", "source": "x.com"})
+    res = grader.grade_price_sanity([unpriced], _spec_for("outerwear"))
+    assert res.applicable is False and res.score is None
+    mixed = grader.grade_price_sanity([unpriced, _priced(240)], _spec_for("outerwear"))
+    assert mixed.applicable and mixed.score == 1.0 and mixed.detail["unpriced"] == 1
+
+
+def test_price_sanity_is_unweighted_on_arrival():
+    """It ships reported-and-floored, NOT weighted: adding a weighted axis re-scores every
+    historical run and breaks the locked brand_gate_filtered baseline."""
+    assert "price_sanity" in runner._DIAGNOSTIC_AXES
+    assert "price_sanity" not in runner._WEIGHTED_AXES
+    for intent_weights in grader._WEIGHTS.values():
+        assert "price_sanity" not in intent_weights

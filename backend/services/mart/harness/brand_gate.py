@@ -197,6 +197,20 @@ def has_price_band(category: str) -> bool:
     return category in _CATEGORY_PRICE_BAND
 
 
+def price_band_for(category: str | None) -> float | None:
+    """The authored cold-start ceiling for `category`, or None when it has no band.
+
+    The public accessor for `_CATEGORY_PRICE_BAND`. Only the `has_price_band` boolean was
+    exported before, so a caller wanting the VALUE had to import a private name — and the one
+    caller that wants it is `grader.grade_price_sanity`, which needs the number to judge the
+    FLOOR direction (a $14 "wool overcoat" is a counterfeit or a dropship listing) rather than
+    the ceiling direction the budget filter already enforces.
+    """
+    if not category:
+        return None
+    return _CATEGORY_PRICE_BAND.get(category)
+
+
 # Map free-text taste_identity fragments to brand-graph taste_direction tags.
 # Substring match against the lowercased taste string; a graph tag named
 # literally in the string is also picked up directly.
