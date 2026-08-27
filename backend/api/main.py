@@ -428,7 +428,73 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"MiraController warm-up failed (will retry on first request): {e}")
 
-    asyncio.create_task(_warmup_mira())
+    async def _warmup_intent_client():
+        """Open the classifier's HTTPS connection before a user is waiting on it.
+
+        The singleton OpenAIClient is built lazily on the first classify, so turn 1
+        pays client construction + DNS + TLS inside the turn. Measured on the
+        2026-08-27 trace: classify_ms=2299 on the session's first real utterance
+        against 868-1048ms on every turn after it. Same call, ~1.3s of it setup.
+        One throwaway completion here moves that cost off the user's clock.
+        """
+        try:
+            from controller.intent_classifier import _get_intent_client
+
+            await _get_intent_client().analyze_with_text_async("ping", max_tokens=1)
+            logger.info("Intent classifier connection warmed up")
+        except Exception as e:
+            logger.warning(f"Intent client warm-up failed (non-fatal): {e}")
+
+    async def _warmup_coaching_cache():
+        """Write the coaching prompt's stable core into Anthropic's prompt cache.
+
+        The core block is ~17k tokens and identical for every user and every turn
+        (prefix_hash core:7fbf5fb9 across the whole trace) — but the first request
+        after a container start finds it cold and pays cache_write on all of it:
+        coaching_latency_ms=3195 with cache_read=0, against 2102 once the core and
+        tail are both resident. Sending the same core text here makes the cache
+        entry before anyone connects.
+
+        Deliberately narrow: only the CORE block is warmable. The conditional tail
+        varies with camera/FSM/taste state and the per-turn suffix changes every
+        turn by design, so neither is a startup concern. Anthropic's ephemeral
+        cache lives ~5 minutes, which covers the post-deploy window this exists
+        for; after that real traffic keeps it warm on its own.
+        """
+        try:
+            from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
+
+            core = PersonaClient._core_section_body()
+            if not core:
+                logger.warning("Coaching cache warm-up skipped — no core prompt sections")
+                return
+            # core + a non-empty tail + the marker, so _anthropic_system_blocks takes
+            # the three-block path and the FIRST cached block is byte-identical to the
+            # one a real turn sends. A different split would cache a different prefix
+            # and buy nothing.
+            system_message = f"{core}\n\n[warmup]{_SESSION_CONTEXT_MARKER}\nwarmup"
+            await PersonaClient(task="persona_response").analyze_with_text_async(
+                "ping", max_tokens=1, system_message=system_message
+            )
+            logger.info("Coaching prompt cache warmed up")
+        except Exception as e:
+            logger.warning(f"Coaching cache warm-up failed (non-fatal): {e}")
+
+    async def _warmup_llm_paths():
+        # After the controller import chain, because both callees import through it.
+        await _warmup_mira()
+        # Concurrent: independent providers, and neither blocks serving.
+        await asyncio.gather(
+            _warmup_intent_client(),
+            _warmup_coaching_cache(),
+            return_exceptions=True,
+        )
+
+    if os.getenv("DISABLE_LLM_WARMUP", "").strip().lower() in {"1", "true"}:
+        logger.info("LLM warm-up disabled (DISABLE_LLM_WARMUP)")
+        asyncio.create_task(_warmup_mira())
+    else:
+        asyncio.create_task(_warmup_llm_paths())
 
     yield
 
