@@ -54,6 +54,78 @@ with contextlib.redirect_stdout(sys.stderr):
     # tools and the app REST feed can't drift on config/ratio/look-set.
     from services.mart.mart_factory import MART_CONFIG
 
+# --- retrieval PRESETS: toggle the brand-diversity flags per call ------------------------
+#
+# CD drives the labelling round from the harness and needs both arms without touching Railway
+# or restarting the box. The four flags are already independent and default off, so this is a
+# parameter wired through to the config assembly, not a design.
+#
+# WHY A PATCH RATHER THAN AN ARGUMENT. Every one of these is read late, off `utils.config`, at
+# the moment the decision is made — `catalog_retriever` for the two Catalog flags,
+# `engine._retailer_rank` for the storefront tier, `feed._reserve_offgraph_slot` for the reserve.
+# Threading a config object through all four call sites would mean changing production
+# signatures to serve a harness toggle. Patching the module attributes for the duration of one
+# call reaches all four and leaves the shipped code untouched.
+#
+# PROCESS-WIDE FOR THE DURATION OF THE CALL, and that is the one real limitation. The harness
+# builds needs concurrently INSIDE a call, which is fine — they all want the same preset — but
+# two DIFFERENT presets running concurrently in one process would see each other. The tools are
+# fired one at a time from Claude Desktop, so this holds; it is stated because a future parallel
+# sweep would silently violate it.
+#
+# `production` is not "no flags" — it is what Railway actually has set, confirmed by Wahab
+# 2026-08-27: every retrieval flag true, EURA_CATALOG_MIN_SURVIVING unset (so the code default
+# of 3 applies, and the count-based thinness fallback HAS been silently active in prod all
+# along — it was never absent).
+RETRIEVAL_PRESETS: dict[str, dict[str, Any]] = {
+    "production": {
+        "EURA_CATALOG_TIER2_UNGATED": True,
+        "EURA_CATALOG_BRAND_THINNESS": False,
+        "EURA_CATALOG_DUAL_CALL": False,
+        "EURA_MART_STOREFRONT_DEPTH": False,
+    },
+    "diversity": {
+        "EURA_CATALOG_TIER2_UNGATED": True,
+        "EURA_CATALOG_BRAND_THINNESS": True,
+        "EURA_CATALOG_DUAL_CALL": True,
+        "EURA_MART_STOREFRONT_DEPTH": True,
+    },
+}
+
+
+@contextlib.contextmanager
+def _retrieval_preset(name: str):
+    """Apply a named flag preset for the duration of one tool call, then restore.
+
+    Empty name is a NO-OP — the ambient environment wins, so every existing caller and every
+    tool that does not pass the parameter is byte-identical to before this existed.
+    """
+    if not name:
+        yield {}
+        return
+    if name not in RETRIEVAL_PRESETS:
+        raise ValueError(f"unknown retrieval preset {name!r}; expected one of {sorted(RETRIEVAL_PRESETS)}")
+    import utils.config as cfg
+
+    overrides = RETRIEVAL_PRESETS[name]
+    # Restore by SENTINEL, not by value: a flag that was never defined on the module must be
+    # deleted again rather than written back as False, or the preset would permanently create
+    # attributes and the "no-op" contract above would quietly stop being true.
+    _MISSING = object()
+    previous = {k: getattr(cfg, k, _MISSING) for k in overrides}
+    for k, v in overrides.items():
+        setattr(cfg, k, v)
+    logger.info("retrieval_preset applied name=%s flags=%s", name, overrides)
+    try:
+        yield dict(overrides)
+    finally:
+        for k, old in previous.items():
+            if old is _MISSING:
+                delattr(cfg, k)
+            else:
+                setattr(cfg, k, old)
+
+
 mcp = FastMCP("eura-mart-harness")
 
 
@@ -2053,6 +2125,7 @@ async def feed(
     report: bool = False,
     report_all: bool = False,
     show: bool = False,
+    retrieval_preset: str = "",
 ) -> Any:
     """Build a curated, scored FEED for a simulated user — the proactive mart surface.
     The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
@@ -2079,8 +2152,13 @@ async def feed(
     (the card grid) AND return the inline Image board for CD — both see the same feed at
     once, in one call, no separate open_report step. Every run appends to the calibration
     log (board #66) for the Wahab+CD judge-calibration loop.
+
+    `retrieval_preset` toggles the brand-diversity flags for THIS CALL only, without touching
+    Railway or restarting the box — `production` (what Railway actually has set) or `diversity`
+    (all four diversity flags on). Empty (the default) is a no-op: the ambient environment wins
+    and the call is byte-identical to before the parameter existed. See RETRIEVAL_PRESETS.
     """
-    with contextlib.redirect_stdout(sys.stderr):
+    with contextlib.redirect_stdout(sys.stderr), _retrieval_preset(retrieval_preset):
         from services.mart.harness.personas import get_persona, list_personas
 
         _kw = dict(top_n=top_n, config=config, with_taste=with_taste, judge=judge, log=log)
@@ -2168,6 +2246,7 @@ async def blended_feed(
     embed_images: bool = True,
     report: bool = False,
     show: bool = False,
+    retrieval_preset: str = "",
 ) -> Any:
     """Build a BLENDED feed — the proactive feed as a BLEND of origins (founder #182,
     CD #188/#189), NEVER all-looks. Default ~2 look CONTAINERS + ~7 standalone pieces =
@@ -2195,8 +2274,17 @@ async def blended_feed(
     AND returns the inline board (the paired-review path). When no looks are loaded
     (eura_mart_looks.json empty/absent — it lands via the unmerged looks PR #270), the
     report + board carry a FLAG telling Marcus what to merge to light up the looks half.
-    Needs SERPAPI_KEY for real products."""
-    with contextlib.redirect_stdout(sys.stderr):
+    Needs SERPAPI_KEY for real products.
+
+    `retrieval_preset` toggles the brand-diversity flags for THIS CALL only, without touching
+    Railway or restarting the box — `production` (what Railway actually has set) or `diversity`
+    (all four diversity flags on). Empty (the default) is a no-op: the ambient environment wins
+    and the call is byte-identical to before the parameter existed. See RETRIEVAL_PRESETS.
+
+    NOTE FOR THE LABELLING ROUND: the off-graph cards that surfaced in the 2026-08-27 flags-on
+    run landed 11-of-16 inside LOOKS, which carry no brand cap of any kind, so this tool — not
+    `feed` — is where the diversity arm's real output shows up."""
+    with contextlib.redirect_stdout(sys.stderr), _retrieval_preset(retrieval_preset):
         from services.mart.harness.feed_blend import build_blended_feed
         from services.mart.harness.looks import get_look, get_look_set
         from services.mart.harness.personas import get_persona, list_personas
