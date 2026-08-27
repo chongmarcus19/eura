@@ -21,6 +21,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { prefetchFeed } from "../services/api/mart.service";
 import { ONBOARDING_KEYS } from "../services/api/config";
+import { resolveRootAuthRoute } from "./rootAuthRoute";
 import { HangerLoader } from "../components/ui/HangerLoader";
 
 // Import screens
@@ -176,9 +177,8 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
   const insets = useSafeAreaInsets();
   const { beatsActive } = useSidebar();
 
-  // Onboarding and the dedicated first conversation own the whole screen.
-  // Their overlays already render full-bleed, so hiding the tab bar removes
-  // navigation targets that would otherwise sit outside those overlays.
+  // The authored onboarding beats own the whole screen. Their overlay renders
+  // full-bleed, so hiding the tab bar removes navigation targets outside it.
   if (beatsActive) return null;
 
   return (
@@ -276,9 +276,8 @@ function MainNavigator() {
             // removed the buttons but left the swipe, so a user could slide out of
             // their first conversation with Eura into the Mart feed mid-sentence.
             //
-            // beatsActive is mirrored from LiveScreen's isOnboardingExperienceActive
-            // (= areBeatsActive || firstSessionStageActive), so this covers the first
-            // session stage as well as the beats.
+            // beatsActive is mirrored from LiveScreen's areBeatsActive. The
+            // first conversation now happens on the normal Eura page.
             swipeEnabled: !beatsActive,
             // Match a tab press to the pager's native horizontal swipe transition.
             animationEnabled: true,
@@ -367,33 +366,24 @@ export function RootNavigator() {
     );
   }
 
-  // Determine initial route: show onboarding if not authenticated OR if authenticated but hasn't completed onboarding
-  const initialRoute = isAuthenticated && hasCompletedOnboarding ? "Main" : "Onboarding";
+  const rootRoute = resolveRootAuthRoute(isAuthenticated, hasCompletedOnboarding);
 
-  // The `key` is load-bearing: it is what makes logout navigate.
-  //
-  // `initialRouteName` is read once per mount, so a signed-out user sitting on Main
-  // stays on Main — logout() only calls setUser(null), it never navigates. That used
-  // to work by accident: logout set the shared `isLoading`, the loader above replaced
-  // the whole navigator, and the remount recomputed initialRouteName as "Onboarding".
-  // Gating that loader on isBootstrapping (so a FAILED login stops destroying the
-  // form) removed the accident and left logout stranded on Main with a null user,
-  // rendering as "Guest User".
-  //
-  // Keying on isAuthenticated remounts on real auth transitions and only those:
-  // logout and deleteAccount flip it true->false and land on Onboarding; login and
-  // register flip it false->true exactly as the old loader remount did. A failed
-  // login does not change it, so the form survives — which was the point.
+  // Register exactly one side of the auth boundary. `initialRouteName` plus a
+  // navigator key was not strong enough here: native navigator state could remain
+  // parked on Main after `user` became null, leaving Profile rendered as "Guest
+  // User". With Main absent from the signed-out tree, that state is impossible.
   return (
     <Stack.Navigator
-      key={isAuthenticated ? "authenticated" : "signed-out"}
+      key={rootRoute}
       screenOptions={{
         headerShown: false,
       }}
-      initialRouteName={initialRoute}
     >
-      <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-      <Stack.Screen name="Main" component={MainNavigator} />
+      {rootRoute === "Onboarding" ? (
+        <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+      ) : (
+        <Stack.Screen name="Main" component={MainNavigator} />
+      )}
     </Stack.Navigator>
   );
 }

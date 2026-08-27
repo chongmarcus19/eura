@@ -188,7 +188,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
           const timer = setTimeout(
             () => {
               envelopeTimersRef.current.delete(timer);
-              agentAudioLevel.value = level;
+              const smoothing = level > agentAudioLevel.value ? 0.58 : 0.22;
+              agentAudioLevel.value += (level - agentAudioLevel.value) * smoothing;
             },
             Math.max(0, cursor - now),
           );
@@ -426,15 +427,20 @@ export function useHumeEVI(): UseHumeEVIReturn {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
       }
       // Same channel as lat/lon: Hume forwards socket query params to the CLM.
-      // BEATS_PENDING is set by the auth handoff and cleared when Beat 5 ends, so
-      // it is true for exactly the connect that happens mid-onboarding.
+      // BEATS_PENDING covers legacy/in-progress onboarding. FIRST_SESSION_PENDING
+      // remains set after the beats hand off to the idle Live stage, so the
+      // user-initiated orb connection still receives first-session logic.
       //
       // This is a HINT, not a fact — it is client-asserted and a reinstall resets
       // it. The backend still owns the authoritative answer (it can count sessions
       // once user_id is resolved); this only lets the greeting fast path, which
       // returns before user_id exists, avoid the generic line.
       try {
-        if ((await AsyncStorage.getItem(ONBOARDING_KEYS.BEATS_PENDING)) === "true") {
+        const markers = await AsyncStorage.multiGet([
+          ONBOARDING_KEYS.BEATS_PENDING,
+          ONBOARDING_KEYS.FIRST_SESSION_PENDING,
+        ]);
+        if (markers.some(([, value]) => value === "true")) {
           wsUrl += "&first_session=1";
         }
       } catch {
@@ -559,7 +565,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
             clearOutputEnvelope();
           }
           const normalized = Math.max(0, Math.min(1, (decibels + 50) / 45));
-          agentAudioLevel.value = normalized;
+          // Match the authored onboarding audio envelope: respond quickly when
+          // Eura begins a word, then ease out between syllables. Writing the raw
+          // native meter directly made the Live orb's speaking ring chatter even
+          // though it is the exact same MiraOrb used in the intro.
+          const smoothing = normalized > agentAudioLevel.value ? 0.58 : 0.22;
+          agentAudioLevel.value += (normalized - agentAudioLevel.value) * smoothing;
         },
       );
     } catch (err: any) {

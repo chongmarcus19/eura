@@ -484,10 +484,23 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setIsAgentReady(false);
     settleInvocation("not_connected");
     staleAcksRef.current = 0;
-    // The picks belong to the conversation that produced them. Without this they outlive it —
-    // hang up, start a new session, and last session's jackets are still sitting on the screen.
+    // Every visual belongs to the conversation that produced it. Without this,
+    // hanging up and starting a new call can republish the prior session's
+    // outfit/visualization as soon as LiveScreen mounts its artifact observers.
     setShopProducts(null);
     setReferenceCards(null);
+    setCurrentOutfit(null);
+    setOutfitGroups(null);
+    setActiveOutfitIndex(0);
+    setIsOutfitLoading(false);
+    setOutfitLoadingTimedOut(false);
+    setVisualizationResult(null);
+    pendingItemsRef.current = [];
+    pendingGroupsRef.current.clear();
+    if (outfitLoadingTimer.current) {
+      clearTimeout(outfitLoadingTimer.current);
+      outfitLoadingTimer.current = null;
+    }
   }, [settleInvocation]);
 
   const dismissOutfit = useCallback(() => {
