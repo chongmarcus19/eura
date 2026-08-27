@@ -266,6 +266,112 @@ _SHOE_CONSTRUCTION: frozenset[str] = frozenset(
 )
 
 
+# A GARMENT NOUN THAT IS ALSO A COMMON VERB (2026-08-27, Codex review via CD).
+#
+# `rejects_taste` T2: "Personality suits you way better than minimal anyway." — `suits`
+# reached the vocabulary through the plural rule (`suit` is a garment noun), the walk took
+# "personality" as its modifier, and a literal SUIT was carded to a man who had just said he
+# does not want to look like an accountant. The card argued the opposite of the sentence, on
+# the pack whose whole subject is him rejecting a lane.
+#
+# THIS IS THE THIRD TIME THIS ROUND THE CLOSED-CLASS RULE HAS APPLIED, and it is why this is
+# a set rather than one entry for `suit`. The words that are BOTH a garment and a verb are
+# enumerable — there are about fifteen — where the modifiers around them are not.
+_POLYSEMOUS_GARMENTS: frozenset[str] = frozenset(
+    {
+        "belt",
+        "belts",
+        "boot",
+        "boots",
+        "cap",
+        "caps",
+        "coat",
+        "coats",
+        "dress",
+        "dresses",
+        "pant",
+        "pants",
+        "short",
+        "shorts",
+        "suit",
+        "suits",
+        "tank",
+        "tanks",
+        "tie",
+        "ties",
+        "top",
+        "tops",
+        "trainer",
+        "trainers",
+        "vest",
+        "vests",
+        "pump",
+        "pumps",
+        "sock",
+        "socks",
+        "jean",
+        "jeans",
+    }
+)
+
+# What follows a VERB and never follows a garment. An object pronoun or a particle: "suits
+# YOU", "boot UP", "dress THE issue", "tie IT together", "top THE look off".
+#
+# Chosen over a part-of-speech tagger deliberately. A tagger is a dependency and a latency
+# cost on the coaching path for a decision this local, and the frame is the whole signal —
+# "a navy suit WORKS here" and "lace up boots AND a chore coat" both survive because `works`
+# and `and` are not in this set.
+_VERB_OBJECT_MARKER: frozenset[str] = frozenset(
+    {
+        "you",
+        "it",
+        "them",
+        "me",
+        "us",
+        "him",
+        "her",
+        "yourself",
+        "itself",
+        "up",
+        "out",
+        "off",
+        "down",
+        "together",
+        "into",
+        "onto",
+        "over",
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+    }
+)
+
+
+def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
+    """Is the garment noun at `head` being used as a VERB in this clause?
+
+    Two signals, and BOTH are required, because either alone is wrong:
+
+      the word is followed by an object pronoun or a particle   ("suits you", "boot up")
+      and it is NOT preceded by a determiner or possessive      (so "the boots up front" is
+                                                                 still a boot)
+
+    The second half is what keeps ordinary styling prose intact: a garment almost always
+    arrives behind an article, a possessive or a colour, and a verb almost never does.
+    """
+    word = toks[head].lower()
+    if word not in _POLYSEMOUS_GARMENTS:
+        return False
+    if head + 1 >= len(toks) or toks[head + 1].lower() not in _VERB_OBJECT_MARKER:
+        return False
+    # A determiner, possessive or any collected modifier in front means it is a noun.
+    return head == mods_start
+
+
 class Outcome:
     """Why this call did or did not produce a card. The values are log tokens — grep-stable,
     so the hit rate can be read off Railway without a parser."""
@@ -281,6 +387,8 @@ class Outcome:
     ALREADY_OWNED = "already_owned"
     DESCRIBES_ANOTHER = "describes_another"
     REPEATED = "repeated"
+    # 2026-08-27 — a garment noun used as a verb ("personality suits you").
+    VERB_NOT_GARMENT = "verb_not_garment"
     INDEX_MISS = "index_miss"
     NO_IMAGE = "no_image"
     CARDED = "carded"
@@ -927,6 +1035,14 @@ def extract_garments(response_text: str) -> list[str]:
         # `already_owned` rather than skipped as generic. Both outcomes decline the card and
         # the artifact named the wrong reason, which is the one thing an outcome token exists
         # not to do.
+        # A VERB, NOT A GARMENT. See `_used_as_a_verb`: "personality suits you" carded a
+        # literal suit. Checked before every other decline so the outcome token names the
+        # real reason.
+        if _used_as_a_verb(toks, head, i):
+            _log(Outcome.VERB_NOT_GARMENT, " ".join(toks[head : head + 2]))
+            i = head + 1
+            continue
+
         if low in _TOO_GENERIC:
             i = head + 1
             continue
