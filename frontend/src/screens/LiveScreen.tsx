@@ -1405,28 +1405,30 @@ export function LiveScreen() {
                       <MicOff color="#EF4444" size={22} />
                     )}
                   </TouchableOpacity>
-                  {/* Both sockets, not just voice: the photo rides the sidecar, so offering a
-                      camera before the sidecar is up would hand her a photo with nowhere to go. */}
-                  {connectionStatus === "connected" && isSidecarConnected ? (
-                    <TouchableOpacity
-                      onPress={handleOpenCamera}
-                      style={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 24,
-                        backgroundColor: withAlpha(colors.foreground, 0.15),
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Show Eura something"
-                      accessibilityHint="Opens the camera so you can take a photo for Eura"
-                    >
-                      <CameraIcon color={colors.foreground} size={22} />
-                    </TouchableOpacity>
-                  ) : (
-                    <View style={{ width: 48, height: 48 }} />
-                  )}
+                  {/* Render with the mic immediately so the controls arrive as one unit. The
+                      photo still rides the sidecar, so keep the button disabled until both
+                      sockets are ready rather than accepting a photo with nowhere to go. */}
+                  <TouchableOpacity
+                    onPress={handleOpenCamera}
+                    disabled={connectionStatus !== "connected" || !isSidecarConnected}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 24,
+                      backgroundColor: withAlpha(colors.foreground, 0.15),
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: connectionStatus === "connected" && isSidecarConnected ? 1 : 0.45,
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Show Eura something"
+                    accessibilityHint="Opens the camera so you can take a photo for Eura"
+                    accessibilityState={{
+                      disabled: connectionStatus !== "connected" || !isSidecarConnected,
+                    }}
+                  >
+                    <CameraIcon color={colors.foreground} size={22} />
+                  </TouchableOpacity>
                 </View>
               </View>
             )}
