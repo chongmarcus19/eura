@@ -1171,7 +1171,14 @@ def get_system_prompt(
                 f"[PIPELINE] stage=prompt_assembly | handler={handler} | chars={len(prompt)} | "
                 f"has_taste_identity={'TASTE IDENTITY' in prompt} | "
                 f"has_fashion_knowledge={'RELEVANT STYLING KNOWLEDGE' in prompt} | "
-                f"has_sourced_context={'SOURCED CONTEXT' in prompt}"
+                f"has_sourced_context={'SOURCED CONTEXT' in prompt} | "
+                # Whether she is in first-session mode is the one thing this line could not
+                # answer, which made "the first session feels like a normal session" an
+                # untestable report: the flag resolves in the controller, the block renders
+                # in the prompt, and nothing in between said so. Substring check, same as
+                # its neighbours, so it reports what actually reached the model rather than
+                # what the context asked for.
+                f"first_session={'FIRST SESSION' in prompt}"
             )
         except Exception:
             pass  # instrumentation must never break prompt assembly
