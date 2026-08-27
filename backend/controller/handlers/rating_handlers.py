@@ -121,6 +121,31 @@ def _current_turn_index() -> int:
         return 0
 
 
+def _asked_a_question_last_turn(state) -> bool:
+    """Did Eura's previous turn end in a question?
+
+    Marcus's doubt ruling (board #6) caps consecutive questions: if she probed last turn she
+    ACTS this turn, even into a direction she is not confident about, because two questions
+    running is an intake form rather than a stylist reading the room.
+
+    Reads the last Eura line off `conversation_history` — the same source the rewriter's
+    repeat-question suppressor uses, so the two cannot disagree about what a question was.
+    Never raises: an unreadable history means "no question", which loses the cap rather than
+    the turn.
+    """
+    if state is None:
+        return False
+    try:
+        history = getattr(state, "conversation_history", None) or []
+        if not history:
+            return False
+        last = history[-1]
+        said = (last.get("mira") if isinstance(last, dict) else "") or ""
+        return said.rstrip().endswith("?")
+    except Exception:  # noqa: BLE001 — a lead hint must never cost the turn
+        return False
+
+
 def _note_prewarm_ordering(state) -> dict | None:
     """A2 — write this turn's frame-vs-utterance ordering onto the turn record.
 
@@ -344,6 +369,7 @@ def _build_fork_rating_user_msg(
     occasion: str,
     analysis_mode: bool,
     occasion_known: bool,
+    asked_last_turn: bool = False,
 ) -> str | None:
     """Slice 3A + amendments (board #383/#384/#388; amended #394 §6 / #405; (d) at #476/#477/#478):
     the FORK rating narrator's user message. She VOICES the reasoner's read — a LEVEL IN WORDS (from
@@ -639,7 +665,19 @@ def _build_fork_rating_user_msg(
     from services.reasoner.config import EURA_COACHING_LEAD
 
     if EURA_COACHING_LEAD:
-        _lead = compute_lead(verdict)
+        # W2 — THE SPEECH ACT IS NOW AN INPUT. `user_input` was in scope at this call site the
+        # whole time and was never passed; the lead was computed from the artifact alone, which
+        # is why "and the shoes?" and "how does this look" produced the same lead on the same
+        # photo. Six symptoms of the governing defect are that one missing argument.
+        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+
+        _lead = compute_lead(
+            verdict,
+            act=classify_act(user_input),
+            focal=focal_target(user_input),
+            occasion=occasion_scope(user_input),
+            asked_last_turn=asked_last_turn,
+        )
         if _lead:
             body = f"{body}\n\n{LEAD_RULE.format(lead=_lead)}"
 
@@ -1847,7 +1885,16 @@ class RatingHandlersMixin:
             _fork_msg = None
             if _frame_ok and verdict_present(coaching_ctx):
                 _fork_msg = _build_fork_rating_user_msg(
-                    coaching_ctx.get("verdict"), user_input, occasion, analysis_mode, occasion_known
+                    coaching_ctx.get("verdict"),
+                    user_input,
+                    occasion,
+                    analysis_mode,
+                    occasion_known,
+                    # Marcus's consecutive-question cap (board #6). Passed IN rather than read
+                    # from `self` inside: this builder is module-level — deliberately, so the
+                    # narrator fixtures can call it without constructing a controller — and
+                    # reaching for an instance from inside it broke nine of them at once.
+                    asked_last_turn=_asked_a_question_last_turn(self.state),
                 )
 
             if not _fork_msg:

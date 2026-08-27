@@ -1,0 +1,309 @@
+"""W2 — did the response address the speech act, or defend the verdict?
+
+THE GOVERNING DEFECT, measured. "The pipeline privileges its outfit verdict over the
+current speech act. Once THE CALL returns a verdict, downstream stages defend and close
+that verdict regardless of what the user actually asked." Six symptoms, one disease — and
+until now no number, only a hand count over five transcripts on three images.
+
+WHY NOT `coach_scorecard._answers_directly`. That metric measures the SHAPE of a reply:
+did she open with an answer rather than a deflection or a counter-question. It is a good
+metric and it is a different question. It passes "and the shoes?" answered with a
+confident paragraph about the jacket, because the paragraph opens with content. Its own
+docstring carries the warning this module is built around: a metric whose failures are
+mostly correct behaviour is worse than no metric. So this one is PER-ACT and asks for
+EVIDENCE, not shape.
+
+WHAT EACH ACT DEMANDS, from the plan:
+
+    focal_query      address that garment, or state it is not visible
+    change_request   name a change, or state plainly that nothing should change and why
+    doubt            diagnose the doubt, not re-affirm
+    rejection        engage the rejection, never approve-and-close
+    (occasion scope) contain occasion reasoning — a MODIFIER, checked alongside the act
+
+DELIBERATELY NOT MEASURED: whether the answer was RIGHT. That is a taste judgement no
+regex has standing to make. This says whether she engaged the question he asked.
+
+UNDER-FIRING IS THE CHOSEN FAILURE MODE. Every predicate here is permissive: anything
+that plausibly addresses the act counts. A false PASS costs a missed finding; a false FAIL
+points at a good turn and asks for it to be fixed, and a metric that does that gets
+relaxed until it says nothing. The baseline is roughly 40% by hand — if this instrument
+reports 95% on the same transcripts it is broken, and that is the check to run first.
+
+Pure functions over spoken text plus the act. No I/O, never raises, no backend imports.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = ["ACTS_MEASURED", "IntentAdherence", "addressed", "measure"]
+
+#: The acts this module has an opinion about. Everything else is UNMEASURED rather than
+#: passed — a turn we cannot grade must not inflate the pass rate, which is how
+#: `subtask_coverage` came to read as complete on runs that covered nothing.
+ACTS_MEASURED: frozenset[str] = frozenset(
+    {"focal_query", "change_request", "doubt", "rejection"}
+)
+
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
+
+
+def _norm(text: str) -> str:
+    return (text or "").translate(_APOSTROPHES).casefold()
+
+
+def _singular(word: str) -> str:
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+#: SHE SAID SHE COULD NOT SEE IT. A valid answer to a focal query about an occluded
+#: region, and the one W1 routes to — so it must count as addressed here, or W1's correct
+#: behaviour would score as W2's failure.
+_CANNOT_SEE_RE = re.compile(
+    r"\b(?:can'?t|cannot|could\s?n'?t|didn'?t)\s+"
+    r"(?:see|make\s+out|catch|get\s+a\s+(?:good\s+)?look)"
+    r"|\bnot\s+(?:in|visible\s+in)\s+(?:the\s+)?(?:frame|shot|picture)"
+    r"|\bshow\s+me\s+(?:again|the)\b"
+    r"|\bout\s+of\s+frame\b",
+    re.I,
+)
+
+#: A CHANGE, NAMED. Closed-class change verbs in the imperative or the conditional, or a
+#: swap frame. This is the same verb class `coaching_keywords._CHANGE_REQUEST_RE` asks
+#: with — one vocabulary for one question, in both directions.
+_NAMES_A_CHANGE_RE = re.compile(
+    r"\b(?:swap|switch|change|lose|drop|ditch|trade|sub)\b"
+    r"|\b(?:go|try|reach)\s+(?:for|with)\b"
+    r"|\btake\s+(?:it|them|that)\s+(?:up|down|off|out)\b"
+    r"|\b(?:instead|rather\s+than|in\s+place\s+of)\b"
+    r"|\bi'?d\s+(?:go|wear|put|pick)\b",
+    re.I,
+)
+
+#: NOTHING SHOULD CHANGE, SAID PLAINLY. The other valid answer to a change request, and
+#: the reason this is not simply "did she name a change": "leave it" is a real answer and
+#: scoring it as a miss would push toward inventing changes, which is worse than the
+#: defect. Requires a REASON clause — a bare "it's good" is the failure the plan names.
+_NOTHING_CHANGES_RE = re.compile(
+    r"\b(?:nothing|leave\s+it|keep\s+it|don'?t\s+(?:change|touch)|as\s+is|i\s+wouldn'?t)\b",
+    re.I,
+)
+#: A REASON CLAUSE. `the \w+ (is|are)` covers the plural copula — the first draft had `is`
+#: alone and scored "Nothing — the proportions ARE already right" as a non-answer, which is
+#: a correct answer failed on a grammatical gap rather than on anything it said.
+_HAS_REASON_RE = re.compile(
+    r"\b(?:because|since|it'?s|that'?s|they'?re|the\s+\w+\s+(?:is|are)|already)\b", re.I
+)
+
+#: SHE RE-AFFIRMED. The doubt failure in one pattern: he says he is unsure and she agrees
+#: with herself again. Bare approval with nothing diagnostic attached.
+_AFFIRMATION_RE = re.compile(
+    # Whole-outfit approval.
+    r"\b(?:this\s+works|that\s+works|it\s+works|you'?re\s+good|looks?\s+(?:great|good|sharp|clean)"
+    r"|i\s+like\s+it|it'?s\s+(?:working|good|great|solid|clean)|honestly[,?]?\s+this\s+is\s+working"
+    r"|nothing\s+wrong\s+with)\b"
+    # PER-GARMENT PRAISE, which is the same act one scope down and was missing. A fixture
+    # caught it: "The graphic is doing exactly what it needs to" carries no whole-outfit
+    # approval and is unmistakably praise, so it slipped through as a diagnosis. The 27-photo
+    # audit shows this frame six times on the degraded family alone — it is the shape her
+    # praise actually takes, not an edge case.
+    #
+    # NARROW ON PURPOSE. "doing a lot" is deliberately EXCLUDED: it reads as praise in
+    # "the shirt is doing a lot of personality work" and as criticism in "the pattern is
+    # doing a lot". An ambiguous member would make a genuine diagnosis score as a
+    # re-affirmation, and a claim mis-read that way is a good turn failed.
+    r"|\b(?:doing\s+(?:exactly\s+)?what\s+it\s+needs|doing\s+its\s+job|does\s+the\s+work"
+    r"|carrying\s+(?:it|this|the\s+whole)|nails?\s+it|no\s+notes)\b",
+    re.I,
+)
+
+#: SHE DIAGNOSED. Named a weak point, or asked what is wrong. Marcus's ruling permits both
+#: — act when the image gives her something, probe when it does not — so both pass.
+_DIAGNOSES_RE = re.compile(
+    r"\b(?:what'?s?\s+not|what\s+is\s+not|what'?s\s+(?:off|bugging|throwing)"
+    r"|which\s+part|where\s+is\s+it|is\s+it\s+the\b"
+    r"|the\s+\w+\s+is\s+(?:what|the|fighting|doing|too|a\s+bit)"
+    r"|too\s+(?:wide|tight|long|short|loose|baggy|casual|formal|much)"
+    r"|fighting|competing|clashing|off\b)",
+    re.I,
+)
+
+#: SHE CLOSED. Session-ending language — the rejection failure is approve-and-close.
+_CLOSES_RE = re.compile(
+    r"\b(?:have\s+(?:fun|a\s+good|a\s+great)|go\s+have|enjoy\s+(?:it|your)"
+    r"|grab\s+your\s+(?:wallet|keys)|you'?re\s+(?:all\s+)?set|you'?re\s+good\s+to\s+go"
+    r"|anything\s+else|that'?s\s+it\b|go\b\s*[.!]?\s*$)",
+    re.I,
+)
+
+#: SHE ENGAGED THE REJECTION. Acknowledged the move off, or offered a direction for the
+#: next thing — either is engagement.
+_ENGAGES_REJECTION_RE = re.compile(
+    r"\b(?:what\s+(?:else|are\s+you|were\s+you)|show\s+me|let'?s\s+see|fair\s+enough"
+    r"|go\s+for|try\s+the|what\s+are\s+you\s+thinking|different\s+direction"
+    r"|no\s+problem|sure\b|what\s+didn'?t)\b",
+    re.I,
+)
+
+
+def _mentions(spoken: str, target: str, slot_of: Any = None) -> bool:
+    """Is the focal garment addressed in the reply?
+
+    LITERAL FIRST, THEN THE SLOT. "and the shoes?" answered with "the sneakers are pulling
+    it casual — try a boot" names neither the word "shoes" nor anything like it, and it is
+    a perfect answer. A literal match scored it as a miss, which is the "metric whose
+    failures are mostly correct behaviour" trap this module was written to avoid, showing
+    up in the module itself on its first real fixture.
+
+    THE SLOT IS PRODUCTION'S OWN. `services.mart.reference_card.slot_of` already maps
+    shoe/boot/sneaker/loafer to `feet`, and it is what the card gate uses to decide which
+    garment a phrase is about. Injected rather than mirrored: a second category map would
+    drift from the one production routes on, and unlike the acts there is no precedence
+    subtlety here to make injection awkward.
+    """
+    if not target:
+        return False
+    text = _norm(spoken)
+    stem = _singular(_norm(target))
+    if re.search(rf"\b{re.escape(stem)}s?\b", text):
+        return True
+    if slot_of is None:
+        return False
+    try:
+        want = slot_of(stem)
+        if not want:
+            return False
+        # Any garment word in the reply that lands in the same slot answers the question.
+        return any(slot_of(w) == want for w in re.findall(r"[a-z][a-z\-]+", text))
+    except Exception:  # noqa: BLE001 — a category miss must not fail the measurement
+        return False
+
+
+def addressed(
+    spoken: str,
+    act: str,
+    *,
+    focal: str = "",
+    occasion: str = "",
+    slot_of: Any = None,
+) -> bool | None:
+    """Did `spoken` address `act`? True/False, or None when the act is not measured.
+
+    NONE IS NOT A PASS. A turn this module has no opinion about must not count toward the
+    rate in either direction — `subtask_coverage` once read as complete on runs that
+    covered nothing, because "not applicable" and "satisfied" were the same value.
+    """
+    if act not in ACTS_MEASURED:
+        return None
+    text = spoken or ""
+    if not text.strip():
+        return False
+
+    # THE OCCASION MODIFIER is checked alongside, not instead. "Would you change anything
+    # for brunch specifically" needs BOTH a change and the occasion; passing on the change
+    # alone is the exact half-answer the baseline gave.
+    if occasion and not re.search(rf"\b{re.escape(_norm(occasion))}", _norm(text)):
+        return False
+
+    if act == "focal_query":
+        return _mentions(text, focal, slot_of) or bool(_CANNOT_SEE_RE.search(text))
+    if act == "change_request":
+        if _NAMES_A_CHANGE_RE.search(text):
+            return True
+        return bool(_NOTHING_CHANGES_RE.search(text) and _HAS_REASON_RE.search(text))
+    if act == "doubt":
+        # RE-AFFIRMATION IS DISPOSITIVE, and it is checked FIRST. Marcus's ruling: "Re-
+        # affirming the verdict is always wrong under doubt." The first draft tested for a
+        # diagnosis first, and the baseline failure — "This works, the graphic is doing
+        # exactly what it needs to. Do you wear a watch?" — PASSED, because "the graphic is
+        # doing" matched the diagnosis frame. A positive and a negative read share their
+        # grammar; only the affirmation tells them apart, so it has to win.
+        if _AFFIRMATION_RE.search(text):
+            return False
+        return True
+    if act == "rejection":
+        if _CLOSES_RE.search(text):
+            return False
+        return bool(_ENGAGES_REJECTION_RE.search(text)) or not _AFFIRMATION_RE.search(text)
+    return None
+
+
+@dataclass
+class IntentAdherence:
+    """Per-act tallies. PER-ACT AND NEVER POOLED, and that is a hard gate rather than a
+    presentation choice: a pooled 40% that is really 5%/70%/40% sends the work at the
+    wrong act, and choosing scope from the pooled number is the failure this exists to
+    prevent."""
+
+    by_act: dict[str, list[int]] = field(default_factory=dict)
+    misses: list[dict[str, str]] = field(default_factory=list)
+
+    def record(self, act: str, ok: bool, said: str = "", spoken: str = "") -> None:
+        hit, total = self.by_act.get(act, [0, 0])
+        self.by_act[act] = [hit + (1 if ok else 0), total + 1]
+        if not ok:
+            self.misses.append({"act": act, "said": said[:120], "eura": spoken[:160]})
+
+    @property
+    def measured(self) -> int:
+        return sum(t for _, t in self.by_act.values())
+
+    @property
+    def addressed_count(self) -> int:
+        return sum(h for h, _ in self.by_act.values())
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            # The per-act rates, which is the number W2's scope is chosen from.
+            "by_act": {
+                act: {"addressed": h, "of": t, "rate": round(h / t, 3) if t else None}
+                for act, (h, t) in sorted(self.by_act.items())
+            },
+            "measured_turns": self.measured,
+            # Present so a report can quote one figure, and named so nobody mistakes it for
+            # the gate. The gate is `by_act`.
+            "overall_rate_do_not_gate_on_this": (
+                round(self.addressed_count / self.measured, 3) if self.measured else None
+            ),
+            "misses": list(self.misses),
+        }
+
+
+def measure(
+    turns: Any,
+    classify: Any,
+    focal_of: Any = None,
+    occasion_of: Any = None,
+    slot_of: Any = None,
+) -> IntentAdherence:
+    """Roll `addressed` over a run's turns.
+
+    `classify`, `focal_of` and `occasion_of` are INJECTED rather than imported. The
+    classifier lives in `controller.coaching_keywords` and the harness takes no backend
+    imports — but a second copy of a precedence-ordered classifier would drift from the one
+    production routes on, and then this would measure its own private notion of an act.
+    Injection keeps one implementation and no import.
+    """
+    out = IntentAdherence()
+    for turn in turns or []:
+        said = getattr(turn, "said", "") or ""
+        spoken = getattr(turn, "eura", "") or ""
+        if not said:
+            continue
+        act = classify(said)
+        ok = addressed(
+            spoken,
+            act,
+            focal=(focal_of(said) if focal_of else ""),
+            occasion=(occasion_of(said) if occasion_of else ""),
+            slot_of=slot_of,
+        )
+        if ok is None:
+            continue
+        out.record(act, ok, said=said, spoken=spoken)
+    return out

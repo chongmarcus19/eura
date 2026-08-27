@@ -30,6 +30,7 @@ from typing import Any
 
 from harness import directness as _directness
 from harness import grounding as _grounding
+from harness import intent_adherence as _intent
 
 __all__ = ["CoachScorecard", "score_coach_run"]
 
@@ -510,6 +511,14 @@ class CoachScorecard:
     # promoted to their own fields rather than living only inside the blob. A gate that
     # has to dig a number out of a nested dict is a gate nobody wires up.
     grounding: Any = None
+    # W2 (board CAMERA-AND-IMAGE-TESTING) — DID SHE ANSWER THE QUESTION HE ASKED, per act.
+    # The governing defect had no number: "roughly 40%" was a hand count over five
+    # transcripts on three images. PER-ACT AND NEVER POOLED — a pooled 40% that is really
+    # 5%/70%/40% sends the work at the wrong act, and choosing scope from the pooled figure
+    # is the failure this exists to prevent. Distinct from `answered`/`_answers_directly`
+    # above, which measure the SHAPE of a reply and pass a confident paragraph about the
+    # jacket when he asked about the shoes.
+    intent_adherence: Any = None
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -927,6 +936,7 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
+            "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1152,6 +1162,16 @@ class CoachScorecard:
                 else:
                     mark = "DROPPED — never answered"
                 lines.append(f"                       {label}: {mark}")
+        if self.intent_adherence is not None and self.intent_adherence.measured:
+            ia = self.intent_adherence.to_dict()
+            lines.append("  intent adherence   (W2 — did she answer what he asked; per act, never pooled)")
+            for act, row in ia["by_act"].items():
+                lines.append(
+                    f"                     {act:16} {row['addressed']}/{row['of']}"
+                    f"  {_pct(row['rate'])}"
+                )
+            for miss in ia["misses"][:4]:
+                lines.append(f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}")
         if self.grounding is not None and self.grounding.counts:
             g = self.grounding.to_dict()
             c = g["counts"]
@@ -1619,6 +1639,20 @@ def score_coach_run(
     card.ungrounded_phrases = card.grounding.ungrounded_claims
     card.closet_sourced_phrases = card.grounding.counts.get("closet_state", 0)
     card.photo_turns_meeting_grounding_floor = card.grounding.photo_turns_meeting_floor
+    # W2 — the classifier is INJECTED, not imported. It lives in controller.coaching_keywords
+    # and the harness takes no backend imports; a second copy of a precedence-ordered
+    # classifier would drift from the one production actually routes on, and then this would
+    # measure its own private notion of an act. Absent backend (a pure-harness environment),
+    # the field stays None rather than silently scoring against a fallback.
+    try:
+        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+        from services.mart.reference_card import slot_of
+
+        card.intent_adherence = _intent.measure(
+            getattr(run, "turns", []) or [], classify_act, focal_target, occasion_scope, slot_of
+        )
+    except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+        card.intent_adherence = None
     # X3 — scored over the WHOLE conversation, not turn one. The defect is never
     # returning to a part, so a part answered at T4 counts; a part never answered does
     # not, and that is the finding.
