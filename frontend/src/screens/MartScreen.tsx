@@ -1,5 +1,5 @@
 import { AppText as Text } from "../components/ui/AppText";
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   View,
   FlatList,
@@ -34,7 +34,7 @@ import {
 } from "lucide-react-native";
 import Animated, {
   Easing,
-  FadeIn,
+  cancelAnimation,
   FadeInDown,
   FadeOut,
   useAnimatedStyle,
@@ -49,6 +49,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { ProductImage } from "../components/ui/ProductImage";
+import { useIsFocused } from "@react-navigation/native";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
@@ -56,6 +57,7 @@ import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../service
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
 import { withAlpha } from "../utils/withAlpha";
 import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
+import { MartProductCard } from "../components/mart/MartProductCard";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -78,17 +80,8 @@ function pluralize(cat: string): string {
 }
 
 // Taste-first framing (converged feed): the badge/detail read Eura's own `rationale`
-// and `origin`, not the retired closet-gap fields.
-const ORIGIN_LABEL: Record<string, string> = {
-  gap: "Rounds out your wardrobe",
-  affinity: "Your taste",
-  enhancement: "Level up",
-};
-
-function getBadgeText(item: MartProduct): string {
-  if (item.rationale?.trim()) return item.rationale.trim();
-  return ORIGIN_LABEL[item.origin ?? ""] ?? "Picked for you";
-}
+// and `origin`, not the retired closet-gap fields. ORIGIN_LABEL and getBadgeText live
+// in components/mart/MartProductCard, alongside the card that renders them.
 
 function getDetailText(item: MartProduct): string {
   if (item.rationale?.trim()) return item.rationale.trim();
@@ -97,9 +90,13 @@ function getDetailText(item: MartProduct): string {
   return "Eura picked this for your taste.";
 }
 
+// Module scope: a stable identity, and it never needs a closure.
+const martKeyExtractor = (item: MartProduct) => `${item.origin}-${item.product_id}`;
+
 export function MartScreen() {
   const { setActiveScreen, martGap, setMartGap } = useSidebar();
   const { colors } = useTheme();
+  const isFocused = useIsFocused();
 
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
@@ -129,6 +126,15 @@ export function MartScreen() {
 
   // Bookmarks
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
+  // Read side of the toggle. toggleBookmark has to know the CURRENT state to pick
+  // POST vs DELETE, but taking `bookmarkedIds` as a dependency gave the callback a
+  // new identity on every tap — which defeats React.memo on the card and puts every
+  // tile back in the re-render. The ref lets the callback stay stable forever.
+  const bookmarkedIdsRef = useRef<Set<string>>(bookmarkedIds);
+  bookmarkedIdsRef.current = bookmarkedIds;
+  // In-flight guard. Without it a rapid double-tap fires POST and DELETE
+  // concurrently and whichever the server finishes last wins, silently.
+  const bookmarkingIdsRef = useRef<Set<string>>(new Set());
   const [showSaved, setShowSaved] = useState(false);
   const [savedItems, setSavedItems] = useState<MartProduct[]>([]);
   const [isSavedLoading, setIsSavedLoading] = useState(false);
@@ -139,6 +145,10 @@ export function MartScreen() {
 
   // Detail modal
   const [selectedItem, setSelectedItem] = useState<MartProduct | null>(null);
+  // handleBuy only reads this for analytics, and it must not become a dependency —
+  // see the comment on handleBuy for what a fresh identity there costs.
+  const selectedItemRef = useRef<MartProduct | null>(selectedItem);
+  selectedItemRef.current = selectedItem;
 
   // Feed shaping — written feedback has a deliberate submit guard because the backend records
   // duplicate messages as independent taste magnitudes.
@@ -154,9 +164,21 @@ export function MartScreen() {
   const [reactionsByProductId, setReactionsByProductId] = useState<
     Record<string, "positive" | "negative">
   >({});
+  // Same reasoning as bookmarkedIdsRef: handleReaction needs to read both to decide
+  // undo-vs-block, and depending on them made it a fresh callback per reaction.
+  const reactingIdsRef = useRef<Set<string>>(reactingIds);
+  reactingIdsRef.current = reactingIds;
+  const reactionsRef = useRef<Record<string, "positive" | "negative">>(reactionsByProductId);
+  reactionsRef.current = reactionsByProductId;
 
   const feedbackGlow = useSharedValue(0.35);
   useEffect(() => {
+    // Infinite loop on a screen the pager never unmounts — see MiraOrb for the
+    // same fix. Off-screen it was driving opacity, scale and shadowOpacity forever.
+    if (!isFocused) {
+      cancelAnimation(feedbackGlow);
+      return;
+    }
     feedbackGlow.value = withRepeat(
       withSequence(
         withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
@@ -165,7 +187,7 @@ export function MartScreen() {
       -1,
       false,
     );
-  }, [feedbackGlow]);
+  }, [feedbackGlow, isFocused]);
   const feedbackGlowStyle = useAnimatedStyle(() => ({
     opacity: 0.38 + feedbackGlow.value * 0.42,
     transform: [{ scale: 1 + feedbackGlow.value * 0.01 }],
@@ -197,20 +219,35 @@ export function MartScreen() {
   const lastFetchTime = useRef<number>(0);
   const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 
-  // Load bookmarked IDs on mount
-  useEffect(() => {
+  // Server truth for which items are hearted.
+  //
+  // This used to run on mount and nowhere else, so bookmarkedIds drifted from the
+  // record the moment anything changed it elsewhere. It is now also re-pulled after
+  // a feed fetch and after a saved-items fetch.
+  const syncBookmarkIds = useCallback(() => {
     martService
       .getBookmarkIds()
       .then((ids) => setBookmarkedIds(new Set(ids)))
       .catch(() => {});
   }, []);
 
-  // Fetch saved/bookmarked items from backend
+  useEffect(() => {
+    syncBookmarkIds();
+  }, [syncBookmarkIds]);
+
+  // Fetch saved/bookmarked items from backend.
+  //
+  // This is load-bearing now. toggleBookmark no longer strips un-hearted items from
+  // savedItems optimistically (that was what broke undo), so this fetch is what
+  // actually removes them from the list.
   const fetchSavedItems = useCallback(async () => {
     setIsSavedLoading(true);
     try {
       const response = await martService.getBookmarks();
       setSavedItems(response);
+      // The list IS the bookmark set — take it as truth rather than trusting
+      // whatever local toggling has accumulated since the last sync.
+      setBookmarkedIds(new Set(response.map((product) => product.product_id)));
     } catch (err) {
       console.error("Error fetching saved items:", err);
       setSavedItems([]);
@@ -218,6 +255,15 @@ export function MartScreen() {
       setIsSavedLoading(false);
     }
   }, []);
+
+  // Re-pull the Saved list whenever the user comes back to this screen with it open.
+  // Without it, items un-hearted last visit sit in the list until something else
+  // triggers a fetch.
+  const savedRefetchRef = useRef(fetchSavedItems);
+  savedRefetchRef.current = fetchSavedItems;
+  useEffect(() => {
+    if (isFocused && showSaved) savedRefetchRef.current();
+  }, [isFocused, showSaved]);
 
   // Fetch feed (page 1 or reset)
   const fetchFeed = useCallback(async (showRefresh = false, retryBuild = false) => {
@@ -241,6 +287,14 @@ export function MartScreen() {
       // renders un-reacted, so the user sees a heart that does nothing. Server truth also
       // survives a reinstall and follows the user across devices.
       setReactionsByProductId(response.reactions ?? {});
+      // Bookmarks are not on the feed payload, so ask for them separately rather
+      // than letting the local set drift across a refresh. Called inline rather than
+      // through syncBookmarkIds so fetchFeed keeps its empty dependency array — it is
+      // re-entered from a setTimeout poll and must not be re-created underneath it.
+      martService
+        .getBookmarkIds()
+        .then((ids) => setBookmarkedIds(new Set(ids)))
+        .catch(() => {});
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
@@ -371,67 +425,88 @@ export function MartScreen() {
   }, [fetchFeed]);
 
   // Bookmark toggle
-  const toggleBookmark = useCallback(
-    async (item: MartProduct) => {
-      const isBookmarked = bookmarkedIds.has(item.product_id);
-      trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.origin);
-      // A bookmark is a shopping action. Taste direction is deliberately expressed by the thumbs
-      // controls, so saving something does not silently mean "show me more of this."
-      // Optimistic update
+  const toggleBookmark = useCallback(async (item: MartProduct) => {
+    const id = item.product_id;
+
+    // In-flight guard. Two fast taps used to fire POST and DELETE concurrently and
+    // let the server keep whichever finished last. Ignoring the second tap is safe:
+    // the first tap's optimistic state is already the state the server will land on,
+    // so the UI and the record agree either way.
+    if (bookmarkingIdsRef.current.has(id)) return;
+
+    const isBookmarked = bookmarkedIdsRef.current.has(id);
+    trackEvent(isBookmarked ? "unlike" : "like", id, item.origin);
+    // A bookmark is a shopping action. Taste direction is deliberately expressed by the thumbs
+    // controls, so saving something does not silently mean "show me more of this."
+
+    bookmarkingIdsRef.current.add(id);
+    // Optimistic, and deliberately NOT touching savedItems.
+    //
+    // Un-hearting in the Saved view used to strip the card from the list, but only
+    // the FAILURE path ever put it back — so re-hearting left the heart red over a
+    // card that had vanished, and undo looked broken. It also stranded the detail
+    // sheet over an item no longer in the list behind it. Letting the heart go grey
+    // in place fixes both, and the next fetchSavedItems drops it for real.
+    setBookmarkedIds((prev) => {
+      const next = new Set(prev);
+      if (isBookmarked) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+    try {
+      if (isBookmarked) await martService.removeBookmark(id);
+      else await martService.addBookmark(item);
+    } catch {
+      // Revert on failure
       setBookmarkedIds((prev) => {
         const next = new Set(prev);
-        if (isBookmarked) {
-          next.delete(item.product_id);
-        } else {
-          next.add(item.product_id);
-        }
+        if (isBookmarked) next.add(id);
+        else next.delete(id);
         return next;
       });
-      // Remove from saved list instantly if un-hearting in saved view
-      if (isBookmarked && showSaved) {
-        setSavedItems((prev) => prev.filter((p) => p.product_id !== item.product_id));
-      }
-      try {
-        if (isBookmarked) {
-          await martService.removeBookmark(item.product_id);
-        } else {
-          await martService.addBookmark(item);
-        }
-      } catch {
-        // Revert on failure
-        setBookmarkedIds((prev) => {
-          const next = new Set(prev);
-          if (isBookmarked) {
-            next.add(item.product_id);
-          } else {
-            next.delete(item.product_id);
-          }
-          return next;
-        });
-        if (isBookmarked && showSaved) {
-          setSavedItems((prev) => [...prev, item]); // re-add on failure
-        }
-      }
-    },
-    [bookmarkedIds, showSaved],
-  );
+    } finally {
+      bookmarkingIdsRef.current.delete(id);
+    }
+  }, []);
 
   // TODO: move filtering server-side when feed > ~100 items
-  const applyFilters = (allItems: MartProduct[]): MartProduct[] => {
-    let filtered = allItems;
+  //
+  // Memoised: as a bare expression this produced a new array on every render, so
+  // `data` changed identity on every heart tap and VirtualizedList had to reconcile
+  // the whole grid. Dedupe lives here too — see keyExtractor below for why.
+  const filteredItems = useMemo(() => {
+    const source = showSaved ? savedItems : items;
 
-    if (filters.categories.length > 0) {
-      filtered = filtered.filter((item) => filters.categories.includes(item.gap_category || ""));
+    let filtered = source;
+    if (!showSaved) {
+      if (filters.categories.length > 0) {
+        filtered = filtered.filter((item) => filters.categories.includes(item.gap_category || ""));
+      }
+      if (filters.brands.length > 0) {
+        filtered = filtered.filter((item) => filters.brands.includes(item.brand));
+      }
     }
 
-    if (filters.brands.length > 0) {
-      filtered = filtered.filter((item) => filters.brands.includes(item.brand));
+    // keyExtractor no longer includes the array index, which means origin+product_id
+    // has to actually be unique. It is a blended feed, so the same product can arrive
+    // from two sources — and duplicate FlatList keys cause exactly the intermittent
+    // render weirdness dropping the index was meant to remove.
+    const seen = new Set<string>();
+    const deduped: MartProduct[] = [];
+    for (const item of filtered) {
+      const key = `${item.origin}-${item.product_id}`;
+      if (seen.has(key)) {
+        if (__DEV__) {
+          console.warn(`[Mart] Duplicate feed key dropped: ${key}`);
+        }
+        continue;
+      }
+      seen.add(key);
+      deduped.push(item);
     }
-
-    return filtered;
-  };
-
-  const filteredItems = showSaved ? savedItems : applyFilters(items);
+    return deduped;
+  }, [showSaved, savedItems, items, filters]);
 
   // Derive filter options from feed data
   const availableCategories = [
@@ -450,7 +525,7 @@ export function MartScreen() {
     });
   };
 
-  const handleItemPress = (item: MartProduct) => {
+  const handleItemPress = useCallback((item: MartProduct) => {
     trackEvent("card_click", item.product_id, item.origin, { mode: item.mode, brand: item.brand });
     trackEvent("modal_open", item.product_id, item.origin, { mode: item.mode });
     setSelectedItem(item);
@@ -459,11 +534,11 @@ export function MartScreen() {
     martService.sendSignal(item.product_id, "interest");
     // No closet-integration scoring fetch — that /mart/feed/item path is retired by the
     // converged feed (mode is always "starter"). The detail modal renders Eura's rationale.
-  };
+  }, []);
 
   const handleReaction = useCallback(
     async (item: Pick<MartProduct, "product_id">, signal: "positive" | "negative") => {
-      if (reactingIds.has(item.product_id)) return;
+      if (reactingIdsRef.current.has(item.product_id)) return;
 
       // TAPPING THE SAME CONTROL AGAIN TAKES THE REACTION BACK.
       //
@@ -471,7 +546,7 @@ export function MartScreen() {
       // the item on a terminal shelf, so it left the feed for good with no way back. Tapping the
       // OTHER control on an already-reacted card is still blocked — that is a mind-change, and
       // it means undoing first, which we make them do explicitly rather than guessing at.
-      const existing = reactionsByProductId[item.product_id];
+      const existing = reactionsRef.current[item.product_id];
       const isUndo = existing === signal;
       if (existing && !isUndo) return;
 
@@ -482,7 +557,7 @@ export function MartScreen() {
       // A taste signal is cheap and idempotent — the only thing a round-trip bought us was a
       // spinner where a colour should be. On failure or an unresolved item we put `previous`
       // back verbatim, so a rejected tap un-flips rather than lying.
-      const previousReaction = reactionsByProductId[item.product_id];
+      const previousReaction = reactionsRef.current[item.product_id];
       setReactionsByProductId((previous) => {
         const next = { ...previous };
         if (isUndo) {
@@ -543,7 +618,8 @@ export function MartScreen() {
         });
       }
     },
-    [reactingIds, reactionsByProductId],
+    // Reads go through refs so this stays referentially stable — see reactingIdsRef.
+    [],
   );
 
   const handleFeedbackSubmit = useCallback(async () => {
@@ -630,12 +706,18 @@ export function MartScreen() {
   }, []);
 
   // Buy action
-  const handleBuy = async (url: string) => {
-    if (selectedItem) {
-      trackEvent("buy_click", selectedItem.product_id, selectedItem.origin, {
+  // Memoised, and not for its own sake: this function is threaded into renderLooks,
+  // which is threaded into the list footer. As a plain arrow it got a new identity on
+  // every render, which made the footer a different element TYPE to React — so
+  // VirtualizedList unmounted and remounted the entire looks carousel, images and
+  // all, on every heart tap. That was the visible hitch.
+  const handleBuy = useCallback(async (url: string) => {
+    const current = selectedItemRef.current;
+    if (current) {
+      trackEvent("buy_click", current.product_id, current.origin, {
         product_url: url,
-        brand: selectedItem.brand,
-        price: selectedItem.price,
+        brand: current.brand,
+        price: current.price,
       });
     }
     try {
@@ -643,7 +725,7 @@ export function MartScreen() {
     } catch {
       Linking.openURL(url);
     }
-  };
+  }, []);
 
   // Modal close
   const handleModalClose = useCallback(() => {
@@ -651,153 +733,37 @@ export function MartScreen() {
   }, []);
 
   // Render a single product card
+  //
+  // The card itself is a memoised component now (components/mart/MartProductCard).
+  // This closure stays thin on purpose: everything it passes down is either a
+  // primitive or one of the referentially-stable callbacks above, so a heart tap
+  // re-renders one tile instead of every mounted tile in the grid.
   const renderItem = useCallback(
     ({ item, index }: { item: MartProduct; index: number }) => {
       const itemsInLastRow = filteredItems.length % 2 || 2;
       const isInLastRow = index >= filteredItems.length - itemsInLastRow;
-      const isBookmarked = bookmarkedIds.has(item.product_id);
-      const reaction = reactionsByProductId[item.product_id];
-      const isReacting = reactingIds.has(item.product_id);
       return (
-        <Animated.View
-          entering={FadeIn.delay(Math.min(index, 10) * 50)}
-          className="w-[48%]"
-          style={{ marginBottom: isInLastRow ? 0 : 16 }}
-        >
-          <TouchableOpacity
-            onPress={() => handleItemPress(item)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={`${item.title}, ${item.brand}, ${item.price}`}
-            accessibilityHint="View product details"
-          >
-            {/* Image */}
-            <View
-              style={{ backgroundColor: colors.secondary }}
-              className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
-            >
-              {item.image_url ? (
-                <MartImage url={item.image_url} style={{ width: "100%", height: "100%" }} />
-              ) : (
-                <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-              )}
-
-              {/* Bookmark heart — top-right of image */}
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  toggleBookmark(item);
-                }}
-                className="absolute top-2 right-2 w-8 h-8 rounded-full items-center justify-center"
-                style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  isBookmarked ? `Remove ${item.title} from saved` : `Save ${item.title}`
-                }
-              >
-                <Heart
-                  size={16}
-                  color="#fff"
-                  fill={isBookmarked ? "#ef4444" : "transparent"}
-                  strokeWidth={isBookmarked ? 0 : 2}
-                />
-              </Pressable>
-            </View>
-
-            {/* Taste controls sit outside the photography; the heart remains the save action. */}
-            <View className="mt-2 flex-row gap-2">
-              {(["positive", "negative"] as const).map((signal) => {
-                const selected = reaction === signal;
-                const isPositive = signal === "positive";
-                return (
-                  <Pressable
-                    key={signal}
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      handleReaction(item, signal);
-                    }}
-                    disabled={isReacting || (!!reaction && !selected)}
-                    className="w-8 h-8 rounded-full items-center justify-center"
-                    style={{
-                      backgroundColor: selected
-                        ? isPositive
-                          ? colors.primary
-                          : colors.destructive
-                        : colors.secondary,
-                      borderWidth: selected ? 0 : 1,
-                      borderColor: colors.border,
-                    }}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      selected
-                        ? `Undo reaction to ${item.title}`
-                        : isPositive
-                          ? `More like ${item.title}`
-                          : `Mark ${item.title} not for me`
-                    }
-                    accessibilityState={{
-                      disabled: isReacting || (!!reaction && !selected),
-                      selected,
-                    }}
-                  >
-                    {isPositive ? (
-                      <ThumbsUp
-                        size={15}
-                        color={selected ? colors.primaryForeground : colors.foreground}
-                        fill={selected ? colors.primaryForeground : "transparent"}
-                      />
-                    ) : (
-                      <ThumbsDown
-                        size={15}
-                        color={selected ? "#fff" : colors.foreground}
-                        fill={selected ? "#fff" : "transparent"}
-                      />
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Single badge — outfit unlock or gap label */}
-            <View className="mt-2 flex-row items-center gap-1">
-              <Target size={12} color={colors.southernGold} />
-              <Text
-                style={{ color: colors.southernGold }}
-                className="text-xs flex-1"
-                numberOfLines={1}
-              >
-                {getBadgeText(item)}
-              </Text>
-            </View>
-
-            {/* Text info */}
-            <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">
-              {item.brand}
-            </Text>
-            <Text
-              style={{ color: colors.foreground }}
-              className="font-medium text-sm"
-              numberOfLines={2}
-            >
-              {item.title}
-            </Text>
-            <Text style={{ color: colors.foreground }} className="font-semibold">
-              {item.price}
-            </Text>
-          </TouchableOpacity>
-        </Animated.View>
+        <MartProductCard
+          item={item}
+          index={index}
+          isBookmarked={bookmarkedIds.has(item.product_id)}
+          reaction={reactionsByProductId[item.product_id]}
+          isReacting={reactingIds.has(item.product_id)}
+          isInLastRow={isInLastRow}
+          onPress={handleItemPress}
+          onToggleBookmark={toggleBookmark}
+          onReact={handleReaction}
+        />
       );
     },
     [
-      colors,
       bookmarkedIds,
       filteredItems.length,
-      toggleBookmark,
+      handleItemPress,
+      handleReaction,
       reactingIds,
       reactionsByProductId,
-      handleReaction,
+      toggleBookmark,
     ],
   );
 
@@ -920,6 +886,16 @@ export function MartScreen() {
     }
     return renderLooks();
   }, [isLoadingMore, hasMore, items.length, colors, showSaved, renderLooks]);
+
+  // Rendered to an ELEMENT, not handed over as a component type.
+  //
+  // ListFooterComponent={renderFooter} passes a FUNCTION, and React treats a new
+  // function identity as a different element type — so any render that changed
+  // renderFooter's identity tore down and rebuilt the whole looks carousel.
+  // Stabilising handleBuy fixes today's cause; passing an element makes the whole
+  // class of failure structurally impossible, including whatever gets added to
+  // renderFooter's dependency array next year.
+  const footerElement = useMemo(() => <>{renderFooter()}</>, [renderFooter]);
 
   // Header (mode banner + active filter count)
   const renderHeader = useCallback(
@@ -1334,15 +1310,25 @@ export function MartScreen() {
             <FlatList
               data={filteredItems}
               renderItem={renderItem}
-              keyExtractor={(item, index) => `${index}-${item.origin}-${item.product_id}`}
+              // No index. Including it re-keyed every card after a removal, forcing a
+              // remount of the rest of the grid — which is precisely what un-hearting in
+              // the Saved view did. filteredItems dedupes so this stays unique.
+              keyExtractor={martKeyExtractor}
               numColumns={2}
               columnWrapperStyle={{ justifyContent: "space-between" }}
               contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}
               showsVerticalScrollIndicator={false}
               ListHeaderComponent={showSaved ? null : renderHeader()}
-              ListFooterComponent={renderFooter}
+              ListFooterComponent={footerElement}
               onEndReached={showSaved ? undefined : loadNextPage}
               onEndReachedThreshold={0.5}
+              // Batch tuning only. Deliberately NOT removeClippedSubviews: on iOS it
+              // blanks cells when combined with a Reanimated Animated.View wrapping an
+              // expo-image, which is exactly what MartProductCard is. initialNumToRender
+              // is 10 rather than 6 because numColumns={2} makes 6 only three rows.
+              initialNumToRender={10}
+              maxToRenderPerBatch={6}
+              windowSize={7}
               viewabilityConfig={viewabilityConfig}
               onViewableItemsChanged={onViewableItemsChanged}
               onScroll={handleFeedScroll}

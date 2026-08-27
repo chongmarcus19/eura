@@ -14,8 +14,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+
+from api.errors import format_validation_message
 
 # Load environment variables
 env_path = Path(__file__).parent.parent / ".env"
@@ -608,6 +611,34 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         status_code=exc.status_code,
         content={"success": False, "error": exc.detail, "code": error_code},
         headers={k: v for k, v in (exc.headers or {}).items() if k != "X-Error-Code"},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return request-validation failures in the app's own envelope.
+
+    FastAPI's built-in handler answers `{"detail": [ {...}, ... ]}` — an ARRAY,
+    and the one response in the app that did not match the documented
+    `{success, data, error}` contract. The iOS client reads
+    `data?.detail || data?.error`, so the array won first and reached
+    `new ApiError(array)`, which stringifies to "[object Object]". A user who
+    typed a short password was told, literally, "[object Object]".
+
+    Scope note: registered app-wide, so it changes the 422 body for every route.
+    That is the point — a 422 was the only response still off-contract. The Hume
+    CLM endpoint is unaffected: `chat_completions` takes a bare `Request` with no
+    Pydantic model and no path/query params, parses the body in its own
+    try/except, and answers 401/400 itself, so RequestValidationError cannot fire
+    on it. See tests/test_password_policy.py::TestClmUnaffected.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "error": format_validation_message(exc.errors()),
+            "code": "VALIDATION_ERROR",
+        },
     )
 
 

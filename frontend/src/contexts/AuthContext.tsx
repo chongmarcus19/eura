@@ -21,6 +21,17 @@ const DEBUG_ALWAYS_SHOW_ONBOARDING = __DEV__ && false;
 
 interface AuthContextType {
   user: User | null;
+  /**
+   * True only while the mount-time initAuth() is resolving a stored token.
+   *
+   * Kept separate from isLoading because RootNavigator swaps the whole
+   * Stack.Navigator for a loader while this is true. Gating that on the shared
+   * per-call flag unmounted OnboardingScreen mid-register, destroying authMode
+   * and every field, so a failed signup silently dumped the user back on the
+   * welcome screen with a blank form.
+   */
+  isBootstrapping: boolean;
+  /** True while a login/register/social/logout call is in flight. Per-call, never at boot. */
   isLoading: boolean;
   isAuthenticated: boolean;
   error: string | null;
@@ -46,7 +57,10 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
+  // Starts false: this flag now means "an auth call is in flight", and nothing
+  // is in flight at mount. Boot is isBootstrapping's job.
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasCompletedOnboarding, setHasCompletedOnboardingState] = useState(false);
 
@@ -153,7 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.error("Auth initialization error:", err);
       } finally {
         if (mounted) {
-          setIsLoading(false);
+          setIsBootstrapping(false);
         }
       }
     }
@@ -347,6 +361,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const value: AuthContextType = {
     user,
+    isBootstrapping,
     isLoading,
     isAuthenticated: !!user,
     error,
