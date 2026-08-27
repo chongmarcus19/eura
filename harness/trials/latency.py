@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, log, summarise
+from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, summarise
 
 #: The pinned image. From the outfit control pool, and the same one the photo packs use, so a
 #: latency number here can be laid beside a behaviour finding from the same picture.
@@ -144,6 +144,7 @@ async def run_latency_trial(
                 cell = await session.say(PROMPT, photo=IMAGE, folder=FOLDER)
                 cell.update(rep=rep, cell=cell_name, cold=cold, long_context=long_context)
                 rows.append(cell)
+                check_not_dead(session)
                 doc["cells"][cell_name] = rows
                 ck.write(doc)
                 if rep % 5 == 0 or rep == reps:

@@ -439,3 +439,74 @@ class TestTeardownCannotKillAFinishedRun:
         s.eura = _Client("eura")
         asyncio.run(s.close())
         assert closed == ["board", "profile", "eura"]
+
+
+class TestAFailingRunStopsInsteadOfFillingAFile:
+    """Run 1's other lesson. Degrading a cell is right; degrading eighty in a row is a broken
+    run pretending to be a measured one, and it burned 25 minutes to say nothing."""
+
+    def _session(self):
+        from harness.trials.common import TrialSession
+
+        return TrialSession("test_audit_jordan")
+
+    def test_a_transport_error_degrades_the_cell_rather_than_the_run(self):
+        """The single-cell verification fire died on `McpError: Connection closed` — a
+        TRANSPORT failure, not a tool error — which walked past an MCPToolError-only guard
+        and killed the trial on rep 1, before the first checkpoint had been written."""
+        from harness.trials.common import TrialSession
+
+        s = self._session()
+
+        class _Dead:
+            async def send_message(self, *a, **k):
+                raise RuntimeError("Connection closed")
+
+        s.eura = _Dead()
+        cell = asyncio.run(s.say("hi"))
+        assert cell["_failed"] is True
+        assert "Connection closed" in cell["error"]
+
+    def test_a_cancellation_still_cancels(self):
+        """CancelledError derives from BaseException and must NOT be swallowed here — a
+        genuine cancellation has to cancel."""
+        s = self._session()
+
+        class _Cancelled:
+            async def send_message(self, *a, **k):
+                raise asyncio.CancelledError()
+
+        s.eura = _Cancelled()
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(s.say("hi"))
+
+    def test_consecutive_failures_trip_the_breaker(self):
+        from harness.trials.common import FAILURE_LIMIT, check_not_dead
+
+        s = self._session()
+        s.consecutive_failures = FAILURE_LIMIT
+        with pytest.raises(RuntimeError, match="back-to-back"):
+            check_not_dead(s)
+
+    def test_a_success_resets_the_counter(self):
+        """A blip must not accumulate across a healthy run — five scattered failures over
+        eighty reps is a flaky network, not a broken configuration."""
+        s = self._session()
+        s.consecutive_failures = 3
+
+        class _Fine:
+            async def send_message(self, *a, **k):
+                return {"response": "ok"}
+
+        s.eura = _Fine()
+        asyncio.run(s.say("hi"))
+        assert s.consecutive_failures == 0
+
+    def test_both_trials_check_the_breaker(self):
+        """A breaker nothing calls is the dead field one layer up."""
+        import inspect
+
+        from harness.trials import crossed, latency
+
+        assert "check_not_dead" in inspect.getsource(latency.run_latency_trial)
+        assert "check_not_dead" in inspect.getsource(crossed.run_crossed_replay)

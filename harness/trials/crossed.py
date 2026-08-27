@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, log
+from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log
 
 FOLDER = "Eura Visual QA (pipeline)"
 
@@ -141,6 +141,7 @@ async def run_crossed_replay(
                         # read was thin" are different findings that look the same without it.
                         row["opener"] = opener_cell
                     doc["cells"].append(row)
+                    check_not_dead(session)
                     ck.write(doc)
                     if n % 5 == 0 or n == total:
                         log(f"  {n}/{total} cells")

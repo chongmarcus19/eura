@@ -110,6 +110,11 @@ class TrialSession:
                 "'has no taste_identity'."
             )
         self.persona_id = persona_id
+        #: RUN 1'S LESSON, ENCODED. trial-latency-21b7b545 produced a full 80-rep checkpoint
+        #: file in which every rep was the same error. Degrading a cell is right; degrading
+        #: eighty in a row is a broken run pretending to be a measured one, and it burned 25
+        #: minutes of box time to say nothing.
+        self.consecutive_failures = 0
         # THE ROSTER'S OWN user_id, not a prefix glued on here. `seed_kwargs` seeds under
         # `p["user_id"]`, so composing a different one would seed one user and talk to
         # another — the same slug-vs-identity mistake `pipeline_audit.run` reads
@@ -167,8 +172,24 @@ class TrialSession:
         t0 = time.monotonic()
         try:
             result = await self.eura.send_message(self.user_id, text, **kwargs)
-        except MCPToolError as e:
-            return {"said": text, "photo": photo or "", "error": str(e), "_failed": True}
+        except Exception as e:  # noqa: BLE001
+            # BROADLY, NOT JUST MCPToolError. The single-cell verification fire died on
+            # `mcp.shared.exceptions.McpError: Connection closed` — a TRANSPORT failure, not a
+            # tool error — which walked past a MCPToolError-only guard and killed the trial on
+            # rep 1, before the first checkpoint had been written. `pipeline_audit.run` wraps
+            # every stage for the same reason it states: a single upstream error must degrade
+            # its cell, not destroy the run.
+            #
+            # CancelledError is deliberately NOT caught: it derives from BaseException, and a
+            # genuine cancellation must still cancel.
+            self.consecutive_failures += 1
+            return {
+                "said": text,
+                "photo": photo or "",
+                "error": f"{type(e).__name__}: {e}",
+                "_failed": True,
+            }
+        self.consecutive_failures = 0
         wall_ms = int((time.monotonic() - t0) * 1000)
 
         cell: dict[str, Any] = {"said": text, "photo": photo or "", "wall_ms": wall_ms}
@@ -203,6 +224,26 @@ class TrialSession:
                 await client.close()
             except (Exception, _asyncio.CancelledError) as e:  # noqa: BLE001
                 log(f"    teardown ({type(client).__name__}): {type(e).__name__}: {e}")
+
+
+#: How many turns may fail back-to-back before a trial gives up. Small on purpose: a
+#: transient blip is one or two, and anything past that is a broken configuration that will
+#: not fix itself over the next seventy reps.
+FAILURE_LIMIT = 5
+
+
+def check_not_dead(session: "TrialSession") -> None:
+    """Abort a trial that has stopped measuring. Raises; the caller does not catch it.
+
+    The alternative is what run 1 did: keep going, write every failure to the checkpoint, and
+    hand back a file that looks like results.
+    """
+    if session.consecutive_failures >= FAILURE_LIMIT:
+        raise RuntimeError(
+            f"{session.consecutive_failures} turns failed back-to-back — stopping rather than "
+            "filling a checkpoint with identical errors. Read the last `error` in the run file; "
+            "run trial-latency-21b7b545 failed this way for 25 minutes on an unseeded persona."
+        )
 
 
 class Checkpoint:
