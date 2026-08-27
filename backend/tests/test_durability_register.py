@@ -123,6 +123,12 @@ class TestSheKeepsEverythingSheKnows:
             "That was the last thing he mentioned.",
             "Wear the navy last.",
             "Dickies is fine for casual wear.",
+            # The rate words are only a horizon when a SURVIVAL verb is in front of them.
+            # Drying, wrinkling and fading faster are material behaviour.
+            "Linen dries faster than cotton.",
+            "Raw denim fades faster at the knees.",
+            # Verbatim from the same run's T1, and it must pass — the subject is duck canvas.
+            "The duck canvas holds up better. Heavier weight, tighter weave, more abrasion resistance.",
         ],
     )
     def test_the_hardest_line_in_the_detector(self, line):
@@ -168,6 +174,20 @@ class TestShePromisedAFutureSheCannotSee:
             "The duck canvas holds up longer.",
             "The fit stays intact after real use.",
             "It won't break down at the seams after a few months of real use.",
+            # CD'S CHECK, brand_comparison 571a8779: T2 fired and T1 did not, and both of his
+            # hypotheses were right. `wear through` was missing from the verb list, and a
+            # COMPARATIVE RATE is a horizon from the other side — "lasts longer" and "wears
+            # through faster" are the same claim about the same future, and only `longer` was
+            # in the list. So the positive half fired and the negative half did not.
+            "It'll wear through faster if you're on a real job site every day.",
+            "Dickies will wear out sooner.",
+            "It won't blow out on you the way Dickies will after a few months of real use.",
+            # brand_comparison e680b201, after the rate fix. Two more, and both are gaps
+            # rather than new shapes: the comparative frame was ADJACENT-ONLY, so four words
+            # between the verb and it slipped through; and the horizon-with-implicit-verb
+            # pattern wanted the noun and got a pronoun.
+            "The duck canvas holds up to abrasion in a way Dickies just doesn't match.",
+            "You'll feel it after a few months of real use.",
         ],
     )
     def test_a_survival_claim_fires(self, line):

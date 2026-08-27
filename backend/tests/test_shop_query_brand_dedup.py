@@ -7,6 +7,8 @@ real brand; `_dedup` collapses the same product across retailers while keeping d
 colorways and models. No network, no engine, no LLM.
 """
 
+import pytest
+
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -601,3 +603,68 @@ def test_a_title_that_will_not_resolve_is_kept_rather_than_dropped():
         [_T("Mule ~ Natural Calf Leather"), _T("Service Boot")], rc._query_constraints("boots")
     )
     assert len(kept) == 2
+
+
+# ---------------------------------------------------------------------------
+# THE BRAND STEER (2026-08-26, CD's validation wave — shop_live 6fe399ba T3).
+#
+#   USER: any chance you can find something like that from taylor stitch
+#   EURA: What are you hunting for? Name the piece and I'll pull some options.
+#
+# He named a HOUSE and referred to the jacket under discussion, two turns running. A brand
+# steer is an adjustment to the prior query — the same shape as a colour or a material — and
+# it was the one adjustment shape with no branch, so it fell through to normal extraction,
+# found no garment noun, and deflected.
+#
+# Worse than a miss: on the same pack that morning she searched Taylor Stitch and narrated the
+# miss honestly, which is better. And a question that does not change the recommendation, asked
+# instead of acting, is exactly what Goal 4 exists to suppress.
+# ---------------------------------------------------------------------------
+
+PRIOR = "lightweight jacket for spring"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "any chance you can find something like that from taylor stitch",
+        "anything from taylor stitch",
+        "same thing but taylor stitch",
+    ],
+)
+def test_a_brand_steer_adjusts_the_prior_query(said):
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query(said, PRIOR) == f"Taylor Stitch {PRIOR}"
+
+
+def test_the_brand_is_not_doubled_if_the_prior_already_carries_it():
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    prior = "Taylor Stitch lightweight jacket"
+    assert _maybe_adjust_prior_query("anything else from taylor stitch", prior) == prior
+
+
+def test_the_other_adjustment_shapes_still_take_their_own_branch():
+    """The brand branch sits after the attribute ones and before the general one, so a colour
+    or material steer is unaffected and a bare re-search still reuses the prior verbatim."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("in olive", PRIOR) == f"olive {PRIOR}"
+    assert _maybe_adjust_prior_query("show me more", PRIOR) == PRIOR
+    assert _maybe_adjust_prior_query("cheaper ones", PRIOR) == PRIOR
+
+
+def test_a_brand_with_no_prior_turn_is_not_an_adjustment():
+    """Nothing to adjust. The normal extraction path owns a first-mention brand query."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("anything from taylor stitch", None) is None
+
+
+def test_a_named_garment_is_still_a_fresh_search_even_with_a_brand():
+    """A type switch is not an adjustment — "taylor stitch chinos" is a new request, and the
+    guard that bails on a garment noun runs before every branch including this one."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("taylor stitch chinos instead", PRIOR) is None

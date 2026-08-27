@@ -500,6 +500,103 @@ _MODIFIER_STOP = frozenset(
         "this",
         "those",
         "these",
+        # CONTRACTIONS AND COMPARATIVES (2026-08-26). `celebrity_decode` f75e9257 lifted
+        # "that's black cargos" and "than the cargos" into garment phrases — "that" and "the"
+        # were already here and "that's" and "than" are separate tokens to `_WORD_RE`, which
+        # treats an apostrophe as part of a word. Every one of those three was suppressed
+        # downstream so nothing shipped, and that is the problem: the suppressions were
+        # covering for the extraction rather than the extraction being right, and a phrase
+        # this noisy reaches the index as a query nobody can debug.
+        "that's",
+        "thats",
+        "it's",
+        "its",
+        "what's",
+        "whats",
+        "here's",
+        "there's",
+        "than",
+        "then",
+        "so",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "as",
+        "like",
+        # CLOSED-CLASS FUNCTION WORDS, COMPLETED (2026-08-26). The module's calibration note
+        # is right that garment MODIFIERS cannot be enumerated — "camp", "collar",
+        # "heavyweight", "cropped" have no end — so the default of treating an unknown word as
+        # a modifier stays. But the words that must STOP the walk are prepositions,
+        # auxiliaries and participles, and those ARE a closed class. Listing them piecemeal is
+        # the same trap as enumerating durability phrasings: I added "that's" and "than" from
+        # one run and the next run produced "built around oversized blazers", which carded.
+        #
+        # So the list is completed over function words rather than extended by one more
+        # observation. An open class is defaulted; a closed one is finished.
+        "up",
+        "down",
+        "over",
+        "under",
+        "into",
+        "onto",
+        "from",
+        "about",
+        "around",
+        "through",
+        "across",
+        "against",
+        "between",
+        "before",
+        "after",
+        "during",
+        "without",
+        "within",
+        "toward",
+        "towards",
+        "off",
+        "out",
+        "near",
+        "per",
+        "via",
+        "built",
+        "based",
+        "centred",
+        "centered",
+        "anchored",
+        "paired",
+        "worn",
+        "made",
+        "done",
+        "got",
+        "get",
+        "gets",
+        "go",
+        "goes",
+        "want",
+        "wants",
+        "need",
+        "needs",
+        "have",
+        "has",
+        "had",
+        "do",
+        "does",
+        "did",
+        "can",
+        "could",
+        "would",
+        "should",
+        "will",
+        "if",
+        "when",
+        "while",
+        "because",
+        "though",
+        "although",
+        "not",
+        "no",
         "try",
         "wear",
         "add",
@@ -825,12 +922,17 @@ def extract_garments(response_text: str) -> list[str]:
             i = head + 1
             continue
 
-        if head in suppressed:
-            _log(suppressed[head], " ".join(toks[max(0, head - 2) : head + 1]))
+        # TOO-GENERIC RUNS FIRST (2026-08-26). It used to run after the suppression check, so
+        # "olive up top" — head noun `top`, which is on this list — was reported as
+        # `already_owned` rather than skipped as generic. Both outcomes decline the card and
+        # the artifact named the wrong reason, which is the one thing an outcome token exists
+        # not to do.
+        if low in _TOO_GENERIC:
             i = head + 1
             continue
 
-        if low in _TOO_GENERIC:
+        if head in suppressed:
+            _log(suppressed[head], " ".join(toks[max(0, head - 2) : head + 1]))
             i = head + 1
             continue
 
@@ -1017,13 +1119,25 @@ def _log(outcome: str, phrase: str, extra: str = "") -> None:
         pass
 
 
-MAX_REFERENCE_CARDS = 6
+MAX_REFERENCE_CARDS = 4
 """Ceiling on one turn's strip.
 
-Six because a full outfit is three or four slots and she routinely offers an alternative in one
-of them ("jeans or chinos") — five would cut a real outfit short. The cap is applied by WHOLE
-SLOT, never mid-slot: showing "jeans" without the "chinos" she offered beside it turns a choice
-into an instruction, which is worse than one fewer card.
+WAS SIX, AND SIX WAS REASONED FROM THE OFFER MODEL: a full outfit is three or four slots and
+she offers an alternative in one of them, so five would cut a real outfit short. That argument
+was about a strip the user SHOPS from, where seeing every option matters.
+
+An illustration is not shopped, it is glanced at. `celebrity_decode` f75e9257 shipped SIX
+cards on turn 1 and five on turn 2 — eleven pictures against two spoken sentences — and a
+screen with six photographs on one sentence is its own failure whatever it is selling. Nothing
+bounded volume; six was the ceiling and she reached it.
+
+Four, not three, and the ordering test is what settled it. A real outfit reply names four
+slots — bottom, bottom, base, outer — and three cuts the case the whole-slot rule below exists
+to protect. Four halves the observed strip, keeps a full outfit intact, and is the largest
+number that cannot show a sixth picture for a single sentence.
+
+The cap is still applied by WHOLE SLOT, never mid-slot: showing "jeans" without the "chinos"
+she offered beside it turns a choice into an instruction, which is worse than one fewer card.
 """
 
 

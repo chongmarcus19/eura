@@ -295,7 +295,42 @@ _DROP_HEADS: frozenset[str] = frozenset(
         "vouchers",
         "certificate",
         "certificates",
+        # D13 (2026-08-26) — SHOE CARE IS NOT A SHOE. `celebrity_decode` f75e9257 carded a
+        # CEDAR SHOE TREE for the phrase "shoe": the title's head noun is `tree`, the
+        # head-final scan walked left, found `shoe`, and filed it as footwear. D12's class
+        # again, and the reason CD asked what else in the index is shoe-shaped and is not a
+        # shoe. Surveyed, and the answer is a small family: boot trees, shoe horns, sneaker
+        # kits and loafer care kits.
+        #
+        # SAFE BECAUSE IT IS HEAD-FINAL. "Lace Up Waterproof Boot" and "Knit No Lace Boots"
+        # head-noun to `boot`, so a real boot with a care word mid-title is untouched.
+        "tree",
+        "trees",
+        "kit",
+        "kits",
+        "horn",
+        "horns",
+        "insole",
+        "insoles",
+        "polish",
+        "brush",
+        "brushes",
+        "cleaner",
+        "cleaners",
+        "conditioner",
+        "protector",
     }
+)
+
+#: The same family where the HEAD NOUN cannot see it. "Men's Sneaker Laces | Brown" head-nouns
+#: to `brown` — the colorway strip does not take a pipe-delimited suffix — so the denylist
+#: above never gets a look. Whole-title, word-bounded PHRASES rather than bare words, because
+#: "lace" alone would take "Lace Up Boot" with it and that is a real boot.
+_NON_GARMENT_PHRASE_RE = re.compile(
+    r"\b(?:shoe|boot|sneaker|trainer)\s+(?:trees?|horns?|laces?|polish|cream|care)\b"
+    r"|\b(?:care|cleaning|repair|shoe|sneaker|boot)\s+kit\b"
+    r"|\bgift\s+(?:card|voucher|certificate)\b",
+    re.IGNORECASE,
 )
 
 # D10: kids/youth/junior sizing has no place in a men's pool and the gender field doesn't catch it
@@ -331,7 +366,8 @@ def is_non_garment_title(title: str) -> bool:
     family — socks, pins, mugs, candles, stickers — was already stamping through for the same
     reason; this closes the class rather than the instance.
     """
-    return _head_noun(title or "") in _DROP_HEADS
+    t = title or ""
+    return _head_noun(t) in _DROP_HEADS or bool(_NON_GARMENT_PHRASE_RE.search(t))
 
 
 def _strip_brand(title: str, brand_name: str) -> str:
@@ -367,7 +403,7 @@ def _resolve_category(title: str, product_type: str, brand_name: str = "") -> st
     head = _head_noun(title)
     if head in _REKEY_HEADS:
         return _REKEY_HEADS[head]
-    if head in _DROP_HEADS:
+    if head in _DROP_HEADS or _NON_GARMENT_PHRASE_RE.search(title or ""):
         return None
     base = _strip_brand(_title_base(title), brand_name)
     # The fallback deliberately keeps the BRAND-stripped full title rather than the raw one:
