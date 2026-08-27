@@ -412,12 +412,25 @@ class TestInsufficientScopeIsReachable:
         line = _scope_repair(self._state(), "does this work with the shoes")
         assert "shoes" in line and "[LOOK]" in line
 
-    def test_it_records_the_state_so_the_scorer_can_see_it(self):
+    def test_it_does_not_stamp_the_frame_scoped_state(self):
+        """SCOPE IS A FACT ABOUT THE QUESTION, NOT THE FRAME. The same photo is in scope for
+        "does the jacket work" and out of scope for "and the shoes?". Stamping it onto
+        session state left `look_state` reporting INSUFFICIENT_SCOPE for every later reader
+        of that frame — A1's scorer included — when it was only true of one turn."""
         from controller.handlers.rating_handlers import _scope_repair
 
         s = self._state()
         _scope_repair(s, "does this work with the shoes")
-        assert s.look_state == LookState.INSUFFICIENT_SCOPE.value
+        assert s.look_state == LookState.SUCCESSFUL_OBSERVATION.value
+
+    def test_a_later_in_scope_question_on_the_same_frame_is_unaffected(self):
+        """The regression the stamp would have caused: one out-of-scope question must not
+        make the whole frame read as out of scope."""
+        from controller.handlers.rating_handlers import _scope_repair
+
+        s = self._state()
+        assert _scope_repair(s, "does this work with the shoes")
+        assert _scope_repair(s, "does this jersey work") == ""
 
     def test_a_question_about_a_region_that_IS_in_frame_passes(self):
         from controller.handlers.rating_handlers import _scope_repair

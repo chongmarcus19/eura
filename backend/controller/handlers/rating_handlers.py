@@ -853,8 +853,13 @@ def _scope_repair(state, user_input: str) -> str:
         slot = slot_of(target)
         if scope_covers(state.get_verdict(), slot, slot_of):
             return ""
-        state.look_state = LookState.INSUFFICIENT_SCOPE.value
-        logger.info("[LOOK_STATE] insufficient_scope | asked_about=%s slot=%s", target, slot)
+        # DOES NOT STAMP `look_state`, and that is the correction. Scope is a fact about THIS
+        # QUESTION, not about the frame: the same photo is in-scope for "does the jacket work"
+        # and out of scope for "and the shoes?". Writing it onto frame-scoped session state
+        # left `look_state` reporting INSUFFICIENT_SCOPE for every later reader of that frame —
+        # including A1's scorer — when it was only ever true of one turn. A field that
+        # misreports is the failure mode this whole round has been chasing; logged instead.
+        logger.info("[LOOK_STATE] insufficient_scope (turn-scoped) | asked_about=%s slot=%s", target, slot)
         # SAY IT THE WAY HE SAID IT. `focal_target` canonicalises to the singular, and
         # "I can see this, but not the SHOE" is not a sentence anyone says. Prefer his own
         # surface form when it is in his words; fall back to the canonical one.
