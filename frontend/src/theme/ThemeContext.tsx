@@ -1,13 +1,11 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
-import { useColorScheme } from "react-native";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { colors } from "./colors";
-
-type Theme = "light" | "dark" | "system";
-type ColorScheme = "light" | "dark";
+import { DEFAULT_THEME, loadTheme, nextTheme, saveTheme, type Theme } from "./themePreference";
 
 interface ThemeContextType {
   theme: Theme;
-  colorScheme: ColorScheme;
+  colorScheme: Theme;
   colors: typeof colors.light | typeof colors.dark;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
@@ -16,23 +14,52 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const rawScheme = useColorScheme();
-  const systemColorScheme: ColorScheme = rawScheme === "dark" ? "dark" : "light";
-  const [theme, setTheme] = useState<Theme>("system");
+  // First launch is always light. A stored explicit choice replaces it once
+  // AsyncStorage hydrates; the device's appearance setting is intentionally not
+  // consulted.
+  const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
+  const themeRef = useRef<Theme>(DEFAULT_THEME);
+  const userChangedThemeRef = useRef(false);
+  const persistenceRef = useRef<Promise<void>>(Promise.resolve());
 
-  const colorScheme: ColorScheme = theme === "system" ? systemColorScheme : theme;
-  const themeColors = colorScheme === "dark" ? colors.dark : colors.light;
+  useEffect(() => {
+    let cancelled = false;
+    void loadTheme(AsyncStorage)
+      .then((storedTheme) => {
+        // A user can reach Settings before this read settles. Their tap is newer
+        // than the stored value and must win.
+        if (cancelled || userChangedThemeRef.current) return;
+        themeRef.current = storedTheme;
+        setThemeState(storedTheme);
+      })
+      .catch((error) => console.warn("Unable to load theme preference", error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const toggleTheme = () => {
-    setTheme((prev) => {
-      if (prev === "light" || prev === "system") return "dark";
-      return "light";
-    });
-  };
+  const setTheme = useCallback((next: Theme) => {
+    userChangedThemeRef.current = true;
+    themeRef.current = next;
+    setThemeState(next);
+
+    // Serialize writes so rapid toggles cannot finish out of order and leave an
+    // older choice persisted for the next launch.
+    persistenceRef.current = persistenceRef.current
+      .catch(() => {})
+      .then(() => saveTheme(AsyncStorage, next))
+      .catch((error) => console.warn("Unable to save theme preference", error));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme(nextTheme(themeRef.current));
+  }, [setTheme]);
+
+  const themeColors = theme === "dark" ? colors.dark : colors.light;
 
   const value: ThemeContextType = {
     theme,
-    colorScheme,
+    colorScheme: theme,
     colors: themeColors,
     setTheme,
     toggleTheme,
