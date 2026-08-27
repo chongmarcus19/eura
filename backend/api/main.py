@@ -707,6 +707,34 @@ async def health_check():
     except Exception:  # never let a diagnostic take down the healthcheck Railway polls
         reasoner = {"error": "unavailable"}
 
+    # WHICH RETRIEVAL CONFIG IS ACTUALLY DEPLOYED. Same failure as `reasoner_models` above, one
+    # subsystem over. The 2026-08-27 brand-provenance audit measured the mart at 86% brand-graph
+    # brands with `EURA_CATALOG_TIER2_UNGATED=on` (the auditor's local .env) and 97% with it off
+    # (the code default) — an 8-point swing on the headline number, and nothing outside Railway
+    # could say which one production was running. An audit that cannot read its own retrieval
+    # config produces a wrong baseline, and then every delta measured against it is wrong too.
+    #
+    # Flags only, never secrets: these are all booleans/ints/enums that change ROUTING. SERPAPI_KEY
+    # and the Catalog credentials are deliberately absent.
+    try:
+        import utils.config as _cfg
+
+        retrieval = {
+            "engine": os.getenv("EURA_RETRIEVAL_ENGINE", "") or "unset",
+            "catalog_tier2_ungated": bool(getattr(_cfg, "EURA_CATALOG_TIER2_UNGATED", False)),
+            "catalog_min_surviving": int(getattr(_cfg, "EURA_CATALOG_MIN_SURVIVING", 3)),
+            "catalog_min_brands": int(getattr(_cfg, "EURA_CATALOG_MIN_BRANDS", 0)),
+            "catalog_brand_thinness": bool(getattr(_cfg, "EURA_CATALOG_BRAND_THINNESS", False)),
+            "catalog_dual_call": bool(getattr(_cfg, "EURA_CATALOG_DUAL_CALL", False)),
+            "catalog_taxonomy_filter": bool(getattr(_cfg, "EURA_CATALOG_TAXONOMY_FILTER", True)),
+            "catalog_guard_enabled": bool(getattr(_cfg, "EURA_CATALOG_GUARD_ENABLED", True)),
+            "catalog_accessories_serp": bool(getattr(_cfg, "EURA_CATALOG_ACCESSORIES_SERP", True)),
+            "mart_storefront_depth": bool(getattr(_cfg, "EURA_MART_STOREFRONT_DEPTH", False)),
+            "shop_openweb_primary": bool(getattr(_cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)),
+        }
+    except Exception:  # never let a diagnostic take down the healthcheck Railway polls
+        retrieval = {"error": "unavailable"}
+
     payload = {
         "status": "healthy" if db_ok else "degraded",
         "version": "1.0.0",
@@ -714,6 +742,7 @@ async def health_check():
         "database": "connected" if db_ok else "unreachable",
         "commit": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA") or "unknown")[:8],
         "reasoner_models": reasoner,
+        "retrieval": retrieval,
     }
     if not db_ok:
         return JSONResponse(status_code=503, content=payload)

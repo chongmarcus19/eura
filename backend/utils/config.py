@@ -453,6 +453,26 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 
 
+# EURA_MART_STOREFRONT_DEPTH (brand-diversity B5): demote THIN storefronts one tier in
+# `engine._retailer_rank`, between clean/brand-direct(0) and the discount band.
+#
+# WHY IT SHIPS WITH THE WIDENING AND NOT AFTER. The off-graph brands that leak in today have
+# their own concentration: `827 Outpost` — a thin single-product storefront — appeared in 3 of 6
+# personas and is 12.5% of LOOK cards, tied for the most-shown brand on that half. Widening
+# retrieval without this makes the visible result more 827 Outpost rather than more Schott.
+#
+# A DEMOTE, NEVER A DROP, and deliberately NOT via `classify_source`: 827 Outpost is thin, not
+# junk, and folding "shallow catalogue" into the junk/legitimacy classifier would degrade an
+# axis that is load-bearing for scam and P2P handling. Different question, different mechanism.
+# It also has to live in the RANK rather than the blend, because look items never pass through
+# `feed_blend._admit` (they carry no brand cap at all) but do go through the engine's sort.
+EURA_MART_STOREFRONT_DEPTH = os.getenv("EURA_MART_STOREFRONT_DEPTH", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_MART_DISABLE_SCORE_DECAY (R3 Pass E, Step 5): pin score decay OFF so a run is not a function
 # of the wall clock. Same precedent and same reason as the reasoner's OFFLINE_DISABLE_DECAY.
 #
@@ -555,6 +575,48 @@ EURA_CATALOG_GUARD_ENABLED = os.getenv("EURA_CATALOG_GUARD_ENABLED", "on").strip
 # they passed the guard, there were simply too few, and throwing away measured-good products to
 # hit a count is strictly worse. NOTE: this rule was proposed by CC and is pending ratification.
 EURA_CATALOG_MIN_SURVIVING = int(os.getenv("EURA_CATALOG_MIN_SURVIVING", "3"))
+
+# EURA_CATALOG_BRAND_THINNESS / EURA_CATALOG_MIN_BRANDS (brand-diversity B1).
+#
+# `EURA_CATALOG_MIN_SURVIVING` counts PRODUCTS, and that is the hole. A need gated to one
+# routable brand that comes back with ten of that brand's shirts is never "thin", so Branch B
+# never fires and the need ships from a one-brand pool. MEASURED 2026-08-27 over 162 persona x
+# category cells: 19 cells (12%) resolve to exactly ONE routable brand and 67 (41%) to two or
+# fewer; per-need over six live drops, 40 of 88 gated needs (45%) were gated to <=2 brands.
+#
+# THRESHOLD IS 2, NOT 3, DELIBERATELY. 2 reaches the single-brand cells, where the pool is
+# structurally saturated and no downstream rerank can help. 3 would fire on all 67 <=2-brand
+# cells — that is the dual-call lever's trigger population (EURA_CATALOG_DUAL_CALL), so setting
+# it here would do that lever's job at this lever's risk level and without its merge discipline.
+#
+# The companion half of B1 lives at the Branch B backfill call site: that `_serp` re-imposed the
+# same brand OR-filter the fallback exists to escape. See catalog_retriever._serp callers.
+EURA_CATALOG_BRAND_THINNESS = os.getenv("EURA_CATALOG_BRAND_THINNESS", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+EURA_CATALOG_MIN_BRANDS = int(os.getenv("EURA_CATALOG_MIN_BRANDS", "2"))
+
+# EURA_CATALOG_DUAL_CALL (brand-diversity B3) — turn the tier-1 gate from a WALL back into a BIAS.
+#
+# `router.resolve_shop_gids` intersects the gate's <=6 selected brands with the 65 graph rows
+# carrying a `shopify_gid`, and the Catalog call is then scoped `shops=[those gids]`. The response
+# is 100% curated brands BY CONSTRUCTION — there is no ranking stage to blame, the other brands
+# were never candidates. MEASURED: 83% of needs route this way, to a mean of 2.73 brands.
+#
+# VARIANT B, not A: the ungated call is issued only where the gated pool is <=2 brands (45% of
+# routed needs), not for every routed need. Costed on LATENCY rather than dollars — the Catalog
+# ceiling is ~1.8 calls/sec enforced process-wide by catalog_client._SHARED_LIMITER (Shopify's
+# limit is per ACCOUNT), so variant A would take the drop from ~14.5 to ~29 serialised calls and
+# cut process-wide drop throughput from ~7.5/min to ~3.7/min. Variant B lands at ~21 (~5.1/min).
+EURA_CATALOG_DUAL_CALL = os.getenv("EURA_CATALOG_DUAL_CALL", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 # EURA_CATALOG_TIER2_UNGATED (R4 Pass B, Marcus's three-tier waterfall ruling): when the
 # GID-gated Catalog call cannot serve a need, broaden to an UNGATED Catalog call on the same query
