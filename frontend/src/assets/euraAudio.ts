@@ -122,6 +122,15 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   entrance: require("../../assets/audio/eura/onboarding/entrance.mp3"),
 };
 
+// Not voice lines — short sound-design cues played through the NATIVE audio module
+// (NativeAudio.enqueueAudio), not expo-audio. That matters: useOnboardingBeats
+// releases expo-audio before Hume takes the audio graph, so expo-audio cannot play
+// anything while a session is live. 48 kHz mono 16-bit PCM to match what the module
+// consumes.
+const CUE_SINGLES: Record<string, EuraAudioAsset> = {
+  sessionReadyPcm: require("../../assets/audio/eura/cues/session_ready.wav"),
+};
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -138,6 +147,12 @@ export const EURA_AUDIO = {
     reaction: (): EuraAudioAsset | null => ONBOARDING_SINGLES.reaction ?? null,
     // Plays as the beats overlay exits into the live screen (board first-session-coaching #3).
     entrance: (): EuraAudioAsset | null => ONBOARDING_SINGLES.entrance ?? null,
+  },
+  cues: {
+    // Plays the moment the Hume socket reports connected — which is also the moment
+    // the native audio graph is ready and the mic goes live. It is a TRANSPORT
+    // signal, not a greeting: see the comment on the effect in LiveScreen.
+    sessionReadyPcm: (): EuraAudioAsset | null => CUE_SINGLES.sessionReadyPcm ?? null,
   },
   // Future categories — populate as pre-rendered audio is added:
   // fillers: { ... },
