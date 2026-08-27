@@ -234,3 +234,93 @@ def test_fallback_rate_includes_transport_errors(monkeypatch):
     r = _retriever(client=_Client(error=CatalogError("HTTP 401")))
     r.search("linen shirt", ["sunspel"], 10, 0, need_category="shirts")
     assert r.stats_summary()["fallback_rate_pct"] == 100.0
+
+
+# ---------------------------------------------------------------------------
+# B1 — thinness that counts BRANDS, and a backfill that drops the OR-filter
+# ---------------------------------------------------------------------------
+
+
+class _SerpRecording(_Serp):
+    """Records the brand list too — the OR-filter is the thing under test."""
+
+    def __init__(self):
+        super().__init__()
+        self.brand_args = []
+
+    def search(self, query, brands, max_results, start, max_price=None, *, need_category=None):
+        self.brand_args.append(brands)
+        return super().search(query, brands, max_results, start, max_price, need_category=need_category)
+
+
+def _one_brand_pool(n=6):
+    """n products, all from one seller — thick by COUNT, starved by BRAND. This is the shape
+    the audit found on 19 of 162 cells and the shape EURA_CATALOG_MIN_SURVIVING cannot see."""
+    return _Client([_product(f"Sunspel Tee {i}") for i in range(n)])
+
+
+def test_a_one_brand_pool_is_thick_by_count_and_never_widens_without_the_flag(monkeypatch):
+    """The defect, pinned. Six products from one brand clears MIN_SURVIVING=3, so Branch B
+    never fires and the need ships a single-brand pool."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_BRAND_THINNESS", False, raising=False)
+    serp = _SerpRecording()
+    rows = _one_brand_pool()
+    r = _retriever(client=rows, serpapi=serp)
+    out = r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert serp.calls == []  # never widened
+    assert r.stats["served_by_catalog"] == 1
+    assert len({x.get("brand") for x in out}) == 1
+
+
+def test_brand_thinness_widens_the_same_pool(monkeypatch):
+    """Same six products, flag on: one distinct brand is below MIN_BRANDS=2, so Branch B fires
+    even though the product count never would have triggered it."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_BRAND_THINNESS", True, raising=False)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_BRANDS", 2, raising=False)
+    serp = _SerpRecording()
+    r = _retriever(client=_one_brand_pool(), serpapi=serp)
+    out = r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["brand_thin"] == 1
+    assert serp.calls == ["tee"]  # it widened
+    assert out[0]["engine"] == "catalog"  # survivors still lead
+    assert out[-1]["engine"] == "serpapi"
+
+
+def test_the_backfill_drops_the_brand_or_filter(monkeypatch):
+    """The fallback for 'the curated brands could not fill this need' must not go back out and
+    ask for the curated brands again."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_BRAND_THINNESS", True, raising=False)
+    serp = _SerpRecording()
+    _retriever(client=_one_brand_pool(), serpapi=serp).search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert serp.brand_args == [None], f"backfill re-imposed the OR-filter: {serp.brand_args}"
+
+
+def test_backfill_keeps_the_or_filter_when_the_flag_is_off(monkeypatch):
+    """Both halves of B1 ride one flag. Off must be byte-identical to today, including the
+    brand list on a count-triggered thin backfill."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_BRAND_THINNESS", False, raising=False)
+    serp = _SerpRecording()
+    _retriever(client=_Client([_product("Linen Shirt A")]), serpapi=serp).search(
+        "linen shirt", ["sunspel"], 10, 0, need_category="shirts"
+    )
+    assert serp.brand_args == [["sunspel"]]
+
+
+def test_a_multi_brand_pool_is_not_brand_thin(monkeypatch):
+    """The trigger must not fire on a healthy pool, or it becomes an unconditional second call."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_BRAND_THINNESS", True, raising=False)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_BRANDS", 2, raising=False)
+    two = _product("Sunspel Tee")
+    other = _product("Other Tee")
+    other["variants"][0]["seller"] = {"name": "Corridor NYC", "url": "https://corridornyc.com"}
+    serp = _SerpRecording()
+    r = _retriever(client=_Client([two, other, _product("Sunspel Tee 2")]), serpapi=serp)
+    r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["brand_thin"] == 0
+    assert serp.calls == []
+    assert r.stats["served_by_catalog"] == 1

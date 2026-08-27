@@ -20,6 +20,7 @@ from collections import Counter
 from typing import Any
 
 from services.mart.first_party import needs_open_web, rank_first_party_first
+from services.mart.harness.identity import normalize_key
 from services.mart.retrieval.base import ENGINE_CATALOG
 from services.mart.retrieval.catalog_client import CatalogClient, CatalogError
 from services.mart.retrieval.catalog_mapper import map_products
@@ -333,7 +334,37 @@ class CatalogRetriever:
 
         # --- Branch B: post-call. Costs both. ---------------------------------------------
         minimum = int(getattr(cfg, "EURA_CATALOG_MIN_SURVIVING", 3))
-        if len(kept) < minimum and self.fallback_enabled:
+
+        # BRAND THINNESS (B1). `EURA_CATALOG_MIN_SURVIVING` counts PRODUCTS, and that is the hole
+        # the brand-provenance audit found: a need gated to ONE routable brand that comes back
+        # with ten of that brand's shirts is never "thin", so Branch B never fires and the need
+        # ships from a one-brand pool. MEASURED over 162 persona x category cells, 19 (12%)
+        # resolve to exactly one routable brand; per-need over six live drops, 40 of 88 gated
+        # needs were gated to two or fewer.
+        #
+        # Counted on what actually CAME BACK, not on the gate's selection: a gate that steered to
+        # three brands where only one has stock is the same starved pool as a gate that steered to
+        # one, and only the response can tell the difference.
+        #
+        # Threshold 2, not 3 — 3 would fire on the whole <=2-brand population, which is the
+        # dual-call lever's job (`EURA_CATALOG_DUAL_CALL`) at that lever's risk level and without
+        # its merge discipline. See utils/config.
+        brand_thin = False
+        if getattr(cfg, "EURA_CATALOG_BRAND_THINNESS", False) and kept:
+            min_brands = int(getattr(cfg, "EURA_CATALOG_MIN_BRANDS", 2))
+            distinct = {normalize_key(str(r.get("brand") or r.get("source") or "")) for r in kept} - {""}
+            brand_thin = len(distinct) < min_brands
+            if brand_thin:
+                self.stats["brand_thin"] += 1
+                logger.info(
+                    "retrieval_route branch=B reason=brand_thin need=%r products=%d brands=%d min=%d",
+                    need_category,
+                    len(kept),
+                    len(distinct),
+                    min_brands,
+                )
+
+        if (len(kept) < minimum or brand_thin) and self.fallback_enabled:
             # TIER 2 BEFORE TIER 3. Same threshold, deliberately — `EURA_CATALOG_MIN_SURVIVING` is
             # already calibrated to mean "this pool is too thin to serve", which is exactly the
             # broadening trigger, and a second constant would be a second definition of thin that
@@ -359,13 +390,22 @@ class CatalogRetriever:
                 # an id-based dedup is a measured no-op (0 of 96 rows) and would let exactly the
                 # duplicates this needs to catch straight through. `map_products` dedupes WITHIN
                 # each result set; nothing dedupes ACROSS the two, which is what this is for.
-                from services.mart.harness.identity import normalize_key
-
                 seen = {normalize_key(r.get("title") or "") for r in kept}
                 fresh = [r for r in tier2 if normalize_key(r.get("title") or "") not in seen]
                 self.stats["tier2_deduped"] += len(tier2) - len(fresh)
                 combined = kept + fresh
-                if len(combined) >= minimum:
+                # Satisfied only when the reason it fired is actually FIXED. A brand-thin need
+                # that broadened into ten more products from the same single brand is still
+                # brand-thin, and returning here would report it as served while shipping exactly
+                # the pool the trigger exists to escape.
+                combined_ok = len(combined) >= minimum
+                if brand_thin:
+                    min_brands = int(getattr(cfg, "EURA_CATALOG_MIN_BRANDS", 2))
+                    combined_brands = {
+                        normalize_key(str(r.get("brand") or r.get("source") or "")) for r in combined
+                    } - {""}
+                    combined_ok = combined_ok and len(combined_brands) >= min_brands
+                if combined_ok:
                     # Counted ONLY here — where tier 2 actually satisfied the need and no SerpAPI
                     # call follows. Incrementing at the top of this block would count a need that
                     # broadened AND still fell through as Catalog-served, which is the direction
@@ -380,7 +420,22 @@ class CatalogRetriever:
                 len(kept),
                 minimum,
             )
-            backfill = self._serp(query, brands, max_results, start, max_price, need_category, SERPAPI_THIN)
+            # THE BACKFILL MUST NOT CARRY THE BRAND FILTER IT IS ESCAPING (B1).
+            #
+            # This call passed `brands` — the same OR-list the gate steered with — so the fallback
+            # for "the curated brands could not fill this need" went back out and asked for the
+            # curated brands again. `search_service` interpolates it as `query ("A" OR "B" OR ...)`,
+            # so tier 3 was re-imposing the exact constraint that made tier 1 thin.
+            #
+            # Passing None here is what makes Branch B an actual escape hatch rather than a
+            # second attempt at the same question. The gated survivors still LEAD the returned
+            # pool (`kept + backfill`), and `graph_prefer` still ranks the union downstream, so the
+            # curated brands keep their precedence — they just stop being the only candidates.
+            #
+            # Behind the same flag as the brand-thinness trigger: both halves of B1 land together
+            # or the trigger fires more often and still can't reach anything new.
+            thin_brands = None if getattr(cfg, "EURA_CATALOG_BRAND_THINNESS", False) else brands
+            backfill = self._serp(query, thin_brands, max_results, start, max_price, need_category, SERPAPI_THIN)
             # Survivors FIRST: they are brand-direct, carry a live checkout URL, and passed
             # both filters. The backfill extends the pool rather than replacing it.
             return kept + backfill
