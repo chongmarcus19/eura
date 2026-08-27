@@ -31,9 +31,9 @@ interface BundledPlaybackOptions {
 // past any legitimate clip length so a lost event can never hang onboarding
 // indefinitely (observed: a stall of ~26s with no native event ever arriving).
 const PLAYBACK_TIMEOUT_MS = 15000;
-// `replace()` swaps AVPlayerItem synchronously, but the new local asset becomes
-// ready asynchronously. Waiting matters on real devices: short cues could win
-// the race while the longer intro/opener remained silent.
+// A newly-created AVPlayerItem becomes ready asynchronously. Waiting matters on
+// real devices, where calling play() before a bundled clip is ready can produce
+// silent playback followed by a pause.
 const LOAD_TIMEOUT_MS = 4000;
 // A short visual hold keeps the card from vanishing on the speaker's final
 // consonant. Current phrase gaps are at least 260ms, so this cannot clear the
@@ -48,6 +48,8 @@ export function useBridgeTTS() {
   // pod throws on every require. Latch the failure: retrying it per clip turns one
   // missing module into a redbox per beat.
   const audioUnavailableRef = useRef(false);
+  const audioModuleRef = useRef<any>(null);
+  const audioModeConfiguredRef = useRef(false);
   const subscriptionRef = useRef<any>(null);
   const sampleSubscriptionRef = useRef<any>(null);
   const timelineTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -99,8 +101,31 @@ export function useBridgeTTS() {
     [audioLevel, clearPlaybackTimeline],
   );
 
-  const getPlayer = useCallback(async () => {
-    if (playerRef.current) return playerRef.current;
+  const releasePlayer = useCallback((player?: any) => {
+    const target = player ?? playerRef.current;
+    if (!target) return;
+    const isCurrentPlayer = playerRef.current === target;
+
+    // Remove listeners before pausing/removing so teardown events from the old
+    // item cannot resolve or mutate state for the next clip. A superseded
+    // playAndWait may finish cleaning itself up after a newer player exists, so
+    // it must never remove that newer player's listeners.
+    if (isCurrentPlayer) {
+      subscriptionRef.current?.remove?.();
+      subscriptionRef.current = null;
+      sampleSubscriptionRef.current?.remove?.();
+      sampleSubscriptionRef.current = null;
+    }
+    try {
+      target.pause();
+    } catch {
+      // The native object may already have been released during an interruption.
+    }
+    target.remove?.();
+    if (isCurrentPlayer) playerRef.current = null;
+  }, []);
+
+  const createPlayer = useCallback(async (source: any) => {
     if (audioUnavailableRef.current) return null;
 
     // `createAudioPlayer` / `setAudioModeAsync`, NOT `AudioPlayer` / `AudioModule.setAudioMode`.
@@ -108,20 +133,21 @@ export function useBridgeTTS() {
     // old `new AudioPlayer(null)` read `.prototype` off undefined and every beat threw. The
     // constructor actually lives on the native module (`AudioModule.AudioPlayer`); createAudioPlayer
     // is the public wrapper that resolves the source and passes the full constructor arity.
-    let createAudioPlayer: any;
-    let setAudioModeAsync: any;
-    try {
-      ({ createAudioPlayer, setAudioModeAsync } = require("expo-audio"));
-    } catch (err) {
-      audioUnavailableRef.current = true;
-      console.warn(
-        "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
-          "Check that modules/audio's expo-module.config.json does not claim a class name " +
-          "that expo-audio also uses, then re-run pod install.",
-        err,
-      );
-      return null;
+    if (!audioModuleRef.current) {
+      try {
+        audioModuleRef.current = require("expo-audio");
+      } catch (err) {
+        audioUnavailableRef.current = true;
+        console.warn(
+          "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
+            "Check that modules/audio's expo-module.config.json does not claim a class name " +
+            "that expo-audio also uses, then re-run pod install.",
+          err,
+        );
+        return null;
+      }
     }
+    const { createAudioPlayer, setAudioModeAsync } = audioModuleRef.current;
 
     // An API mismatch must latch like a missing module, not throw once per beat.
     if (typeof createAudioPlayer !== "function" || typeof setAudioModeAsync !== "function") {
@@ -132,12 +158,21 @@ export function useBridgeTTS() {
       return null;
     }
 
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldRouteThroughEarpiece: false,
-    });
+    if (!audioModeConfiguredRef.current) {
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldRouteThroughEarpiece: false,
+      });
+      audioModeConfiguredRef.current = true;
+    }
 
-    const player = createAudioPlayer(null);
+    // Never reuse an AVPlayer across onboarding beats. The animation cue is
+    // 44.1 kHz stereo while Eura's speech is 48 kHz mono; replacing the item on
+    // one player intermittently stalls the first speech clip on physical iOS.
+    // Giving every source its own native player also prevents stale status
+    // events from the previous beat satisfying this beat's readiness check.
+    releasePlayer();
+    const player = createAudioPlayer(source);
     playerRef.current = player;
 
     subscriptionRef.current = player.addListener("playbackStatusUpdate", (status: any) => {
@@ -178,14 +213,14 @@ export function useBridgeTTS() {
     }
 
     return player;
-  }, [audioLevel, clearPlaybackTimeline]);
+  }, [audioLevel, clearPlaybackTimeline, releasePlayer]);
 
   // Play a source and return a Promise that resolves when it finishes naturally.
   // If another play is triggered or stop() is called, the Promise resolves
   // early (the sequence will be aborted by the token check).
   const playAndWait = useCallback(
     async (source: any, token: number, options?: BundledPlaybackOptions): Promise<boolean> => {
-      const player = await getPlayer();
+      const player = await createPlayer(source);
       if (!player) return false;
       // If a previous play is pending resolution, resolve it now (we're moving on).
       const prevResolve = finishResolverRef.current;
@@ -193,46 +228,48 @@ export function useBridgeTTS() {
       if (prevResolve) prevResolve();
       clearPlaybackTimeline();
 
-      player.pause();
       audioLevel.value = 0;
 
-      // Subscribe BEFORE replace. Reading player.isLoaded immediately after
-      // replace can still return the previous AVPlayerItem's state, which made
-      // us call play() before the new bundled clip was ready. On physical iOS
-      // devices that intermittently produced a silent beat followed by a pause.
       const loaded = await new Promise<boolean>((resolve) => {
         let settled = false;
-        const subscription = player.addListener("playbackStatusUpdate", (status: any) => {
+        const handles: {
+          timeoutId?: ReturnType<typeof setTimeout>;
+          subscription?: { remove: () => void };
+        } = {};
+        const settleFromStatus = (status: any) => {
           if (settled) return;
-          // A freshly replaced local asset starts at zero and has a real
-          // duration. Requiring both prevents a delayed status event from the
-          // previous, just-finished clip from satisfying this wait.
+          // A fresh local asset starts at zero and has a real duration.
           if (status.isLoaded && status.duration > 0 && status.currentTime <= 0.05) {
             settled = true;
-            clearTimeout(timeoutId);
-            subscription.remove();
+            if (handles.timeoutId) clearTimeout(handles.timeoutId);
+            handles.subscription?.remove();
             resolve(true);
           } else if (status.playbackState === "failed") {
             settled = true;
-            clearTimeout(timeoutId);
-            subscription.remove();
+            if (handles.timeoutId) clearTimeout(handles.timeoutId);
+            handles.subscription?.remove();
             resolve(false);
           }
-        });
-        const timeoutId = setTimeout(() => {
+        };
+        handles.subscription = player.addListener("playbackStatusUpdate", settleFromStatus);
+        handles.timeoutId = setTimeout(() => {
           if (settled) return;
           settled = true;
-          subscription.remove();
+          handles.subscription?.remove();
           console.warn(
             `[BridgeTTS] asset did not become ready within ${LOAD_TIMEOUT_MS}ms — skipping it.`,
           );
           resolve(false);
         }, LOAD_TIMEOUT_MS);
-        player.replace(source);
+        // Very small bundled assets can become ready before the listener is
+        // attached. Check the public snapshot once so we do not wait for a
+        // later periodic status event in that case.
+        settleFromStatus(player);
       });
 
       if (!loaded || token !== runTokenRef.current) {
         setIsSpeaking(false);
+        releasePlayer(player);
         return false;
       }
 
@@ -266,9 +303,10 @@ export function useBridgeTTS() {
         options?.onPlaybackStart?.();
         player.play();
       });
+      releasePlayer(player);
       return true;
     },
-    [audioLevel, clearPlaybackTimeline, getPlayer, startPlaybackTimeline],
+    [audioLevel, clearPlaybackTimeline, createPlayer, releasePlayer, startPlaybackTimeline],
   );
 
   const speak = useCallback(
@@ -335,13 +373,11 @@ export function useBridgeTTS() {
     const resolve = finishResolverRef.current;
     finishResolverRef.current = null;
     if (resolve) resolve();
-    if (playerRef.current) {
-      playerRef.current.pause();
-    }
+    releasePlayer();
     clearPlaybackTimeline();
     setIsSpeaking(false);
     audioLevel.value = withTiming(0, { duration: 90 });
-  }, [audioLevel, clearPlaybackTimeline]);
+  }, [audioLevel, clearPlaybackTimeline, releasePlayer]);
 
   return { speak, playBundled, playSequence, stop, isSpeaking, audioLevel };
 }
