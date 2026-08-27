@@ -382,7 +382,16 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # Appended, never inserted: every reader below indexes parts[] positionally,
         # so a new probe in the middle silently re-points uptime at a pgrep count.
         r"pgrep -fc -- '-m harness\.coach_drive' || true; echo '---'; "
-        r"pgrep -fc -- '-m harness\.mart_drive' || true"
+        r"pgrep -fc -- '-m harness\.mart_drive' || true; echo '---'; "
+        # A3/A4. The comment on `busy` below said adding a driver without adding it here
+        # reproduces the audit incident exactly, and adding `harness.trials.run` to
+        # `auto_shutdown.BUSY_PATTERNS` and stopping there did precisely that: during
+        # trial-latency-21b7b545 this probe reported busy=false and orchestrator_procs=0 for
+        # the entire 25 minutes the run was alive and writing. A3 survived only because
+        # keep_up=True suppressed the watchdog; A4 is specified keep_up=False and would have
+        # been stopped mid-run. TWO busy implementations, and registering with one of them is
+        # not registering.
+        r"pgrep -fc -- '-m harness\.trials\.run' || true"
     )
     out = run_ssh(cfg, host, remote, timeout=45)
     parts = [p.strip() for p in out.split("---")]
@@ -401,6 +410,7 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
 
     scenario_procs, audit_procs = _count(0), _count(1)
     coach_procs, mart_procs = _count(7), _count(8)
+    trial_procs = _count(9)
     vllm_http = _first_line(6)
     return {
         "orchestrator_running": scenario_procs > 0,
@@ -412,7 +422,9 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # What stop_ec2() checks — must cover EVERY kind of run. It did not know
         # about the audit once, and a 40-minute run was stoppable as "idle";
         # adding a driver without adding it here reproduces exactly that.
-        "busy": (scenario_procs + audit_procs + coach_procs + mart_procs) > 0,
+        "trial_running": trial_procs > 0,
+        "trial_procs": trial_procs,
+        "busy": (scenario_procs + audit_procs + coach_procs + mart_procs + trial_procs) > 0,
         "uptime": parts[2] if len(parts) > 2 else None,
         # `vllm` is the systemd unit state; `vllm_serving` is the only one that
         # means a run will get tokens back. Gate audits on vllm_serving.
@@ -462,7 +474,7 @@ def trigger_trial(
     trial: str,
     reps: int,
     keep_up: bool = False,
-    persona: str = "jordan",
+    persona: str = "test_audit_jordan",
     images: int = 5,
 ) -> dict[str, Any]:
     """Kick off an A3 or A4 trial and return immediately.

@@ -264,3 +264,178 @@ class TestTheToolsWorkTheWayTheMcpCallsThem:
         assert _crossed.plan(reps=3)["planned_cells"] == asyncio.run(
             _crossed.run_crossed_replay(reps=3, dry_run=True)
         )["planned_cells"]
+
+
+class TestTheSeamsThatKilledTheFirstRun:
+    """trial-latency-21b7b545 ran 80 turns, produced a full checkpoint file, and measured
+    NOTHING: every rep came back "has no taste_identity". 1109 tests were green. Each test
+    here crosses a seam none of them did."""
+
+    def test_an_unknown_persona_is_refused_at_construction(self):
+        """`persona="jordan"` is not in the roster. `reset` refused the slug, the seed never
+        ran, and the trial carried on against a taste-less user for 25 minutes. Refusing here
+        turns 80 dead measurements into one immediate error."""
+        from harness.trials.common import TrialSession
+
+        with pytest.raises(ValueError, match="unknown persona"):
+            TrialSession("jordan")
+
+    def test_the_default_persona_is_actually_in_the_roster(self):
+        """The specific bug. Every default was 'jordan' and none of them was a real id."""
+        from harness.pipeline_audit import personas as roster
+        from harness.trials import crossed, latency
+        from harness.trials.run import main  # noqa: F401 — import proves the module loads
+
+        import inspect
+
+        for fn in (latency.run_latency_trial, crossed.run_crossed_replay, latency.plan, crossed.plan):
+            default = inspect.signature(fn).parameters["persona"].default
+            assert default in roster.PERSONAS, f"{fn.__name__} defaults to {default!r}"
+
+    def test_the_mcp_tools_default_to_a_real_persona_too(self):
+        """The tool signature is what CD calls, and it carried the same dead default."""
+        import inspect
+
+        from harness.pipeline_audit import personas as roster
+        from harness.remote_mcp import server
+
+        for tool in (server.run_latency_trial, server.run_crossed_replay):
+            assert inspect.signature(tool).parameters["persona"].default in roster.PERSONAS
+
+    def test_the_user_id_comes_from_the_roster_not_from_a_prefix(self):
+        """`seed_kwargs` seeds under the roster's own user_id. Composing a different one
+        seeds one user and talks to another — the slug-vs-identity mistake
+        `pipeline_audit.run` reads `resolved_uuid` to avoid."""
+        from harness.pipeline_audit import personas as roster
+        from harness.trials.common import TrialSession
+
+        s = TrialSession("test_audit_jordan")
+        assert s.user_id == roster.seed_kwargs("test_audit_jordan")["user_id"]
+
+    def test_a_failed_seed_aborts_rather_than_measuring(self):
+        """THE ONE THAT MATTERS MOST. A swallowed seed failure is how a run that measured
+        nothing produced a full checkpoint file and looked like a run — the exact thing
+        `pipeline_audit.run` refuses an empty photo pool to prevent."""
+        from harness.pipeline_audit.mcp_pipeline import MCPToolError
+        from harness.trials.common import TrialSession
+
+        s = TrialSession("test_audit_jordan")
+
+        class _Boom:
+            async def reset(self, _):
+                return {}
+
+            async def set_profile(self, **_):
+                raise MCPToolError("set_profile", "no")
+
+        s.profile = _Boom()
+        with pytest.raises(RuntimeError, match="taste-less"):
+            asyncio.run(s.reset())
+
+    def test_a_failed_reset_does_not_abort(self):
+        """A fresh user has nothing to clear. Aborting on that would make the first run
+        against any new persona impossible."""
+        from harness.pipeline_audit.mcp_pipeline import MCPToolError
+        from harness.trials.common import TrialSession
+
+        s = TrialSession("test_audit_jordan")
+        seeded = []
+
+        class _FreshUser:
+            async def reset(self, _):
+                raise MCPToolError("reset", "no such user")
+
+            async def set_profile(self, **kw):
+                seeded.append(kw)
+                return {}
+
+        s.profile = _FreshUser()
+        asyncio.run(s.reset())
+        assert seeded, "a non-fatal reset failure stopped the seed"
+
+
+class TestBothBusyImplementationsKnowTheTrials:
+    """`ec2_status` reported busy=false and orchestrator_procs=0 for the entire 25 minutes
+    trial-latency-21b7b545 was alive. There are TWO busy implementations —
+    `auto_shutdown.BUSY_PATTERNS` on the box, and the pgrep probe in `ssh_runner` that
+    `ec2_status` and `stop_ec2` read — and registering with one is not registering.
+
+    A3 survived on keep_up=True. A4 is specified keep_up=False and would have been stopped
+    mid-run."""
+
+    def test_the_watchdog_knows_the_trials(self):
+        from harness import auto_shutdown
+
+        assert any("trials" in p for p in auto_shutdown.BUSY_PATTERNS)
+
+    def test_the_remote_probe_knows_the_trials(self):
+        from pathlib import Path
+
+        from harness.remote_mcp import ssh_runner as sr
+
+        src = Path(sr.__file__).read_text(encoding="utf-8")
+        probe = src[src.index("def run_status") : src.index("def trigger_trial")]
+        assert "harness\\.trials\\.run" in probe or "trials" in probe
+
+    def test_busy_counts_the_trial_processes(self):
+        """The arithmetic, not just the pattern. `busy` is what stop_ec2 gates on, and a
+        pattern that is probed but not summed is a pattern that changes nothing."""
+        import inspect
+
+        from harness.remote_mcp import ssh_runner as sr
+
+        src = inspect.getsource(sr.run_status)
+        busy_line = next(ln for ln in src.splitlines() if '"busy"' in ln)
+        assert "trial_procs" in busy_line, busy_line
+
+
+class TestTeardownCannotKillAFinishedRun:
+    """The crash that ended trial-latency-21b7b545: `aclose()` raised a cancel-scope error
+    and the CancelledError that followed escaped `except Exception`, because CancelledError
+    derives from BaseException. The guard that was supposed to make teardown harmless caught
+    the RuntimeError and let the cancellation through."""
+
+    def _session(self, exc):
+        from harness.trials.common import TrialSession
+
+        s = TrialSession("test_audit_jordan")
+
+        class _Boom:
+            async def close(self):
+                raise exc
+
+        s.board = s.profile = s.eura = _Boom()
+        return s
+
+    def test_a_cancelled_error_in_teardown_is_contained(self):
+        s = self._session(asyncio.CancelledError())
+        asyncio.run(s.close())  # must not raise
+
+    def test_a_cancel_scope_runtime_error_is_contained(self):
+        s = self._session(
+            RuntimeError("Attempted to exit cancel scope in a different task than it was entered in")
+        )
+        asyncio.run(s.close())
+
+    def test_every_client_is_closed_even_when_the_first_one_throws(self):
+        """One guard each, not one around the loop — a stack that cannot unwind must cost its
+        own client and not the two after it."""
+        from harness.trials.common import TrialSession
+
+        s = TrialSession("test_audit_jordan")
+        closed = []
+
+        class _Client:
+            def __init__(self, name, boom=False):
+                self.name, self.boom = name, boom
+
+            async def close(self):
+                closed.append(self.name)
+                if self.boom:
+                    raise asyncio.CancelledError()
+
+        s.board = _Client("board", boom=True)
+        s.profile = _Client("profile")
+        s.eura = _Client("eura")
+        asyncio.run(s.close())
+        assert closed == ["board", "profile", "eura"]

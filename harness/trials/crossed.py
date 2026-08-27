@@ -64,7 +64,7 @@ NEEDS_A_READ_FIRST = {"focal", "doubt", "reject"}
 OPENER = "how does this look"
 
 
-def plan(reps: int = 3, persona: str = "jordan", images: int = 5) -> dict[str, Any]:
+def plan(reps: int = 3, persona: str = "test_audit_jordan", images: int = 5) -> dict[str, Any]:
     """The grid, resolved without touching anything. PURE AND SYNCHRONOUS — see
     `latency.plan` for why: the MCP's dry-run path called `asyncio.run()` from inside the
     MCP's own loop, which made dry_run the one call that could not be made."""
@@ -87,7 +87,7 @@ def plan(reps: int = 3, persona: str = "jordan", images: int = 5) -> dict[str, A
 
 async def run_crossed_replay(
     reps: int = 3,
-    persona: str = "jordan",
+    persona: str = "test_audit_jordan",
     images: int = 5,
     workdir: Path | None = None,
     dry_run: bool = False,

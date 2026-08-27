@@ -550,7 +550,7 @@ def _duplicate_stems(images: list[dict]) -> set[str]:
 
 
 @mcp.tool()
-def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "jordan",
+def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "test_audit_jordan",
                       dry_run: bool = False) -> dict:
     """A3 — where the ~10.5s actually goes. Fire this BEFORE run_crossed_replay.
 
@@ -579,7 +579,7 @@ def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "jord
 
 
 @mcp.tool()
-def run_crossed_replay(reps: int = 3, keep_up: bool = False, persona: str = "jordan",
+def run_crossed_replay(reps: int = 3, keep_up: bool = False, persona: str = "test_audit_jordan",
                        images: int = 5, dry_run: bool = False) -> dict:
     """A4 — separates image determinism, prompt templating, intent loss and rewriter collapse.
 

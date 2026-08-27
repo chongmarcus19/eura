@@ -71,7 +71,7 @@ CELLS = (
 )
 
 
-def plan(reps: int = 20, persona: str = "jordan") -> dict[str, Any]:
+def plan(reps: int = 20, persona: str = "test_audit_jordan") -> dict[str, Any]:
     """The grid, resolved without touching anything. PURE AND SYNCHRONOUS, deliberately.
 
     This was originally reachable only through the async runner, so the MCP's dry-run path
@@ -104,7 +104,7 @@ def plan(reps: int = 20, persona: str = "jordan") -> dict[str, Any]:
 
 async def run_latency_trial(
     reps: int = 20,
-    persona: str = "jordan",
+    persona: str = "test_audit_jordan",
     workdir: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:

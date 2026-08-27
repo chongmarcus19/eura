@@ -95,9 +95,26 @@ class TrialSession:
     thing A3's cold/warm axis is trying to VARY rather than hold constant.
     """
 
+    #: The pinned roster. A trial that names a persona this does not hold seeds NOTHING —
+    #: which is how A3 ran 80 turns against a taste-less user and produced a checkpoint file
+    #: of 80 identical errors. Resolved here so the failure is a refusal at startup rather
+    #: than a clean-looking run of zero measurements.
+    ROSTER = tuple(sorted(personas_mod.PERSONAS))
+
     def __init__(self, persona_id: str) -> None:
+        if persona_id not in personas_mod.PERSONAS:
+            raise ValueError(
+                f"unknown persona {persona_id!r} — the roster is {', '.join(self.ROSTER)}. "
+                "A3 run trial-latency-21b7b545 named 'jordan', which is not one of them; "
+                "`reset` refused the slug, the seed never ran, and every turn came back "
+                "'has no taste_identity'."
+            )
         self.persona_id = persona_id
-        self.user_id = f"{EuraMCP.USER_PREFIX}{persona_id}"
+        # THE ROSTER'S OWN user_id, not a prefix glued on here. `seed_kwargs` seeds under
+        # `p["user_id"]`, so composing a different one would seed one user and talk to
+        # another — the same slug-vs-identity mistake `pipeline_audit.run` reads
+        # `resolved_uuid` to avoid.
+        self.user_id = personas_mod.seed_kwargs(persona_id)["user_id"]
         self.eura = EuraMCP()
         self.profile = ProfileMCP()
         self.board = BoardMCP()
@@ -109,13 +126,30 @@ class TrialSession:
         await self.reset()
 
     async def reset(self) -> None:
-        """Back to a cold session. Between context conditions, not between reps — a reset
-        mid-cell would silently turn a warm rep into a cold one."""
+        """Back to a cold session, seeded.
+
+        A FAILED SEED ABORTS THE TRIAL. It used to log and carry on, and that is precisely
+        how A3 produced a full checkpoint file in which all 80 reps were the same error: an
+        unseeded user cannot run a taste-bearing phase, so every turn failed and the run
+        looked like a run. `pipeline_audit.run` refuses an empty photo pool for the same
+        reason it gives out loud — "a run that measures nothing must not look like one that
+        did".
+
+        `reset` failing is tolerated; `set_profile` failing is not. A fresh user has nothing
+        to clear, which is a non-event, but a profile that did not land means every
+        measurement after it is void.
+        """
         try:
             await self.profile.reset(self.persona_id)
+        except MCPToolError as e:
+            log(f"    reset (non-fatal, a fresh user has nothing to clear): {e}")
+        try:
             await self.profile.set_profile(**personas_mod.seed_kwargs(self.persona_id))
         except MCPToolError as e:
-            log(f"    seed failed: {e}")
+            raise RuntimeError(
+                f"seeding {self.persona_id!r} failed, so every measurement after this would "
+                f"be taken against a taste-less user: {e}"
+            ) from e
 
     async def say(self, text: str, *, photo: str | None = None, folder: str | None = None) -> dict:
         """One turn. Returns the named fields plus what she said and how long it took.
@@ -146,11 +180,29 @@ class TrialSession:
         return cell
 
     async def close(self) -> None:
-        for client in (self.profile, self.board, self.eura):
+        """Teardown. NEVER raises into the run, and `except Exception` was not enough.
+
+        trial-latency-21b7b545 died here: `AsyncExitStack.aclose()` raised "Attempted to exit
+        cancel scope in a different task than it was entered in", and the CancelledError that
+        followed went straight past this guard — `CancelledError` derives from BaseException,
+        not Exception, so the clause that was supposed to make teardown harmless caught the
+        RuntimeError and let the cancellation through.
+
+        REVERSE ORDER OF OPENING, and one guard each, so a stack that cannot unwind cleanly
+        costs its own client and not the two after it.
+
+        WHAT THIS DOES NOT DO is pretend the cancel-scope violation is fixed. It is not; it
+        is contained. The results are checkpointed after every cell and uploaded BEFORE this
+        runs, so the crash cost the exit code and nothing else — which is why the 80 reps of
+        trial-latency-21b7b545 were still on disk to be read.
+        """
+        import asyncio as _asyncio
+
+        for client in (self.board, self.profile, self.eura):
             try:
                 await client.close()
-            except Exception:  # noqa: BLE001 — teardown must not mask a finished run
-                pass
+            except (Exception, _asyncio.CancelledError) as e:  # noqa: BLE001
+                log(f"    teardown ({type(client).__name__}): {type(e).__name__}: {e}")
 
 
 class Checkpoint:
