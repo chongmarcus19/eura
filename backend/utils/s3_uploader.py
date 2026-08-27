@@ -7,15 +7,17 @@ Images are automatically set to expire and can be deleted after use.
 Keys are user-scoped (`reverse-search/{user_id}/...`) so that account deletion can
 sweep them by prefix — see `services.storage.s3_storage.delete_user_objects`, which
 covers this prefix as well as the persistent `closet/` one.
+
+boto3 is imported LAZILY, matching `services/storage/s3_storage.py`. This is a leaf
+module that everything loads, and `reverse_search_user_prefix` below is pure string
+work that `delete_account` calls from inside an exception handler — importing boto3
+to compute a prefix would let a log line break account deletion.
 """
 
 import logging
 import os
 import uuid
 from datetime import datetime, timezone
-
-import boto3
-from botocore.exceptions import ClientError, NoCredentialsError
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,9 @@ def reverse_search_user_prefix(user_id: str) -> str:
     builds these keys) on purpose — the two must not drift, or account deletion
     silently sweeps nothing. Mirrors `services.storage.s3_storage.user_prefix`,
     which does the same job for persistent closet crops.
+
+    Pure string work, and reachable without boto3 — `delete_account`'s failure
+    log calls this from inside an `except`, so it must not be able to raise.
     """
     return f"{REVERSE_SEARCH_ROOT}{user_id}/"
 
@@ -78,6 +83,9 @@ class S3Uploader:
         if not self.bucket_name:
             raise ValueError("S3 bucket name required. Set AWS_S3_BUCKET env var or pass bucket_name")
 
+        import boto3
+        from botocore.exceptions import NoCredentialsError
+
         # Initialize S3 client
         # If no credentials provided, boto3 will use IAM instance role automatically
         session_kwargs = {"region_name": self.region}
@@ -117,6 +125,8 @@ class S3Uploader:
         """
         if not user_id:
             raise ValueError("upload_image requires a user_id — unscoped keys cannot be deleted per user")
+
+        from botocore.exceptions import ClientError
 
         # Generate unique filename
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -158,6 +168,8 @@ class S3Uploader:
         Returns:
             True if deleted successfully
         """
+        from botocore.exceptions import ClientError
+
         try:
             # Extract key from presigned URL
             # Format: https://bucket.s3.region.amazonaws.com/key?params
@@ -182,6 +194,8 @@ class S3Uploader:
         Returns:
             True if can access bucket
         """
+        from botocore.exceptions import ClientError
+
         try:
             self.s3_client.head_bucket(Bucket=self.bucket_name)
             logger.info(f"✅ Successfully connected to S3 bucket: {self.bucket_name}")

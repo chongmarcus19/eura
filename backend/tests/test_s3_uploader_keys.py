@@ -43,6 +43,17 @@ def _uploader() -> S3Uploader:
     return uploader
 
 
+def test_prefix_helper_needs_no_boto3():
+    """`delete_account` calls this from inside its S3-failure `except` handler
+    (via s3_storage.reverse_search_prefix). If computing a prefix could raise —
+    which a module-level boto3 import would allow — a log line would break
+    account deletion, the one thing 5.1.1(v) says must always work."""
+    import utils.s3_uploader as mod
+
+    assert "boto3" not in dir(mod), "boto3 must stay a lazy import in this leaf module"
+    assert reverse_search_user_prefix("u-42") == "reverse-search/u-42/"
+
+
 def test_key_is_user_scoped():
     uploader = _uploader()
 

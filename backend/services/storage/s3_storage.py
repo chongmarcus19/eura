@@ -147,22 +147,20 @@ def deletion_targets(user_id: str) -> list[tuple[str, str]]:
     publish a permanent admission that deletion could not reach them. The key
     carries the user now, so the sweep can.
 
-    Deduped, because the two buckets are usually the same one: closet crops read
-    S3_BUCKET_NAME (falling back to AWS_S3_BUCKET) and temp images read
-    AWS_S3_BUCKET, so a single-bucket deployment must not be scanned twice.
+    Always exactly two targets. The buckets are usually the same one — closet
+    crops read S3_BUCKET_NAME (falling back to AWS_S3_BUCKET) and temp images read
+    AWS_S3_BUCKET — but the two PREFIXES are disjoint, so a shared bucket is
+    scanned twice under different prefixes rather than redundantly.
     """
     closet_bucket = _resolve_bucket()
     # Mirror S3Uploader.__init__'s default; fall back to the closet bucket so a
     # deployment that only sets S3_BUCKET_NAME still gets swept.
     temp_bucket = os.getenv("AWS_S3_BUCKET") or closet_bucket
 
-    targets = [
+    return [
         (closet_bucket, user_prefix(user_id)),
         (temp_bucket, reverse_search_prefix(user_id)),
     ]
-    # dict.fromkeys, not set(), so the closet sweep stays first and the order is
-    # stable for tests and for reading the logs.
-    return list(dict.fromkeys(targets))
 
 
 def delete_user_objects(user_id: str) -> int:
@@ -184,6 +182,7 @@ def delete_user_objects(user_id: str) -> int:
     deleted = 0
 
     for bucket, prefix in deletion_targets(user_id):
+        swept = 0
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
             if not keys:
@@ -199,9 +198,10 @@ def delete_user_objects(user_id: str) -> int:
                     # Partial failure is not an exception from boto3 — it comes back
                     # in the payload, so an unchecked call looks like success.
                     raise RuntimeError(f"S3 delete failed for {len(errors)} object(s) under {prefix}: {errors[:3]}")
-                deleted += len(batch)
+                swept += len(batch)
 
-        logger.info("Swept s3://%s/%s", bucket, prefix)
+        deleted += swept
+        logger.info("Deleted %d object(s) from s3://%s/%s", swept, bucket, prefix)
 
-    logger.info("Deleted %d S3 object(s) for user %s", deleted, user_id)
+    logger.info("Deleted %d S3 object(s) in total for user %s", deleted, user_id)
     return deleted

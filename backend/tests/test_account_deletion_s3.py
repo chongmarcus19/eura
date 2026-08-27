@@ -28,10 +28,12 @@ from services.storage import s3_storage
 
 
 class _FakePaginator:
-    """Returns `pages` for the first paginate() call and nothing after it.
+    """Serves pages per prefix, the way S3 does.
 
-    The sweep now walks two prefixes, and every test below cares about exactly
-    one of them; handing the same pages to both would double every count.
+    `pages` may be a plain list — which then belongs to the FIRST prefix asked
+    for, since most tests here care about one — or a {prefix: pages} dict when a
+    test needs both prefixes to return objects at once. An unlisted prefix yields
+    nothing, so a sweep of an empty prefix is modelled rather than doubled.
     """
 
     def __init__(self, pages):
@@ -40,6 +42,8 @@ class _FakePaginator:
 
     def paginate(self, **kwargs):
         self.calls.append(kwargs)
+        if isinstance(self.pages, dict):
+            return iter(self.pages.get(kwargs["Prefix"], []))
         return iter(self.pages if len(self.calls) == 1 else [])
 
 
@@ -117,16 +121,32 @@ def test_separate_temp_bucket_is_swept_too(monkeypatch):
     ]
 
 
-def test_single_bucket_deployment_is_not_scanned_twice(monkeypatch):
-    """The usual case: one bucket, two prefixes. Two targets, not four."""
+def test_one_bucket_two_prefixes_is_two_targets(monkeypatch):
+    """The usual deployment: both kinds of object in one bucket. That is two
+    targets under disjoint prefixes — not a duplicate scan of the same ground."""
     _install(monkeypatch, [])
     monkeypatch.setenv("AWS_S3_BUCKET", "eura-test-bucket")
 
-    targets = s3_storage.deletion_targets("u-8")
-    assert targets == [
+    assert s3_storage.deletion_targets("u-8") == [
         ("eura-test-bucket", "closet/u-8/"),
         ("eura-test-bucket", "reverse-search/u-8/"),
     ]
+
+
+def test_objects_under_both_prefixes_are_counted_together(monkeypatch):
+    """The count delete_account logs has to cover both sweeps. If it only ever
+    reported the closet prefix, a leftover temp image would be deleted silently
+    and the log would understate what was removed."""
+    client = _install(
+        monkeypatch,
+        {
+            "closet/u-5/": [{"Contents": [{"Key": f"closet/u-5/item-{i}/original.jpg"} for i in range(3)]}],
+            "reverse-search/u-5/": [{"Contents": [{"Key": "reverse-search/u-5/20260826_abc12345.jpg"}]}],
+        },
+    )
+
+    assert s3_storage.delete_user_objects("u-5") == 4
+    assert [len(b) for b in client.deleted_batches] == [3, 1]
 
 
 def test_deletes_every_page_and_reports_the_count(monkeypatch):
