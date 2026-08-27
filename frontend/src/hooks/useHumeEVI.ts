@@ -204,7 +204,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   );
   // The onboarding beats own the audio channel until their overlay unmounts. Hume
   // fires its greeting instruction the moment the socket opens, so without this the
-  // backend greeting talks over session_opener.mp3 — two openers, different words,
+  // backend greeting talks over session_opener.wav — two openers, different words,
   // same job. A ref, not state: ws.onmessage closes over this and would otherwise
   // read the value captured when the socket opened.
   const audioSuppressedRef = useRef(false);

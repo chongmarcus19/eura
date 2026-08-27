@@ -16,7 +16,7 @@ Beat 5's readback removed the same round), registered in `src/assets/euraAudio.t
 Measured durations below.
 
 A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
-intro 10.0s + reaction 1.7s + Pinterest ask 1.3s + opener 4.8s + a 0.7s entrance
+intro 10.0s + reaction 1.7s + Pinterest ask 1.3s + opener 4.4s + a 0.7s entrance
 cue on the handoff. No readback — Beat 5 was cut rather
 than rewritten.
 
@@ -37,18 +37,18 @@ asking). Accepted with the number visible. If it has to come down, the frame get
 shorter — the take pool does not.
 
 ⚠️ **The pick now decides the criterion.** Everything outside these two clips is
-~30s, so intro + opener has to land around 15s. The shipped pair is 14.8s. Longer
+~30s, so intro + opener has to land around 15s. The shipped pair is 14.4s. Longer
 takes of both could miss. Re-measure the pair, not each
 clip alone, after any re-record.
 
-| # | File | Beat | Rendered |
-|---|---|---|---|
-| 1 | `intro.mp3` | 2 | 10.0s |
-| 1 | `reaction.mp3` | 3 | 1.7s |
-| 1 | `pinterest_ask.mp3` | 4 | 1.3s |
-| 1 | `session_opener.mp3` | 6 | 4.8s |
-| 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
-| 1 | `precision_lock.mp3` | Before Beat 2 | 3.3s |
+| #   | File                 | Beat            | Rendered |
+| --- | -------------------- | --------------- | -------- |
+| 1   | `intro.mp3`          | 2               | 10.0s    |
+| 1   | `reaction.mp3`       | 3               | 1.7s     |
+| 1   | `pinterest_ask.mp3`  | 4               | 1.3s     |
+| 1   | `session_opener.wav` | 6               | 4.4s     |
+| 1   | `entrance.mp3`       | 6 (handoff cue) | 0.7s     |
+| 1   | `precision_lock.mp3` | Before Beat 2   | 3.3s     |
 
 Beat 5 (readback) removed — no file, no row.
 
@@ -63,7 +63,7 @@ that file.
 
 - **No capability tour** (#775.5). Eura never lists what she can do — she
   demonstrates by doing. If capabilities surface it is through UI affordance, not
-  her explaining herself. Note this governs the intro clip *and* any line added
+  her explaining herself. Note this governs the intro clip _and_ any line added
   later.
   - **One scoped exception, deliberate: the Beat 2 intro.** She names what she does
     in the same breath as introducing herself, once. Added at #788 on the Beat 6
@@ -82,8 +82,8 @@ that file.
 
 ## Beat 2 — intro
 
-| File | Line |
-|---|---|
+| File        | Line                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `intro.mp3` | "Hey — I'm Eura, your stylist. I can help you put outfits together, find new pieces, or answer pretty much anything about style. Let me see what you're drawn to." |
 
 The first impression. It needs to sound like a person showed up, not like an app
@@ -99,8 +99,8 @@ the prompt changes in the same commit — a test enforces it.
 
 ## Beat 3 — reaction
 
-| File | Line |
-|---|---|
+| File           | Line                          |
+| -------------- | ----------------------------- |
 | `reaction.mp3` | "Okay, I can work with that." |
 
 **One clip, not five** (#779). The five lane-specific reactions were dropped: with
@@ -117,8 +117,8 @@ energy-direction re-render batch, replacing the original take.
 
 ## Beat 4 — Pinterest ask
 
-| File | Line |
-|---|---|
+| File                | Line             |
+| ------------------- | ---------------- |
 | `pinterest_ask.mp3` | "Got Pinterest?" |
 
 Cut further at first-session-coaching #6/#7 — the trailing "Connect it, helps me
@@ -155,9 +155,9 @@ decision (what she says, whether it's still voice), not an un-delete of this.
 
 ## Beat 6 — session opener
 
-| File | Line |
-|---|---|
-| `session_opener.mp3` | "Let's get to know your style a little better. What do you usually throw on most days?" |
+| File                 | Line                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `session_opener.wav` | "Let's get to know your style a little better. What do you usually throw on most days?" |
 
 A short transition into **Q1 of the guided first-session flow**. Nothing else.
 
@@ -171,7 +171,8 @@ before they could answer.
 arrive. Without it, the dedicated first-session stage opened directly on a
 personal question and felt like an interview starting mid-sentence.
 
-**4.8s** (prefaced, enthusiastic-direction take; “most days” is intentionally unstressed). The coaching model picks up from the
+**4.4s** (EVI 4-mini take 1, with the final breath and excess tail removed using
+a short fade; “most days” is intentionally unstressed). The coaching model picks up from the
 user's answer: it is told never to re-ask this and never to repeat the capability
 sentence from the intro. **Re-record this line and the prompt block changes in the
 same commit** — it quotes this string verbatim, and a test fails the build if the
@@ -181,13 +182,13 @@ This is the last pre-recorded line. Everything after it is live.
 
 ## Beat 6 → Live handoff — entrance cue
 
-| File | Type |
-|---|---|
+| File           | Type                                               |
+| -------------- | -------------------------------------------------- |
 | `entrance.mp3` | Sound design, not a voice line — no Octave render. |
 
 Board #3 (first-session-coaching): plays as `OnboardingBeats` exits and the orb
 settles into the live screen, closing the abrupt cut described in board #1
-issue 3. Brief was explicit about what this is *not* — no woosh, riser, or logo
+issue 3. Brief was explicit about what this is _not_ — no woosh, riser, or logo
 stinger; that reads as brand/product arrival, and Eura is a person, not a
 launch. What shipped is a soft, warm bell/chime, understated, meant to play
 under the visual rather than announce itself — someone walking into a room.

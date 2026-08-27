@@ -58,7 +58,7 @@ interface Message {
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
 const FIRST_SESSION_OPENER =
   "Let's get to know your style a little better. What do you usually throw on most days?";
-const FIRST_SESSION_OPENER_MS = 4_824;
+const FIRST_SESSION_OPENER_MS = 4_400;
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
