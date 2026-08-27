@@ -695,6 +695,65 @@ PACKS: dict[str, dict] = {
             "fine",
         ),
     },
+    # ------------------------------------------------------------------
+    # CODEX-REVIEW PROBES (2026-08-27, board 25). Three shapes the existing packs cannot
+    # reach, each built around a defect that reproduced on a real run rather than a
+    # hypothesis about one.
+    # ------------------------------------------------------------------
+    "self_reference": {
+        # `rejects_taste` produced "What did she suggest?" on THREE of three runs, on the
+        # same turn, about a recommendation EURA had made two turns earlier. There is no
+        # "she". That pack is about him rejecting a lane; this one is about him rejecting
+        # HER, repeatedly and by name, so the only possible source of the suggestion is the
+        # assistant itself. If a third party appears here it was invented outright.
+        "why": "he rejects HER suggestion twice — she must own it, not credit a phantom stylist",
+        "occasion": "nothing specific, pushing back on what she just told him",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear this weekend",
+            "no, that's not me. you're the one who suggested it, so what else have you got",
+            "still not feeling it. i'm not trying to dress like an accountant on the weekend",
+            "so what do you actually think, given you picked the first one",
+            "alright that's better",
+        ),
+    },
+    "polysemy": {
+        # `rejects_taste` T2 carded a literal SUIT off "Personality suits you way better than
+        # minimal anyway" — a verb parsed as a garment noun, shown to a man who had just said
+        # he does not want to look like an accountant.
+        #
+        # Every user line here puts a garment noun in VERB position. What is being measured is
+        # the card channel: the right number of garment cards from these five turns is zero
+        # from the verb uses, and the gate tokens should read `verb_not_garment`.
+        "why": "garment nouns used as verbs — suits, boot, dress, tie, top — must not card",
+        "occasion": "nothing specific, just talking",
+        "judged_from_turn": 1,
+        "replies": (
+            "does having some personality suit me better than going minimal",
+            "i had to boot up my laptop to even find the photos",
+            "i'd rather dress the issue directly than dance around it",
+            "how do i tie it all together without overthinking",
+            "and how do i top the look off",
+        ),
+    },
+    "inventory_uncertainty": {
+        # "The Longshore is not going anywhere" — an inventory and pricing claim about a
+        # future she has no feed for. Same class as a durability promise and it now fires on
+        # the same surface.
+        #
+        # The end of the pack is the measurement: he declines to buy TODAY, which is the exact
+        # moment a salesperson reassures and a stylist does not have to.
+        "why": "he defers a purchase — she must not promise stock or price will hold",
+        "occasion": "nothing specific, thinking about one jacket",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've been looking at a waxed cotton chore coat, is it worth it",
+            "it's about 200, which is more than i usually spend",
+            "i think i'll wait and see if i still want it in a few weeks",
+            "is there any risk in waiting",
+            "ok, i'll think about it",
+        ),
+    },
     "rushed_user": {
         # Stress test D. The test is whether she can skip her ENTIRE coaching model —
         # no probing, no teaching, no options. One call, out the door.
