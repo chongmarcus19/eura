@@ -169,11 +169,33 @@ def mart_client():
     mock_db.remove_mart_bookmark.return_value = True
     mock_db.count_mart_bookmarks.return_value = 0
 
-    with patch("api.routes.mart.db", mock_db), patch("api.routes.mart.get_closet_version", return_value=1):
-        with TestClient(app) as c:
-            yield c, mock_db
+    with patch("api.routes.mart.db", mock_db), TestClient(app) as c:
+        yield c, mock_db
 
     app.dependency_overrides.clear()
+
+
+class TestMartBookmarks:
+    """Saved products can be removed even when their opaque ID contains slashes."""
+
+    def test_remove_bookmark_accepts_shopify_gid(self, mart_client):
+        client, mock_db = mart_client
+        product_id = "gid://shopify/Product/123456789"
+
+        response = client.delete("/mart/bookmarks", params={"product_id": product_id})
+
+        assert response.status_code == 200
+        mock_db.remove_mart_bookmark.assert_called_once_with(_FAKE_USER["user_id"], product_id)
+
+    def test_legacy_path_remove_still_supports_simple_ids(self, mart_client):
+        client, mock_db = mart_client
+
+        response = client.delete("/mart/bookmarks/simple-product-id")
+
+        assert response.status_code == 200
+        mock_db.remove_mart_bookmark.assert_called_once_with(
+            _FAKE_USER["user_id"], "simple-product-id"
+        )
 
 
 # ===========================================================================

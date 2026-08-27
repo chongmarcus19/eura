@@ -194,19 +194,20 @@ export function useBridgeTTS() {
       clearPlaybackTimeline();
 
       player.pause();
-      player.replace(source);
       audioLevel.value = 0;
 
+      // Subscribe BEFORE replace. Reading player.isLoaded immediately after
+      // replace can still return the previous AVPlayerItem's state, which made
+      // us call play() before the new bundled clip was ready. On physical iOS
+      // devices that intermittently produced a silent beat followed by a pause.
       const loaded = await new Promise<boolean>((resolve) => {
-        if (player.isLoaded) {
-          resolve(true);
-          return;
-        }
         let settled = false;
-        let timeoutId: ReturnType<typeof setTimeout>;
         const subscription = player.addListener("playbackStatusUpdate", (status: any) => {
           if (settled) return;
-          if (status.isLoaded) {
+          // A freshly replaced local asset starts at zero and has a real
+          // duration. Requiring both prevents a delayed status event from the
+          // previous, just-finished clip from satisfying this wait.
+          if (status.isLoaded && status.duration > 0 && status.currentTime <= 0.05) {
             settled = true;
             clearTimeout(timeoutId);
             subscription.remove();
@@ -218,7 +219,7 @@ export function useBridgeTTS() {
             resolve(false);
           }
         });
-        timeoutId = setTimeout(() => {
+        const timeoutId = setTimeout(() => {
           if (settled) return;
           settled = true;
           subscription.remove();
@@ -227,6 +228,7 @@ export function useBridgeTTS() {
           );
           resolve(false);
         }, LOAD_TIMEOUT_MS);
+        player.replace(source);
       });
 
       if (!loaded || token !== runTokenRef.current) {

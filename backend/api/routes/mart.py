@@ -792,6 +792,23 @@ async def add_bookmark(
     return {"success": True, "data": None, "error": None}
 
 
+@router.delete("/bookmarks")
+async def remove_bookmark_by_query(
+    product_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Remove a bookmark without putting an opaque product ID in the URL path.
+
+    Shopify product IDs contain ``/`` (for example ``gid://shopify/...``), so
+    they cannot safely occupy FastAPI's default single-segment path parameter.
+    The query form is the canonical app contract; the path form below remains
+    for older clients whose IDs do not contain slashes.
+    """
+    user_id = current_user["user_id"]
+    db.remove_mart_bookmark(user_id, product_id)
+    return {"success": True, "data": None, "error": None}
+
+
 @router.delete("/bookmarks/{product_id}")
 async def remove_bookmark(
     product_id: str,
