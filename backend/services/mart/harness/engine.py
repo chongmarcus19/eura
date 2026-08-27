@@ -34,6 +34,7 @@ from services.mart.harness.domains import (
     classify_source,
     domain_of,
     is_known_dropship,
+    is_thin_storefront,
     matches_attribute,
     normalize_tokens,
     parse_price,
@@ -1099,6 +1100,12 @@ def _lift_discount_rank(p: Any, ceiling: float | None) -> bool:
     return entry is not None and ceiling <= entry
 
 
+# The worst tier `_retailer_rank` returns. Exported so a caller needing "below every tier"
+# (search_service's scam override) derives it instead of restating a literal that silently
+# stops meaning "below everything" the moment this scale is widened.
+_MAX_RETAILER_RANK = 5
+
+
 def _retailer_rank(p: Any, *, lift: bool = False) -> int:
     """CD #210/#212/#233/#240 retailer/source-quality DEMOTION: prefer brand-direct / clean
     retailers, then value/outlet lines, then curated resale, then mixed marketplaces. 0 =
@@ -1121,6 +1128,29 @@ def _retailer_rank(p: Any, *, lift: bool = False) -> int:
     # enumerate. Kept below the tier check so a lifted outlet isn't re-demoted by the regex.
     if not discount and _OUTLET_RE.search(_src_of(p)):
         return 0 if lift else 1
+    # THIN STOREFRONT (B5) — a demote, never a drop, and never via `classify_source`.
+    #
+    # A shallow merchant is not junk (827 Outpost ships a real boot), so folding it into the
+    # source classifier would degrade `junk_rate` and `legitimacy` to express a merchandising
+    # preference. It is a rank question and lives here. See `domains.THIN_STOREFRONT_NAMES`
+    # for why the set is authored rather than heuristic.
+    #
+    # RANK 1, sharing the discount band rather than inserting a new integer. Both are "real, but
+    # a stylist does not lead with it", the ordering against everything else is already right,
+    # and reusing the tier avoids renumbering a scale that `search_service` compares against a
+    # literal. Checked AFTER the lift so a genuine outlet the user needs is not re-demoted.
+    #
+    # Behind EURA_MART_STOREFRONT_DEPTH so it ships dark with the widening it exists to protect.
+    if not discount:
+        try:
+            import utils.config as _cfg
+
+            if getattr(_cfg, "EURA_MART_STOREFRONT_DEPTH", False) and is_thin_storefront(
+                _src_of(p), _brand_of(p), _title_of(p)
+            ):
+                return 1
+        except Exception:  # a rank must never raise — it sorts every candidate on every path
+            pass
     return {
         # Board 102: `unclassified`, renamed from `ok`. This key would have kept WORKING after the
         # rename by pure coincidence — `.get(cls, 0)` defaults to 0 and `ok` ranked 0 — so a stale

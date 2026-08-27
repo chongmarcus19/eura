@@ -1789,3 +1789,67 @@ def test_price_sanity_is_unweighted_on_arrival():
     assert "price_sanity" not in runner._WEIGHTED_AXES
     for intent_weights in grader._WEIGHTS.values():
         assert "price_sanity" not in intent_weights
+
+
+# ---------------------------------------------------------------------------
+# B5 — thin storefronts demote, never drop, and never via classify_source
+# ---------------------------------------------------------------------------
+
+
+def _listing(source, brand="Bonanza", title="Frontier Moc Toe Work Boots"):
+    return {"source": source, "product_url": f"https://{_alnum_host(source)}/x", "brand": brand, "title": title}
+
+
+def _alnum_host(s):
+    return "".join(c for c in s.lower() if c.isalnum()) + ".com"
+
+
+def test_thin_storefront_demotes_only_behind_its_flag(monkeypatch):
+    from services.mart.harness.engine import _retailer_rank
+
+    p = _listing("827 Outpost")
+    monkeypatch.setattr("utils.config.EURA_MART_STOREFRONT_DEPTH", False, raising=False)
+    assert _retailer_rank(p) == 0
+    monkeypatch.setattr("utils.config.EURA_MART_STOREFRONT_DEPTH", True, raising=False)
+    assert _retailer_rank(p) == 1
+
+
+def test_thin_storefront_is_a_demote_never_a_drop(monkeypatch):
+    """Rank 1 sits above curated resale, marketplace, low-credibility and junk. A thin
+    storefront must still be reachable — it sells real product."""
+    from services.mart.harness.engine import _MAX_RETAILER_RANK, _retailer_rank
+
+    monkeypatch.setattr("utils.config.EURA_MART_STOREFRONT_DEPTH", True, raising=False)
+    assert 0 < _retailer_rank(_listing("827 Outpost")) < _MAX_RETAILER_RANK
+
+
+def test_thin_storefront_does_not_touch_junk_or_legitimacy(monkeypatch):
+    """It is a RANK question. Folding shallowness into classify_source would degrade two axes
+    that are load-bearing for scam and P2P handling to express a merchandising preference."""
+    from services.mart.harness.domains import classify_source
+
+    assert classify_source("827 Outpost", "https://827outpost.com/x", "Bonanza", "Boots") == "unclassified"
+    res = grader.grade_junk([Product.from_raw({"product_id": "a", "title": "Boots", "source": "827 Outpost"})])
+    assert res.score == 1.0  # not junk, and must not become junk
+
+
+def test_thin_storefront_set_does_not_catch_first_party_makers(monkeypatch):
+    """The calibration hazard. Hanks Belts is a legitimate first-party US leather maker whose
+    title ('The Canyon') does not echo its name — exactly the case a name-mismatch heuristic
+    would have false-flagged, which is why this is an authored set."""
+    from services.mart.harness.engine import _retailer_rank
+
+    monkeypatch.setattr("utils.config.EURA_MART_STOREFRONT_DEPTH", True, raising=False)
+    assert _retailer_rank(_listing("Hanks Belts", brand="Hanks Belts", title="The Canyon")) == 0
+    assert _retailer_rank(_listing("Schott N.Y.C.", brand="Schott N.Y.C.", title="BT54")) == 0
+
+
+def test_scam_override_derives_from_the_rank_scale_not_a_literal():
+    """`rank = 9` meant 'below every tier' in a literal whose meaning lived in another module.
+    Widening the rank scale would have silently broken it."""
+    from services.mart.harness.engine import _MAX_RETAILER_RANK
+
+    assert _MAX_RETAILER_RANK == 5
+    src = (Path(__file__).parent.parent / "services" / "mart" / "search_service.py").read_text()
+    assert "_RANK_SCAM = _MAX_RETAILER_RANK + 1" in src
+    assert "rank = 9" not in src

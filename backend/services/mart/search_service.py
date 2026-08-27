@@ -206,7 +206,13 @@ class SearchService:
         `stores` list is already in the response.
         """
         from services.mart.harness.domains import domain_of, is_known_dropship
-        from services.mart.harness.engine import _retailer_rank
+        from services.mart.harness.engine import _MAX_RETAILER_RANK, _retailer_rank
+
+        # Below every `_retailer_rank` tier, whatever that scale currently tops out at. It was a
+        # bare `9` — correct today, and a silent trap the moment anyone widens the rank scale,
+        # because "below junk" was expressed as a literal whose meaning lived in another module.
+        # Derived from the scale rather than restated as a number so the two cannot drift.
+        _RANK_SCAM = _MAX_RETAILER_RANK + 1
 
         best: tuple[int, int, str] | None = None
         for i, store in enumerate(stores):
@@ -224,7 +230,7 @@ class SearchService:
             # response whose only store is a scam still yields a link instead of silently
             # returning the Google interstitial.
             if is_known_dropship(name, domain_of(link)):
-                rank = 9
+                rank = _RANK_SCAM
             if best is None or (rank, i) < (best[0], best[1]):
                 best = (rank, i, link)
         return best[2] if best else ""

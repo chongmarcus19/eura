@@ -573,6 +573,60 @@ MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
 # class as lyst. A safe NAME token: it cannot occur as a whole word in a garment title or brand.
 MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy", "lyst", "editorialist"})
 
+# THIN STOREFRONTS — a demote tier, not a junk tier, and the distinction is the whole point.
+#
+# These are real merchants selling real product. They are not scams, not dropshippers, not
+# resale: `827 Outpost` ships an actual work boot and a buyer who orders one receives one. What
+# they are is SHALLOW — a handful of SKUs, no editorial position, no reason for a stylist to
+# lead with them over the brand's own store or a real retailer. "Eura is a friend who went to
+# fashion school"; a friend who went to fashion school does not open with 827 Outpost.
+#
+# WHY THIS SET EXISTS AT ALL. The brand-provenance audit (2026-08-27) measured what actually
+# leaks through the gaps in the brand gate today, and it has its own concentration: `827 Outpost`
+# appeared in 3 of 6 personas and is 12.5% of LOOK cards — tied for the most-shown brand on the
+# half of the feed that has no brand cap at all. So widening retrieval without this makes the
+# visible result MORE 827 Outpost rather than more Schott. It ships with the widening, not after.
+#
+# WHY AN AUTHORED SET AND NOT A HEURISTIC, stated because the heuristics were tried and rejected:
+#   - "seller name != product brand" demotes Hanks Belts (title "The Canyon", source
+#     "Hanks Belts") — a legitimate first-party US leather maker. False flag.
+#   - "not first-party and not a known retailer and not on the graph" is the definition of every
+#     good off-graph brand-direct store, which is exactly the population the widening exists to
+#     admit. It would cancel the change it ships alongside.
+# There is no catalogue-depth signal on a single product row, and `guard.py`'s calibration
+# discipline applies with full force: a false flag silently sinks a good product and nothing
+# downstream can tell it from a brand having no stock. So this stays an authored, human-vouched
+# name set — the same shape as every other classification in this file — seeded from measured
+# offenders. The MECHANISM is the deliverable; the list grows one vouched row at a time.
+THIN_STOREFRONT_NAMES: frozenset[str] = frozenset(
+    {
+        # Measured in the 2026-08-27 audit, six live drops across six personas.
+        "827 outpost",
+        "boot country",
+        "boot country work",
+        "king welt",
+        "renova fashion",
+        "the bear mountain",
+        "milwaukee boot company",
+        "bellvari leather inc",
+        "hidden white",
+        "martin valen",
+    }
+)
+
+
+def is_thin_storefront(*fields: str) -> bool:
+    """True when this listing's seller is an authored thin storefront.
+
+    Separate from `classify_source` ON PURPOSE. That function answers "is this source
+    trustworthy" and feeds `junk_rate` and `legitimacy`; folding shallowness into it would
+    degrade two axes that are load-bearing for scam and P2P handling to express a merchandising
+    preference. Thin is a RANK question, so it gets its own predicate and its own tier in
+    `engine._retailer_rank`.
+    """
+    return _matches_name_set(tuple(f or "" for f in fields), THIN_STOREFRONT_NAMES)
+
+
 # Substrings that signal an affiliate-wrapped / tracked link. Used by the link
 # axis to check whether monetization is in place. Phase 1 (pre-wrapper) expects
 # most links to be UNwrapped — that gap is exactly what the axis surfaces.
