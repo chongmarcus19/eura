@@ -9,6 +9,10 @@ import { AppText as Text } from "../ui/AppText";
  *
  * Voice stays live the entire time — she can talk you through the shot — so the orb and the mic
  * control ride along on the sheet.
+ *
+ * CameraDisclosure sits on top of all of it the first time round. This sheet is the only place a
+ * camera read can begin, so it is the only place the notice about what persists from one can be
+ * guaranteed to land before the behaviour does.
  */
 
 import React, { useCallback, useRef, useState } from "react";
@@ -19,6 +23,7 @@ import { CameraView } from "expo-camera";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { CameraDisclosure } from "./CameraDisclosure";
 import { MiraOrb } from "../MiraOrb";
 import { HangerLoader } from "../ui/HangerLoader";
 import type { AgentState } from "../../hooks/useHumeEVI";
@@ -346,6 +351,10 @@ export function CameraInvocationSheet({
           )}
         </View>
       </SafeAreaView>
+
+      {/* Last child, so it covers the viewfinder and every control on the sheet.
+          Renders null once acknowledged. */}
+      <CameraDisclosure />
     </Animated.View>
   );
 }
