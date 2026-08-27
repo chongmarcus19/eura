@@ -81,7 +81,13 @@ export default {
     ios: {
       supportsTablet: false,
       bundleIdentifier: "com.mirafashionai.mira",
-      buildNumber: process.env.BUILD_NUMBER || "1",
+      // NO buildNumber here on purpose. eas.json sets appVersionSource: "remote",
+      // which makes EAS the authority — it increments the build number server-side
+      // (autoIncrement is on for the production, preview and dev-standalone
+      // profiles) and IGNORES this field entirely. EAS warns about it on every
+      // build: "ios.buildNumber field in app config is ignored when version source
+      // is set to remote". Leaving a BUILD_NUMBER env read here read as though it
+      // controlled something; it controlled nothing, which is worse than absent.
       googleServicesFile,
       usesAppleSignIn: true,
 
