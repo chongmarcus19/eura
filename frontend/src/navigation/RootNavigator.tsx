@@ -284,7 +284,7 @@ function MainNavigator() {
 }
 
 export function RootNavigator() {
-  const { isAuthenticated, isLoading, hasCompletedOnboarding } = useAuth();
+  const { isAuthenticated, isBootstrapping, hasCompletedOnboarding } = useAuth();
   const { colors } = useTheme();
 
   // Prefetch mart feed images in the background once authenticated — but NOT while the
@@ -318,8 +318,16 @@ export function RootNavigator() {
     };
   }, [isAuthenticated, hasCompletedOnboarding]);
 
-  // Show loading screen while checking auth status
-  if (isLoading) {
+  // Show the loading screen ONLY while the mount-time token check is resolving.
+  //
+  // This used to read the shared `isLoading`, which every auth call also sets. That
+  // swapped the whole Stack.Navigator for this loader mid-register, unmounting
+  // OnboardingScreen and destroying authMode/email/password/name. On any signup
+  // failure the navigator remounted at initialRouteName, authMode re-initialised to
+  // "welcome", and the user was dropped on the welcome screen with a blank form —
+  // then the Alert fired on top of it. The screen's own inline spinner was dead code
+  // because this unmount always won.
+  if (isBootstrapping) {
     return (
       <View
         style={{
