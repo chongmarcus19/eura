@@ -3,7 +3,7 @@
  * Provides global authentication state management
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authService } from "../services/api/auth.service";
 import { resetPrefetch } from "../services/api/mart.service";
@@ -64,6 +64,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasCompletedOnboarding, setHasCompletedOnboardingState] = useState(false);
+  // Async profile requests can finish after logout. They must not be allowed to
+  // put the old user back into context after the local session has ended.
+  const authStateEpochRef = useRef(0);
 
   /**
    * Wipe every device-scoped onboarding flag.
@@ -291,6 +294,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    authStateEpochRef.current += 1;
 
     try {
       await runLogoutFlow({
@@ -357,10 +361,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     if (!authService.isAuthenticated()) return;
+    const requestEpoch = authStateEpochRef.current;
 
     try {
       const currentUser = await authService.getProfile();
-      setUser(currentUser);
+      if (requestEpoch === authStateEpochRef.current && authService.isAuthenticated()) {
+        setUser(currentUser);
+      }
     } catch (err: any) {
       console.error("Error refreshing user:", err);
     }
