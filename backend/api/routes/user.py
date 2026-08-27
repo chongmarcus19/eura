@@ -441,7 +441,8 @@ async def delete_account(current_user: dict = Depends(get_current_user)) -> dict
         logger.info(f"Deleted {removed} S3 object(s) for user {user_id}")
     except Exception as e:
         logger.error(
-            f"S3 CLEANUP FAILED for user {user_id} (prefix {s3_storage.user_prefix(user_id)}): {e}. "
+            f"S3 CLEANUP FAILED for user {user_id} "
+            f"(prefixes {s3_storage.user_prefix(user_id)} and {s3_storage.reverse_search_prefix(user_id)}): {e}. "
             f"Proceeding with account deletion — these objects are now orphaned and need a manual sweep."
         )
 

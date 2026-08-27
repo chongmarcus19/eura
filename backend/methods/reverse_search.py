@@ -75,13 +75,13 @@ class ReverseSearchService:
         service = ReverseSearchService(api_key="your_serpapi_key")
 
         # From image path
-        results = service.search_from_path("shoe.jpg", category="shoes")
+        results = service.search_from_path("shoe.jpg", user_id, category="shoes")
 
         # From PIL Image
-        results = service.search_from_image(pil_image, category="shoes")
+        results = service.search_from_image(pil_image, user_id, category="shoes")
 
         # From bytes
-        results = service.search_from_bytes(image_bytes, category="shoes")
+        results = service.search_from_bytes(image_bytes, user_id, category="shoes")
     """
 
     def __init__(self, api_key: str = None, s3_uploader: S3Uploader = None, openai_client: OpenAIClient = None):
@@ -127,26 +127,28 @@ class ReverseSearchService:
         else:
             self.openai_client = None
 
-    def search_from_path(self, image_path: str, category: str = "shoes") -> dict[str, Any]:
+    def search_from_path(self, image_path: str, user_id: str, category: str = "shoes") -> dict[str, Any]:
         """
         Reverse search from image file path.
 
         Args:
             image_path: Path to image file
+            user_id: owner of the image — scopes the temporary S3 key
             category: Item category (shoes, tops, pants, etc.)
 
         Returns:
             Search result dict with matches and metadata
         """
         image = Image.open(image_path).convert("RGB")
-        return self.search_from_image(image, category)
+        return self.search_from_image(image, user_id, category)
 
-    def search_from_image(self, image: Image.Image, category: str = "shoes") -> dict[str, Any]:
+    def search_from_image(self, image: Image.Image, user_id: str, category: str = "shoes") -> dict[str, Any]:
         """
         Reverse search from PIL Image.
 
         Args:
             image: PIL Image object
+            user_id: owner of the image — scopes the temporary S3 key
             category: Item category
 
         Returns:
@@ -157,14 +159,20 @@ class ReverseSearchService:
         image.save(buffer, format="JPEG", quality=95)
         image_bytes = buffer.getvalue()
 
-        return self.search_from_bytes(image_bytes, category)
+        return self.search_from_bytes(image_bytes, user_id, category)
 
-    def search_from_bytes(self, image_bytes: bytes, category: str = "shoes") -> dict[str, Any]:
+    def search_from_bytes(self, image_bytes: bytes, user_id: str, category: str = "shoes") -> dict[str, Any]:
         """
         Reverse search from image bytes.
 
+        The uploaded image is temporary — deleted in the `finally` below as soon as
+        SerpAPI has read it — but `user_id` is still required, because "deleted in a
+        finally" is not the same as "deleted": a crashed process leaves the object
+        behind, and only a user-scoped key lets account deletion find it later.
+
         Args:
             image_bytes: Image data as bytes
+            user_id: owner of the image — scopes the temporary S3 key
             category: Item category
 
         Returns:
@@ -200,7 +208,7 @@ class ReverseSearchService:
         try:
             # Upload image to S3 and get presigned URL
             logger.info("Uploading image to S3...")
-            temp_url = self.s3_uploader.upload_image(image_bytes, expires_in=300)
+            temp_url = self.s3_uploader.upload_image(image_bytes, user_id, expires_in=300)
             logger.info("Image uploaded, got presigned URL")
 
             # SerpAPI Google Lens with image URL
@@ -741,12 +749,15 @@ def select_best_shoe(segmented_items: list[dict]) -> dict | None:
 # =============================================================================
 
 
-def reverse_search_clothing_item(image_path: str, category: str = "shoes", api_key: str = None) -> dict[str, Any]:
+def reverse_search_clothing_item(
+    image_path: str, user_id: str, category: str = "shoes", api_key: str = None
+) -> dict[str, Any]:
     """
     Convenience function for quick reverse search.
 
     Args:
         image_path: Path to clothing item image
+        user_id: owner of the image — scopes the temporary S3 key
         category: Item category
         api_key: SerpAPI key (optional)
 
@@ -754,4 +765,4 @@ def reverse_search_clothing_item(image_path: str, category: str = "shoes", api_k
         Search results dict
     """
     service = ReverseSearchService(api_key=api_key)
-    return service.search_from_path(image_path, category)
+    return service.search_from_path(image_path, user_id, category)

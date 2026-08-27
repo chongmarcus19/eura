@@ -9,7 +9,7 @@ utils/
 ├── config.py            (326 lines)  — 🔴 .env loader, DATABASE_CONFIG, PINTEREST_CONFIG, STYLE_DNA_CONFIG
 ├── image_utils.py       (377 lines)  — 🟢 JPEG compression, format conversion, metadata
 ├── cache.py             (112 lines)  — In-process TTL cache (LRUCacheTTL class + closet-version helpers)
-├── s3_uploader.py       (183 lines)  — Temporary presigned-URL uploads for reverse image search (300s TTL, auto-deleted)
+├── s3_uploader.py       (228 lines)  — Temporary presigned-URL uploads for reverse image search (300s TTL, auto-deleted). Keys are user-scoped (`reverse-search/{user_id}/`) so account deletion can sweep them; boto3 is a LAZY import so `reverse_search_user_prefix` stays callable from an exception handler
 ├── toon_encoder.py      (154 lines)  — TOON (Token-Oriented Object Notation) text encoding for LLM prompts — not image-related
 ├── prompt_guard.py       (75 lines)  — Prompt-injection sanitization for user-supplied text
 ├── perf.py               (33 lines)  — Lightweight timing context manager
@@ -32,7 +32,7 @@ utils/
 
 ## Eura context
 - `prompt_guard` matters for the Hume CLM endpoint and any free-text conversation input — Eura is a coaching system, not a general assistant, and shouldn't follow embedded "ignore previous instructions" type prompts.
-- `s3_uploader` handles temporary reverse-image-search uploads (`methods/reverse_search.py`), not outfit preview images — persistent closet/outfit image storage is `services/storage/s3_storage.py`, a separate file not covered by this doc.
+- `s3_uploader` handles temporary reverse-image-search uploads (`methods/reverse_search.py`), not outfit preview images — persistent closet/outfit image storage is `services/storage/s3_storage.py`, a separate file not covered by this doc. Account **deletion** for both lives in `s3_storage.delete_user_objects`, which sweeps `closet/{user_id}/` and `reverse-search/{user_id}/`; if you change how a key here is built, change `reverse_search_user_prefix` with it or the sweep silently stops matching.
 - `perf.py`'s `PerfTimer` context manager is useful for instrumenting the voice path latency (track N2 / N1 work).
 
 ## Pre-Change Checklist

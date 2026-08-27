@@ -3,6 +3,15 @@ S3 Uploader for Temporary Image Hosting
 
 Uploads images to S3 and generates short-lived presigned URLs for reverse search.
 Images are automatically set to expire and can be deleted after use.
+
+Keys are user-scoped (`reverse-search/{user_id}/...`) so that account deletion can
+sweep them by prefix — see `services.storage.s3_storage.delete_user_objects`, which
+covers this prefix as well as the persistent `closet/` one.
+
+boto3 is imported LAZILY, matching `services/storage/s3_storage.py`. This is a leaf
+module that everything loads, and `reverse_search_user_prefix` below is pure string
+work that `delete_account` calls from inside an exception handler — importing boto3
+to compute a prefix would let a log line break account deletion.
 """
 
 import logging
@@ -10,10 +19,26 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-import boto3
-from botocore.exceptions import ClientError, NoCredentialsError
-
 logger = logging.getLogger(__name__)
+
+# Every reverse-search temp object lives under this root, and under a per-user
+# folder inside it.
+REVERSE_SEARCH_ROOT = "reverse-search/"
+
+
+def reverse_search_user_prefix(user_id: str) -> str:
+    """Key prefix owning every reverse-search temp image for one user.
+
+    Kept next to `upload_image`'s key construction (it is the only thing that
+    builds these keys) on purpose — the two must not drift, or account deletion
+    silently sweeps nothing. Mirrors `services.storage.s3_storage.user_prefix`,
+    which does the same job for persistent closet crops.
+
+    Pure string work, and reachable without boto3 — `delete_account`'s failure
+    log calls this from inside an `except`, so it must not be able to raise.
+    """
+    return f"{REVERSE_SEARCH_ROOT}{user_id}/"
+
 
 # Load environment variables
 try:
@@ -34,7 +59,7 @@ class S3Uploader:
         uploader = S3Uploader(bucket_name="mira-temp-images")
 
         # Upload and get URL
-        url = uploader.upload_image(image_bytes, expires_in=300)
+        url = uploader.upload_image(image_bytes, user_id, expires_in=300)
 
         # Optional: Delete after use
         uploader.delete_image(url)
@@ -58,6 +83,9 @@ class S3Uploader:
         if not self.bucket_name:
             raise ValueError("S3 bucket name required. Set AWS_S3_BUCKET env var or pass bucket_name")
 
+        import boto3
+        from botocore.exceptions import NoCredentialsError
+
         # Initialize S3 client
         # If no credentials provided, boto3 will use IAM instance role automatically
         session_kwargs = {"region_name": self.region}
@@ -76,22 +104,34 @@ class S3Uploader:
             logger.error("No AWS credentials found. Set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY or use IAM role")
             raise
 
-    def upload_image(self, image_bytes: bytes, expires_in: int = 300, content_type: str = "image/jpeg") -> str:
+    def upload_image(
+        self, image_bytes: bytes, user_id: str, expires_in: int = 300, content_type: str = "image/jpeg"
+    ) -> str:
         """
         Upload image to S3 and return presigned URL.
 
         Args:
             image_bytes: Image data as bytes
+            user_id: owner — scopes the object key so account deletion can find it.
+                Required, not optional: these keys used to be
+                `reverse-search/{timestamp}_{uuid}.jpg` with no user in them, which
+                made per-user deletion provably impossible and forced the privacy
+                policy to admit a hole it did not need to have.
             expires_in: URL expiration time in seconds (default: 5 minutes)
             content_type: MIME type of image
 
         Returns:
             Presigned URL (public for expires_in seconds)
         """
+        if not user_id:
+            raise ValueError("upload_image requires a user_id — unscoped keys cannot be deleted per user")
+
+        from botocore.exceptions import ClientError
+
         # Generate unique filename
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         unique_id = uuid.uuid4().hex[:8]
-        filename = f"reverse-search/{timestamp}_{unique_id}.jpg"
+        filename = f"{reverse_search_user_prefix(user_id)}{timestamp}_{unique_id}.jpg"
 
         try:
             # Upload to S3
@@ -103,7 +143,7 @@ class S3Uploader:
                 Body=image_bytes,
                 ContentType=content_type,
                 # Auto-delete after 1 hour (lifecycle rules can also handle this)
-                Metadata={"uploaded-at": timestamp, "purpose": "reverse-search-temp"},
+                Metadata={"uploaded-at": timestamp, "purpose": "reverse-search-temp", "user-id": str(user_id)},
             )
 
             # Generate presigned URL
@@ -128,6 +168,8 @@ class S3Uploader:
         Returns:
             True if deleted successfully
         """
+        from botocore.exceptions import ClientError
+
         try:
             # Extract key from presigned URL
             # Format: https://bucket.s3.region.amazonaws.com/key?params
@@ -152,6 +194,8 @@ class S3Uploader:
         Returns:
             True if can access bucket
         """
+        from botocore.exceptions import ClientError
+
         try:
             self.s3_client.head_bucket(Bucket=self.bucket_name)
             logger.info(f"✅ Successfully connected to S3 bucket: {self.bucket_name}")
@@ -168,16 +212,17 @@ class S3Uploader:
 
 
 # Convenience function
-def upload_temp_image(image_bytes: bytes, expires_in: int = 300) -> str:
+def upload_temp_image(image_bytes: bytes, user_id: str, expires_in: int = 300) -> str:
     """
     Quick upload function using default configuration.
 
     Args:
         image_bytes: Image data
+        user_id: owner — scopes the object key (see S3Uploader.upload_image)
         expires_in: URL expiration in seconds
 
     Returns:
         Presigned URL
     """
     uploader = S3Uploader()
-    return uploader.upload_image(image_bytes, expires_in)
+    return uploader.upload_image(image_bytes, user_id, expires_in)

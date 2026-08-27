@@ -10,11 +10,15 @@ image bytes when `S3_BUCKET_NAME` is set, calling:
 That module did not exist — this supplies it.
 
 Distinct from `utils/s3_uploader.py`, which handles *temporary* reverse-search images
-(presigned URLs, ~300s TTL, `reverse-search/` keys, auto-deleted). Closet crops are
+(presigned URLs, ~300s TTL, `reverse-search/{user_id}/` keys, auto-deleted). Closet crops are
 PERSISTENT: their URL lives long-term in `closet_items.image_url`/`display_image_url`, so it
 must not expire. We therefore reuse `S3Uploader`'s credential/IAM-role/region init but write a
 durable object under a stable `closet/{user_id}/{item_id}/{variant}` key and return a durable
 virtual-hosted URL.
+
+Account deletion, though, lives HERE for both — `delete_user_objects` sweeps the temp
+prefix as well, because a crashed lookup can leave one of those objects behind. See
+`deletion_targets`.
 
 boto3 is imported LAZILY (inside the call, mirroring closet_db's gated import), so importing
 this module never requires boto3 — the dependency only bites when S3 is actually configured.
@@ -113,8 +117,57 @@ def user_prefix(user_id: str) -> str:
     return f"closet/{user_id}/"
 
 
+def reverse_search_prefix(user_id: str) -> str:
+    """`utils.s3_uploader.reverse_search_user_prefix`, reachable without importing it.
+
+    That module imports boto3 at the top; this one deliberately does not, so callers
+    (api/routes/user.py's failure log, for one) can name the prefix without making
+    boto3 a hard import-time dependency of a route module.
+    """
+    from utils.s3_uploader import reverse_search_user_prefix
+
+    return reverse_search_user_prefix(user_id)
+
+
+def deletion_targets(user_id: str) -> list[tuple[str, str]]:
+    """Every (bucket, prefix) pair that account deletion has to sweep for one user.
+
+    Two kinds of object are written per user, and they are NOT necessarily in the
+    same bucket:
+
+      closet/{user_id}/...          persistent garment crops (this module)
+      reverse-search/{user_id}/...  temporary product-lookup images
+                                    (utils/s3_uploader.py)
+
+    The reverse-search objects are short-lived by design and deleted in a
+    `finally` after each lookup, but "deleted in a finally" is not a guarantee —
+    a crashed process leaves one behind. They used to be keyed
+    `reverse-search/{timestamp}_{uuid}.jpg` with no user in the key at all, which
+    made per-user deletion impossible and would have forced the privacy policy to
+    publish a permanent admission that deletion could not reach them. The key
+    carries the user now, so the sweep can.
+
+    Always exactly two targets. The buckets are usually the same one — closet
+    crops read S3_BUCKET_NAME (falling back to AWS_S3_BUCKET) and temp images read
+    AWS_S3_BUCKET — but the two PREFIXES are disjoint, so a shared bucket is
+    scanned twice under different prefixes rather than redundantly.
+    """
+    closet_bucket = _resolve_bucket()
+    # Mirror S3Uploader.__init__'s default; fall back to the closet bucket so a
+    # deployment that only sets S3_BUCKET_NAME still gets swept.
+    temp_bucket = os.getenv("AWS_S3_BUCKET") or closet_bucket
+
+    return [
+        (closet_bucket, user_prefix(user_id)),
+        (temp_bucket, reverse_search_prefix(user_id)),
+    ]
+
+
 def delete_user_objects(user_id: str) -> int:
-    """Delete every closet crop belonging to one user. Returns the object count.
+    """Delete every S3 object belonging to one user. Returns the object count.
+
+    Covers both prefixes named by `deletion_targets` — persistent closet crops and
+    any reverse-search temp image that outlived its cleanup.
 
     Called on account deletion (api/routes/user.py). The DB rows carry the only
     record of which keys exist, so this must run BEFORE the users cascade — once
@@ -125,28 +178,30 @@ def delete_user_objects(user_id: str) -> int:
     delete_account, which logs and proceeds rather than blocking the deletion.
     """
     uploader = _get_uploader()
-    bucket = uploader.bucket_name
-    prefix = user_prefix(user_id)
-
     paginator = uploader.s3_client.get_paginator("list_objects_v2")
     deleted = 0
 
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
-        if not keys:
-            continue
-        # DeleteObjects caps at 1000 keys per call; paginate() already yields at
-        # most 1000 per page, but chunk anyway so the cap is enforced here rather
-        # than inherited from a paginator default that could change.
-        for start in range(0, len(keys), 1000):
-            batch = keys[start : start + 1000]
-            response = uploader.s3_client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
-            errors = response.get("Errors") or []
-            if errors:
-                # Partial failure is not an exception from boto3 — it comes back
-                # in the payload, so an unchecked call looks like success.
-                raise RuntimeError(f"S3 delete failed for {len(errors)} object(s) under {prefix}: {errors[:3]}")
-            deleted += len(batch)
+    for bucket, prefix in deletion_targets(user_id):
+        swept = 0
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+            if not keys:
+                continue
+            # DeleteObjects caps at 1000 keys per call; paginate() already yields at
+            # most 1000 per page, but chunk anyway so the cap is enforced here rather
+            # than inherited from a paginator default that could change.
+            for start in range(0, len(keys), 1000):
+                batch = keys[start : start + 1000]
+                response = uploader.s3_client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+                errors = response.get("Errors") or []
+                if errors:
+                    # Partial failure is not an exception from boto3 — it comes back
+                    # in the payload, so an unchecked call looks like success.
+                    raise RuntimeError(f"S3 delete failed for {len(errors)} object(s) under {prefix}: {errors[:3]}")
+                swept += len(batch)
 
-    logger.info("Deleted %d closet crop(s) from s3://%s/%s", deleted, bucket, prefix)
+        deleted += swept
+        logger.info("Deleted %d object(s) from s3://%s/%s", swept, bucket, prefix)
+
+    logger.info("Deleted %d S3 object(s) in total for user %s", deleted, user_id)
     return deleted
