@@ -112,7 +112,7 @@ def _body_bytes(media) -> bytes:
 
 def test_creates_file_in_an_existing_folder(drive, monkeypatch):
     monkeypatch.setattr(
-        drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Eura Coaching Audit"}]
+        drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Eura Coaching Audit"}]
     )
 
     out = drive_images.save_file("audit_2026-08-12.html", "<h1>report</h1>", "Eura Coaching Audit")
@@ -130,7 +130,7 @@ def test_overwrites_the_same_name_instead_of_duplicating(drive, monkeypatch):
     """The manifest case. Drive allows ten files called audit_state.json in one folder; a forked
     manifest is worse than none, so an existing name must be UPDATED, keeping its id."""
     monkeypatch.setattr(
-        drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Eura Coaching Audit"}]
+        drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Eura Coaching Audit"}]
     )
     drive.list_result = [{"id": "file-9", "name": "audit_state.json"}]
 
@@ -143,7 +143,7 @@ def test_overwrites_the_same_name_instead_of_duplicating(drive, monkeypatch):
 
 
 def test_reports_pre_existing_duplicates_rather_than_hiding_them(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     drive.list_result = [{"id": "newest", "name": "s.json"}, {"id": "older", "name": "s.json"}]
 
     out = drive_images.save_file("s.json", "{}", "Audit")
@@ -153,7 +153,9 @@ def test_reports_pre_existing_duplicates_rather_than_hiding_them(drive, monkeypa
 
 
 def test_creates_the_folder_when_the_name_is_not_visible(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "other", "name": "Eura Test Images"}])
+    monkeypatch.setattr(
+        drive_images, "list_folders", lambda svc=None, name=None: [{"id": "other", "name": "Eura Test Images"}]
+    )
 
     out = drive_images.save_file("state.json", "{}", "Eura Coaching Audit")
 
@@ -166,7 +168,7 @@ def test_creates_the_folder_when_the_name_is_not_visible(drive, monkeypatch):
 
 
 def test_an_explicit_folder_id_is_used_as_is(drive, monkeypatch):
-    def _boom(svc=None):
+    def _boom(svc=None, name=None):
         raise AssertionError("an id must not trigger a folder listing")
 
     monkeypatch.setattr(drive_images, "list_folders", _boom)
@@ -180,7 +182,7 @@ def test_an_explicit_folder_id_is_used_as_is(drive, monkeypatch):
 def test_filename_with_an_apostrophe_is_escaped_in_the_lookup(drive, monkeypatch):
     """An unescaped quote closes the q literal early, the lookup matches nothing, and the overwrite
     silently becomes a duplicate — the exact failure this tool exists to prevent."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
 
     drive_images.save_file("marcus's report.html", "x", "Audit")
 
@@ -192,7 +194,7 @@ def test_one_authenticated_client_per_call(drive, monkeypatch):
     """_client() REFRESHES THE TOKEN over the network every time it is called. Resolving the folder
     the naive way (save -> ensure_folder -> list_folders, each building its own) paid three round
     trips to Google before sending a byte, so the built client is threaded through instead."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
 
     drive_images.save_file("s.json", "{}", "Audit")
     assert drive.client_builds == 1
@@ -204,13 +206,13 @@ def test_one_authenticated_client_per_call(drive, monkeypatch):
 
 
 def test_creating_the_folder_still_uses_one_client(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [])
     drive_images.save_file("s.json", "{}", "Brand New Folder")
     assert drive.client_builds == 1
 
 
 def test_unknown_extension_falls_back_to_plain_text(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     assert drive_images.save_file("notes.log", "x", "Audit")["mime"] == "text/plain"
 
 
@@ -218,7 +220,7 @@ def test_unknown_extension_falls_back_to_plain_text(drive, monkeypatch):
 def test_rejects_an_empty_name_or_a_path(drive, monkeypatch, bad):
     """A path is a silent failure in Drive — it has no directories, so "reports/audit.html" would
     become a file with a slash in its NAME, sitting in the folder you passed."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     with pytest.raises(ValueError):
         drive_images.save_file(bad, "x", "Audit")
 
@@ -227,7 +229,7 @@ def test_rejects_an_empty_name_or_a_path(drive, monkeypatch, bad):
 # uploading from disk — the bytes never touch the agent (board #698)           #
 # --------------------------------------------------------------------------- #
 def test_local_file_uploads_with_its_own_basename(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     src = tmp_path / "audit_2026-08-12.html"
     src.write_text("<h1>ten photos</h1>", encoding="utf-8")
 
@@ -240,7 +242,7 @@ def test_local_file_uploads_with_its_own_basename(drive, monkeypatch, tmp_path):
 
 
 def test_local_file_honours_a_rename(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     src = tmp_path / "tmp_report.html"
     src.write_text("x", encoding="utf-8")
 
@@ -253,7 +255,7 @@ def test_local_file_honours_a_rename(drive, monkeypatch, tmp_path):
 def test_local_file_overwrites_by_name_like_the_inline_writer(drive, monkeypatch, tmp_path):
     """#698 asked for behaviour identical to save_to_drive. Both go through _put, so this is really
     asserting they still share it."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     drive.list_result = [{"id": "file-9", "name": "audit.html"}]
     src = tmp_path / "audit.html"
     src.write_text("second run", encoding="utf-8")
@@ -265,7 +267,7 @@ def test_local_file_overwrites_by_name_like_the_inline_writer(drive, monkeypatch
 
 
 def test_local_file_creates_the_folder_and_shares_it_like_the_inline_writer(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [])
     src = tmp_path / "r.html"
     src.write_text("x", encoding="utf-8")
 
@@ -279,7 +281,7 @@ def test_local_file_creates_the_folder_and_shares_it_like_the_inline_writer(driv
 def test_a_binary_extension_is_not_called_text(drive, monkeypatch, tmp_path):
     """text/plain on a PNG is what stops Drive previewing it. save_to_drive can default to text
     because its content is a str by construction; a path on disk carries no such promise."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     src = tmp_path / "chart.png"
     src.write_bytes(b"\x89PNG\r\n\x1a\n")
 
@@ -287,7 +289,7 @@ def test_a_binary_extension_is_not_called_text(drive, monkeypatch, tmp_path):
 
 
 def test_an_unknown_extension_falls_to_octet_stream(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     src = tmp_path / "state.eura"
     src.write_bytes(b"\x00\x01")
 
@@ -295,14 +297,14 @@ def test_an_unknown_extension_falls_to_octet_stream(drive, monkeypatch, tmp_path
 
 
 def test_a_missing_path_says_so_before_touching_drive(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     with pytest.raises(FileNotFoundError):
         drive_images.save_local_file(str(tmp_path / "never_written.html"), "Audit")
     assert drive.calls == []  # nothing was created, no folder was made
 
 
 def test_a_directory_is_rejected(drive, monkeypatch, tmp_path):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     with pytest.raises(ValueError):
         drive_images.save_local_file(str(tmp_path), "Audit")
 
@@ -322,7 +324,7 @@ def test_the_local_upload_tool_is_registered_and_returns_errors_as_data(drive, m
 # --------------------------------------------------------------------------- #
 def test_write_then_read_round_trips_the_manifest(drive, monkeypatch):
     """The case the audit skill actually runs: machine A saves state, machine B reads it."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     state = json.dumps({"tested": ["photo_a"], "runs": 3})
 
     saved = drive_images.save_file("audit_state.json", state, "Audit")
@@ -336,7 +338,7 @@ def test_write_then_read_round_trips_the_manifest(drive, monkeypatch):
 def test_a_missing_file_is_found_false_not_an_exception(drive, monkeypatch):
     """First run has no manifest. That must be tellable apart from Drive being down WITHOUT parsing
     an exception string, or the skill's bootstrap path is a guess."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
 
     out = drive_images.read_file("audit_state.json", "Audit")
 
@@ -345,7 +347,9 @@ def test_a_missing_file_is_found_false_not_an_exception(drive, monkeypatch):
 
 def test_a_missing_folder_is_found_false_and_is_not_created(drive, monkeypatch):
     """Reading is not a reason to make a folder — that would leave litter every time a name is typo'd."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "other", "name": "Eura Test Images"}])
+    monkeypatch.setattr(
+        drive_images, "list_folders", lambda svc=None, name=None: [{"id": "other", "name": "Eura Test Images"}]
+    )
 
     out = drive_images.read_file("audit_state.json", "Eura Coaching Audit")
 
@@ -367,7 +371,7 @@ def test_broken_credentials_still_raise_rather_than_reading_as_empty(monkeypatch
 
 def test_oversize_file_reports_instead_of_truncating(drive, monkeypatch):
     """Half a JSON manifest parses as corruption and half a report reads as a finished one."""
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     drive.list_result = [{"id": "big", "name": "r.html", "mimeType": "text/html", "size": "300000"}]
 
     out = drive_images.read_file("r.html", "Audit")
@@ -384,7 +388,7 @@ def test_the_read_cap_stays_small_enough_for_a_tool_result(drive):
 
 
 def test_a_binary_file_says_so_instead_of_mangling_it(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     drive.list_result = [{"id": "jpg", "name": "p.jpg", "mimeType": "image/jpeg", "size": "4"}]
     drive.contents["jpg"] = b"\xff\xd8\xff\xe0"
 
@@ -394,7 +398,7 @@ def test_a_binary_file_says_so_instead_of_mangling_it(drive, monkeypatch):
 
 
 def test_read_takes_a_folder_id_without_a_listing(drive, monkeypatch):
-    def _boom(svc=None):
+    def _boom(svc=None, name=None):
         raise AssertionError("an id must not trigger a folder listing")
 
     monkeypatch.setattr(drive_images, "list_folders", _boom)
@@ -427,7 +431,7 @@ def test_the_mcp_tool_is_registered_and_wraps_save_file(drive, monkeypatch):
 
     assert "save_to_drive" in {t.name for t in asyncio.run(s.mcp.list_tools())}
 
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     out = s.save_to_drive("state.json", "{}", "Audit")
     assert out["action"] == "created" and out["folder_id"] == "fold-1"
 
@@ -446,7 +450,7 @@ def test_the_mcp_tool_returns_an_error_instead_of_raising(monkeypatch):
 
 
 def test_utf8_content_round_trips(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
     text = "verdict: almost — the hem is breaking, swap for a 26cm cuff ✓"
 
     out = drive_images.save_file("r.md", text, "Audit")
@@ -461,7 +465,7 @@ def test_utf8_content_round_trips(drive, monkeypatch):
 def test_listing_carries_the_id_and_a_view_link(drive, monkeypatch):
     """A report card titled with a filename cannot link to the photo without its id. Asking Drive
     for webViewLink means nobody hand-builds drive.google.com/file/d/{id}/view."""
-    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None, svc=None: "fold-1")
     drive_images._cache.clear()
     drive.list_result = [
         {
@@ -483,7 +487,7 @@ def test_listing_carries_the_id_and_a_view_link(drive, monkeypatch):
 
 
 def test_a_file_without_a_link_degrades_to_empty_rather_than_raising(drive, monkeypatch):
-    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None, svc=None: "fold-1")
     drive_images._cache.clear()
     drive.list_result = [{"id": "i", "name": "a.jpg", "mimeType": "image/jpeg", "modifiedTime": "2026-08-07T10:00:00Z"}]
 
@@ -495,7 +499,7 @@ def test_the_listing_tool_returns_rows_not_strings(drive, monkeypatch):
     no id cannot become a link, which is the whole ask at #719."""
     from board_mcp import server as s
 
-    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None, svc=None: "fold-1")
     drive_images._cache.clear()
     drive.list_result = [
         {

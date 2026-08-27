@@ -205,8 +205,18 @@ def _drive_oauth_credentials():
     A service account cannot own Drive files (zero storage quota), so uploads run
     as the real account instead: a one-time consent (scripts/visual_qa_drive_auth.py)
     mints a refresh token, photos land in the mira account's own Drive and count
-    against its ordinary 15GB. Scope is drive.file — the token can only touch
-    files/folders this app itself created, nothing else in the account.
+    against its ordinary 15GB.
+
+    SCOPES ARE DELIBERATELY UNSET, which is the whole reason this paragraph exists.
+    These creds are not upload-only — reasoner/data_sources/visual_qa_read.py downloads
+    photos on them too. Naming scopes here GRANTS nothing; it NARROWS: they go out as the
+    `scope` param of the refresh grant and Google issues an access token limited to that
+    list. So the hardcoded drive.file that used to sit here would have kept the read path
+    blind to hand-uploaded photos even AFTER the token was re-minted with drive.readonly
+    — the grant would be wide and every request would throw the width away. Unset means
+    "whatever this refresh token was actually granted", so widening the mint widens the
+    reads with no code change and no deploy ordering to get right. Same reason
+    board_mcp/drive_images._client() names none.
     """
     client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
@@ -221,7 +231,6 @@ def _drive_oauth_credentials():
         client_id=client_id,
         client_secret=client_secret,
         token_uri="https://oauth2.googleapis.com/token",
-        scopes=["https://www.googleapis.com/auth/drive.file"],
     )
 
 
