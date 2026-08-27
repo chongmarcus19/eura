@@ -174,3 +174,93 @@ class TestTheTriggerContract:
         from harness.remote_mcp import server
 
         assert "error" in server.run_latency_trial(reps=0)
+
+
+class TestTheToolsWorkTheWayTheMcpCallsThem:
+    """THE TEST THAT WOULD HAVE CAUGHT IT, and the gap it closes.
+
+    1104 harness tests passed and both dry runs resolved their grids correctly — because
+    every one of them called the trial modules DIRECTLY, from a synchronous test. The MCP
+    calls the tool bodies from inside its own running event loop, and the first version
+    called `asyncio.run()` in the dry-run branch, which raises "cannot be called from a
+    running event loop". Green in the suite, dead at the seam: the same class as the
+    field-writer gap, one layer out.
+
+    So these run the tools the way the server does — inside a live loop — rather than the
+    way a test finds convenient.
+    """
+
+    @staticmethod
+    def _in_a_running_loop(fn, **kwargs):
+        """Call a SYNCHRONOUS tool body from inside a running event loop, which is exactly
+        the context an MCP tool executes in."""
+
+        async def _wrap():
+            return fn(**kwargs)
+
+        return asyncio.run(_wrap())
+
+    def test_the_latency_dry_run_survives_a_running_loop(self):
+        from harness.remote_mcp import server
+
+        out = self._in_a_running_loop(server.run_latency_trial, reps=20, dry_run=True)
+        assert "error" not in out, out
+        assert out["trial"] == "A3_latency"
+        assert out["planned_turns"] == 242
+
+    def test_the_crossed_dry_run_survives_a_running_loop(self):
+        from harness.remote_mcp import server
+
+        out = self._in_a_running_loop(server.run_crossed_replay, reps=3, dry_run=True)
+        assert "error" not in out, out
+        assert out["planned_cells"] == 75
+
+    def test_no_tool_body_in_the_mcp_server_calls_asyncio_run(self):
+        """The general form, so the next tool cannot reintroduce it. An MCP tool body is
+        already inside a loop; `asyncio.run` there is unreachable code by construction, and
+        the failure only shows up through the server."""
+        import ast
+        from pathlib import Path
+
+        from harness.remote_mcp import server as _server
+
+        # PARSED, NOT GREPPED. The first version scanned raw text and tripped on the comment
+        # explaining the bug — a test that fails on its own documentation teaches people to
+        # delete the documentation. `ast` sees calls and never sees comments.
+        tree = ast.parse(Path(_server.__file__).read_text(encoding="utf-8"))
+        offenders = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "run"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "asyncio"
+        ]
+        assert not offenders, (
+            f"asyncio.run() in an MCP tool body at line(s) {offenders} — the body already runs "
+            "inside the server's loop, so it raises rather than returning"
+        )
+
+    def test_the_planners_are_synchronous(self):
+        """The fix, pinned. A coroutine here is what forced the loop call in the first place."""
+        import inspect
+
+        from harness.trials import crossed as _crossed
+        from harness.trials import latency as _latency
+
+        assert not inspect.iscoroutinefunction(_latency.plan)
+        assert not inspect.iscoroutinefunction(_crossed.plan)
+
+    def test_the_planner_and_the_runner_agree_on_the_grid(self):
+        """Two descriptions of one grid drift. The runner builds its doc FROM the planner, so
+        a dry run and a real run cannot report different shapes."""
+        from harness.trials import crossed as _crossed
+        from harness.trials import latency as _latency
+
+        assert _latency.plan(reps=20)["planned_turns"] == asyncio.run(
+            _latency.run_latency_trial(reps=20, dry_run=True)
+        )["planned_turns"]
+        assert _crossed.plan(reps=3)["planned_cells"] == asyncio.run(
+            _crossed.run_crossed_replay(reps=3, dry_run=True)
+        )["planned_cells"]

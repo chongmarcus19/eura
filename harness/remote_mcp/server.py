@@ -619,14 +619,17 @@ def _fire_trial(trial: str, *, reps: int, keep_up: bool, persona: str,
         if reps < 1:
             return {"error": f"reps must be >= 1, got {reps}"}
         if dry_run:
-            import asyncio
-
-            from harness.trials.crossed import run_crossed_replay as _crossed
-            from harness.trials.latency import run_latency_trial as _latency
+            # SYNCHRONOUS. The first version called `asyncio.run()` here, and every MCP tool
+            # body already runs INSIDE the server's event loop — so dry_run raised "cannot be
+            # called from a running event loop" and was the one call that could not be made.
+            # The grid is arithmetic over module constants; it never needed a loop, and
+            # detecting the running loop to reuse it would have kept the mistake.
+            from harness.trials import crossed as _crossed
+            from harness.trials import latency as _latency
 
             if trial == "latency":
-                return asyncio.run(_latency(reps=reps, persona=persona, dry_run=True))
-            return asyncio.run(_crossed(reps=reps, persona=persona, images=images, dry_run=True))
+                return {**_latency.plan(reps=reps, persona=persona), "dry_run": True}
+            return {**_crossed.plan(reps=reps, persona=persona, images=images), "dry_run": True}
 
         cfg = _cfg()
         # See run_scenario: `state == running` is not readiness.

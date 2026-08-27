@@ -71,6 +71,37 @@ CELLS = (
 )
 
 
+def plan(reps: int = 20, persona: str = "jordan") -> dict[str, Any]:
+    """The grid, resolved without touching anything. PURE AND SYNCHRONOUS, deliberately.
+
+    This was originally reachable only through the async runner, so the MCP's dry-run path
+    called `asyncio.run()` — from inside the MCP's own running event loop, which raises
+    "cannot be called from a running event loop" and made dry_run the one call that could
+    not be made. A grid computation over module constants never needed a loop; making it
+    async was the mistake, and wrapping the call in loop-detection gymnastics would have kept
+    it.
+    """
+    return {
+        "trial": "A3_latency",
+        "image": IMAGE,
+        "prompt": PROMPT,
+        "occasion": OCCASION,
+        "persona": persona,
+        "reps_per_cell": reps,
+        "cell_names": [name for name, _, _ in CELLS],
+        "measured_turns": reps * len(CELLS),
+        # MEASURED + FILLER + THE WARM PRIME. The prime is one turn per warm cell (it is what
+        # makes "warm" true) and the cold resets cost no turn at all. Counted exactly, because
+        # the ETA off this is what someone reads to decide whether the box has hung.
+        "planned_turns": sum(
+            reps * (1 + (len(FILLER) if long else 0)) + (0 if cold else 1)
+            for _, cold, long in CELLS
+        ),
+        "cells": {},
+        "notes": [],
+    }
+
+
 async def run_latency_trial(
     reps: int = 20,
     persona: str = "jordan",
@@ -80,26 +111,10 @@ async def run_latency_trial(
     """>=20 reps across 4 cells. Returns the summary; the full per-rep record is on disk."""
     t0 = time.monotonic()
     workdir = workdir or Path(__file__).resolve().parent / "runs" / f"latency_{int(time.time())}"
-    doc: dict[str, Any] = {
-        "trial": "A3_latency",
-        "image": IMAGE,
-        "prompt": PROMPT,
-        "occasion": OCCASION,
-        "persona": persona,
-        "reps_per_cell": reps,
-        "cells": {},
-        "notes": [],
-    }
+    doc: dict[str, Any] = plan(reps=reps, persona=persona)
 
     if dry_run:
         doc["dry_run"] = True
-        # MEASURED + FILLER + THE WARM PRIME. The prime is one turn per warm cell (it is what
-        # makes "warm" true) and the cold resets cost no turn at all. Counted exactly, because
-        # the ETA off this is what someone reads to decide whether the box has hung.
-        doc["planned_turns"] = sum(
-            reps * (1 + (len(FILLER) if long else 0)) + (0 if cold else 1)
-            for _, cold, long in CELLS
-        )
         return doc
 
     ck = Checkpoint(workdir, "latency_trial")

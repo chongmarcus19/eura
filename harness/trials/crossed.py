@@ -64,6 +64,27 @@ NEEDS_A_READ_FIRST = {"focal", "doubt", "reject"}
 OPENER = "how does this look"
 
 
+def plan(reps: int = 3, persona: str = "jordan", images: int = 5) -> dict[str, Any]:
+    """The grid, resolved without touching anything. PURE AND SYNCHRONOUS — see
+    `latency.plan` for why: the MCP's dry-run path called `asyncio.run()` from inside the
+    MCP's own loop, which made dry_run the one call that could not be made."""
+    pool = list(IMAGES)[: max(1, images)]
+    return {
+        "trial": "A4_crossed_replay",
+        "images": pool,
+        "intents": [i for i, _ in INTENTS],
+        "persona": persona,
+        "reps_per_cell": reps,
+        "planned_cells": len(pool) * len(INTENTS) * reps,
+        # 8 turns per image per rep: two one-turn intents, three two-turn follow-ups.
+        "planned_turns": len(pool)
+        * reps
+        * sum(2 if key in NEEDS_A_READ_FIRST else 1 for key, _ in INTENTS),
+        "cells": [],
+        "notes": [],
+    }
+
+
 async def run_crossed_replay(
     reps: int = 3,
     persona: str = "jordan",
@@ -73,24 +94,12 @@ async def run_crossed_replay(
 ) -> dict[str, Any]:
     """>=5 images x 5 intents x >=3 reps. Returns the summary; per-cell records on disk."""
     t0 = time.monotonic()
-    pool = list(IMAGES)[: max(1, images)]
+    doc: dict[str, Any] = plan(reps=reps, persona=persona, images=images)
+    pool = doc["images"]
     workdir = workdir or Path(__file__).resolve().parent / "runs" / f"crossed_{int(time.time())}"
-    doc: dict[str, Any] = {
-        "trial": "A4_crossed_replay",
-        "images": pool,
-        "intents": [i for i, _ in INTENTS],
-        "persona": persona,
-        "reps_per_cell": reps,
-        "cells": [],
-        "notes": [],
-    }
 
     if dry_run:
         doc["dry_run"] = True
-        doc["planned_cells"] = len(pool) * len(INTENTS) * reps
-        doc["planned_turns"] = sum(
-            reps * (2 if key in NEEDS_A_READ_FIRST else 1) for key in (k for k, _ in INTENTS)
-        ) * len(pool)
         return doc
 
     ck = Checkpoint(workdir, "crossed_replay")
