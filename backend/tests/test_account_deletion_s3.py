@@ -17,6 +17,7 @@ Making the claim true beat admitting the hole.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import sys
 from pathlib import Path
 
@@ -208,6 +209,39 @@ def test_s3_sweep_runs_before_the_database_cascade(monkeypatch):
 
     assert result["success"] is True
     assert order == ["s3", "db"]
+
+
+def test_deletion_survives_boto3_being_unimportable(monkeypatch):
+    """The bug this pins was in the FAILURE LOG, not the sweep.
+
+    delete_account's `except` handler names both prefixes, and it reaches the
+    reverse-search one through `from utils.s3_uploader import ...`. While that
+    module imported boto3 at the top, an ImportError there raised INSIDE the
+    handler and propagated out of delete_account — the account could not be
+    deleted, which is the one thing 5.1.1(v) does not forgive. Reproduced by
+    evicting the module from the import cache and poisoning boto3, so the import
+    is genuinely re-attempted rather than served from cache.
+    """
+    import utils.s3_uploader
+
+    monkeypatch.setitem(sys.modules, "boto3", None)
+    monkeypatch.delitem(sys.modules, "utils.s3_uploader")
+    monkeypatch.delitem(sys.modules, "botocore.exceptions", raising=False)
+
+    # Prove the poison actually bites: importing boto3 now fails.
+    with pytest.raises(ImportError):
+        importlib.import_module("boto3")
+
+    def _boom(user_id):
+        raise ImportError("No module named 'boto3'")
+
+    result, order = _run_delete_account(monkeypatch, _boom)
+
+    assert result["success"] is True, "a missing boto3 must not trap the user in their account"
+    assert order == ["s3", "db"]
+
+    # And the prefix helper — the thing the log line calls — still resolved.
+    assert utils.s3_uploader.reverse_search_user_prefix("u-9") == "reverse-search/u-9/"
 
 
 def test_a_failed_sweep_does_not_block_deletion(monkeypatch):

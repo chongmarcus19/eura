@@ -98,3 +98,67 @@ def test_presigned_url_round_trips_through_delete_image():
 
     assert uploader.delete_image(url) is True
     assert deleted == [written_key]
+
+
+# ---------------------------------------------------------------------------
+# The chain that feeds upload_image. user_id was inserted as the SECOND
+# positional argument of four functions, ahead of `category`, which already had
+# a default. A call site left un-updated still runs — it just passes the
+# category string as the user id and files the object under
+# `reverse-search/shoes/`. Nothing about that fails loudly, which is why it is
+# worth a test rather than a careful read.
+# ---------------------------------------------------------------------------
+
+
+class _RecordingUploader:
+    def __init__(self):
+        self.upload_args = None
+
+    def upload_image(self, image_bytes, user_id, expires_in=300):
+        self.upload_args = (image_bytes, user_id, expires_in)
+        return "https://bucket.s3.us-east-1.amazonaws.com/reverse-search/x/y.jpg"
+
+    def delete_image(self, url):
+        return True
+
+
+def _service(uploader):
+    """A ReverseSearchService with no SerpAPI key, so search_from_bytes returns its
+    empty result before any network call — the upload is the only thing exercised."""
+    from methods.reverse_search import ReverseSearchService
+
+    svc = object.__new__(ReverseSearchService)
+    svc.api_key = "fake-key-so-the-early-return-does-not-fire"
+    svc.base_url = "https://serpapi.invalid/search.json"
+    svc.max_results = 5
+    svc.min_confidence = 0.5
+    svc.s3_uploader = uploader
+    svc.openai_client = None
+    return svc
+
+
+def test_user_id_reaches_the_uploader_from_search_from_bytes():
+    uploader = _RecordingUploader()
+    svc = _service(uploader)
+
+    # The SerpAPI call fails (unresolvable host); search_from_bytes catches it and
+    # returns an empty result. The upload has already happened by then.
+    svc.search_from_bytes(b"jpegbytes", "u-77", "shoes")
+
+    assert uploader.upload_args is not None, "the image was never uploaded"
+    assert uploader.upload_args[1] == "u-77", (
+        f"user_id did not reach upload_image — got {uploader.upload_args[1]!r}. "
+        "A stale call site passing (bytes, category) lands the category here."
+    )
+
+
+def test_user_id_survives_search_from_image():
+    """search_from_image -> search_from_bytes is the hop most likely to drop it."""
+    from PIL import Image
+
+    uploader = _RecordingUploader()
+    svc = _service(uploader)
+
+    svc.search_from_image(Image.new("RGB", (8, 8)), "u-88", "tops")
+
+    assert uploader.upload_args[1] == "u-88"
