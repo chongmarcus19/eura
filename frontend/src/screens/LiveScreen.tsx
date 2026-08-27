@@ -56,8 +56,6 @@ import { EURA_AUDIO } from "../assets/euraAudio";
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
 const FIRST_SESSION_OPENER = "Alright — what's on your mind?";
 const FIRST_SESSION_OPENER_MS = 1_600;
-// TEMP_NATIVE_DEMO: module-level so Fast Refresh can drive the explicit retry.
-let nativeDemoExplicitOutfitSent = false;
 
 export function LiveScreen() {
   const { colors } = useTheme();
@@ -132,9 +130,9 @@ export function LiveScreen() {
     chatId,
   } = useHumeEVI();
 
-  // Onboarding Beats 2-5. Mounted HERE, above the overlay, because Beat 5
-  // pre-connects Hume and useHumeEVI drops its socket on unmount — a hook in the
-  // onboarding stack would throw the handshake away on the way to this screen.
+  // Onboarding Beats 2-5. Mounted HERE so the authored overlay can hand off to
+  // the regular Live stage without a navigation seam. Voice stays disconnected
+  // through that handoff; the user's first orb tap starts the first session.
   //
   // Seeded OPTIMISTICALLY from the nav param and only revoked if storage says the
   // beats already played. Seeding false and waiting for the read would render the
@@ -200,7 +198,6 @@ export function LiveScreen() {
   const beats = useOnboardingBeats({
     active: beatsEligible,
     setMicPaused,
-    connectVoice,
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
   // The first conversation uses the regular Eura screen. Only the authored
@@ -273,10 +270,6 @@ export function LiveScreen() {
   const artifactSequenceRef = useRef(0);
   const lastArtifactSignatureRef = useRef<string | null>(null);
   const wasSessionActiveRef = useRef(false);
-  // TEMP_NATIVE_DEMO: removed after the watched simulator walkthrough.
-  const nativeDemoStartedRef = useRef(false);
-  const nativeDemoCommerceSentRef = useRef(false);
-  const nativeDemoOutfitSentRef = useRef(false);
   const audioLevel = agentAudioLevel;
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
@@ -750,66 +743,6 @@ export function LiveScreen() {
       setShowGreeting(false);
     }
   };
-
-  // TEMP_NATIVE_DEMO: drive the real voice + sidecar paths without requiring
-  // synthetic simulator touch or microphone injection.
-  useEffect(() => {
-    if (!__DEV__ || isSessionActive) return;
-    nativeDemoStartedRef.current = true;
-    const timer = setTimeout(() => void handleConnect(), 1400);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    if (
-      !__DEV__ ||
-      nativeDemoExplicitOutfitSent ||
-      connectionStatus !== "connected" ||
-      !isSidecarConnected
-    ) {
-      return;
-    }
-    nativeDemoExplicitOutfitSent = true;
-    const timer = setTimeout(() => {
-      sendUserInput("Create an outfit for work and show me the pieces from my closet.");
-    }, 1600);
-    return () => clearTimeout(timer);
-  }, [connectionStatus, isSidecarConnected, sendUserInput]);
-
-  useEffect(() => {
-    const hasCommerce = sessionArtifacts.some((artifact) => artifact.kind === "shop");
-    if (
-      !__DEV__ ||
-      nativeDemoOutfitSentRef.current ||
-      !hasCommerce ||
-      agentState !== "listening"
-    ) {
-      return;
-    }
-    nativeDemoOutfitSentRef.current = true;
-    const timer = setTimeout(() => {
-      sendUserInput("Put together an outfit for me for a casual dinner tonight.");
-    }, 3200);
-    return () => clearTimeout(timer);
-  }, [agentState, sendUserInput, sessionArtifacts]);
-
-  useEffect(() => {
-    if (!__DEV__) return;
-    const outfitArtifact = [...sessionArtifacts]
-      .reverse()
-      .find((artifact) => artifact.kind === "outfit");
-    if (outfitArtifact && agentState === "listening" && activeArtifactId !== outfitArtifact.id) {
-      setActiveArtifactId(outfitArtifact.id);
-    }
-    const hasCommerce = sessionArtifacts.some((artifact) => artifact.kind === "shop");
-    if (!outfitArtifact && hasCommerce && agentState === "listening" && !nativeDemoExplicitOutfitSent) {
-      nativeDemoExplicitOutfitSent = true;
-      const timer = setTimeout(() => {
-        sendUserInput("Create an outfit for work and show me the pieces from my closet.");
-      }, 1800);
-      return () => clearTimeout(timer);
-    }
-  }, [activeArtifactId, agentState, sendUserInput, sessionArtifacts]);
 
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {

@@ -4,13 +4,8 @@
  * Replaces usePostOnboardingBridge. Same shape as the flow it supersedes: a nav
  * param mounts it, an enum drives an overlay rendered inside LiveScreen, clips
  * are sequenced on resolved promises, and it dismisses itself by transitioning
- * to "done". What changed is the content, not the pattern.
- *
- * WHY IT LIVES INSIDE LiveScreen: Beat 5 pre-connects Hume so the handshake is
- * done before the user speaks in Beat 6. useHumeEVI closes its socket on
- * unmount, so a hook mounted in the onboarding stack would throw that handshake
- * away on navigation. Mounting once, here, is the only arrangement where the
- * pre-connection survives.
+ * to "done". Voice remains off throughout; the orb is the only control that can
+ * start the first live session.
  *
  * WHY expo-audio AND NOT modules/audio: the native module is a raw-PCM sink
  * (int16/48k/mono, no decoder, no file input) and emits no playback-finished
@@ -54,13 +49,11 @@ const SILENT_DWELL_MS = 1200;
 interface Params {
   /** True only for a first run — LiveScreen derives this from the nav param + storage. */
   active: boolean;
-  /** From useHumeEVI. Called before connect (Beat 5) so the mic never comes up hot. */
+  /** From useHumeEVI. Keeps capture closed during the authored beats. */
   setMicPaused: (paused: boolean) => void;
-  /** From useHumeEVI. */
-  connectVoice: () => Promise<void>;
 }
 
-export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Params) {
+export function useOnboardingBeats({ active, setMicPaused }: Params) {
   const [beat, setBeat] = useState<Beat>(2);
   // `completed` is the beats finishing; `isDone` folds in "never started". These
   // must stay separate — `active` arrives false and flips true only after the
@@ -213,50 +206,25 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 5: connect Hume for the first live opener. ---
+  // --- Beat 5: hand off to the idle live stage. ---
   //
   // No personalized readback anymore (board first-session-coaching #6: none of
   // the seven lines landed, and the call was to cut the beat rather than find
-  // replacement copy). This still exists as a state — the orb still needs a
-  // moment on screen while Hume connects and she asks Q1.
-  //
-  // The connect happens HERE and not on entering Beat 4, which is where the
-  // design spec suggested it (it allows "Beat 4 or 5"). Beat 4 is Pinterest, and
-  // Pinterest OAuth opens the system browser — the app backgrounds, and
-  // useHumeEVI's AppState handler disconnects a live session on background. So
-  // connecting at Beat 4 would tear itself down for every user who actually
-  // connects, which is precisely the group we most want to keep.
-  //
-  // The final opener used to be another bundled clip. Unlike the short beats,
-  // it repeatedly stalled AVPlayer on physical iPhones. LiveScreen now injects
-  // a private opener marker after this overlay releases the speaker, so Hume's
-  // native live-audio path voices the exact line instead.
+  // replacement copy). The pending marker survives this handoff so LiveScreen
+  // can use first-session opener logic after the user explicitly taps the orb.
   useEffect(() => {
     if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
     enteredRef.current.add(5);
 
-    // ORDER IS LOAD-BEARING. ws.onopen calls startRecording(), which opens a
-    // fresh UNMUTED mic, and only then re-derives from the refs applyMicState()
-    // reads. Pausing first means the mic is muted the instant it exists.
-    // Reversed, there is a live window where it hears Eura's own clips.
     setMicPaused(true);
     (async () => {
-      // Fully release expo-audio before Hume opens the native PCM input/output
-      // session. Keeping the short entrance cue alive during this handoff caused
-      // AVPlayer to stall on physical iPhones and could leave Hume with a silent
-      // output route even though its socket connected successfully.
+      // Release the final bundled clip before revealing Live. Do not connect
+      // here: opening a voice session is exclusively an orb-tap action.
       await stop();
-      try {
-        await connectVoice();
-      } catch (err) {
-        // The first-session stage exposes the disconnected/retry state; audio
-        // onboarding itself is complete and must not be replayed.
-        console.warn("[onboarding] Hume connect failed; first session can retry on demand", err);
-      }
       if (cancelledRef.current) return;
       await finish();
     })();
-  }, [active, isDone, beat, setMicPaused, stop, connectVoice, finish]);
+  }, [active, isDone, beat, setMicPaused, stop, finish]);
 
   useEffect(() => {
     return () => {

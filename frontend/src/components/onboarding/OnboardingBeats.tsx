@@ -176,15 +176,14 @@ export function OnboardingBeats({
             here is identical, which is what lets Skip be offered honestly. */}
         {beat === 4 && <PinterestStep onComplete={onLeavePinterest} onSkip={onLeavePinterest} />}
 
-        {/* Beat 5 — connecting. No personalized line anymore (board
-            first-session-coaching #6, the readback lines didn't land) — she
-            just settles in while Hume connects, then asks the opener. */}
+        {/* Beat 5 — a brief visual handoff while bundled playback releases.
+            Voice remains off until the user taps the orb on the live stage. */}
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
             <MiraOrb state="thinking" size="lg" audioLevel={audioLevel} />
             <View className="h-8" />
             <Text className="text-sm" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
-              Eura is getting ready...
+              You’re all set.
             </Text>
           </View>
         )}
