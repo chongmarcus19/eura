@@ -50,7 +50,7 @@
   "submit": {
     "production": {
       "ios": {
-        "appleId": "$EXPO_APPLE_ID",
+        "appleId": "apple-id@example.com",
         "ascAppId": "$EXPO_ASC_APP_ID",
         "appleTeamId": "TEAMID1234"
       }
