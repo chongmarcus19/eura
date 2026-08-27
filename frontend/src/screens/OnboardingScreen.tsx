@@ -23,6 +23,34 @@ import { ONBOARDING_KEYS } from "../services/api/config";
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, "Onboarding">;
 
 /**
+ * Mirrors `validate_password_strength` in backend/api/schemas.py. Kept in sync by
+ * hand — if the rule changes there, change it here, because the whole point is
+ * that the user reads the requirement BEFORE the request rather than getting a
+ * server rejection back.
+ */
+const PASSWORD_RULE_TEXT = "At least 8 characters, including a letter and a number.";
+const PASSWORD_MAX_BYTES = 72;
+
+function passwordProblem(password: string): string | null {
+  if (password.length < 8) return PASSWORD_RULE_TEXT;
+  if (!/[a-zA-Z]/.test(password)) return PASSWORD_RULE_TEXT;
+  if (!/[0-9]/.test(password)) return PASSWORD_RULE_TEXT;
+  // Byte count, not length: bcrypt refuses past 72 bytes and a handful of emoji
+  // clears that while staying well under 72 characters.
+  if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) {
+    return `Password must be at most ${PASSWORD_MAX_BYTES} bytes.`;
+  }
+  return null;
+}
+
+function emailProblem(email: string): string | null {
+  if (!email.trim()) return "Enter your email address.";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+    return "That doesn't look like an email address.";
+  return null;
+}
+
+/**
  * Beat 1 — sign in. The only moment in onboarding where Eura doesn't exist yet.
  *
  * This used to be a 4-step wizard (auth -> selfie palette -> style -> Pinterest).
@@ -62,6 +90,16 @@ export function OnboardingScreen() {
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authName, setAuthName] = useState("");
+
+  // Field-level errors render under the input via Input's `error` prop. Alert was
+  // the wrong surface: it covers the form, says nothing about WHICH field, and
+  // reads as a system failure rather than "fix this line".
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: string;
+    password?: string;
+    name?: string;
+    form?: string;
+  }>({});
 
   /**
    * Hand off to Beats 2-5, which run on the Live screen.
@@ -111,10 +149,15 @@ export function OnboardingScreen() {
   // --- Auth handlers ---
 
   const handleLogin = async () => {
-    if (!authEmail || !authPassword) {
-      Alert.alert("Error", "Please enter email and password");
+    const errors = {
+      email: authEmail.trim() ? undefined : "Enter your email address.",
+      password: authPassword ? undefined : "Enter your password.",
+    };
+    if (errors.email || errors.password) {
+      setFieldErrors(errors);
       return;
     }
+    setFieldErrors({});
     try {
       await login({ email: authEmail, password: authPassword });
       // Check server-side onboarding status
@@ -130,20 +173,41 @@ export function OnboardingScreen() {
       }
       await enterBeats();
     } catch (err: any) {
-      Alert.alert("Login Failed", err.message || "Invalid credentials");
+      setFieldErrors({ form: err?.message || "Invalid email or password." });
     }
   };
 
   const handleRegister = async () => {
-    if (!authEmail || !authPassword || !authName) {
-      Alert.alert("Error", "Please fill in all fields");
+    // Check locally first. The rule is printed under the field, so failing it
+    // should never cost a round-trip — and never a modal.
+    const errors = {
+      name: authName.trim() ? undefined : "Enter your name.",
+      email: emailProblem(authEmail) ?? undefined,
+      password: passwordProblem(authPassword) ?? undefined,
+    };
+    if (errors.name || errors.email || errors.password) {
+      setFieldErrors(errors);
       return;
     }
+
+    setFieldErrors({});
     try {
       await register({ email: authEmail, password: authPassword, name: authName });
       await enterBeats(); // New users always meet her
     } catch (err: any) {
-      Alert.alert("Registration Failed", err.message || "Could not create account");
+      // The server rejected it. Put the message on the field it belongs to when we
+      // can tell, and above the button when we can't — never in an Alert that
+      // covers the form the user is trying to fix.
+      const message = err?.message || "Could not create account";
+      if (err?.statusCode === 409) {
+        setFieldErrors({ email: "An account with this email already exists." });
+      } else if (/password/i.test(message)) {
+        setFieldErrors({ password: message });
+      } else if (/email/i.test(message)) {
+        setFieldErrors({ email: message });
+      } else {
+        setFieldErrors({ form: message });
+      }
     }
   };
 
@@ -253,9 +317,18 @@ export function OnboardingScreen() {
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
-                  onChangeText={setAuthEmail}
+                  onChangeText={(text) => {
+                    setAuthEmail(text);
+                    if (fieldErrors.email || fieldErrors.form) setFieldErrors({});
+                  }}
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  autoCorrect={false}
+                  // Declared credential pair on LOGIN only, so Keychain autofill
+                  // still works for anyone who saved a password elsewhere.
+                  textContentType="username"
+                  autoComplete="email"
+                  error={fieldErrors.email}
                 />
               </View>
               <View>
@@ -265,10 +338,21 @@ export function OnboardingScreen() {
                 <Input
                   placeholder="Enter your password"
                   value={authPassword}
-                  onChangeText={setAuthPassword}
+                  onChangeText={(text) => {
+                    setAuthPassword(text);
+                    if (fieldErrors.password || fieldErrors.form) setFieldErrors({});
+                  }}
                   secureTextEntry
+                  textContentType="password"
+                  autoComplete="password"
+                  error={fieldErrors.password}
                 />
               </View>
+              {fieldErrors.form && (
+                <Text style={{ color: colors.destructive }} className="text-sm">
+                  {fieldErrors.form}
+                </Text>
+              )}
             </View>
 
             <TouchableOpacity
@@ -353,7 +437,16 @@ export function OnboardingScreen() {
                 <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
                   Name
                 </Text>
-                <Input placeholder="Enter your name" value={authName} onChangeText={setAuthName} />
+                <Input
+                  placeholder="Enter your name"
+                  value={authName}
+                  onChangeText={(text) => {
+                    setAuthName(text);
+                    if (fieldErrors.name || fieldErrors.form) setFieldErrors({});
+                  }}
+                  textContentType="givenName"
+                  error={fieldErrors.name}
+                />
               </View>
               <View>
                 <Text style={{ color: colors.foreground }} className="mb-2 font-medium">
@@ -362,9 +455,18 @@ export function OnboardingScreen() {
                 <Input
                   placeholder="Enter your email"
                   value={authEmail}
-                  onChangeText={setAuthEmail}
+                  onChangeText={(text) => {
+                    setAuthEmail(text);
+                    if (fieldErrors.email || fieldErrors.form) setFieldErrors({});
+                  }}
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  autoCorrect={false}
+                  // "emailAddress", deliberately not "username". Pairing a username
+                  // field with a password field is what tells iOS a credential was
+                  // submitted — see the password field below.
+                  textContentType="emailAddress"
+                  error={fieldErrors.email}
                 />
               </View>
               <View>
@@ -374,10 +476,39 @@ export function OnboardingScreen() {
                 <Input
                   placeholder="Create a password"
                   value={authPassword}
-                  onChangeText={setAuthPassword}
+                  onChangeText={(text) => {
+                    setAuthPassword(text);
+                    if (fieldErrors.password || fieldErrors.form) setFieldErrors({});
+                  }}
                   secureTextEntry
+                  // "oneTimeCode" suppresses the iOS "Save Password?" prompt.
+                  //
+                  // That prompt fires when this screen unmounts — which is the exact
+                  // moment enterBeats() replaces it with Main and EuraArrival starts a
+                  // 5.3s first-contact ceremony. The system sheet landed on top of
+                  // Eura introducing herself, on every new account.
+                  //
+                  // Cost: iOS never offers to save a new user's password. Forgot
+                  // Password is the recovery path and is already wired above. The
+                  // LOGIN fields keep proper textContentType, so autofill still works
+                  // for anyone who saved a password another way.
+                  textContentType="oneTimeCode"
+                  error={fieldErrors.password}
                 />
+                {!fieldErrors.password && (
+                  <Text
+                    style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                    className="mt-2 text-sm"
+                  >
+                    {PASSWORD_RULE_TEXT}
+                  </Text>
+                )}
               </View>
+              {fieldErrors.form && (
+                <Text style={{ color: colors.destructive }} className="text-sm">
+                  {fieldErrors.form}
+                </Text>
+              )}
             </View>
 
             <Button
