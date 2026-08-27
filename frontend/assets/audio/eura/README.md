@@ -30,6 +30,7 @@ eura/
 │   ├── COPY.md          # Signed-off lines + filenames — render from this
 │   ├── intro.mp3        # Beat 2
 │   ├── reaction.mp3     # Beat 3
+│   ├── location_ask.mp3 # Beat 3.5 — the city ask
 │   ├── pinterest_ask.mp3 # Beat 4
 │   ├── precision_lock.mp3 # Pre-Beat-2 arrival cue — generated in-repo
 │   ├── entrance.mp3     # Beat 6 handoff cue — sound design, not a voice line

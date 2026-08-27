@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from services.mart.garment_vocab import COLOR_MODIFIERS
+from services.mart.garment_vocab import COLOR_MODIFIERS, canonical_garment, first_garment_noun
 
 # Accessory mentions — if EITHER speaker has raised one, the beat is "covered"
 # and we don't nag. ("watch" can collide with the verb "watch out"; that only
@@ -1204,6 +1204,186 @@ ACT_LOCK = "lock"
 ACT_CLOSURE = "closure"
 ACT_STATEMENT = "statement"
 
+# ---------------------------------------------------------------------------
+# W2 — THE GOVERNING DEFECT (board CAMERA-AND-IMAGE-TESTING-2026-08-26).
+#
+# "The pipeline privileges its outfit verdict over the current speech act. Once THE CALL
+# returns a verdict, downstream stages defend and close that verdict regardless of what
+# the user actually asked." Six symptoms, one disease: "what would you change" got no
+# change, "and the shoes?" got no footwear, "for brunch specifically" got no occasion
+# reasoning, "I'm not sure about it" got another affirmation.
+#
+# THE MECHANISM IS ONE FUNCTION. `reasoner_advisor.compute_lead` decides what a turn is
+# about and ranks weather -> room -> clash -> worst break -> what's carrying it. The user's
+# WORDS ARE NOT AN INPUT. CHOOSE_RULE does say "start by asking what he actually wanted to
+# know" — and it is a prompt rule, which is the class this codebase has ruled on twice:
+# every constraint written as a prompt rule failed on the fixture, and every one moved into
+# code held. `compute_lead` exists BECAUSE an earlier prompt rule lost a coin flip.
+#
+# THREE ACTS, NOT FIVE, and that is a correction to the plan. `occasion_scoped` and the
+# focal garment are SCOPES, not acts — "would you change anything for brunch specifically"
+# is a change request that carries an occasion, and "what would you change about the
+# shoes?" is a change request that carries a target. Modelling them as rival acts would
+# force a precedence choice between two things that are both true, and lose one of them.
+# So they are modifiers, returned by their own functions, and they ride alongside the act.
+# ---------------------------------------------------------------------------
+ACT_FOCAL_QUERY = "focal_query"
+ACT_CHANGE_REQUEST = "change_request"
+ACT_DOUBT = "doubt"
+
+#: HE IS ASKING FOR A CHANGE. Closed-class change verbs plus a second-person or null
+#: subject — "what would you change", "anything you'd swap", "would you lose the belt".
+#: NOT a word list: the verb class is closed and the subject constraint is grammatical,
+#: which is what stops "I changed at work" and "swap meet" from matching.
+_CHANGE_REQUEST_RE = re.compile(
+    r"\b(?:what|anything|something|which)\b[^.!?]{0,30}\b"
+    r"(?:change|changed|swap|switch|lose|drop|ditch|fix|add|remove|different)\b"
+    r"|\bwould\s+you\s+(?:change|swap|switch|lose|drop|ditch|add|fix)\b"
+    r"|\b(?:should|shall)\s+i\s+(?:change|swap|switch|lose|drop|ditch|add|fix)\b"
+    r"|\bwhat\s+(?:else\s+)?would\s+you\s+do\b",
+    re.I,
+)
+
+#: HE IS UNSURE, and it is HIS uncertainty rather than a question about the world.
+#: First-person epistemic negation with no propositional complement — "i'm not sure",
+#: "i don't know about this", "hm". The complement test is what separates "I'm not sure
+#: about it" (doubt) from "I'm not sure whether navy works for a wedding" (a question),
+#: and it is why this cannot be a keyword list.
+_DOUBT_RE = re.compile(
+    r"\b(?:i'?m\s+not\s+(?:sure|sold|convinced)"
+    r"|i\s+don'?t\s+know\s+about\s+(?:this|that|it)"
+    r"|not\s+sure\s+about\s+(?:this|that|it)"
+    r"|not\s+feeling\s+(?:it|this|that)"
+    r"|something'?s\s+off"
+    r"|(?:hm+|hmm+|eh)\b)",
+    re.I,
+)
+
+#: A propositional complement turns doubt into a question. "I'm not sure IF/WHETHER/WHAT..."
+#: is asking her something; "I'm not sure about it" is telling her something.
+_DOUBT_COMPLEMENT_RE = re.compile(
+    r"\bnot\s+(?:sure|sold|convinced)\s+(?:if|whether|what|which|how|why|when|where|that)\b",
+    re.I,
+)
+
+#: AN OCCASION IN SCOPE. A prepositional phrase naming an event, optionally narrowed by a
+#: scope adverb. `for brunch specifically` is the baseline failure; `for the wedding` alone
+#: is enough, because a turn that names an occasion is a turn that wants occasion reasoning.
+_OCCASION_SCOPE_RE = re.compile(
+    r"\bfor\s+(?:the\s+|a\s+|my\s+|his\s+|her\s+|this\s+|that\s+)?"
+    r"([a-z][a-z\- ]{2,28}?)"
+    r"(?=\s*(?:\bspecifically\b|\bexactly\b|\bthough\b|\bactually\b|[,.?!]|$))",
+    re.I,
+)
+
+#: HE IS WALKING AWAY FROM THIS OUTFIT, without saying what to. A DIFFERENT CLASS from
+#: `_PUSHBACK_RE`, which is why it is not an addition to it: every member of that pattern
+#: names the alternative it is switching TO ("I'll stick with the navy", "I'm going with
+#: the boots"). This one names nothing — first-person volitional plus an INDEFINITE
+#: alternative — and that is exactly why the baseline turn read as a non-event and got
+#: approve-and-close. "Let me try something else" is a rejection with an empty complement,
+#: and a pattern built around the complement cannot see it.
+_ABANDON_RE = re.compile(
+    r"\b(?:let\s+me|i(?:'?ll|\s+will|'?m\s+gonna|\s+want\s+to|\s+wanna)?)\s+"
+    r"(?:go\s+)?(?:try|do|wear|grab|put\s+on|look\s+at|see)\s+"
+    r"(?:something|anything|another|a\s+different|some\s+other|other)\b"
+    r"|\b(?:let'?s|let\s+me)\s+(?:try|see)\s+(?:something|another)\b"
+    r"|\bstart\s+over\b"
+    r"|\b(?:scrap|forget)\s+(?:this|that|it)\b",
+    re.I,
+)
+
+
+def abandons_the_outfit(text: str) -> bool:
+    """He is moving off this outfit without naming a replacement.
+
+    Distinct from `has_pushback_pattern`, which declines a SUGGESTION in favour of a
+    stated alternative. This declines the whole subject and supplies nothing, which is the
+    shape the baseline turn missed entirely: "let me try something else" was answered with
+    approval and a closing line.
+    """
+    return bool(text) and bool(_ABANDON_RE.search(text))
+
+
+def focal_target(text: str) -> str:
+    """The garment this turn is ABOUT, canonicalised, or "".
+
+    "and the shoes?" -> "shoes". The vocabulary is `services.mart.garment_vocab`, which is
+    already what production uses to decide whether a garment is in play — card extraction
+    reads it and so does item state. Two vocabularies for one question is how three defects
+    reached production last round.
+    """
+    if not text or not isinstance(text, str):
+        return ""
+    return canonical_garment(text) or first_garment_noun(text) or ""
+
+
+def occasion_scope(text: str) -> str:
+    """The occasion this turn narrows to, or "".
+
+    A SCOPE, NOT AN ACT. "Would you change anything for brunch specifically" is a change
+    request that carries an occasion; both facts are true and a taxonomy that made them
+    rival acts would have to discard one.
+
+    THE HEAD NOUN IS CHECKED BY `occasion_state.occasion_head`, NOT BY A STOP LIST. The
+    first draft matched any "for X" and then excluded the misses one word at a time — "for
+    me it works" read as an occasion called "me it works", "thanks for the help" as one
+    called "help". That is the "add the word to the list" shape this round was explicitly
+    told to refuse, and the class already exists: `_OCCASION_NOUNS` is the registry that
+    decides what Eura can track as an event at all, it already resolves ambiguous heads
+    like "work", and reusing it means the two can never disagree about what an occasion is.
+    """
+    if not text or not isinstance(text, str):
+        return ""
+    from controller.occasion_state import occasion_head
+
+    for m in _OCCASION_SCOPE_RE.finditer(text):
+        head = occasion_head((m.group(1) or "").strip())
+        if head:
+            return head
+    return ""
+
+
+def is_change_request(text: str) -> bool:
+    """ "What would you change?" — he is asking for a move, not for a re-read."""
+    return bool(text) and bool(_CHANGE_REQUEST_RE.search(text))
+
+
+def expresses_doubt(text: str) -> bool:
+    """He is unsure about what he is wearing. NOT a question about the world.
+
+    Marcus's ruling (board #6) hangs off this: under doubt the response is act-default,
+    probe-permitted, never two questions running — and re-affirming the verdict is always
+    wrong. An accessory question is not a valid FIRST response to doubt.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    if _DOUBT_COMPLEMENT_RE.search(text):
+        return False
+    return bool(_DOUBT_RE.search(text))
+
+
+def is_focal_query(text: str) -> bool:
+    """A question whose subject is one garment — "and the shoes?", "what about the boots".
+
+    Requires BOTH a garment noun and interrogative form. A bare "the shoes" inside a
+    statement is him describing his outfit, not asking about it, and answering it as a
+    question would be its own kind of not-listening.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    if not focal_target(text):
+        return False
+    stripped = text.strip()
+    return bool(
+        stripped.endswith("?")
+        or _DIRECT_Q_RE.search(stripped)
+        # "and the shoes" / "what about the boots" — a fragment that is a question by
+        # ellipsis. No verb, no question mark, and unmistakably an ask.
+        or re.match(r"^\s*(?:and|what about|how about|but)\b", stripped, re.I)
+    )
+
+
 #: A question by punctuation, or by an interrogative opening a clause. Lifted verbatim
 #: from `coach_scorecard._DIRECT_Q_RE` rather than rewritten.
 _DIRECT_Q_RE = re.compile(
@@ -1284,8 +1464,26 @@ def classify_act(text: str) -> str:
         return ACT_PURCHASE_REQUEST
     if _OUTSIDE_OPINION_RE.search(text):
         return ACT_OUTSIDE_OPINION
-    if has_accessory_rejection(text) or has_pushback_pattern(text):
+    # W2 — DOUBT OUTRANKS REJECTION, and the overlap is real. `has_pushback_pattern`
+    # catches "i'm not sure about it", and reading it as a rejection is what produced the
+    # baseline failure: she treated hesitation as a no, re-affirmed the verdict, and asked
+    # about a watch. Marcus's ruling (board #6) gives doubt its own response shape —
+    # act-default, probe-permitted, never two questions running — and that shape is
+    # unreachable while the act is being read as something else.
+    if expresses_doubt(text):
+        return ACT_DOUBT
+    if has_accessory_rejection(text) or has_pushback_pattern(text) or abandons_the_outfit(text):
         return ACT_REJECTION
+    # A CHANGE REQUEST OUTRANKS A PLAIN QUESTION. "What would you change?" is a question in
+    # form and a request for a move in substance, and answering it as a question is how it
+    # got no change in the baseline.
+    if is_change_request(text):
+        return ACT_CHANGE_REQUEST
+    # A FOCAL QUERY OUTRANKS A PLAIN QUESTION for the same reason one step narrower: "and
+    # the shoes?" is a direct question, and classing it as one loses the only thing about it
+    # that matters, which is WHICH GARMENT. The target rides alongside via `focal_target`.
+    if is_focal_query(text):
+        return ACT_FOCAL_QUERY
     if is_direct_question(text):
         return ACT_DIRECT_QUESTION
     return ACT_STATEMENT
@@ -1403,6 +1601,19 @@ _REPETITION_IS_THE_ANSWER = frozenset(
         ACT_OUTSIDE_OPINION,
         ACT_LOCK,
         ACT_OCCASION_SWITCH,
+        # W2 — THE THREE NEW ACTS INHERIT THE BYPASS, and they had to be added here
+        # deliberately rather than discovered later. Adding an act SILENTLY NARROWS this
+        # set: "what about the shoes?" was ACT_DIRECT_QUESTION and licensed, and the moment
+        # `focal_query` claimed it, it stopped being. Three fixtures caught it immediately;
+        # a narrower act carved out of a licensed one is a bypass quietly withdrawn.
+        #
+        # Each earns it on the same ground the originals do — naming the garment again IS
+        # the answer. A focal query is ABOUT one garment. A change request answered without
+        # naming what changes is not an answer. And under doubt she names the weak point,
+        # which is usually a garment already on the table.
+        ACT_FOCAL_QUERY,
+        ACT_CHANGE_REQUEST,
+        ACT_DOUBT,
     }
 )
 

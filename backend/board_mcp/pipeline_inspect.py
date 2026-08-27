@@ -35,22 +35,66 @@ _ab_cache: dict[tuple, tuple[float, Any]] = {}
 _art_cache: dict[tuple, tuple[float, Any]] = {}
 
 
+class AmbiguousImageName(RuntimeError):
+    """One name, two different files. Resolution stops rather than picking one.
+
+    Drive does not enforce unique filenames inside a folder, and the `Eura celebrity` folder
+    held two DIFFERENT photos under one name on 2026-08-26. Since every caller here addresses a
+    photo BY NAME — the audit's manifest, `verdict_photo`, a pack's pinned image — silently
+    taking the first hit makes the result unattributable: the report says which name ran and
+    there is no way to know which picture it was, and a rerun can legitimately disagree with
+    itself because `list_images` orders by modifiedTime.
+
+    Raised rather than warned because a warning in a 40-minute detached batch is a line nobody
+    reads until after the cells are already scored.
+    """
+
+
+def _one_image(matches: list, name: str, where: str, describe) -> Any:
+    """The single match, or a loud failure naming the collision."""
+    if len(matches) > 1:
+        listed = ", ".join(describe(m) for m in matches[:6])
+        raise AmbiguousImageName(
+            f"{len(matches)} different files resolve from {name!r} in {where}: {listed}. "
+            "Rename or remove the duplicate — resolution is by name, so picking one here "
+            "would make every result that cites this photo unattributable."
+        )
+    return matches[0] if matches else None
+
+
 def load_image(name: str, folder: str | None = None) -> bytes:
     """Drive first, local fallback. Drive is the shared library (#516) so CD and Marcus inspect the
-    SAME photo; local keeps this working with no credentials."""
+    SAME photo; local keeps this working with no credentials.
+
+    An AMBIGUOUS name raises (see AmbiguousImageName). Note the collision check sits outside the
+    credential try/except on purpose: that block swallows everything so a missing token falls
+    through to local disk, and an ambiguity raised inside it would be swallowed by the same line.
+    """
+    stem = name.lower().rsplit(".", 1)[0]
+    hits: list | None = None
+    fetch = None
     try:
         from board_mcp.drive_images import fetch_image, list_images
 
-        stem = name.lower().rsplit(".", 1)[0]
-        for img in list_images(folder):
-            if img["name"].lower().rsplit(".", 1)[0] == stem:
-                return fetch_image(img["id"])
+        fetch = fetch_image
+        hits = [img for img in list_images(folder) if img["name"].lower().rsplit(".", 1)[0] == stem]
     except Exception:
-        pass  # fall through to local — a missing credential should not block inspection
+        hits = None  # fall through to local — a missing credential should not block inspection
+
+    if hits:
+        img = _one_image(
+            hits,
+            name,
+            f"Drive folder {folder or 'default'!r}",
+            lambda m: f"{m['name']} (id {m['id']})",
+        )
+        return fetch(img["id"])
+
     base = _BACKEND / (folder or "data/clothing_images")
-    for f in base.iterdir() if base.is_dir() else []:
-        if f.stem.lower() == name.lower().rsplit(".", 1)[0]:
-            return f.read_bytes()
+    local = [f for f in (base.iterdir() if base.is_dir() else []) if f.stem.lower() == stem]
+    hit = _one_image(local, name, str(base), lambda f: f.name)
+    if hit is not None:
+        return hit.read_bytes()
     raise FileNotFoundError(f"no image named {name!r} in Drive or {base}")
 
 
@@ -174,6 +218,13 @@ async def _run_coaching(
     # conversation history. rating_handlers.py is CRITICAL and is CALLED here, never edited.
     controller = MiraController(user_id=uid, modality="voice")
     controller.state.set_verdict(artifact_to_dict(art))
+    # HOW LONG THE SPOKEN LINE TOOK. The four reasoner phases have always reported their own
+    # latency (see _phase_ms / phase_cost, both attached to THE CALL), and this stage — the only
+    # one downstream of it, and a second LLM call rather than arithmetic — reported none. So an
+    # audit could say how long she took to LOOK and not how long she took to TALK, which is the
+    # half `latency_ms` covers on the coaching door and the half a batch of 486 calls would
+    # otherwise come back unable to answer.
+    _t_coach = time.monotonic()
     spoken = await controller._narrate_rating_coaching(
         base_response="(template)",
         score_result={},
@@ -182,6 +233,7 @@ async def _run_coaching(
         occasion=occasion or "casual",
         occasion_known=bool(occasion),
     )
+    coaching_ms = round((time.monotonic() - _t_coach) * 1000)
     spoken = (spoken or "").strip()
 
     # DID THE NARRATION ACTUALLY HAPPEN? A failed model call returns the narrator's fallback line,
@@ -194,6 +246,10 @@ async def _run_coaching(
         "owns": "the spoken line; the only layer downstream of THE CALL that is persona-aware",
         "spoken": spoken,
         "narration_failed": narration_failed,
+        # Carried through a cache HIT unchanged, deliberately: a hit is the same question against
+        # the same run being shown the answer already obtained, and that answer really did take
+        # this long. `cache` says which it is.
+        "coaching_ms": coaching_ms,
         "model": getattr(getattr(controller, "persona_llm", None), "model", None) or "unknown",
         "occasion_known": bool(occasion),
         "analysis_mode": analysis_mode,

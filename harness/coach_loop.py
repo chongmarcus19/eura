@@ -45,6 +45,8 @@ class EuraMCP(MCPClient):
 
     SERVER_MODULE = "eura_mcp.server"
     USER_PREFIX = "test_"
+    #: `send_message` takes verdict_photo/photo_folder — this is the server pinned images need.
+    SUPPORTS_VERDICT_PHOTO = True
 
 
 class SandboxMCP(MCPClient):
@@ -71,6 +73,10 @@ class SandboxMCP(MCPClient):
 
     SERVER_MODULE = "sandbox_mcp.server"
     USER_PREFIX = "test_sim_"
+    #: `sandbox_coach` has no verdict_photo. Declared rather than inferred, so a pinned image
+    #: is refused up front instead of being filtered into `dropped_turn_keys` and reported at
+    #: the bottom of an artifact nobody opens until the photo turns come back text-only.
+    SUPPORTS_VERDICT_PHOTO = False
 
     #: sandbox_create's signature, minus user_id. Anything else is a schema error.
     _CREATE_KEYS = (
@@ -280,6 +286,31 @@ class CoachTurn:
     shop_grade: dict[str, Any] = field(default_factory=dict)
     shop_stash: str = ""
     shop_enabled: Any = None
+    # THE PHOTO THIS TURN CARRIED, and what she made of it (board CAMERA-AND-IMAGE-TESTING,
+    # A2/A3). `verdict_photo` is the filename that was pinned to this turn — recorded even
+    # though the pack also states it, because a run artifact that cannot say which picture
+    # turn 3 held is a run whose finding cannot be reproduced. `verdict` is the full artifact
+    # `send_message` returns on a turn that computed one: the key is ABSENT on turns that did
+    # not, so an empty dict here means "no verdict this turn" and never "an empty verdict".
+    verdict_photo: str = ""
+    verdict: dict[str, Any] = field(default_factory=dict)
+    # HOW LONG SHE TOOK TO LOOK. `latency_ms` above times the COACHING turn only — the reasoner
+    # runs before that timer starts — so on a photo turn the two are different halves and neither
+    # is the total. Kept separate rather than summed: "11s to look, 6s to talk" is the fact that
+    # says which half to optimise, and one number loses it. None on a turn with no photo, which is
+    # not the same as 0.
+    reasoner_ms: Any = None
+    a_ms: Any = None
+    b_ms: Any = None
+    # A2 — WHETHER THE LOOK WAS HIDDEN OR WAITED FOR. `reasoner_ms` says how long she took
+    # to look; it cannot say whether the user was speaking through it. The reasoner fires at
+    # frame arrival on an independent channel, so on the live path some or all of it can land
+    # behind the user's own turn — and nobody has ever measured which. Absent on a turn with
+    # no photo. NOTE this stays empty in harness runs BY CONSTRUCTION: `verdict_photo` pins
+    # the photo and the utterance to the same turn, so the harness is serial and can only
+    # ever answer "fully blocking". The field rides here so a live/local capture can be read
+    # with the same tooling, not because a pack will fill it.
+    prewarm_ordering: dict[str, Any] = field(default_factory=dict)
     # (a) — THE FULL PAYLOAD, once. Every key send_message returned that is not already
     # promoted to a named field above. Named fields stay the interface the scorecards and
     # gates read; this is the backstop for the next channel someone adds to the MCP and
@@ -306,6 +337,11 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
         "shop_grade",
         "shop_stash",
         "shop_enabled",
+        "verdict",
+        "reasoner_ms",
+        "a_ms",
+        "b_ms",
+        "prewarm_ordering",
         "prompt",
         "user_message",
         "system_prompt",
@@ -354,6 +390,35 @@ class CoachRun:
         # mattered.
         last_state_line = ""
         for t in self.turns:
+            # BEFORE the user's line, because that is the order it happened: he holds the
+            # phone up and then says something about what is in frame. A transcript that
+            # shows the words without the photo is a transcript of half the turn.
+            if t.verdict_photo:
+                # THE LOOK LATENCY RIDES WITH THE PHOTO, in the artifact a reviewer opens. It is
+                # in run.json either way, and a number that lives one file away from where the
+                # reviewer is looking is a number nobody reads — which is how the reasoner's own
+                # timings sat unused in a jsonl while every report quoted the coaching latency.
+                timing = ""
+                if t.reasoner_ms is not None:
+                    parts = [f"looked {t.reasoner_ms}ms"]
+                    if t.a_ms is not None:
+                        parts.append(f"A {t.a_ms}")
+                    if t.b_ms is not None:
+                        parts.append(f"B {t.b_ms}")
+                    if t.latency_ms is not None:
+                        parts.append(f"spoke {t.latency_ms}ms")
+                    # A2 — the ordering, printed only when it was actually measured. It is
+                    # empty on every harness run by construction (see CoachTurn), so a line
+                    # that always said "unknown" would be noise on every transcript.
+                    _po = t.prewarm_ordering or {}
+                    if _po.get("prewarm_hidden_ms") is not None:
+                        parts.append(
+                            f"{_po['prewarm_hidden_ms']}ms of the look hidden behind him talking"
+                        )
+                    elif _po.get("frame_arrived_first") is False:
+                        parts.append("he spoke before the photo landed")
+                    timing = "  (" + " · ".join(parts) + ")"
+                out.append(f"  [PHOTO] {t.verdict_photo}{timing}")
             if t.said:
                 out.append(f"USER: {t.said}")
             if t.eura:
@@ -442,6 +507,19 @@ class CoachRun:
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
+            # A4 (board CAMERA-AND-IMAGE-TESTING) — WHAT SHE ACTUALLY SAID BEFORE THE CHAIN,
+            # printed ONLY when it differs from what shipped. On a turn the rewriter left
+            # alone this is the same string twice and printing it would double the length of
+            # every transcript for no signal; on a turn it changed, this is the whole finding
+            # and it belongs next to the line, not in run.json.
+            #
+            # THE COMPARISON IS THE POINT, not the value. "She says the same thing to every
+            # photo" is a PROMPT defect if the model produced one line twice and a REWRITER
+            # defect if it produced two and the chain flattened them — opposite fixes, and
+            # indistinguishable from the shipped text alone.
+            raw = rw.get("resp_raw")
+            if isinstance(raw, str) and raw.strip() and raw.strip() != (t.eura or "").strip():
+                out.append(f"  [RAW] {raw.strip()}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
@@ -616,6 +694,8 @@ async def run_coach_loop(
     seed_profile: bool = True,
     shop: str = "default",
     shop_async: str = "immediate",
+    images: dict[int, str] | None = None,
+    photo_folder: str = "",
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -637,6 +717,18 @@ async def run_coach_loop(
     from a run trigger to that gate at all: every EC2 coaching run inherited the env
     default, so a scripted commerce pack measured a deflection and the scorecard read clean.
 
+    `images` PINS A PHOTO TO A TURN NUMBER — `{3: "mens_casual_07.jpg"}` sends that file as
+    `verdict_photo` on turn 3 and on no other turn. Pinned rather than briefed, for the reason
+    the packs are scripted at all: a free-text instruction to show a photo is a thing Qwen can
+    paraphrase away, and four of eight runs in the 2026-08-26 scouting batch tested nothing for
+    exactly that reason. It is also the only way to reach the questions this round is about —
+    photo at turn 1 cold, photo at turn 3 after context is established, two photos in one
+    session, photo then topic change — because those differ ONLY in position.
+
+    `photo_folder` is the Drive folder the filenames live in. A Drive NAME rather than a path
+    makes a run reproducible on another machine; `send_message` resolves local-first anyway, so
+    a real path still works.
+
     `shop_async` stays "immediate" — the server then awaits the background search and
     narrates the products INSIDE the turn, so `response` is the narration and not the
     canned bridge. "deferred" is the production-shaped path (narrate on a later turn) and
@@ -645,6 +737,7 @@ async def run_coach_loop(
     scenario = scenario or {}
     run = CoachRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario)
     seeds = seeds or []
+    images = {int(k): str(v) for k, v in (images or {}).items() if str(v).strip()}
 
     def _persist() -> CoachRun:
         """Write the artifact on EVERY exit, including the aborted ones.
@@ -659,6 +752,30 @@ async def run_coach_loop(
                 json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8"
             )
         return run
+
+    # A PIN PAST THE END OF THE RUN. The pack says "turn 7 carries the photo", the run is six
+    # turns, and the batch comes back with a clean scorecard for a test that never showed her
+    # anything. An ERROR rather than a note, and checked before the seed: a photo run whose
+    # photo never fires is not a run with a caveat, it is a void one, and finding that out
+    # after paying for six coaching turns is finding it out too late.
+    bad_pins = [n for n in images if n < 1 or n > turns]
+    if bad_pins:
+        run.errors.append(
+            f"image pinned to turn(s) {sorted(bad_pins)} but this run is {turns} turns — "
+            f"{', '.join(images[n] for n in sorted(bad_pins))} would never be sent"
+        )
+        return _persist()
+
+    # `verdict_photo` is a `send_message` argument and `sandbox_coach` has no equivalent, so on
+    # the sandbox the kwarg is filtered out and reported in the notes — which is a line at the
+    # bottom of an artifact nobody reads until the photo turns come back looking text-only.
+    # Said here instead, before anything is spent.
+    if images and not getattr(mcp, "SUPPORTS_VERDICT_PHOTO", True):
+        run.errors.append(
+            f"{type(mcp).__name__} has no verdict_photo argument — a pinned image needs "
+            "server='eura' (eura-profile-injection)"
+        )
+        return _persist()
 
     prefix = getattr(mcp, "USER_PREFIX", "test_")
     if not user_id.startswith(prefix):
@@ -719,8 +836,17 @@ async def run_coach_loop(
             break  # no user turn means nothing to send; carrying on would fake it
 
         try:
+            # A3 — the photo pinned to THIS turn number, and no other. `verdict_photo` runs the
+            # REAL reasoner on real pixels, unlike `camera_result`, which is scripted text over
+            # a stub frame and therefore tests no vision at all.
+            photo_args: dict[str, Any] = {}
+            if i in images:
+                turn.verdict_photo = images[i]
+                photo_args["verdict_photo"] = images[i]
+                if photo_folder:
+                    photo_args["photo_folder"] = photo_folder
             result = await mcp.send_message(
-                user_id, turn.said, shop=shop, shop_async=shop_async
+                user_id, turn.said, shop=shop, shop_async=shop_async, **photo_args
             )
             turn.eura = eura_text(result)
             if isinstance(result, dict):
@@ -753,6 +879,22 @@ async def run_coach_loop(
                 turn.shop_grade = grade if isinstance(grade, dict) else {}
                 turn.shop_stash = str(result.get("shop_stash") or "")
                 turn.shop_enabled = result.get("shop_enabled")
+                verdict = result.get("verdict")
+                turn.verdict = verdict if isinstance(verdict, dict) else {}
+                turn.reasoner_ms = result.get("reasoner_ms")
+                turn.a_ms = result.get("a_ms")
+                turn.b_ms = result.get("b_ms")
+                _ord = result.get("prewarm_ordering")
+                turn.prewarm_ordering = _ord if isinstance(_ord, dict) else {}
+                # A PINNED PHOTO THAT PRODUCED NO VERDICT. The turn was sent with a photo and
+                # came back with no artifact — a resolution failure, a reasoner error, or a
+                # frame that never landed — and the only other trace of it is `verdict_active`
+                # buried in `reasoned`. Silent here means the run reads as "she saw it and had
+                # no opinion", which is a finding about Eura rather than about the harness.
+                if turn.verdict_photo and not turn.verdict:
+                    run.notes.append(
+                        f"turn {i}: sent {turn.verdict_photo} but the reply carried no verdict"
+                    )
                 turn.payload = {
                     k: v for k, v in result.items() if k not in PAYLOAD_SKIP
                 }

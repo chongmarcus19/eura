@@ -1,6 +1,6 @@
 import { AppText as Text } from "../components/ui/AppText";
 import React, { useState, useEffect } from "react";
-import { View, TouchableOpacity, Alert, Platform } from "react-native";
+import { View, TouchableOpacity, Alert, Platform, Keyboard } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -150,6 +150,31 @@ export function OnboardingScreen() {
     navigation.replace("Main", { screen: "Live" });
   };
 
+  /**
+   * Holds the auth screen for a beat after a successful signup, so iOS's
+   * "Save Password?" sheet lands HERE rather than on Eura's arrival.
+   *
+   * iOS fires that prompt when the screen carrying the credential fields goes
+   * away, and enterBeats() used to navigate the instant registration returned —
+   * dropping a system modal into the middle of a 5.3s first-contact ceremony, on
+   * every new email account.
+   *
+   * This does not suppress the prompt. There is no API for that: Apple treats the
+   * offer to save as the system acting for the user, not something an app may
+   * silently decline, and textContentType="oneTimeCode" is a heuristic dodge that
+   * current iOS no longer falls for. All we control is what is on screen when it
+   * appears. So we control that.
+   *
+   * A timer is a guess, and a slow present can still outrun it. The reliable
+   * version is a tap-gate — a "you're in" screen the user dismisses themselves, so
+   * the ceremony starts on their tap and nothing races. Worth revisiting if this
+   * proves flaky.
+   *
+   * Google and Apple sign-in skip this entirely: no password field, no prompt.
+   */
+  const SIGNUP_SETTLE_MS = 1000;
+  const [isSettling, setIsSettling] = useState(false);
+
   // Forgot password with in-flight guard
   const [forgotLoading, setForgotLoading] = useState(false);
   const handleForgotPassword = async () => {
@@ -214,8 +239,14 @@ export function OnboardingScreen() {
     setFieldErrors({});
     try {
       await register({ email: authEmail, password: authPassword, name: authName });
+      // Blur first — the prompt is triggered by the credential fields resigning,
+      // so dismissing the keyboard starts iOS's clock while we are still on screen.
+      Keyboard.dismiss();
+      setIsSettling(true);
+      await new Promise((resolve) => setTimeout(resolve, SIGNUP_SETTLE_MS));
       await enterBeats(); // New users always meet her
     } catch (err: any) {
+      setIsSettling(false);
       // The server rejected it. Put the message on the field it belongs to when we
       // can tell, and above the button when we can't — never in an Alert that
       // covers the form the user is trying to fix.
@@ -536,10 +567,10 @@ export function OnboardingScreen() {
               onPress={handleRegister}
               className="mt-8 rounded-full h-12"
               style={{ backgroundColor: colors.primary }}
-              disabled={authLoading}
-              accessibilityLabel={authLoading ? "Creating account" : "Create account"}
+              disabled={authLoading || isSettling}
+              accessibilityLabel={authLoading || isSettling ? "Creating account" : "Create account"}
             >
-              {authLoading ? (
+              {authLoading || isSettling ? (
                 <HangerLoader size={20} color={colors.primaryForeground} />
               ) : (
                 <Text

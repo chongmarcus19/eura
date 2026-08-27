@@ -353,22 +353,70 @@ def run_pipeline_audit(
     mix_rate: float = 0.3,
     keep_up: bool = False,
     gender: str | None = None,
+    folders: str | None = None,
+    dry_run: bool = False,
 ) -> dict:
     """Trigger a pipeline audit on EC2 — a batched sweep of Eura's six-stage
     perception pipeline across sampled photos x contrasting scenarios x 2 personas.
 
     Args:
         count: photos to sample (default 10). Each photo costs ~18 pipeline calls.
-        mix_rate: fraction of photos paired with a B-type prompt (default 0.3).
+            Applies to the OUTFIT CONTROL ARM only — the other families hold two to four
+            photos each and every one of them runs.
+        mix_rate: fraction of photos paired with a B-type prompt (default 0.3). Control
+            arm only, for the same reason: the other families carry a fixed pair.
         keep_up: suppress the idle watchdog after this run (use for a long batch).
-        gender: "male" | "female". One run is one gender — the pool is filtered to
-            match the personas. Omit to alternate from the last run.
+        gender: "male" | "female". One run is one gender — the OUTFIT pool is filtered to
+            match the personas. Omit to alternate from the last run. The non-outfit
+            families are NEVER gender-filtered: a shirt on the floor has no gender and its
+            filename has no mens_/womens_ prefix, so filtering would silently empty the
+            pool and the run would exit clean having measured nothing.
+
+        folders: WHICH PHOTO FAMILIES THIS RUN COVERS. Comma-separated family ids or Drive
+            folder NAMES, or "all" for every one of them in a SINGLE batch. Omit for the
+            outfit control arm alone, which is exactly what this tool did before the
+            argument existed. Known families:
+
+              outfit_control      "Eura Visual QA (pipeline)"   ~85 photos, a person wearing an outfit
+              flat_garment        "Eura flat garments"          one garment laid flat
+              single_item         "Eura Single Item Hold Up"    one item held up to the camera
+              product_screenshot  "Eura Product page/ Screenshot"  a retailer's product page
+              celebrity           "Eura celebrity"              someone else's outfit
+              junk                "Eura Junk/Non-clothing"      no clothing in frame at all
+              degraded            "Eura Degraded Quality"       too dark / blurred / cropped to read
+
+            EACH FAMILY CARRIES ITS OWN SCENARIO PAIR (harness/pipeline_audit/families.py).
+            The outfit bank's questions are outfit-shaped, and "is this too casual for
+            dinner?" asked of a jacket on a bed is not a hard case, it is a nonsense one.
+            A folder with no registered scenario set is REFUSED rather than defaulted.
+
+            ALL SEVEN IN ONE INVOCATION is the intended use with keep_up=False: the box's
+            idle watchdog would stop it between sequential waves, so one batch is what lets
+            it shut itself down when the tests finish.
+
+        dry_run: VALIDATE AND STOP. Resolves the folders, confirms each one exists in Drive
+            and is non-empty, and reports the photo count and scenario ids per family —
+            without starting the instance and without a single pipeline call. Same boundary
+            as run_coach's: everything above it is free, everything below it costs money.
 
     Auto-starts EC2 if stopped. Returns immediately with a run handle — a
     10-photo audit is 180 calls and takes 30-50 minutes, far past any SSH
     timeout, so the run is detached. Poll ec2_status(), then get_audit_report().
     """
     try:
+        from harness.pipeline_audit import families as fam_mod
+
+        # Resolved BEFORE the box boots. The run is detached, so an unknown folder name
+        # would otherwise start an instance, report "started", and die on the box.
+        try:
+            fam_ids = fam_mod.resolve_all(folders)
+        except fam_mod.FamilyError as e:
+            return {"error": str(e)}
+
+        if dry_run:
+            return _audit_dry_run(fam_ids, count, mix_rate, gender, keep_up)
+
+        # EVERY CHECK ABOVE THIS LINE IS FREE; EVERYTHING BELOW IT COSTS MONEY.
         cfg = _cfg()
         # See run_scenario: `state == running` is not readiness.
         boot = ec2_lifecycle.start(cfg, wait=True)
@@ -382,8 +430,216 @@ def run_pipeline_audit(
         # dead vLLM blocked audits that did not need it, after waiting 5 minutes to
         # find out. `grep -rn vllm harness/pipeline_audit/` is empty.
 
+        # The photo TOTAL, so the returned ETA describes the batch rather than the outfit arm.
+        # Best-effort and never fatal: a laptop with no Drive credentials still fires the run,
+        # it just gets the old count-based estimate. The box does its own listing regardless.
+        _photos = None
+        try:
+            _photos = sum(
+                min(count, len(drive_client.list_folder_images(fam_mod.folder_of(f))))
+                if f == fam_mod.CONTROL
+                else len(drive_client.list_folder_images(fam_mod.folder_of(f)))
+                for f in fam_ids
+            )
+        except Exception:  # noqa: BLE001 — an ETA is not worth failing a launch over
+            pass
+
         result = ssh_runner.trigger_audit(
-            cfg, host, count=count, mix_rate=mix_rate, keep_up=keep_up, gender=gender
+            cfg, host, count=count, mix_rate=mix_rate, keep_up=keep_up, gender=gender,
+            folders=",".join(fam_ids) if folders else None, photos=_photos,
+        )
+        result["families"] = fam_ids
+        if boot.get("action") == "started":
+            result["boot"] = boot
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+def _audit_dry_run(fam_ids: list[str], count: int, mix_rate: float,
+                   gender: str | None, keep_up: bool) -> dict:
+    """A7 for the audit: folder exists, folder non-empty, scenario set present — all of it
+    answerable from Drive alone, which is the point. A folder that lists empty writes a
+    perfectly valid batch of zero photos and exits clean, so "the pool is there" is the
+    single check most worth paying nothing for.
+
+    Drive being unreachable is REPORTED, not swallowed and not fatal: a laptop with no
+    credentials can still validate the family names and the scenario sets, and saying
+    "unchecked" is honest where saying "ok" would not be.
+    """
+    from harness.pipeline_audit import families as fam_mod
+
+    out: dict[str, Any] = {"dry_run": True, "families": {}}
+    # PER FOLDER, NOT ONCE FOR THE RUN. A first version latched a single `drive_error` and
+    # marked every later family "unchecked", so one mistyped folder name hid the state of
+    # the five behind it — and a run of seven folders reported two of them as unknown when
+    # the only actual fault was in the first.
+    credentials_error: str | None = None
+    for fid in fam_ids:
+        folder = fam_mod.folder_of(fid)
+        entry: dict[str, Any] = {
+            "folder": folder,
+            "gender_filtered": fam_mod.FAMILIES[fid]["gender_filtered"],
+            "scenarios": (
+                "chosen per photo by the shared selector" if fid == fam_mod.CONTROL
+                else [s["id"] for s in fam_mod.scenarios_for(fid)]
+            ),
+        }
+        try:
+            images = [] if credentials_error else drive_client.list_folder_images(folder)
+            if credentials_error:
+                entry["photos_in_folder"] = "unchecked"
+            else:
+                entry["photos_in_folder"] = len(images)
+                if not images:
+                    entry["problem"] = "FOLDER IS EMPTY — this family would measure nothing"
+                dupes = _duplicate_stems(images)
+                if dupes:
+                    # A6. Reported here as well as raised on the box, because "two files
+                    # share a name" is a thing to fix before a 40-minute batch, not a
+                    # stack trace 20 minutes into one.
+                    entry["problem"] = (
+                        f"ambiguous filenames: {', '.join(sorted(dupes))} — resolution is by "
+                        "name, so any cell citing one would be unattributable"
+                    )
+        except drive_client.DriveError as e:
+            # A MISSING FOLDER IS A PROBLEM; MISSING CREDENTIALS ARE NOT. The first is the
+            # caller's typo or a folder nobody created, and it fails the validation. The
+            # second says only that THIS laptop cannot look — the box has the same token
+            # and can still run it — so it is reported as unchecked and stops further
+            # lookups rather than being repeated seven times.
+            if "no Drive folder named" in str(e):
+                entry["photos_in_folder"] = 0
+                entry["problem"] = str(e)
+            else:
+                credentials_error = f"{type(e).__name__}: {e}"
+                entry["photos_in_folder"] = "unchecked"
+        except Exception as e:  # noqa: BLE001 — a dead token must not read as a bad folder
+            credentials_error = f"{type(e).__name__}: {e}"
+            entry["photos_in_folder"] = "unchecked"
+        out["families"][fid] = entry
+
+    problems = [f"{fid}: {e['problem']}" for fid, e in out["families"].items() if e.get("problem")]
+    out["would_run"] = {
+        "families": fam_ids,
+        "count": count,
+        "mix_rate": mix_rate,
+        "gender": gender or "alternating",
+        "keep_up": keep_up,
+    }
+    if credentials_error:
+        out["drive_unchecked"] = credentials_error
+    if problems:
+        out["problems"] = problems
+    out["note"] = (
+        "validated only — no instance started, no pipeline call, nothing spent."
+        + (f" {len(problems)} problem(s) found." if problems else "")
+    )
+    return out
+
+
+def _duplicate_stems(images: list[dict]) -> set[str]:
+    """Names that more than one file in the folder resolves from. Matching rule mirrors
+    `board_mcp.pipeline_inspect.load_image` — stem, case-folded — so this cannot disagree
+    with what the box will do with the same folder."""
+    seen: dict[str, int] = {}
+    for f in images:
+        stem = str(f.get("name", "")).lower().rsplit(".", 1)[0]
+        seen[stem] = seen.get(stem, 0) + 1
+    return {s for s, n in seen.items() if n > 1}
+
+
+@mcp.tool()
+def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "test_audit_jordan",
+                      dry_run: bool = False) -> dict:
+    """A3 — where the ~10.5s actually goes. Fire this BEFORE run_crossed_replay.
+
+    Identical image, identical prompt, identical occasion, 2x2 cells (cold x warm, short x
+    long context), `reps` per cell. Reports median / p90 / p95 per phase — never a mean,
+    because the mean of a tailed distribution describes a run nobody had.
+
+    Args:
+        reps: repetitions per cell (default 20, the plan's floor). 4 cells, so 20 reps is
+            80 measured turns and 240 total once the long-context filler is counted.
+        keep_up: suppress the box's idle watchdog. TRUE by default here — A3 is the first
+            of two runs and the box must survive to take A4.
+        persona: held constant; taste identity is injected into the coaching prompt, so a
+            different persona is a different token count on the long pole.
+        dry_run: print the grid and stop, without starting the instance.
+
+    WHAT IT CANNOT REPORT, said here rather than discovered in the output:
+    `time_to_first_audio_ms`. The harness has no TTS and no transport, so the user-perceived
+    wait is not measurable from it — A2's live instrumentation is what closes that gap. Every
+    number this returns is server-side.
+
+    Auto-starts EC2. Detached: 240 turns is far past any SSH timeout. Poll ec2_status(),
+    then read the JSON from the 'Eura Coaching Audit' Drive folder.
+    """
+    return _fire_trial("latency", reps=reps, keep_up=keep_up, persona=persona, dry_run=dry_run)
+
+
+@mcp.tool()
+def run_crossed_replay(reps: int = 3, keep_up: bool = False, persona: str = "test_audit_jordan",
+                       images: int = 5, dry_run: bool = False) -> dict:
+    """A4 — separates image determinism, prompt templating, intent loss and rewriter collapse.
+
+    5 images x 5 intents (overall / change / focal / doubt / reject) x `reps`. Captures
+    OBSERVATION, the verdict artifact, the RAW pre-rewriter line and the shipped line
+    separately per cell.
+
+    THE RAW CAPTURE IS THE POINT. Phase 0 established `scrub_phrase_tics` collapsing two
+    differently-worded generations into one identical string, so without the pre-rewriter
+    line a prompt fix can be applied to a rewriter defect. Using a different photo per cell
+    does NOT identify the responsible layer; this does.
+
+    Args:
+        reps: repetitions per cell (default 3, the plan's floor) — 75 cells, 120 turns.
+        keep_up: FALSE by default. A4 runs second, so the last run lets the box shut itself
+            down, which is how board #11 asked for it.
+        persona: held constant across the grid.
+        images: how many of the five pinned images to cross (default all 5). The original
+            batch used three distinct images with one in four of five packs, which confounded
+            every cross-image finding — five is the correction, not a preference.
+        dry_run: print the grid and stop, without starting the instance.
+
+    This sets W2's per-act baseline. If it says 75%, W2 shrinks to focal_query and doubt.
+    It also answers whether the closing tail is model, exemplar or rewriter, which unblocks W3.
+
+    Auto-starts EC2. Detached. Poll ec2_status(), then read the JSON from Drive.
+    """
+    return _fire_trial("crossed", reps=reps, keep_up=keep_up, persona=persona,
+                       images=images, dry_run=dry_run)
+
+
+def _fire_trial(trial: str, *, reps: int, keep_up: bool, persona: str,
+                images: int = 5, dry_run: bool = False) -> dict:
+    """Shared launch path. EVERY CHECK ABOVE THE BOOT IS FREE; EVERYTHING BELOW COSTS MONEY —
+    the same boundary run_pipeline_audit and run_coach draw."""
+    try:
+        if reps < 1:
+            return {"error": f"reps must be >= 1, got {reps}"}
+        if dry_run:
+            # SYNCHRONOUS. The first version called `asyncio.run()` here, and every MCP tool
+            # body already runs INSIDE the server's event loop — so dry_run raised "cannot be
+            # called from a running event loop" and was the one call that could not be made.
+            # The grid is arithmetic over module constants; it never needed a loop, and
+            # detecting the running loop to reuse it would have kept the mistake.
+            from harness.trials import crossed as _crossed
+            from harness.trials import latency as _latency
+
+            if trial == "latency":
+                return {**_latency.plan(reps=reps, persona=persona), "dry_run": True}
+            return {**_crossed.plan(reps=reps, persona=persona, images=images), "dry_run": True}
+
+        cfg = _cfg()
+        # See run_scenario: `state == running` is not readiness.
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+
+        result = ssh_runner.trigger_trial(
+            cfg, host, trial=trial, reps=reps, keep_up=keep_up, persona=persona, images=images
         )
         if boot.get("action") == "started":
             result["boot"] = boot
@@ -393,7 +649,8 @@ def run_pipeline_audit(
 
 
 @mcp.tool()
-def get_audit_report(date: str | None = None, format: str = "html") -> str | dict:
+def get_audit_report(date: str | None = None, format: str = "html",
+                     family: str | None = None) -> str | dict:
     """Fetch a pipeline audit report from Drive.
 
     Args:
@@ -405,6 +662,13 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
             "inline" the document always, whatever the size. Use this when you
                 are going to RENDER the report as an artifact for someone to
                 read, which is the only way to actually look at one.
+            "family" ONE photo family's cells, rebuilt from the run doc.
+                Needs `family`. This is how a multi-family audit is read at all.
+        family: which photo family — outfit_control, flat_garment, held_garment,
+            product_screenshot, third_party, junk, degraded. A family id, a Drive
+            folder name, or a folder id. An unknown one is an ERROR, never the
+            control arm: silently returning the outfit photos would look plausible
+            and say nothing new, because that is the family already read.
 
     IMPORTANT — the Drive url is not viewable. Drive previews an .html file as
     SOURCE TEXT rather than as a page, so handing someone that link shows them
@@ -412,11 +676,19 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
     the HTML as an artifact, and give them the artifact link instead.
 
     Reports run 55-75KB, and routing that through a chat costs ~15-18K tokens,
-    so "url" stays the default path for merely identifying a run.
+    so "url" stays the default path for merely identifying a run. The 2026-08-27
+    multi-family audit is 655KB — unreadable whole through any chat interface,
+    which is why format="family" exists.
     """
     try:
+        if format == "family":
+            # `date` names the RUN DOC on this path, not the HTML — the family slice
+            # rebuilds from run_<date>.json and never reads the report.
+            return drive_client.get_audit_report(
+                f"run_{date}.json" if date else None, fmt="family", family=family
+            )
         name = f"audit_{date}.html" if date else None
-        return drive_client.get_audit_report(name, fmt=format)
+        return drive_client.get_audit_report(name, fmt=format, family=family)
     except Exception as e:  # noqa: BLE001
         return f"ERROR: {type(e).__name__}: {e}"
 
@@ -436,6 +708,9 @@ def run_coach(
     onboarding: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    verdict_photo: str = "",
+    photo_folder: str = "",
+    photo_turn: int = 1,
     dry_run: bool = False,
 ) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
@@ -470,6 +745,29 @@ def run_coach(
                  "deferred" is the prod-shaped later-turn narration and normally ends the
                  run before anything is returned — correct for testing the bridge, useless
                  for grading products.
+        verdict_photo: SHOW HER A PHOTO ON A TURN. A Drive FILENAME (resolved in
+                 `photo_folder`) or a local path. This runs the REAL reasoner —
+                 OBSERVATION -> READ -> ROOM -> TASTE -> CALL — on actual pixels and hands
+                 the verdict to coaching, unlike the scripted `camera_result` path, which
+                 is text over a stub frame and tests no vision at all.
+
+                 WHY IT MATTERS THAT THIS IS PASSTHROUGH AND NOT NEW CAPABILITY: the
+                 profile-injection server's `send_message` has taken `verdict_photo` since
+                 the coaching-fork seam landed. There was simply no path to it from a run
+                 trigger, so every scenario ever fed to her through this door was TEXT —
+                 six coaching rounds, four reviews and three validation waves without one
+                 test of the interaction the product is built around.
+
+        photo_folder: the Drive folder the filename lives in, e.g. "Eura flat garments".
+                 A Drive NAME rather than a path is what makes a run reproducible on
+                 another machine; resolution is local-first, so a real path still works.
+
+        photo_turn: WHICH turn carries the photo (default 1). Position is the variable this
+                 exists for: turn 1 is a photo with no context, a later turn is a photo
+                 after the occasion is established. A pack that PINS ITS OWN images owns
+                 them the way it owns its occasion — passing `verdict_photo` alongside one
+                 is refused rather than merged, because the two describe different tests.
+
         messy:   brief Qwen to be terse, vague and self-contradictory. Ignored with a
                  pack, which carries its own words.
         occasion: overrides the seeded occasion.
@@ -544,6 +842,77 @@ def run_coach(
                         "incoherent against any other, and measures nothing."
                     )
                 }
+        # A7 — THE PHOTO ARGUMENTS, VALIDATED ON THE FREE SIDE OF THE LINE. Folder exists,
+        # folder non-empty, image resolvable, no ambiguous name: every one of those is
+        # answerable from Drive without starting an instance, and each is a way for a photo
+        # run to come back looking like a finding about Eura when it is a finding about the
+        # arguments. A pack's pinned images are checked the same way — the pack is the
+        # likelier source of a stale filename, because it was written once and read later.
+        pack_images = dict((PACKS[pack].get("images") or {})) if pack else {}
+        run_turns = len(PACKS[pack]["replies"]) if pack else int(turns)
+
+        if verdict_photo and pack_images:
+            pinned = ", ".join(f"turn {k}: {v}" for k, v in sorted(pack_images.items()))
+            return {
+                "error": (
+                    f"pack {pack!r} pins its own images ({pinned}); verdict_photo would "
+                    "describe a different test. Drop one."
+                )
+            }
+        if verdict_photo and server != "eura":
+            return {
+                "error": (
+                    f"verdict_photo needs server='eura'; sandbox_coach has no such argument "
+                    f"(got {server!r})"
+                )
+            }
+        if verdict_photo and not (1 <= int(photo_turn) <= run_turns):
+            return {
+                "error": (
+                    f"photo_turn={photo_turn} is outside this run's {run_turns} turns — the "
+                    "photo would never be sent, and the run would score clean having shown "
+                    "her nothing."
+                )
+            }
+
+        # {turn: (filename, folder)} for everything this run would show her.
+        planned_photos: dict[int, tuple[str, str]] = {}
+        if verdict_photo:
+            planned_photos[int(photo_turn)] = (verdict_photo, photo_folder)
+        elif pack_images:
+            pack_folder = PACKS[pack].get("photo_folder") or photo_folder
+            planned_photos = {int(k): (str(v), pack_folder) for k, v in pack_images.items()}
+
+        photo_checks: dict[str, Any] = {}
+        for n, (fname, folder) in sorted(planned_photos.items()):
+            if not folder:
+                # A local path is legitimate; a bare filename with nowhere to look is not.
+                if Path(fname).is_file():
+                    photo_checks[f"turn {n}"] = {"photo": fname, "source": "local path"}
+                    continue
+                return {
+                    "error": (
+                        f"turn {n} names {fname!r} with no photo_folder, and it is not a file "
+                        "on this machine — a Drive filename needs the folder it lives in."
+                    )
+                }
+            try:
+                hit = drive_client.resolve_photo(fname, folder)
+                photo_checks[f"turn {n}"] = {
+                    "photo": hit["name"], "folder": folder, "drive_id": hit["id"]
+                }
+            except drive_client.AmbiguousImageName as e:
+                return {"error": str(e)}
+            except drive_client.DriveError as e:
+                # Distinguishable on purpose: "not in the folder" is a caller error and
+                # "no credentials on this laptop" is not. Reported either way, fatal only
+                # for the first, because a box with credentials can still run it.
+                if "no image named" in str(e) or "no Drive folder named" in str(e):
+                    return {"error": str(e)}
+                photo_checks[f"turn {n}"] = {
+                    "photo": fname, "folder": folder, "drive_unchecked": str(e)
+                }
+
         # EVERY CHECK ABOVE THIS LINE IS FREE; EVERYTHING BELOW IT COSTS MONEY. The boundary is
         # deliberate and is the whole point of the flag — see the docstring.
         if dry_run:
@@ -552,14 +921,17 @@ def run_coach(
                 "would_run": {
                     "persona": persona,
                     "pack": pack or None,
-                    "turns": len(PACKS[pack]["replies"]) if pack else int(turns),
+                    "turns": run_turns,
                     "closet": "onboarded" if onboarding else ("cold" if cold else "warm"),
                     "server": server,
                     "shop": shop,
                     "shop_async": shop_async,
                     "ref": ref,
                     "occasion": (PACKS[pack]["occasion"] if pack else occasion) or None,
+                    "photos": {str(n): p for n, p in
+                               ((n, v[0]) for n, v in sorted(planned_photos.items()))} or None,
                 },
+                "photo_checks": photo_checks or None,
                 "note": "validated only — no instance started, no vLLM, no coaching call, nothing spent.",
             }
 
@@ -595,7 +967,12 @@ def run_coach(
             onboarding=onboarding,
             shop=shop,
             shop_async=shop_async,
+            verdict_photo=verdict_photo,
+            photo_folder=photo_folder,
+            photo_turn=photo_turn,
         )
+        if photo_checks:
+            result["photo_checks"] = photo_checks
         if boot.get("action") == "started":
             result["boot"] = boot
             result["note"] = (

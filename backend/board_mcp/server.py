@@ -585,6 +585,12 @@ async def inspect_coaching(
       one_sample       always true. The line is ONE sample from a stochastic call — treat similarity
                        between two personas' lines as advisory, never as a hard flag.
 
+    `coaching_ms` is how long the SPOKEN LINE took. Read it against the four reasoner phase
+    timings on THE CALL (`inspect_call.timings` / `.cost.by_phase`): together they are the whole
+    turn, and they are the two halves worth separating — "she took 11s to look and 4s to talk"
+    says which half to optimise where one summed number does not. A row served from cache carries
+    the latency of the call it is showing you; `cache` says which it is.
+
     The line is CACHED per (run, utterance, analysis_mode), so a regenerated report shows the same
     line. Changed inputs are a new key and a fresh answer — the cache pins only the case of an
     identical question in an identical run being given different words.

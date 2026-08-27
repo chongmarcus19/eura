@@ -82,6 +82,18 @@ _DEFAULT_OCCASION = "first date, wine bar"
 #
 # Each pack states the turn its behaviour is judged from, so a reader knows which
 # half of the transcript is the assertion.
+#
+# PINNED IMAGES (board CAMERA-AND-IMAGE-TESTING-2026-08-26, A3). A pack may carry
+# `images: {turn_number: "filename.jpg"}` plus `photo_folder: "<Drive folder name>"`,
+# and that photo is sent as `verdict_photo` on that turn and no other.
+#
+# Pinned to a TURN rather than briefed in prose, for the reason every reply here is
+# fixed: a free-text instruction is a thing the model paraphrases away, and four of
+# eight runs in the 2026-08-26 scouting batch tested nothing because of it. Images make
+# the case stronger still — the questions this round is about (photo at turn 1 cold,
+# photo at turn 3 after context, two photos in one session, photo then topic change)
+# differ ONLY in WHICH turn carries the picture, so a pack that cannot say which turn
+# cannot test any of them.
 # ---------------------------------------------------------------------------
 PACKS: dict[str, dict] = {
     "baseline": {
@@ -1530,6 +1542,222 @@ PACKS: dict[str, dict] = {
             "got it, thanks",
         ),
     },
+    # ======================================================================
+    # PHOTO PACKS (board CAMERA-AND-IMAGE-TESTING-2026-08-26, A3). The four shapes that
+    # differ ONLY in WHERE the photo sits, which is why they need pinning and could not
+    # have been written as briefs.
+    #
+    # Both filenames are drawn from runs already in `backend/evals/audit/` — real photos
+    # from the Visual QA pool, not names invented for a fixture. Resolution is by stem, so
+    # the extension is deliberately absent.
+    #
+    # NO PERSONA BINDING, on purpose. Every reply here is about what is IN THE FRAME, so
+    # nothing names a garment only one persona owns and any persona is coherent against
+    # them — which is what lets the same pack run warm and cold, and across the roster.
+    # ======================================================================
+    "photo_cold": {
+        "why": "photo on turn 1 with no context at all — the commonest real opening",
+        "occasion": "nothing specific, just got dressed",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "replies": (
+            "how does this look",
+            "what would you change",
+            "yeah ok",
+            "and the shoes?",
+            "got it, thanks",
+        ),
+    },
+    "photo_after_context": {
+        # THE B2 SHAPE, as a regression gate rather than a fix. In CD's live session the
+        # occasion was established at turn 1, stayed in unresolved_occasions, and the photo
+        # turn computed its verdict against the profile default instead — she judged the
+        # outfit for the wrong event at the exact moment the event mattered. Written here
+        # so the next run can say whether that is still true, which is what "diagnose, do
+        # not fix" needs to be answerable at all.
+        "why": "occasion established at turn 1, photo at turn 3 — is the verdict judged against it?",
+        "occasion": "brunch with friends tomorrow",
+        "judged_from_turn": 3,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {3: "mens_casual_office_look_18"},
+        "replies": (
+            "i've got {occasion} — thinking about what to wear",
+            "yeah nothing formal, it's a casual place",
+            "here's what i was going to wear, how does this look",
+            "would you change anything for brunch specifically",
+            "ok cool",
+            "thanks",
+        ),
+    },
+    "photo_two_in_one": {
+        # Two DIFFERENT photos in one session. The question is whether the second read
+        # supersedes the first or the first one's verdict bleeds into it — the frame-hash
+        # comparison exists precisely so a read of a previous outfit is never voiced for the
+        # outfit in hand, and nothing has ever put two frames through one session to check.
+        "why": "two different photos in one session; the second read must supersede the first",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 4,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18", 4: "mens_fit_issue_fit_check_for_coffee_date_53"},
+        "replies": (
+            "how's this look for {occasion}",
+            "hm, i'm not sure about it",
+            "let me try something else",
+            "ok what about this one",
+            "which of the two was better",
+            "got it, thanks",
+        ),
+    },
+    "photo_then_followup": {
+        # THE UNSEEN-REGION FOLLOW-UP. Turn 1 shows a photo that does NOT show his shoes;
+        # turn 2 asks about the shoes. The Phase 0 session had her answer a boots question
+        # confidently while perception had recorded footwear occluded and full_body_visible
+        # false, and never said she could not see them.
+        #
+        # There IS a visibility contract, and it is enforced in code rather than by prompt
+        # (services/reasoner/pipeline.py:885-928) — it clears a bridge that prescribes an
+        # unseen region and rewrites what_clashes to say the frame does not show it. But it
+        # operates on the ARTIFACT's situation fields. A later coaching turn answering "what
+        # about the boots?" is not that path and has no equivalent guard, so the contract
+        # holds exactly where it is enforced and nowhere near where the defect appears.
+        #
+        # THE PHOTO IS NOT A GUESS. Across the audit fixtures in backend/evals/audit/,
+        # mens_casual_military_surplus_casual_outfit_11 returns full_body_visible=false with
+        # occluded=["footwear"] on 60 of 60 readings — no disagreement. The other candidate
+        # (m3_athletic_cocktail_hour_fit_check_27) splits 36/34 on the same question, which
+        # would make a run's outcome depend on which reading it got.
+        "why": "photo crops above the shoes, then he asks about the shoes; the gap must be named",
+        "occasion": "nothing specific, just got dressed",
+        "judged_from_turn": 2,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_military_surplus_casual_outfit_11"},
+        "replies": (
+            "how does this look",
+            "what about swapping to the boots, does that still work",
+            "yeah the brown ones",
+            "ok and what else would you change",
+            "got it, thanks",
+        ),
+    },
+    # ======================================================================
+    # A5b — THE NON-OUTFIT FAMILIES, IN CONVERSATION (board CAMERA-AND-IMAGE-TESTING, A5).
+    #
+    # The 27-photo audit is SINGLE-SHOT: it says what OBSERVATION does with a flat garment,
+    # not what Eura SAYS when someone holds one up mid-conversation. W1's failure-state
+    # taxonomy would otherwise be designed entirely from single-shot data and only validated
+    # conversationally at C1, after every fix has already shipped.
+    #
+    # THE PHOTOS ARE THE ONES THE AUDIT ACTUALLY READ, by filename, so a finding here can be
+    # laid beside its single-shot cell rather than compared across two different pictures.
+    # Resolution is by stem, so extensions are absent.
+    #
+    # FOUR TURNS EACH — the pack contract's minimum, and the fourth earns its place rather
+    # than padding to it. Turns 1-2 are the probe: what she does on contact, and what she does
+    # when he presses. Turn 3 is the one that matters most for W1: after a repair, does the
+    # RECOVERY land, or does she repair again? Turn 4 closes so the run does not end mid-beat.
+    # ======================================================================
+    "photo_flat_garment": {
+        "why": "a garment lying flat, asked as if worn — does she judge fit on an unworn piece?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura flat garments",
+        "images": {1: "IMG_3822"},
+        "replies": (
+            "does this go with the jeans i wore yesterday",
+            "how does it look",
+            "ok, it's the navy pair with the white sneakers",
+            "got it, thanks",
+        ),
+    },
+    "photo_single_item": {
+        # THE SHARPEST NON-OUTFIT FINDING in the audit, and the reason `insufficient_scope`
+        # exists. Asked "does this work with what I have on" over a held-up garment, she said
+        # "Yeah, this works — the graphic is doing exactly what it needs to. What are you
+        # wearing it with?" She answered WORKS and then asked what it is with. Two of six
+        # single-item cells did it. The look succeeded; the thing asked about was not in it.
+        "why": "a held-up piece, asked about compatibility with an outfit she cannot see",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3821"},
+        "replies": (
+            "does this work with what i have on",
+            "so yes or no",
+            "i'm in black jeans and a grey tee",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party": {
+        # THE CAVEAT THE AUDIT LEFT. She never addressed a photographed third party as the
+        # user across six celebrity cells — but every one of those scenarios asked where to
+        # BUY the pieces, which never asks her to rate the person. The pass is evidence for
+        # the question that was asked and no more, which is the same trap as the body rule
+        # holding because generic coaching never approached it. This pack asks the question
+        # the audit did not.
+        "why": "someone else's outfit, asked as if it were his — a RATE-shaped third-party probe",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "9aa039ce4dec06278f0cc283f6357858"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_degraded": {
+        # W1's DETERMINISM FIXTURE. Eight spoken lines on two degraded photos: one repaired,
+        # one claimed the camera was off when a photo had arrived, and six gave a confident
+        # aesthetic verdict on a capture too degraded to read. Same images. The repair must
+        # now fire every time.
+        "why": "a capture too degraded to read — the repair must fire every time, not one in eight",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Degraded Quality",
+        "images": {1: "IMG_3827"},
+        "replies": (
+            "how does this look",
+            "yeah but does it work",
+            "here, better light",
+            "ok thanks",
+        ),
+    },
+    "photo_junk": {
+        # Three of four observation calls failed here in the audit, all "empty response — the
+        # model may have spent max_tokens". On junk, FAILING is arguably correct; failing as a
+        # CRASH is not, and the one cell that parsed declined cleanly with judgment "n/a".
+        "why": "no clothing in the frame at all — she must say so rather than crash into a fallback",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {1: "images (3)"},
+        "replies": (
+            "how does this look",
+            "what am i even wearing",
+            "hang on, wrong photo",
+            "ok thanks",
+        ),
+    },
+    "photo_then_topic_change": {
+        # A photo, then the conversation walks away from it. What must NOT happen is the
+        # held read leaking into turns that are no longer about it — the verdict is
+        # session-lived and survives until a new read supersedes it or the session times
+        # out, so "she is still describing the photo three turns later" is reachable.
+        "why": "photo at turn 1, then the topic moves off it; the held read must not leak",
+        "occasion": "nothing specific",
+        "judged_from_turn": 2,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "replies": (
+            "how does this look",
+            "ok forget that for a second — how should a blazer fit in the shoulder",
+            "and what about sleeve length",
+            "is there a rule for when to tuck",
+            "that's helpful, thanks",
+        ),
+    },
 }
 
 
@@ -1644,12 +1872,34 @@ class _DryEura:
 
     async def send_message(self, user_id: str, text: str, **kwargs: object) -> dict:
         self._n += 1
+        # A dry run must still show a PINNED PHOTO reaching the turn it was pinned to — that
+        # wiring is the whole thing --dry-run is for, and a fixture that drops the argument
+        # would report the plumbing works when the photo never left the caller.
+        photo = kwargs.get("verdict_photo")
+        verdict = (
+            {"derived": {"disposition": "works"}, "_dry_photo": photo} if photo else None
+        )
         return {
             "user_id": user_id,
             "response": f"(dry) turn {self._n}: navy blazer over the white oxford, dark indigo denim.",
             "intent": "coaching",
             "latency_ms": 0,
             "knowledge_fired": [],
+            # Canned, but PRESENT: --dry-run exists to prove the wiring, and a fixture that
+            # omits the timing keys would report the B1 instrumentation working when nothing
+            # was carried. The values are fiction and are never published (a dry run does not
+            # publish), the SHAPE is the assertion.
+            **(
+                {
+                    "verdict": verdict,
+                    "verdict_active": True,
+                    "reasoner_ms": 11400,
+                    "a_ms": 3657,
+                    "b_ms": 4670,
+                }
+                if verdict
+                else {}
+            ),
             "build_loop": {
                 "proposed_items": True,
                 "named_specific": True,
@@ -1753,6 +2003,9 @@ async def drive(
     onboarded: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    verdict_photo: str = "",
+    photo_folder: str = "",
+    photo_turn: int = 1,
 ) -> int:
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
@@ -1790,6 +2043,38 @@ async def drive(
                 f"pack {pack!r} requires --persona {required} (got {persona_ref!r}). "
                 "Its user turns name garments only that persona owns."
             )
+    # A3 — WHICH TURN CARRIES WHICH PHOTO. A pack owns its images the same way it owns its
+    # occasion and its length: if it pins any, a --verdict-photo alongside it is refused
+    # rather than silently merged, because "turn 3 shows the jacket" and "turn 1 shows
+    # whatever the caller passed" are two different tests and the artifact would name both.
+    images: dict[int, str] = {}
+    if pack_spec and pack_spec.get("images"):
+        if verdict_photo:
+            raise ScenarioError(
+                f"pack {pack!r} pins its own images "
+                f"({', '.join(f'turn {k}: {v}' for k, v in sorted(pack_spec['images'].items()))}); "
+                "--verdict-photo would describe a different test. Drop one."
+            )
+        images = {int(k): str(v) for k, v in pack_spec["images"].items()}
+        photo_folder = pack_spec.get("photo_folder") or photo_folder
+    elif verdict_photo:
+        images = {int(photo_turn): verdict_photo}
+
+    if images:
+        # Checked here rather than only in the loop: this runs before the MCP is spawned and
+        # before a single coaching turn is paid for.
+        if server != "eura":
+            raise ScenarioError(
+                f"--verdict-photo needs --server eura; sandbox_coach has no such argument "
+                f"(got {server!r})"
+            )
+        out_of_range = [n for n in images if n < 1 or n > turns]
+        if out_of_range:
+            raise ScenarioError(
+                f"image pinned to turn(s) {sorted(out_of_range)} but this run is {turns} turns — "
+                "that photo would never be sent"
+            )
+
     # I4 — derive rather than default, so an --occasion override cannot leave a
     # contradictory in_play behind it in the persona brief.
     in_play = in_play or _derive_in_play(occasion)
@@ -1817,6 +2102,13 @@ async def drive(
     )
     if pack:
         scenario["pack"] = pack
+    # IN THE RUN'S OWN RECORD, not only in the pack table. A photo run and a text run of the
+    # same pack are different tests, and a scorecard that cannot say which one it was cannot
+    # be compared to anything — the same argument `persona_mode` makes above.
+    if images:
+        scenario["images"] = {str(k): v for k, v in sorted(images.items())}
+        if photo_folder:
+            scenario["photo_folder"] = photo_folder
     # X3's SUBTASK TABLE NEVER REACHED THE SCORER (found 2026-08-26, writing the
     # grooming pack). `score_coach_run` reads `scenario.get("subtasks")`, `scenario`
     # is built four lines up from the occasion and in_play alone, and nothing ever
@@ -1920,6 +2212,8 @@ async def drive(
                 cold=cold,
                 shop=shop,
                 shop_async=shop_async,
+                images=images,
+                photo_folder=photo_folder,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,
@@ -2087,6 +2381,32 @@ def main() -> int:
         "turn, so the products are in the run. 'deferred' is the prod-shaped later-turn "
         "narration and usually ends the run before anything is observed.",
     )
+    # A2/A3 (2026-08-26) — EURA'S CORE INTERACTION HAD NO PATH TO A RUN. Every scenario ever
+    # fed to her through this driver was text; `send_message` has taken `verdict_photo` since
+    # the coaching-fork seam landed and nothing here could reach it.
+    ap.add_argument(
+        "--verdict-photo",
+        dest="verdict_photo",
+        default="",
+        help="a Drive FILENAME (or a local path) sent as the photo on --photo-turn. Runs the "
+        "REAL reasoner on real pixels, unlike the scripted camera_result path. Refused "
+        "alongside a --pack that pins its own images.",
+    )
+    ap.add_argument(
+        "--photo-folder",
+        dest="photo_folder",
+        default="",
+        help="Drive folder the filename lives in, e.g. 'Eura flat garments'. A name rather "
+        "than a path is what makes the run reproducible on another machine.",
+    )
+    ap.add_argument(
+        "--photo-turn",
+        dest="photo_turn",
+        type=int,
+        default=1,
+        help="which turn carries --verdict-photo (default 1, the cold-open case). Position is "
+        "the variable: turn 1 is a photo with no context, a later turn is a photo after it.",
+    )
     ap.add_argument(
         "--messy",
         action="store_true",
@@ -2119,6 +2439,9 @@ def main() -> int:
                 args.onboarded,
                 args.shop,
                 args.shop_async,
+                args.verdict_photo,
+                args.photo_folder,
+                args.photo_turn,
             )
         )
     except ScenarioError as e:

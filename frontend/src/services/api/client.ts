@@ -22,6 +22,10 @@ const axiosClient = axios.create({
 
 // Token storage for current session (refresh token is read from AsyncStorage on demand)
 let accessToken: string | null = null;
+// Incremented when the local session is loaded or cleared. Requests capture
+// this value so a 401 arriving after logout cannot refresh or resurrect the old
+// session. A routine access-token refresh deliberately does not increment it.
+let authSessionEpoch = 0;
 
 // Mutex for token refresh — prevents concurrent 401s from racing
 let refreshPromise: Promise<string> | null = null;
@@ -33,6 +37,7 @@ export async function initializeTokens(): Promise<void> {
   try {
     await migrateTokensIfNeeded();
     accessToken = await getSecureItem(STORAGE_KEYS.ACCESS_TOKEN);
+    authSessionEpoch += 1;
   } catch (error) {
     console.error("Error loading tokens:", error);
   }
@@ -55,6 +60,7 @@ export async function setTokens(access: string, refresh: string): Promise<void> 
  * Clear authentication tokens
  */
 export async function clearTokens(): Promise<void> {
+  authSessionEpoch += 1;
   accessToken = null;
   try {
     await removeSecureItem(STORAGE_KEYS.ACCESS_TOKEN);
@@ -70,6 +76,10 @@ export async function clearTokens(): Promise<void> {
  */
 export function getAccessToken(): string | null {
   return accessToken;
+}
+
+export function getAuthSessionEpoch(): number {
+  return authSessionEpoch;
 }
 
 /**
@@ -151,9 +161,12 @@ async function request<T>(
     params?: Record<string, any>;
     headers?: Record<string, string>;
     requireAuth?: boolean;
+    logErrors?: boolean;
   } = {},
 ): Promise<T> {
-  const { body, params, headers = {}, requireAuth = true } = options;
+  const { body, params, headers = {}, requireAuth = true, logErrors = true } = options;
+  const requestSessionEpoch = authSessionEpoch;
+  const requestAccessToken = accessToken;
 
   const url = `${endpoint}${params ? buildQueryString(params) : ""}`;
 
@@ -162,8 +175,11 @@ async function request<T>(
   };
 
   // Add authorization header if required and token exists
-  if (requireAuth && accessToken) {
-    requestHeaders["Authorization"] = `Bearer ${accessToken}`;
+  if (requireAuth && !requestAccessToken) {
+    throw new ApiError("You are logged out.", 401, "AUTH_SESSION_ENDED");
+  }
+  if (requireAuth && requestAccessToken) {
+    requestHeaders["Authorization"] = `Bearer ${requestAccessToken}`;
   }
 
   try {
@@ -186,7 +202,13 @@ async function request<T>(
     }
     return data as T;
   } catch (error: any) {
-    console.error(`[API] Request error:`, error?.message);
+    // The request belonged to a session that ended while it was in flight.
+    // Its 401 is expected teardown, not a refresh opportunity or a red error.
+    if (requireAuth && requestSessionEpoch !== authSessionEpoch) {
+      throw new ApiError("Request ended because you logged out.", 401, "AUTH_SESSION_ENDED");
+    }
+
+    if (logErrors) console.error(`[API] Request error:`, error?.message);
 
     // Handle axios error responses (4xx, 5xx)
     if (error.response) {
@@ -275,8 +297,8 @@ export const http = {
   get: <T>(endpoint: string, params?: Record<string, any>, requireAuth = true) =>
     request<T>("GET", endpoint, { params, requireAuth }),
 
-  post: <T>(endpoint: string, body?: any, requireAuth = true) =>
-    request<T>("POST", endpoint, { body, requireAuth }),
+  post: <T>(endpoint: string, body?: any, requireAuth = true, logErrors = true) =>
+    request<T>("POST", endpoint, { body, requireAuth, logErrors }),
 
   /** POST with multipart/form-data (for file uploads). */
   postForm: <T>(endpoint: string, formData: FormData, requireAuth = true) =>
@@ -292,7 +314,8 @@ export const http = {
     body: any,
     headers: Record<string, string>,
     requireAuth = true,
-  ) => request<T>("POST", endpoint, { body, headers, requireAuth }),
+    logErrors = true,
+  ) => request<T>("POST", endpoint, { body, headers, requireAuth, logErrors }),
 
   put: <T>(endpoint: string, body?: any, requireAuth = true) =>
     request<T>("PUT", endpoint, { body, requireAuth }),

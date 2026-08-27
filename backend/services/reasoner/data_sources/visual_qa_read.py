@@ -3,8 +3,10 @@
 The Visual QA pipeline is WRITE-ONLY (it appends rows). This is the READ side the instrument
 needs. It reuses the exact Google auth seams already in services/visual_qa_service.py:
   - Sheets via the service account (`_google_credentials`, spreadsheets scope reads).
-  - Drive photos via the mira-account OAuth creds (`_drive_oauth_credentials`, drive.file scope —
-    reads back files the pipeline itself created).
+  - Drive photos via the mira-account OAuth creds (`_drive_oauth_credentials`, which names no
+    scopes on purpose, so these reads get whatever the refresh token was granted — drive.file
+    reaches only pipeline-uploaded files, a token re-minted with drive.readonly also reaches
+    photos a human dragged into Drive).
 
 The Sheet has no session_id / turn_index (those are the artifact's persistence key), so we
 synthesize a stable session_id per row and turn_index=0. If Google is not configured, callers

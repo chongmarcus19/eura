@@ -351,6 +351,16 @@ _VERB_OBJECT_MARKER: frozenset[str] = frozenset(
 )
 
 
+#: Pronouns that complete a subject noun phrase. "the weight of THEM suits ..." — the
+#: pronoun ends the NP, so the next word is the verb. Object pronouns are here too because
+#: an oblique NP ("of them", "for us") ends the same way.
+#: DEMONSTRATIVES ARE DELIBERATELY ABSENT. "those", "these", "one" and "ones" can all be
+#: DETERMINERS, so "I like those boots" would read as subject-plus-verb and lose a perfectly
+#: good card — caught by the fixture, having been a regression I introduced rather than one
+#: I found. Only pronouns that can NEVER precede a noun are here.
+_SUBJECT_PRONOUNS = frozenset({"them", "they", "it", "us", "you", "he", "she", "we", "i", "him", "her"})
+
+
 def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
     """Is the garment noun at `head` being used as a VERB in this clause?
 
@@ -366,6 +376,33 @@ def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
     word = toks[head].lower()
     if word not in _POLYSEMOUS_GARMENTS:
         return False
+    # A COMPLETE SUBJECT IN FRONT MAKES IT A FINITE VERB, whatever follows. Two live defects
+    # were the same shape from opposite sides:
+    #
+    #   "[CARD] them suits"  from "The weight of them suits what you've got on."
+    #   "[CARD] boots suit"  from "His boots suit the coat."
+    #
+    # The forward test below cannot see either, because what follows is "what" and "the" —
+    # neither an object marker. What both have in common is BEHIND the word: a complete noun
+    # phrase, so the polysemous word is occupying the verb slot.
+    #
+    # A GARMENT NOUN NEVER MODIFIES ANOTHER GARMENT NOUN ACROSS A FINITE-VERB SLOT, which is
+    # why this is a rule and not a stopword. Material and colour modifiers are untouched —
+    # "that wool suit" and "the navy top" still read as nouns, because `wool` and `navy` are
+    # not garments. And no compound is broken: `_POLYSEMOUS_GARMENTS` carries none of the
+    # words that head a real garment compound, so "shirt jacket" is not reachable from here.
+    if head > 0:
+        # Local import: `GARMENT_NOUNS` is imported at the FOOT of this module (it re-exports
+        # for callers and tests), so a module-level reference here would run before the name
+        # exists. `refine_phrase` imports it locally for the same reason.
+        from services.mart.garment_vocab import GARMENT_NOUNS
+
+        prev = toks[head - 1].lower()
+        prev_singular = prev[:-1] if prev.endswith("s") and prev[:-1] in GARMENT_NOUNS else prev
+        if prev in _SUBJECT_PRONOUNS or (
+            (prev in GARMENT_NOUNS or prev_singular in GARMENT_NOUNS) and prev not in _MODIFIER_STOP
+        ):
+            return True
     if head + 1 >= len(toks) or toks[head + 1].lower() not in _VERB_OBJECT_MARKER:
         return False
     # A determiner, possessive or any collected modifier in front means it is a noun.
@@ -380,6 +417,9 @@ class Outcome:
     NO_GARMENT = "no_garment"
     INTERROGATIVE = "interrogative"
     RECAP = "recap"
+    #: W6 — she was teaching a rule, not suggesting a piece. A card is an illustration of
+    #: something she wants him to WEAR, and "a blazer should end at the knuckle" is neither.
+    GENERIC_RULE = "generic_rule"
     NOT_NOVEL = "not_novel"
     # The three added on 2026-08-26. Every one of them is a card that would have illustrated the
     # OPPOSITE of the sentence beside it, which is the failure this whole round is about.
@@ -457,6 +497,57 @@ def _is_recap(response_text: str, phrase: str) -> bool:
     return bool(_RECAP_RE.search(_sentence_with(response_text, phrase)))
 
 
+#: A GENERAL STYLING RULE, not a recommendation about the outfit in play. The reported
+#: defect: `jacket` and `shirt` carded on an abstract sleeve-length question with no garment
+#: on the table at all. She was teaching, and a card is an illustration of something she is
+#: suggesting he wear.
+#:
+#: THE FRAME IS INDEFINITE + NORMATIVE, and both halves are load-bearing. A rule generalises,
+#: so it takes a bare or indefinite noun ("a blazer", "blazers") and a normative modal
+#: ("should", "wants to", "needs to"). A recommendation is definite ("the blazer", "your
+#: blazer", "that blazer") because it is about a specific piece — so nothing she suggests he
+#: wear can match this, which is the conservative direction: a missed suppression is one
+#: stray card, a false one silently drops an illustration she meant to show him.
+_GENERIC_RULE_RE = re.compile(
+    r"(?:^|[.!?:;,]|\b(?:and|but|so|because)\b)\s*"
+    # UP TO A THREE-WORD SUBJECT, because a bare compound is the commonest rule subject
+    # there is — "shirt cuffs want to sit at the wrist bone" has two words before the modal
+    # and the one-word version missed it. The definite check below is what keeps the extra
+    # width safe; it tests the determiner on the GARMENT rather than on the span.
+    r"(?:a|an)?\s*(?:\b\w+\b\s+){0,2}\b\w+\b\s*"
+    r"\b(?:should|shoud|ought\s+to|needs?\s+to|wants?\s+to|has\s+to|have\s+to|is\s+meant\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+#: A definite determiner ON THE GARMENT means she is talking about a piece in play.
+#:
+#: ON THE GARMENT, not anywhere in the sentence — the first version scanned the whole
+#: sentence and "a blazer should end at THE KNUCKLE" matched on a body part, so every
+#: positive case failed. The determiner that decides this is the one in front of the noun.
+def _definite_before(sentence: str, noun: str) -> bool:
+    return bool(
+        re.search(
+            rf"\b(?:the|your|his|her|their|this|that|these|those|my)\s+(?:\w+\s+){{0,2}}{re.escape(noun)}s?\b",
+            sentence,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _is_generic_rule(response_text: str, phrase: str) -> bool:
+    """True when the garment is named inside a general rule rather than a suggestion.
+
+    Scoped to the noun's OWN sentence, the same scoping `_is_recap` uses and for the same
+    reason: a turn that teaches a rule and then recommends a piece must keep the piece.
+    """
+    sentence = _sentence_with(response_text, phrase)
+    noun = _head_noun(phrase)
+    if not sentence or not noun or _definite_before(sentence, noun):
+        return False
+    return bool(_GENERIC_RULE_RE.search(sentence))
+
+
 def _is_interrogative(response_text: str, phrase: str) -> bool:
     """True when the garment is named inside a QUESTION rather than a recommendation.
 
@@ -529,6 +620,27 @@ _NEGATION_RE = re.compile(
     # are instructions ABOUT a piece she is recommending, not instructions to omit it.
     + r"|\b(?:no|not|never|without|nothing|don'?t|do not|won'?t|wouldn'?t)\b"
     + _CLAUSE_END_TIGHT,
+    re.IGNORECASE,
+)
+
+#: NEGATION THAT ARRIVES AFTER THE GARMENT. `_NEGATION_RE` above scopes FORWARD only — the
+#: negator has to precede the piece — so "the white sneakers do not work here" carded the
+#: sneakers while she was recommending against them. That is the negation defect the board
+#: named, and it is a scope direction rather than a missing word.
+#:
+#: English puts the negator after the subject in the commonest frame there is: SUBJECT +
+#: do/does/did not + VERB. So this matches from the START of the clause up to a post-posed
+#: negator, and the whole span is suppressed.
+#:
+#: TIGHT CLAUSE END ON BOTH SIDES, so it cannot reach back across a comma into a clause that
+#: was a genuine recommendation: "the boots ground it, the sneakers do not work" keeps the
+#: boots. That is the failure mode a greedier version has, and it is the expensive one — a
+#: recommendation silently dropped is invisible, where a stray card is merely wrong.
+_POSTPOSED_NEGATION_RE = re.compile(
+    r"(?:^|[.!?:;,\u2014\u2013])"
+    + _CLAUSE_END_TIGHT
+    + r"\b(?:do|does|did|would|will|is|are|was|were|ca|could|should)\s*n[o']t\b"
+    r"|(?:^|[.!?:;,\u2014\u2013])" + _CLAUSE_END_TIGHT + r"\b(?:do|does|did|would|will|is|are|was|were)\s+not\b",
     re.IGNORECASE,
 )
 
@@ -990,6 +1102,9 @@ def extract_garments(response_text: str) -> list[str]:
     for m in _NEGATION_RE.finditer(text):
         for t in _token_span(m):
             suppressed.setdefault(t, "negated")
+    for m in _POSTPOSED_NEGATION_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "negated")
     for m in _ATTRIBUTED_OWNERSHIP_RE.finditer(text):
         for t in _token_span(m):
             suppressed.setdefault(t, "already_owned")
@@ -1303,6 +1418,8 @@ async def resolve_reference_cards(
             _log(Outcome.INTERROGATIVE, phrase)
         elif _is_recap(response_text, phrase):
             _log(Outcome.RECAP, phrase)
+        elif _is_generic_rule(response_text, phrase):
+            _log(Outcome.GENERIC_RULE, phrase)
         elif not _is_novel(phrase, user_text):
             _log(Outcome.NOT_NOVEL, phrase)
         else:

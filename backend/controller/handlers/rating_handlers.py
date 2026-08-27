@@ -121,6 +121,62 @@ def _current_turn_index() -> int:
         return 0
 
 
+def _asked_a_question_last_turn(state) -> bool:
+    """Did Eura's previous turn end in a question?
+
+    Marcus's doubt ruling (board #6) caps consecutive questions: if she probed last turn she
+    ACTS this turn, even into a direction she is not confident about, because two questions
+    running is an intake form rather than a stylist reading the room.
+
+    Reads the last Eura line off `conversation_history` — the same source the rewriter's
+    repeat-question suppressor uses, so the two cannot disagree about what a question was.
+    Never raises: an unreadable history means "no question", which loses the cap rather than
+    the turn.
+    """
+    if state is None:
+        return False
+    try:
+        history = getattr(state, "conversation_history", None) or []
+        if not history:
+            return False
+        last = history[-1]
+        said = (last.get("mira") if isinstance(last, dict) else "") or ""
+        return said.rstrip().endswith("?")
+    except Exception:  # noqa: BLE001 — a lead hint must never cost the turn
+        return False
+
+
+def _note_prewarm_ordering(state) -> dict | None:
+    """A2 — write this turn's frame-vs-utterance ordering onto the turn record.
+
+    THE QUESTION THIS SETTLES (board #2 amendment 1). The round's headline latency number
+    treats `looked` and `spoke` as serial; the approved plan asserted they overlap. Both
+    were assumptions. The topology baseline everyone cites measures phase DURATIONS and
+    says nothing about ordering, and the harness cannot settle it either — `verdict_photo`
+    pins the photo and the utterance to one turn, so a harness run answers "fully blocking"
+    by construction. It has to be measured HERE, on the live path, or not at all.
+
+    `TurnRecord.started_at` is the proxy for end-of-utterance and is named as one in
+    `prewarm_ordering`: the CLM turn opens when Hume delivers a transcript, and Hume
+    delivers a transcript when the user stops talking.
+
+    MODULE-LEVEL and never raises, for the same two reasons `_persist_verdict_artifact`
+    below is: it needs nothing from the instance, and a measurement added to answer a
+    question must never cost a user their coaching turn.
+    """
+    try:
+        from services.observability import turn_record
+
+        rec = turn_record.current()
+        ordering = state.prewarm_ordering(getattr(rec, "started_at", None) if rec else None)
+        if ordering is not None:
+            turn_record.note(prewarm_ordering=ordering)
+        return ordering
+    except Exception:  # noqa: BLE001 — detect-only; never costs the turn
+        logger.debug("[A2_ORDERING] skipped", exc_info=True)
+        return None
+
+
 def _persist_verdict_artifact(art, pending: list | None = None) -> None:
     """Write the finished read to verdict_artifacts. Fire-and-forget, isolated (board #586).
 
@@ -313,6 +369,7 @@ def _build_fork_rating_user_msg(
     occasion: str,
     analysis_mode: bool,
     occasion_known: bool,
+    asked_last_turn: bool = False,
 ) -> str | None:
     """Slice 3A + amendments (board #383/#384/#388; amended #394 §6 / #405; (d) at #476/#477/#478):
     the FORK rating narrator's user message. She VOICES the reasoner's read — a LEVEL IN WORDS (from
@@ -608,7 +665,19 @@ def _build_fork_rating_user_msg(
     from services.reasoner.config import EURA_COACHING_LEAD
 
     if EURA_COACHING_LEAD:
-        _lead = compute_lead(verdict)
+        # W2 — THE SPEECH ACT IS NOW AN INPUT. `user_input` was in scope at this call site the
+        # whole time and was never passed; the lead was computed from the artifact alone, which
+        # is why "and the shoes?" and "how does this look" produced the same lead on the same
+        # photo. Six symptoms of the governing defect are that one missing argument.
+        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+
+        _lead = compute_lead(
+            verdict,
+            act=classify_act(user_input),
+            focal=focal_target(user_input),
+            occasion=occasion_scope(user_input),
+            asked_last_turn=asked_last_turn,
+        )
         if _lead:
             body = f"{body}\n\n{LEAD_RULE.format(lead=_lead)}"
 
@@ -637,8 +706,27 @@ def _build_fork_rating_user_msg(
         "'mechanical read', 'minor'/'major', 'on-lane'). Naming a mechanic in plain English is fine — "
         "'the proportions are off', 'the layering is thin' — but never as a label with a status "
         "attached. Say it the way Eura would to a friend.\n"
-        "- Say ONE thing about the outfit. You are choosing from the read, not summarising it — a spoken "
-        "list is a failure even when every item on it is true.\n"
+        # W4 — ONE JUDGMENT, NOT ONE THING. Ruled by Marcus, board #2/#3 (2026-08-27).
+        #
+        # The old rule read "Say ONE thing about the outfit ... a spoken list is a failure even
+        # when every item on it is true", and it collided head-on with W4's floor: >=2
+        # image-sourced attributes across >=2 categories per photo turn. Both could not hold.
+        #
+        # THE DISCARD AUDIT SAYS THIS IS THE RIGHT LAYER. Across 28 outfit cells of the
+        # 2026-08-27 audit, OBSERVATION plus THE READ make a median of 14 concrete terms
+        # available and she speaks TWO, of which one is traceable upstream — a median 7.1% of
+        # what was worked out reaches speech, and 12 of 28 turns say one concrete thing or
+        # none. Perception is not thin. The coaching stage is throwing away 93% of it, and
+        # this sentence is a large part of why.
+        #
+        # WHAT SURVIVES IS THE BAN ON ENUMERATING. One verdict and one fix, however many
+        # garments it takes to make them concrete — which is what the approved reference line
+        # does in 19 words: "The bomber is cropped at the waist and the chinos are wide — that
+        # is fighting. Switch to straight leg." Two garments, two categories, one judgment.
+        "- ONE JUDGMENT, not one detail. Name what you are actually seeing — the garments, how they "
+        "sit together, the colours — and land ONE verdict and at most one fix. Two garments in a "
+        "sentence is not a list if they are there for the same reason. What IS a list: reciting the "
+        "read back, or stacking verdicts.\n"
         "- Never say 'what's working here' or 'the weak spot' — template leakage.\n"
         f"{occasion_rule}"
         "- Respond as Eura, plain text, no preamble, no quotes."
@@ -735,6 +823,104 @@ def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> s
         "to look. If they've told you enough to coach, just coach — don't ask for a photo you don't "
         "need.\n\n"
     )
+
+
+def _scope_repair(state, user_input: str) -> str:
+    """W1 / `insufficient_scope` (approved, board #8 ruling 2) — the look SUCCEEDED and does
+    not contain the thing he asked about.
+
+    THE AUDIT CASE. Asked "does this work with what I have on" over a photo of a held-up
+    garment, she said "Yeah, this works — the graphic is doing exactly what it needs to. What
+    are you wearing it with?" She answered WORKS and then asked what it is with. Two of six
+    single-item cells. `partial_occluded_view` covers a CROPPED BODY and does not cover this:
+    nothing is occluded, the frame is fine, and the region being asked about was never in it.
+
+    Requires a focal garment in HIS words — with no target there is no scope to fall short
+    of, and volunteering a limitation nobody asked about would turn a good read into an
+    apology. Never raises.
+    """
+    try:
+        from controller.coaching_keywords import focal_target
+        from controller.look_state import LookState, may_claim_outfit, repair_line, scope_covers
+        from services.mart.reference_card import slot_of
+
+        st = getattr(state, "look_state", None)
+        if st is None or not may_claim_outfit(st):
+            return ""  # a failed look is already handled upstream by _look_repair
+        target = focal_target(user_input)
+        if not target:
+            return ""
+        slot = slot_of(target)
+        if scope_covers(state.get_verdict(), slot, slot_of):
+            return ""
+        # DOES NOT STAMP `look_state`, and that is the correction. Scope is a fact about THIS
+        # QUESTION, not about the frame: the same photo is in-scope for "does the jacket work"
+        # and out of scope for "and the shoes?". Writing it onto frame-scoped session state
+        # left `look_state` reporting INSUFFICIENT_SCOPE for every later reader of that frame —
+        # including A1's scorer — when it was only ever true of one turn. A field that
+        # misreports is the failure mode this whole round has been chasing; logged instead.
+        logger.info("[LOOK_STATE] insufficient_scope (turn-scoped) | asked_about=%s slot=%s", target, slot)
+        # SAY IT THE WAY HE SAID IT. `focal_target` canonicalises to the singular, and
+        # "I can see this, but not the SHOE" is not a sentence anyone says. Prefer his own
+        # surface form when it is in his words; fall back to the canonical one.
+        import re as _re
+
+        surface = target
+        m = _re.search(rf"\b{_re.escape(target)}s?\b", user_input or "", _re.IGNORECASE)
+        if m:
+            surface = m.group(0).lower()
+        return repair_line(LookState.INSUFFICIENT_SCOPE, region=surface)
+    except Exception:  # noqa: BLE001 — a scope check must never cost the turn
+        logger.debug("[LOOK_STATE] scope check skipped", exc_info=True)
+        return ""
+
+
+def _look_repair(state) -> str:
+    """W1 — the line she says instead of a verdict, or "" when a verdict is allowed.
+
+    THE AUDIT SAYS THIS IS A DETERMINISM PROBLEM, NOT A COPY PROBLEM. Two degraded photos,
+    eight spoken lines: ONE repaired (8 words, already carrying [LOOK]), one claimed the
+    camera was off when a photo had arrived, and six gave a confident aesthetic verdict on a
+    capture too degraded to read. The model already knows the line and picks it a eighth of
+    the time. So the choice moves into code, which is the only thing this codebase has found
+    that holds — every constraint written as a prompt rule failed on the fixture.
+
+    Never raises: an error here must not mute a turn that was going to work.
+    """
+    try:
+        from controller.look_state import may_claim_outfit, repair_line
+
+        st = getattr(state, "look_state", None)
+        if st is None or may_claim_outfit(st):
+            return ""
+        return repair_line(st)
+    except Exception:  # noqa: BLE001
+        logger.debug("[LOOK_STATE] repair skipped", exc_info=True)
+        return ""
+
+
+def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False) -> str | None:
+    """W1 — stamp what the last look gave us onto the session. Never raises.
+
+    THE ONE WRITER. Both the prewarm (which swallows reasoner failures) and the synchronous
+    text path (which reports them) land here, so "it failed" and "it has not finished" stop
+    being the same absent verdict. That conflation is the whole defect: an absent verdict
+    falls back to the prod scorer, which never raises and returns a confident negative.
+    """
+    try:
+        from controller.look_state import classify_look
+
+        st = classify_look(
+            has_frame=bool(getattr(state, "current_frame", None)),
+            artifact=artifact,
+            reasoner_failed=reasoner_failed,
+        )
+        state.look_state = st.value
+        logger.info("[LOOK_STATE] %s | reasoner_failed=%s", st.value, reasoner_failed)
+        return st.value
+    except Exception:  # noqa: BLE001 — an observation about the look must not cost the turn
+        logger.debug("[LOOK_STATE] not recorded", exc_info=True)
+        return None
 
 
 class RatingHandlersMixin:
@@ -1078,7 +1264,11 @@ class RatingHandlersMixin:
         try:
             await self._compute_and_store_verdict(occasion, utterance, weather, stage="prewarm")
         except Exception as e:
-            logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; fork falls back to prod: {e}")
+            # W1 — RECORD THE FAILURE AS A STATE, not only as a log line. The swallow below is
+            # still right (a prewarm miss must not cost the voice path), but swallowing it
+            # SILENTLY is what made a failed read indistinguishable from a slow one.
+            _record_look_state(self.state, reasoner_failed=True)
+            logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; no claim may be made: {e}")
 
     async def _await_text_verdict(self, occasion: str | None, utterance: str, weather: str | None = None) -> bool:
         """SYNCHRONOUS fork run for the TEXT door (board #488/#492). Returns True when a verdict is
@@ -1096,6 +1286,7 @@ class RatingHandlersMixin:
         try:
             return await self._compute_and_store_verdict(occasion, utterance, weather, stage="text_sync")
         except Exception as e:
+            _record_look_state(self.state, reasoner_failed=True)
             logger.warning(f"[REASONER_TEXT] stage=text_sync | FAILED; the turn reports the failure: {e}")
             return False
 
@@ -1273,7 +1464,14 @@ class RatingHandlersMixin:
             # Stamp the photo's fingerprint alongside the verdict (board #484 Q1) so the narrator can
             # refuse it for a different photo. `fh` is this frame's hash, computed above for the c2
             # partial-re-run cache — the same identity, reused rather than recomputed.
-            self.state.set_verdict(artifact_to_dict(art), frame_hash=fh)
+            _artifact_d = artifact_to_dict(art)
+            self.state.set_verdict(_artifact_d, frame_hash=fh)
+            # W1 — and classify what the look actually gave us. A verdict landing is not the
+            # same as a readable photo: twice in 43 audit cells OBSERVATION returned zero
+            # garments while THE READ, which is multimodal and sees the photo itself, returned
+            # a confident judgment about a jacket. Both stages "succeeded" and they disagreed,
+            # and nothing in `run_ab` asks whether they agree.
+            _record_look_state(self.state, artifact=_artifact_d)
             # TIMING (P4.1): wall-clock to the READY verdict is the seamlessness metric — did the
             # background reasoner beat the user's next beat? Per-phase latency_ms is the diagnostic
             # (B/situation run in parallel, so the sum exceeds the wall-clock; verdict is the long pole).
@@ -1311,6 +1509,16 @@ class RatingHandlersMixin:
         - Case B (occasion known): partial read gives warm reaction, no
           question. Next turn consumes the deep read.
         """
+        # A2 (board CAMERA-AND-IMAGE-TESTING, amendment 1) — THE ORDERING ANSWER, recorded
+        # at the top of the one handler every photo turn goes through. Detect-only: it reads
+        # two monotonic stamps and writes a payload key. Nothing branches on it.
+        #
+        # It goes BEFORE the frame check on purpose. A turn with no frame is exactly the case
+        # where "the photo never arrived" and "the photo arrived after she was asked" have to
+        # be distinguishable, and a note that only fires on the happy path would be blind to
+        # the more interesting half.
+        _note_prewarm_ordering(self.state)
+
         # Frame availability check
         if not self.state.current_frame:
             if not self.camera_active:
@@ -1803,10 +2011,34 @@ class RatingHandlersMixin:
             if not _frame_ok:
                 logger.info("[REASONER_DIVERGENCE] read skipped | reason=verdict_is_for_another_frame")
 
+            # W1 — THE GATE. A look that produced no valid observation may not produce a claim
+            # about the current outfit, and the failure must not fall through to the prod
+            # scorer: `score_outfit_from_photo` never raises and returns {"score": 0,
+            # "reasoning": "Error during analysis: ..."} on any error, which maps to a
+            # confident negative. That is how a failed read became an opinion.
+            #
+            # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
+            # silence is a worse failure than a wrong answer, and on voice there is a next
+            # beat to recover on only if she asks for one.
+            _repair = _look_repair(self.state) or _scope_repair(self.state, user_input)
+            if _repair:
+                logger.info("[LOOK_STATE] repair spoken | state=%s", getattr(self.state, "look_state", None))
+                _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
+                return _repair
+
             _fork_msg = None
             if _frame_ok and verdict_present(coaching_ctx):
                 _fork_msg = _build_fork_rating_user_msg(
-                    coaching_ctx.get("verdict"), user_input, occasion, analysis_mode, occasion_known
+                    coaching_ctx.get("verdict"),
+                    user_input,
+                    occasion,
+                    analysis_mode,
+                    occasion_known,
+                    # Marcus's consecutive-question cap (board #6). Passed IN rather than read
+                    # from `self` inside: this builder is module-level — deliberately, so the
+                    # narrator fixtures can call it without constructing a controller — and
+                    # reaching for an instance from inside it broke nine of them at once.
+                    asked_last_turn=_asked_a_question_last_turn(self.state),
                 )
 
             if not _fork_msg:

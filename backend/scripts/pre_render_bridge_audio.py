@@ -99,6 +99,18 @@ INTRO_DIRECTION = (
     "inviting, but concise and natural rather than theatrical or breathy."
 )
 
+# The location ask is four words and a question mark, which is not enough material
+# for the default direction to shape — the undirected reads came back either
+# clipped or survey-flat. This names the two things that carry it: the rising
+# lift, and which word takes the weight. Stress "you" and she sounds like she is
+# checking a record; stress "based" and she sounds interested.
+LOCATION_ASK_DIRECTION = (
+    "Bright and genuinely curious — she actually wants to know, the way a friend asks. "
+    "Warm rising lift on the question, easy and quick, no pause before it. Light emphasis "
+    "on 'based', none on 'you'. Never flat, never clipped, never salesy."
+)
+
+
 SESSION_OPENER_DIRECTION = (
     "Bright, warm, and genuinely excited to get started together. Give the opening statement "
     "an enthusiastic lift, then ask the question with lively curiosity. Say 'most days' as an "
@@ -131,7 +143,16 @@ LINES: dict[tuple[str, str], str] = {
     # Beat 3 — one reaction for every selection. Chips cross lanes constantly, so
     # a lane-matched set was firing its catch-all most of the time anyway.
     ("", "reaction"): "Okay, I can work with that.",
-    # Beat 4 — the Pinterest ask. No location ask: that ships with weather coaching.
+    # Beat 3.5 — the location ask, added when the settings city picker moved into
+    # onboarding. Kept as short as the Pinterest ask for the same reason: the step
+    # itself already explains why she wants it and says she never asks the device.
+    #
+    # Signed off after seven candidates across two rounds; see COPY.md's Beat 3.5
+    # section for the ones that lost and why. Rendered with LOCATION_ASK_DIRECTION,
+    # not the house default — a re-render without it will not sound like the take
+    # that shipped.
+    ("", "location_ask"): "Where are you based?",
+    # Beat 4 — the Pinterest ask.
     ("", "pinterest_ask"): "Got Pinterest? Connect it — helps me get you faster.",
     # Beat 6 — the last pre-recorded line: a short contextual bridge and Q1 of
     # the guided flow. The first-session stage now has a reason to begin asking.
@@ -171,6 +192,15 @@ LINES: dict[tuple[str, str], str] = {
         "rugged_workwear",
     ): "Rugged and workwear — you like things that feel real. I'm into it.",
     ("readbacks", "none"): "Alright, I'll figure you out as we go. Let's get into it.",
+}
+
+
+# Clips whose delivery is not the house default. Everything absent from this map
+# is rendered with DIRECTION.
+PER_CLIP_DIRECTION: dict[str, str] = {
+    "intro": INTRO_DIRECTION,
+    "location_ask": LOCATION_ASK_DIRECTION,
+    "session_opener": SESSION_OPENER_DIRECTION,
 }
 
 
@@ -225,9 +255,7 @@ async def main(force: bool = False, only: list[str] | None = None) -> int:
     logger.info(f"Queuing {len(selected)} onboarding clips...")
     for (subdir, name), text in selected.items():
         out = AUDIO_ROOT / subdir / f"{name}.mp3" if subdir else AUDIO_ROOT / f"{name}.mp3"
-        direction = (
-            INTRO_DIRECTION if name == "intro" else SESSION_OPENER_DIRECTION if name == "session_opener" else DIRECTION
-        )
+        direction = PER_CLIP_DIRECTION.get(name, DIRECTION)
         tasks.append(render_one(text, out, force, sem, direction))
 
     logger.info(f"Rendering {len(tasks)} clips in parallel...")

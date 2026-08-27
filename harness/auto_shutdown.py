@@ -46,6 +46,12 @@ KEEP_UP_MARKER = Path("/tmp/.harness_keep_up")
 BUSY_PATTERNS = (
     r"-m harness\.orchestrator",
     r"-m harness\.pipeline_audit\.run",
+    # A3/A4 (board #11). Without this the watchdog powers the box off 15 minutes into an
+    # 80-minute latency trial and the symptom reads as "SSH suddenly broke, but the instance
+    # says running". Caught by test_every_program_a_trigger_launches_is_one_the_watchdog_
+    # calls_busy, which exists precisely because coach and mart both survived only by
+    # accident before it.
+    r"-m harness\.trials\.run",
     r"-m harness\.coach_drive",
     r"-m harness\.mart_drive",
     r"-m scripts\.onboarding_drive",

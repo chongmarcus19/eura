@@ -119,6 +119,110 @@ def get_file_text(run_id: str, filename: str = "transcript.md",
     return buf.getvalue().decode("utf-8", errors="replace")
 
 
+# ---------------------------------------------------------------------------
+# PHOTO FOLDERS — the read side of the A7 validation.
+#
+# A SECOND IMPLEMENTATION OF FOLDER LOOKUP, deliberately, and the same argument
+# `coach_loop._link_status` makes for itself. `board_mcp/drive_images.py` owns the
+# canonical one, but it lives in `backend/` and is reached only by spawning an MCP
+# server with `cwd=backend` — on the EC2 box, at a path this laptop does not have. The
+# whole point of validating here is that it happens BEFORE the box is started, so
+# importing the canonical copy is not available at the moment the check has to run.
+#
+# What is NOT duplicated is the lesson (board #520, and again in aae4e0cc): the name
+# goes to Drive as a server-side filter and unfiltered listings PAGE. This account holds
+# hundreds of app-created `coach-*` run folders, so "Eura Test Images" fell off page one
+# and every name lookup missed it — reported, wrongly, as a scope problem.
+# ---------------------------------------------------------------------------
+
+IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+_MAX_FOLDER_PAGES = 20
+
+
+class AmbiguousImageName(DriveError):
+    """One name, two different files in the folder. See board A6 — resolution is by
+    name, so picking one makes every result citing that photo unattributable."""
+
+
+def _looks_like_id(folder: str) -> bool:
+    """Drive ids are long and space-free; folder names people type are neither."""
+    return len(folder) > 25 and " " not in folder
+
+
+def _q(value: str) -> str:
+    """Escape a value for a Drive query string. 'Eura Product page/ Screenshot' is fine,
+    an apostrophe in a folder name would otherwise terminate the literal."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def resolve_photo_folder(name_or_id: str) -> str:
+    """Folder id for a Drive folder NAME (or an id, taken at its word)."""
+    token = (name_or_id or "").strip()
+    if not token:
+        raise DriveError("empty folder name")
+    if _looks_like_id(token):
+        return token
+    svc = _service()
+    q = (f"mimeType = '{FOLDER_MIME}' and trashed = false and name = '{_q(token)}'")
+    page = None
+    for _ in range(_MAX_FOLDER_PAGES):
+        res = svc.files().list(
+            q=q, fields="nextPageToken,files(id,name)", pageSize=100, pageToken=page
+        ).execute()
+        for f in res.get("files", []):
+            if f["name"].lower() == token.lower():
+                return f["id"]
+        page = res.get("nextPageToken")
+        if not page:
+            break
+    raise DriveError(
+        f"no Drive folder named {name_or_id!r} is visible to this credential. If it exists "
+        "in the browser, the drive.file scope only reaches app-created folders — "
+        "backend/scripts/visual_qa_drive_auth.py --check reports what this token holds."
+    )
+
+
+def list_folder_images(name_or_id: str) -> list[dict[str, Any]]:
+    """Every image in the folder. Pages, for the reason in the block comment above."""
+    fid = resolve_photo_folder(name_or_id)
+    svc = _service()
+    q = (f"'{fid}' in parents and trashed = false and ("
+         + " or ".join(f"mimeType = '{m}'" for m in IMAGE_MIMES) + ")")
+    out: list[dict[str, Any]] = []
+    page = None
+    for _ in range(_MAX_FOLDER_PAGES):
+        res = svc.files().list(
+            q=q, fields="nextPageToken,files(id,name)", pageSize=100, pageToken=page
+        ).execute()
+        out.extend({"id": f["id"], "name": f["name"]} for f in res.get("files", []))
+        page = res.get("nextPageToken")
+        if not page:
+            break
+    return out
+
+
+def resolve_photo(name: str, folder: str) -> dict[str, Any]:
+    """The one image in `folder` matching `name`, by stem — or a loud failure.
+
+    Mirrors `board_mcp.pipeline_inspect.load_image`'s matching rule (stem, case-folded)
+    so the answer here and the answer on the box cannot disagree about which file a
+    manifest names. Raises AmbiguousImageName on a collision, for the same reason it
+    does there: the `Eura celebrity` folder held two different photos under one name.
+    """
+    stem = name.lower().rsplit(".", 1)[0]
+    hits = [f for f in list_folder_images(folder) if f["name"].lower().rsplit(".", 1)[0] == stem]
+    if not hits:
+        raise DriveError(f"no image named {name!r} in Drive folder {folder!r}")
+    if len(hits) > 1:
+        listed = ", ".join(f"{h['name']} (id {h['id']})" for h in hits[:6])
+        raise AmbiguousImageName(
+            f"{len(hits)} different files resolve from {name!r} in {folder!r}: {listed}. "
+            "Rename or remove the duplicate — a run that cites this photo would be "
+            "unattributable, and reruns can disagree with each other."
+        )
+    return hits[0]
+
+
 AUDIT_FOLDER = "Eura Coaching Audit"
 
 # Beyond this, return a pointer instead of the document.
@@ -131,7 +235,37 @@ AUDIT_FOLDER = "Eura Coaching Audit"
 _MAX_INLINE = 30_000
 
 
-def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | dict:
+#: Where the shared report builder lives. ONE source, both surfaces — `pipeline_audit/run.py`
+#: shells out to this same script, and a second copy under that directory once drifted a
+#: whole enhancement round behind while every EC2 batch ran the stale one.
+_BUILD_REPORT = (
+    Path(__file__).resolve().parents[2] / "skills" / "eura-pipeline-audit" / "scripts" / "build_report.py"
+)
+
+
+def _audit_folder_id(svc) -> str:
+    q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
+    hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
+    if not hits:
+        raise DriveError(f"Drive folder {AUDIT_FOLDER!r} not found")
+    return hits[0]["id"]
+
+
+def _download(svc, file_id: str) -> bytes:
+    import io as _io
+
+    from googleapiclient.http import MediaIoBaseDownload
+
+    buf = _io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=file_id))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue()
+
+
+def get_audit_report(filename: str | None = None, fmt: str = "html",
+                     family: str | None = None) -> str | dict:
     """Fetch an audit report from the 'Eura Coaching Audit' Drive folder.
 
     filename: e.g. "audit_2026-08-16.html". Omit for the newest report.
@@ -141,21 +275,43 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
       "url"    never downloads the body; returns
                {url, drive_file_id, filename, size_bytes}.
       "inline" the document ALWAYS, whatever the size.
+      "family" ONE photo family's cells, rebuilt from the run doc. Requires `family`.
 
     "inline" exists because the Drive link is not viewable. Drive previews an
     .html file as SOURCE TEXT, not as a page, so the pointer answers "which
     report is this" but never "what does it say". The caller that wants to
     RENDER the report — to put it in front of someone as a page — has to hold
     the body, and before this there was no way to ask for it.
+
+    WHY "family" EXISTS (board CAMERA-AND-IMAGE-TESTING-2026-08-26, A5). The 27-photo audit
+    is 655 KB across seven photo families, and every finding the round holds came from the
+    one family of clean outfit-on-body photos. Flat garments, single items held up, product
+    screenshots, celebrity photos, junk with no clothing and degraded captures are all
+    untested territory — and a 655 KB report is unreadable through any chat interface, so
+    "read the audit" was blocked on being able to pull one family at a time.
+
+    IT REBUILDS FROM `run_<date>.json`, IT DOES NOT SLICE THE HTML. Three reasons, and the
+    third is the one that settles it:
+
+      1. `build_report.py` has no concept of families, so slicing its output would mean
+         parsing 655 KB of generated markup back into cells.
+      2. The run doc has carried `family` and `folder` on every photo since the families
+         landed, and it is uploaded to Drive beside the report — it is structured input
+         that already says exactly what this needs.
+      3. It reuses the VERBATIM builder rather than growing a second one. A second report
+         builder under pipeline_audit/ once drifted a whole round behind and every EC2
+         batch ran the stale one; that is the mistake this must not repeat.
     """
-    if fmt not in ("html", "url", "inline"):
-        raise DriveError(f"fmt must be 'html', 'url' or 'inline', got {fmt!r}")
+    if fmt not in ("html", "url", "inline", "family"):
+        raise DriveError(f"fmt must be 'html', 'url', 'inline' or 'family', got {fmt!r}")
+    if fmt == "family" and not family:
+        raise DriveError("fmt='family' needs a family — e.g. family='flat_garment'")
+    if family and fmt != "family":
+        raise DriveError(f"family={family!r} only applies to fmt='family', got fmt={fmt!r}")
     svc = _service()
-    q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
-    hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
-    if not hits:
-        raise DriveError(f"Drive folder {AUDIT_FOLDER!r} not found")
-    folder_id = hits[0]["id"]
+    if fmt == "family":
+        return _family_report(svc, family, filename)
+    folder_id = _audit_folder_id(svc)
 
     if filename:
         fq = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
@@ -188,11 +344,93 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
                 "note": (f"{size:,} bytes exceeds the {_MAX_INLINE:,}-byte inline limit — "
                          "returning a pointer. Pass fmt='html' on a smaller report, or open the url.")}
 
-    import io as _io
-    from googleapiclient.http import MediaIoBaseDownload
-    buf = _io.BytesIO()
-    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=f["id"]))
-    done = False
-    while not done:
-        _, done = dl.next_chunk()
-    return buf.getvalue().decode("utf-8", errors="replace")
+    return _download(svc, f["id"]).decode("utf-8", errors="replace")
+
+
+def _newest(svc, folder_id: str, name: str | None, contains: tuple[str, ...]) -> dict:
+    """Newest matching file in the audit folder, or the one named."""
+    if name:
+        q = f"name = '{_q(name)}' and '{folder_id}' in parents and trashed = false"
+    else:
+        q = f"'{folder_id}' in parents and trashed = false" + "".join(
+            f" and name contains '{_q(c)}'" for c in contains
+        )
+    files = svc.files().list(
+        q=q, fields="files(id,name,size,createdTime,webViewLink)",
+        orderBy="createdTime desc", pageSize=1).execute().get("files", [])
+    if not files:
+        raise DriveError(f"no file found{f' named {name!r}' if name else f' matching {contains}'}")
+    return files[0]
+
+
+def _family_report(svc, family: str, filename: str | None = None) -> dict:
+    """ONE photo family's cells, rebuilt from the run doc with the verbatim builder.
+
+    `filename` names the RUN DOC (`run_2026-08-27.json`), not the HTML — this path never
+    reads the report. Omitted, it takes the newest.
+
+    THE FAMILY NAME IS RESOLVED THROUGH THE REGISTRY, not matched as a string. `resolve`
+    accepts a family id, a Drive folder name or a folder id and RAISES on anything it does
+    not know — it never falls back to the control arm. A typo that silently returned the
+    outfit photos would be the worst possible answer here: it is the one family we have
+    already read, so it would look plausible and say nothing new.
+    """
+    import json
+    import subprocess
+    import tempfile
+
+    try:
+        from ..pipeline_audit import families as families_mod
+    except ImportError:  # loose-script path, same fallback as the auth import above
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from harness.pipeline_audit import families as families_mod  # type: ignore[no-redef]
+
+    try:
+        fam_id = families_mod.resolve(family)
+    except families_mod.FamilyError as e:
+        raise DriveError(f"{e} — known families: {', '.join(families_mod.ALL)}") from e
+
+    doc_meta = _newest(svc, _audit_folder_id(svc), filename, ("run_", ".json"))
+    try:
+        run_doc = json.loads(_download(svc, doc_meta["id"]).decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as e:
+        raise DriveError(f"{doc_meta['name']} is not valid JSON: {e}") from e
+
+    photos = [p for p in (run_doc.get("photos") or []) if p.get("family") == fam_id]
+    if not photos:
+        seen = sorted({str(p.get("family") or "?") for p in (run_doc.get("photos") or [])})
+        raise DriveError(
+            f"{doc_meta['name']} holds no photos for family {fam_id!r}. It carries: "
+            f"{', '.join(seen) or 'nothing'}. A run predating the families registry has no "
+            "`family` key at all, and slicing one would silently return zero cells."
+        )
+
+    sliced = {**run_doc, "photos": photos, "families": [fam_id]}
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        run_path = td / "run.json"
+        out_html = td / f"{fam_id}.html"
+        run_path.write_text(json.dumps(sliced, default=str), encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(_BUILD_REPORT), "--run", str(run_path), "--out", str(out_html)],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise DriveError(f"build_report.py failed ({r.returncode}): {r.stderr[:600]}")
+        html = out_html.read_text(encoding="utf-8") if out_html.exists() else ""
+
+    cells = sum(len(p.get("scenarios") or []) for p in photos)
+    return {
+        "family": fam_id,
+        "folder": families_mod.folder_of(fam_id),
+        "what": families_mod.FAMILIES[fam_id].get("what", ""),
+        "photos": len(photos),
+        "cells": cells,
+        "source": doc_meta["name"],
+        "size_bytes": len(html.encode("utf-8")),
+        # THE BODY, ALWAYS. The whole reason this exists is that the full report is too big
+        # to read through a chat interface; returning a pointer to a slice would reproduce
+        # the problem it was built to solve. One family is a fraction of 655 KB.
+        "html": html,
+    }
+

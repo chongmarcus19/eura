@@ -51,7 +51,11 @@ export async function addBookmark(product: MartProduct): Promise<void> {
  * Remove a product from bookmarks
  */
 export async function removeBookmark(productId: string): Promise<void> {
-  await http.delete(`/mart/bookmarks/${productId}`);
+  // Product IDs are opaque and commonly contain slashes (`gid://shopify/...`).
+  // Sending one as a path segment cannot match the backend's legacy route even
+  // when percent-encoded, because the ASGI server decodes the slash before
+  // route matching. Keep it in a query parameter instead.
+  await http.delete(`/mart/bookmarks?product_id=${encodeURIComponent(productId)}`);
 }
 
 /**

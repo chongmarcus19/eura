@@ -382,7 +382,16 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # Appended, never inserted: every reader below indexes parts[] positionally,
         # so a new probe in the middle silently re-points uptime at a pgrep count.
         r"pgrep -fc -- '-m harness\.coach_drive' || true; echo '---'; "
-        r"pgrep -fc -- '-m harness\.mart_drive' || true"
+        r"pgrep -fc -- '-m harness\.mart_drive' || true; echo '---'; "
+        # A3/A4. The comment on `busy` below said adding a driver without adding it here
+        # reproduces the audit incident exactly, and adding `harness.trials.run` to
+        # `auto_shutdown.BUSY_PATTERNS` and stopping there did precisely that: during
+        # trial-latency-21b7b545 this probe reported busy=false and orchestrator_procs=0 for
+        # the entire 25 minutes the run was alive and writing. A3 survived only because
+        # keep_up=True suppressed the watchdog; A4 is specified keep_up=False and would have
+        # been stopped mid-run. TWO busy implementations, and registering with one of them is
+        # not registering.
+        r"pgrep -fc -- '-m harness\.trials\.run' || true"
     )
     out = run_ssh(cfg, host, remote, timeout=45)
     parts = [p.strip() for p in out.split("---")]
@@ -401,6 +410,7 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
 
     scenario_procs, audit_procs = _count(0), _count(1)
     coach_procs, mart_procs = _count(7), _count(8)
+    trial_procs = _count(9)
     vllm_http = _first_line(6)
     return {
         "orchestrator_running": scenario_procs > 0,
@@ -412,7 +422,9 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # What stop_ec2() checks — must cover EVERY kind of run. It did not know
         # about the audit once, and a 40-minute run was stoppable as "idle";
         # adding a driver without adding it here reproduces exactly that.
-        "busy": (scenario_procs + audit_procs + coach_procs + mart_procs) > 0,
+        "trial_running": trial_procs > 0,
+        "trial_procs": trial_procs,
+        "busy": (scenario_procs + audit_procs + coach_procs + mart_procs + trial_procs) > 0,
         "uptime": parts[2] if len(parts) > 2 else None,
         # `vllm` is the systemd unit state; `vllm_serving` is the only one that
         # means a run will get tokens back. Gate audits on vllm_serving.
@@ -456,6 +468,70 @@ def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
     return list(reversed(rows))
 
 
+def trigger_trial(
+    cfg: Config,
+    host: str,
+    trial: str,
+    reps: int,
+    keep_up: bool = False,
+    persona: str = "test_audit_jordan",
+    images: int = 5,
+) -> dict[str, Any]:
+    """Kick off an A3 or A4 trial and return immediately.
+
+    SAME SHAPE AS `trigger_audit`, and deliberately so — A3 is 240 turns and A4 is 120, both
+    far past any SSH timeout, so both are detached with setsid+nohup. An SSH drop must not
+    kill a trial that is forty minutes in.
+
+    `git pull --ff-only origin main` first, for the reason board #10 gives: the box pulls
+    from main, so main is the gate. A trial run against a stale checkout measures the code
+    that was there last week.
+    """
+    if trial not in ("latency", "crossed"):
+        raise SSHError(f"trial must be 'latency' or 'crossed', got {trial!r}")
+    run_id = f"trial-{trial}-{uuid.uuid4().hex[:8]}"
+    log_path = f"/tmp/{run_id}.log"
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    )
+
+    remote = (
+        f"{keep_up_cmd}"
+        f"cd {cfg.remote_repo} && "
+        f"git pull --ff-only origin main >> {shlex.quote(log_path)} 2>&1 && "
+        f"touch /tmp/.harness_last_activity && "
+        f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.trials.run "
+        f"--trial {shlex.quote(trial)} --reps {int(reps)} --persona {shlex.quote(persona)} "
+        + (f"--images {int(images)} " if trial == "crossed" else "")
+        + f">> {shlex.quote(log_path)} 2>&1 &) && "
+        f"echo STARTED"
+    )
+    out = run_ssh(cfg, host, remote, timeout=120)
+    if "STARTED" not in out:
+        raise SSHError(f"unexpected trial trigger output: {out[:300]}")
+    # TURNS, NOT CELLS, because the ETA is what someone reads to decide whether a box has
+    # hung — and A4's follow-up intents send two turns per cell, so a cell count would
+    # under-state it by two thirds on three of the five.
+    # LATENCY: 4 cells at `reps` measured turns, plus 4 filler turns on each rep of the TWO
+    # long-context cells, plus one prime per warm cell. The first version read `reps * 4 * 5`,
+    # which charged filler to all four cells and told the caller 80 minutes for a 48-minute
+    # run — and the ETA is what someone reads to decide whether a box has hung.
+    # CROSSED: 8 turns per image per rep (two one-turn intents, three two-turn follow-ups).
+    turns = (reps * 4 + reps * 4 * 2 + 2) if trial == "latency" else reps * images * 8
+    return {
+        "run_id": run_id,
+        "kind": f"trial_{trial}",
+        "trial": trial,
+        "reps_per_cell": reps,
+        "cells": reps * 4 if trial == "latency" else reps * images * 5,
+        "log_path": log_path,
+        "keep_up": keep_up,
+        "status": "started",
+        "eta_minutes": max(10, round(turns * 12 / 60)),
+        "poll": "ec2_status() until idle, then get_audit_report() for the JSON in Drive",
+    }
+
+
 def trigger_audit(
     cfg: Config,
     host: str,
@@ -463,6 +539,8 @@ def trigger_audit(
     mix_rate: float = 0.3,
     keep_up: bool = False,
     gender: str | None = None,
+    folders: str | None = None,
+    photos: int | None = None,
 ) -> dict[str, Any]:
     """Kick off a pipeline audit and return immediately.
 
@@ -486,6 +564,9 @@ def trigger_audit(
         f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.pipeline_audit.run "
         f"--count {int(count)} --mix-rate {float(mix_rate)} "
         + (f"--gender {shlex.quote(gender)} " if gender else "")
+        # A1/A4 — the seven non-outfit folders were unreachable because this string had no
+        # way to name one. Omitted, the box runs the outfit control arm exactly as before.
+        + (f"--folders {shlex.quote(folders)} " if folders else "")
         + f">> {shlex.quote(log_path)} 2>&1 &) && "
         f"echo STARTED"
     )
@@ -498,10 +579,16 @@ def trigger_audit(
         "count": count,
         "mix_rate": mix_rate,
         "gender": gender or "alternating",
+        "folders": folders or "outfit_control",
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",
-        "eta_minutes": max(3, int(count * 3.5)),
+        # `count` CAPS THE OUTFIT ARM ONLY. With six other families in the batch, every one
+        # of which runs its whole folder, an ETA off `count` alone told the caller 35 minutes
+        # for a ~95-minute run — and the ETA is what someone reads to decide whether a box has
+        # hung. `photos` is the real total when the caller could resolve it.
+        "photos": photos or count,
+        "eta_minutes": max(3, int((photos or count) * 3.5)),
         "note": (
             "Detached run. Poll ec2_status() or tail_run_log(log_path); "
             "the report lands in Drive folder 'Eura Coaching Audit'."
@@ -526,6 +613,9 @@ def trigger_coach(
     onboarding: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    verdict_photo: str = "",
+    photo_folder: str = "",
+    photo_turn: int = 1,
 ) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
 
@@ -609,6 +699,19 @@ def trigger_coach(
         # commerce pack could only ever measure the deflection arm.
         + (f" --shop {shlex.quote(shop)}" if shop and shop != "default" else "")
         + (f" --shop-async {shlex.quote(shop_async)}" if shop_async != "immediate" else "")
+        # A2 — THE PHOTO. Same class as --pack (X1) and --shop (X3) before it: the flag
+        # exists on the driver and there was no path to it from a trigger, so Eura's core
+        # interaction — the user pointing a camera at himself — was unreachable from EC2 and
+        # every scenario ever batched at her was text.
+        #
+        # Forwarded even alongside a --pack, UNLIKE --occasion and --turns. Those two are
+        # things a pack OWNS and would silently fight; a photo is only a conflict when the
+        # pack pins its own, and that case is refused in run_coach BEFORE the box boots
+        # rather than being quietly dropped here — a dropped photo is a photo run that
+        # comes back text-only with a clean scorecard.
+        + (f" --verdict-photo {shlex.quote(verdict_photo)}" if verdict_photo else "")
+        + (f" --photo-folder {shlex.quote(photo_folder)}" if photo_folder and verdict_photo else "")
+        + (f" --photo-turn {int(photo_turn)}" if verdict_photo and int(photo_turn) != 1 else "")
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
         f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )
@@ -634,6 +737,9 @@ def trigger_coach(
         "ref": ref,
         "shop": shop,
         "shop_async": shop_async,
+        "verdict_photo": verdict_photo or None,
+        "photo_folder": photo_folder or None,
+        "photo_turn": int(photo_turn) if verdict_photo else None,
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",
