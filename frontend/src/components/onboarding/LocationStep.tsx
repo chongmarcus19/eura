@@ -20,10 +20,11 @@ import { AppText as Text } from "../ui/AppText";
  * she just coaches without weather, which is what she does today.
  */
 
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Linking,
   TextInput,
   TouchableOpacity,
@@ -32,10 +33,11 @@ import {
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 
 import { MIN_QUERY_LENGTH, useCityPicker } from "../../hooks/useCityPicker";
+import type { CitySearchResult } from "../../services/api/user.service";
 import { useTheme } from "../../theme/ThemeContext";
 
 interface LocationStepProps {
-  /** Picked a city — it is already stored by the time this fires. Advance. */
+  /** Confirmed a city — it is already stored by the time this fires. Advance. */
   onComplete: () => void;
   /** Skipped — advance identically, with no location stored. */
   onSkip: () => void;
@@ -43,57 +45,48 @@ interface LocationStepProps {
 
 export function LocationStep({ onComplete, onSkip }: LocationStepProps) {
   const { colors } = useTheme();
+  const [selectedCity, setSelectedCity] = useState<CitySearchResult | null>(null);
 
   // Nothing to load: a user reaching this beat has never had a location.
   const { query, setQuery, results, isSearching, isSaving, error, reset, choose } = useCityPicker();
 
   useEffect(() => {
     reset();
+    setSelectedCity(null);
   }, [reset]);
 
-  const pick = useCallback(
-    async (city: Parameters<typeof choose>[0]) => {
-      const saved = await choose(city);
-      if (saved) onComplete();
+  const confirm = useCallback(async () => {
+    if (!selectedCity) return;
+    const saved = await choose(selectedCity);
+    if (saved) onComplete();
+  }, [choose, onComplete, selectedCity]);
+
+  const updateQuery = useCallback(
+    (value: string) => {
+      setSelectedCity(null);
+      setQuery(value);
     },
-    [choose, onComplete],
+    [setQuery],
   );
 
   return (
     <View className="flex-1">
       <View className="px-6 pt-4">
         <Animated.View entering={FadeIn.duration(500)}>
-          {/*
-            The heading repeats the spoken line verbatim so the caption and the
-            screen agree — she asks, and the same words are what you read.
-
-            The body says what the answer CHANGES, not what it is used for. The
-            settings row can afford the abstract version ("Eura factors the
-            weather into what she suggests") because someone reading it went
-            looking for a location setting. Here nobody asked, so the sentence
-            has to earn the question: layers and fabrics are the outfit decisions
-            weather actually moves, and naming them is the difference between a
-            reason and a rationale.
-
-            The privacy line stays second and stays short. It answers the only
-            objection this screen raises — "why does she want to know where I
-            am" — and the answer is that she is not asking the phone, she is
-            asking you.
-          */}
+          {/* The heading repeats Eura's spoken line so the audio and screen agree. */}
           <Text className="font-display text-3xl mb-2" style={{ color: colors.foreground }}>
             Where are you based?
           </Text>
           <Text className="text-sm mb-5" style={{ color: colors.mutedForeground, opacity: 0.7 }}>
-            Eura builds your outfits around your actual weather — what to layer, what fabrics work,
-            what to leave at home. She never asks your device where you are, only what you pick
-            here.
+            Eura uses your local weather to make smarter outfit suggestions. You can change your
+            city anytime.
           </Text>
         </Animated.View>
 
         <Animated.View entering={FadeInUp.duration(400).delay(100)} className="gap-3">
           <TextInput
             value={query}
-            onChangeText={setQuery}
+            onChangeText={updateQuery}
             placeholder="Search for a city"
             placeholderTextColor={colors.mutedForeground}
             autoCapitalize="words"
@@ -155,21 +148,65 @@ export function LocationStep({ onComplete, onSkip }: LocationStepProps) {
             ) : null}
           </View>
         }
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            onPress={() => pick(item)}
-            disabled={isSaving}
-            style={{ borderBottomColor: colors.border }}
-            className="py-3 border-b"
-            accessibilityRole="button"
-            accessibilityLabel={item.label}
-          >
-            <Text style={{ color: colors.foreground }}>{item.label}</Text>
-          </TouchableOpacity>
-        )}
+        renderItem={({ item }) => {
+          const isSelected = selectedCity?.query === item.query;
+          return (
+            <TouchableOpacity
+              onPress={() => {
+                setSelectedCity(item);
+                Keyboard.dismiss();
+              }}
+              disabled={isSaving}
+              style={{
+                borderBottomColor: colors.border,
+                backgroundColor: isSelected ? colors.primary + "18" : "transparent",
+              }}
+              className="py-3 px-3 border-b rounded-lg flex-row items-center justify-between"
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              accessibilityHint="Selects this city. Use Continue to confirm."
+              accessibilityState={{ selected: isSelected }}
+            >
+              <Text
+                className="flex-1 pr-3"
+                style={{ color: isSelected ? colors.primary : colors.foreground }}
+              >
+                {item.label}
+              </Text>
+              {isSelected && <Text style={{ color: colors.primary }}>✓</Text>}
+            </TouchableOpacity>
+          );
+        }}
       />
 
-      <View className="px-6 pb-4 pt-3" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
+      <View
+        className="px-6 pb-4 pt-3 gap-1"
+        style={{ borderTopWidth: 1, borderTopColor: colors.border }}
+      >
+        <TouchableOpacity
+          onPress={confirm}
+          disabled={!selectedCity || isSaving}
+          className="w-full rounded-full h-12 items-center justify-center"
+          style={{
+            backgroundColor: selectedCity ? colors.primary : colors.secondary,
+            opacity: selectedCity && !isSaving ? 1 : 0.5,
+          }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Continue with selected city"
+          accessibilityState={{ disabled: !selectedCity || isSaving }}
+        >
+          {isSaving ? (
+            <ActivityIndicator color={colors.primaryForeground} />
+          ) : (
+            <Text
+              className="font-semibold text-base"
+              style={{ color: selectedCity ? colors.primaryForeground : colors.mutedForeground }}
+            >
+              Continue
+            </Text>
+          )}
+        </TouchableOpacity>
         <TouchableOpacity
           onPress={onSkip}
           disabled={isSaving}
