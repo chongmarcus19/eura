@@ -15,10 +15,14 @@ class the word belongs to.
              has to precede the piece — and English puts the negator AFTER the subject in
              the commonest frame there is.
 
-The other two W6 defects are NOT addressed here, and that is a decision rather than an
-oversight: relevance needs W2's act to reach the card gate, and cross-turn identity needs
-the novelty check and the repeat suppressor to share one identity function rather than
-disagreeing within a single turn.
+  RELEVANCE  `jacket` and `shirt` carded on an abstract sleeve-length question with no
+             garment in play at all. She was TEACHING. A card is an illustration of
+             something she wants him to wear, and a general rule is neither.
+
+The fourth — cross-turn identity — is NOT addressed here, and that is a decision rather
+than an oversight: it needs the novelty check and the repeat suppressor to share one
+identity function, which today disagree inside a single turn (`cream chinos` suppressed as
+repeated while `navy polo` was re-carded beside it).
 """
 
 import sys
@@ -28,7 +32,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.reference_card import extract_garments
+from services.mart.reference_card import _is_generic_rule, extract_garments
 
 
 class TestPolysemy:
@@ -98,3 +102,54 @@ class TestNegationScopesBothWays:
         """ "not" appearing nowhere means nothing to suppress — the negative control for a
         pattern that could easily over-fire on ordinary prose."""
         assert extract_garments("The chinos are wide.") == ["chinos"]
+
+
+class TestRelevance:
+    """A card is an illustration of something she is suggesting he WEAR. A general styling
+    rule is not that, and the reported defect carded `jacket` and `shirt` off an abstract
+    sleeve-length question with no garment on the table."""
+
+    @pytest.mark.parametrize(
+        "line,phrase",
+        [
+            ("A blazer should end at the knuckle.", "blazer"),
+            ("A jacket needs to break at the hip.", "jacket"),
+            ("Shirt cuffs want to sit at the wrist bone.", "shirt"),
+        ],
+    )
+    def test_a_general_rule_is_not_a_recommendation(self, line, phrase):
+        assert _is_generic_rule(line, phrase) is True
+
+    @pytest.mark.parametrize(
+        "line,phrase",
+        [
+            # Definite ON THE GARMENT — she is talking about a piece in play.
+            ("The blazer should end at the knuckle.", "blazer"),
+            ("Your blazer should end at the knuckle.", "blazer"),
+            ("That navy blazer should work.", "blazer"),
+            # No normative modal at all: a plain recommendation.
+            ("Swap to a blazer.", "blazer"),
+            ("Try the navy blazer.", "blazer"),
+            ("The boots ground it.", "boots"),
+            # "should" attached to HIM, not to the garment class.
+            ("You should try the boots.", "boots"),
+        ],
+    )
+    def test_a_recommendation_survives(self, line, phrase):
+        """The conservative direction, and the one that matters: a missed suppression is one
+        stray card, a false one silently drops an illustration she meant to show him."""
+        assert _is_generic_rule(line, phrase) is False
+
+    def test_the_determiner_is_read_off_the_garment_not_the_sentence(self):
+        """A bug the fixture caught: the first version scanned the whole sentence for a
+        definite determiner, and "a blazer should end at THE KNUCKLE" matched on a body part.
+        Every positive case failed. The determiner that decides this is the one in front of
+        the noun."""
+        assert _is_generic_rule("A blazer should end at the knuckle.", "blazer") is True
+
+    def test_a_rule_and_a_recommendation_in_one_turn_keep_the_recommendation(self):
+        """Scoped to the noun's own sentence, the same scoping `_is_recap` uses. A turn that
+        teaches a rule and then names a piece must still card the piece."""
+        text = "A blazer should end at the knuckle. Try the navy one with the grey trousers."
+        assert _is_generic_rule(text, "blazer") is True
+        assert _is_generic_rule(text, "trousers") is False
