@@ -385,6 +385,7 @@ def rewrite_snapshot() -> dict:
         "unqualified_currency": [],
         "durability_promises": [],
         "extra_questions": [],
+        "self_reference": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -509,6 +510,7 @@ def rewrite_snapshot() -> dict:
             "unqualified_currency": list(cap.get("unqualified_currency") or []),
             "durability_promises": list(cap.get("durability_promises") or []),
             "extra_questions": list(cap.get("extra_questions") or []),
+            "self_reference": list(cap.get("self_reference") or []),
         }
     except Exception:
         return default

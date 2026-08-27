@@ -668,3 +668,71 @@ def test_a_named_garment_is_still_a_fresh_search_even_with_a_brand():
     from controller.handlers.chat_handlers import _maybe_adjust_prior_query
 
     assert _maybe_adjust_prior_query("taylor stitch chinos instead", PRIOR) is None
+
+
+# ---------------------------------------------------------------------------
+# THE SAME FIVE PRODUCTS, TWICE (2026-08-27, Codex via CD — shop_live T2).
+#
+#   USER: the second one's closer to what i had in mind. why that one over the others
+#
+# A question ABOUT the picks, answered with the identical five products drawn again
+# underneath. Cross-turn dedup covered reference cards; nothing covered product results.
+#
+# The signature is stored rather than the rows, and NOT cleared fire-time — for the same
+# reason `last_shop_query` is not. `last_shop_products` is wiped at the start of every shop
+# turn so the async-bridge window reads empty, which means by narration time there would be
+# nothing left to compare against.
+# ---------------------------------------------------------------------------
+
+
+def test_the_same_products_in_a_different_order_are_the_same_set():
+    """A re-rank is not new information to a user who has already seen all five."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    rows = [
+        {"product_url": "https://a/1", "brand": "A", "title": "One"},
+        {"product_url": "https://b/2", "brand": "B", "title": "Two"},
+    ]
+    assert _shop_result_signature(rows) == _shop_result_signature(list(reversed(rows)))
+
+
+def test_a_different_set_gets_a_different_signature():
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    rows = [{"product_url": "https://a/1"}, {"product_url": "https://b/2"}]
+    assert _shop_result_signature(rows) != _shop_result_signature(rows[:1])
+
+
+def test_rows_with_no_url_still_key_on_brand_and_title():
+    """Open-web rows do not always carry a resolvable product_url; a set of them is still a
+    set the user has seen."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    assert _shop_result_signature([{"brand": "Taylor Stitch", "title": "The Longshore"}])
+    assert _shop_result_signature([{"brand": "A", "title": "X"}]) != _shop_result_signature(
+        [{"brand": "A", "title": "Y"}]
+    )
+
+
+def test_nothing_to_identify_is_the_empty_signature():
+    """An empty signature must never compare equal to a real one, or an empty search would
+    suppress the next real strip."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    assert _shop_result_signature([]) == ""
+    assert _shop_result_signature(None) == ""
+    assert _shop_result_signature([{"brand": "", "title": ""}]) == ""
+
+
+def test_the_signature_clears_with_the_rest_of_the_session():
+    """A fresh session must redraw a strip it has never shown."""
+    import sys
+    from pathlib import Path as _P
+
+    sys.path.insert(0, str(_P(__file__).parent.parent))
+    from controller.session_state import SessionState
+
+    st = SessionState(user_id="u")
+    st.last_shop_result_sig = "deadbeef"
+    st.clear_temporary_state()
+    assert st.last_shop_result_sig is None

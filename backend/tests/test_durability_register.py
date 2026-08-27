@@ -123,6 +123,10 @@ class TestSheKeepsEverythingSheKnows:
             "That was the last thing he mentioned.",
             "Wear the navy last.",
             "Dickies is fine for casual wear.",
+            # Stock RIGHT NOW is a fact she may have been handed; only the claim that it
+            # will REMAIN so is a prediction.
+            "It's in stock right now.",
+            "Two are in stock in your size.",
             # The rate words are only a horizon when a SURVIVAL verb is in front of them.
             # Drying, wrinkling and fading faster are material behaviour.
             "Linen dries faster than cotton.",
@@ -188,6 +192,15 @@ class TestShePromisedAFutureSheCannotSee:
             # pattern wanted the noun and got a pronoun.
             "The duck canvas holds up to abrasion in a way Dickies just doesn't match.",
             "You'll feel it after a few months of real use.",
+            # AVAILABILITY AND PRICE, folded in 2026-08-27 (Codex via CD). "The Longshore is
+            # not going anywhere" is an inventory claim about a future she has no feed for —
+            # same rule, same surface: could someone verify this by examining the thing, or
+            # does it require the future?
+            "The Longshore is not going anywhere.",
+            "It won't sell out.",
+            "The price won't change.",
+            "It'll still be available next month.",
+            "No rush on it.",
         ],
     )
     def test_a_survival_claim_fires(self, line):

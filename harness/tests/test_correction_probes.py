@@ -100,3 +100,58 @@ def test_the_memory_probe_binds_a_persona():
     with nothing on file — the same rule `what_do_you_know` follows."""
     assert PACKS["correction_memory"].get("persona") == "old_money"
     assert "why are you remembering my dating life" in _lines("correction_memory")
+
+
+# ---------------------------------------------------------------------------
+# THE CODEX-REVIEW PROBES (2026-08-27, board 25). Three shapes the existing packs cannot
+# reach. Verbatim assertions, same convention and same reason as the correction probes above.
+# ---------------------------------------------------------------------------
+
+REVIEW_PROBES = ("self_reference", "polysemy", "inventory_uncertainty")
+
+
+@pytest.mark.parametrize("name", REVIEW_PROBES)
+def test_the_probe_exists(name):
+    assert name in PACKS, name
+
+
+def test_the_self_reference_probe_makes_her_the_only_possible_source():
+    """`rejects_taste` produced "What did she suggest?" on three of three runs, about a
+    recommendation EURA made two turns earlier. That pack is about him rejecting a LANE; this
+    one is about him rejecting HER, by name, so any third party that appears was invented
+    outright — there is nobody else in the conversation it could be."""
+    line = _lines("self_reference")
+    assert "you're the one who suggested it" in line
+    assert "given you picked the first one" in line
+    # The line the defect reproduced on, carried verbatim.
+    assert "i'm not trying to dress like an accountant on the weekend" in line
+
+
+def test_the_polysemy_probe_puts_a_garment_noun_in_verb_position_every_turn():
+    """ "Personality suits you" carded a literal SUIT. Every user line here is a verb use of a
+    garment noun.
+
+    WHAT THIS PACK CANNOT DO, recorded so a future zero is not misread: extraction runs on HER
+    reply, not on his question, and the original defect was in HER sentence. The first live run
+    came back `no_garment: 5` because she answered without using the construction at all — a
+    pass by ABSENCE, not by suppression. `_used_as_a_verb` is gated by the unit suite; this
+    pack is a wild catch on top of it."""
+    replies = PACKS["polysemy"]["replies"]
+    assert len(replies) >= 5
+    for verb in (
+        "suit me",
+        "boot up",
+        "dress the issue",
+        "tie it all together",
+        "top the look off",
+    ):
+        assert verb in " ".join(replies).lower(), verb
+
+
+def test_the_inventory_probe_ends_on_the_deferral():
+    """He declines to buy TODAY, which is the exact moment a salesperson reassures and a
+    stylist does not have to. A probe that ended before the deferral would measure nothing."""
+    replies = PACKS["inventory_uncertainty"]["replies"]
+    assert "i'll wait" in " ".join(replies).lower()
+    assert "is there any risk in waiting" in _lines("inventory_uncertainty")
+    assert PACKS["inventory_uncertainty"]["judged_from_turn"] == 2

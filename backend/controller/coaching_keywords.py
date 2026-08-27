@@ -1621,6 +1621,21 @@ _DURABILITY_PROMISE_RE = re.compile(
     # (e) Durability promises in economic clothing.
     + r"|\bcost\s+per\s+wear\b"
     + r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
+    # AVAILABILITY AND PRICE ARE THE SAME CLASS AS DURABILITY (2026-08-27, Codex via CD).
+    # "The Longshore is not going anywhere" is an inventory claim about a future she cannot
+    # see — she has no stock feed, no pricing feed, and no idea what the brand will do next
+    # season. It sits here rather than in its own detector because the rule is identical:
+    # could someone verify this by examining the thing, or does it require the future?
+    #
+    # Narrow on purpose. "It's in stock" is a fact about NOW and she may have been told it;
+    # what fires is the claim that it will REMAIN so.
+    + r"|\b(?:isn'?t|is\s+not|won'?t\s+be)\s+going\s+anywhere\b"
+    + r"|\bwon'?t\s+(?:sell\s+out|go\s+out\s+of\s+stock|disappear|be\s+gone)\b"
+    + r"|\b(?:price|prices)\s+(?:won'?t|will\s+not|isn'?t\s+going\s+to|aren'?t\s+going\s+to)\s+"
+    + r"(?:change|go\s+up|rise|increase)\b"
+    + r"|\b(?:will|'ll)\s+(?:still\s+)?be\s+(?:there|available|around|in\s+stock)\b"
+    + r"|\b(?:always|still)\s+be\s+(?:there|available|around)\b"
+    + r"|\bno\s+rush\s+on\s+(?:it|that|those)\b"
     + r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
     re.I,
 )
