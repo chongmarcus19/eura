@@ -351,6 +351,16 @@ _VERB_OBJECT_MARKER: frozenset[str] = frozenset(
 )
 
 
+#: Pronouns that complete a subject noun phrase. "the weight of THEM suits ..." — the
+#: pronoun ends the NP, so the next word is the verb. Object pronouns are here too because
+#: an oblique NP ("of them", "for us") ends the same way.
+#: DEMONSTRATIVES ARE DELIBERATELY ABSENT. "those", "these", "one" and "ones" can all be
+#: DETERMINERS, so "I like those boots" would read as subject-plus-verb and lose a perfectly
+#: good card — caught by the fixture, having been a regression I introduced rather than one
+#: I found. Only pronouns that can NEVER precede a noun are here.
+_SUBJECT_PRONOUNS = frozenset({"them", "they", "it", "us", "you", "he", "she", "we", "i", "him", "her"})
+
+
 def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
     """Is the garment noun at `head` being used as a VERB in this clause?
 
@@ -366,6 +376,33 @@ def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
     word = toks[head].lower()
     if word not in _POLYSEMOUS_GARMENTS:
         return False
+    # A COMPLETE SUBJECT IN FRONT MAKES IT A FINITE VERB, whatever follows. Two live defects
+    # were the same shape from opposite sides:
+    #
+    #   "[CARD] them suits"  from "The weight of them suits what you've got on."
+    #   "[CARD] boots suit"  from "His boots suit the coat."
+    #
+    # The forward test below cannot see either, because what follows is "what" and "the" —
+    # neither an object marker. What both have in common is BEHIND the word: a complete noun
+    # phrase, so the polysemous word is occupying the verb slot.
+    #
+    # A GARMENT NOUN NEVER MODIFIES ANOTHER GARMENT NOUN ACROSS A FINITE-VERB SLOT, which is
+    # why this is a rule and not a stopword. Material and colour modifiers are untouched —
+    # "that wool suit" and "the navy top" still read as nouns, because `wool` and `navy` are
+    # not garments. And no compound is broken: `_POLYSEMOUS_GARMENTS` carries none of the
+    # words that head a real garment compound, so "shirt jacket" is not reachable from here.
+    if head > 0:
+        # Local import: `GARMENT_NOUNS` is imported at the FOOT of this module (it re-exports
+        # for callers and tests), so a module-level reference here would run before the name
+        # exists. `refine_phrase` imports it locally for the same reason.
+        from services.mart.garment_vocab import GARMENT_NOUNS
+
+        prev = toks[head - 1].lower()
+        prev_singular = prev[:-1] if prev.endswith("s") and prev[:-1] in GARMENT_NOUNS else prev
+        if prev in _SUBJECT_PRONOUNS or (
+            (prev in GARMENT_NOUNS or prev_singular in GARMENT_NOUNS) and prev not in _MODIFIER_STOP
+        ):
+            return True
     if head + 1 >= len(toks) or toks[head + 1].lower() not in _VERB_OBJECT_MARKER:
         return False
     # A determiner, possessive or any collected modifier in front means it is a noun.
@@ -529,6 +566,27 @@ _NEGATION_RE = re.compile(
     # are instructions ABOUT a piece she is recommending, not instructions to omit it.
     + r"|\b(?:no|not|never|without|nothing|don'?t|do not|won'?t|wouldn'?t)\b"
     + _CLAUSE_END_TIGHT,
+    re.IGNORECASE,
+)
+
+#: NEGATION THAT ARRIVES AFTER THE GARMENT. `_NEGATION_RE` above scopes FORWARD only — the
+#: negator has to precede the piece — so "the white sneakers do not work here" carded the
+#: sneakers while she was recommending against them. That is the negation defect the board
+#: named, and it is a scope direction rather than a missing word.
+#:
+#: English puts the negator after the subject in the commonest frame there is: SUBJECT +
+#: do/does/did not + VERB. So this matches from the START of the clause up to a post-posed
+#: negator, and the whole span is suppressed.
+#:
+#: TIGHT CLAUSE END ON BOTH SIDES, so it cannot reach back across a comma into a clause that
+#: was a genuine recommendation: "the boots ground it, the sneakers do not work" keeps the
+#: boots. That is the failure mode a greedier version has, and it is the expensive one — a
+#: recommendation silently dropped is invisible, where a stray card is merely wrong.
+_POSTPOSED_NEGATION_RE = re.compile(
+    r"(?:^|[.!?:;,\u2014\u2013])"
+    + _CLAUSE_END_TIGHT
+    + r"\b(?:do|does|did|would|will|is|are|was|were|ca|could|should)\s*n[o']t\b"
+    r"|(?:^|[.!?:;,\u2014\u2013])" + _CLAUSE_END_TIGHT + r"\b(?:do|does|did|would|will|is|are|was|were)\s+not\b",
     re.IGNORECASE,
 )
 
@@ -988,6 +1046,9 @@ def extract_garments(response_text: str) -> list[str]:
     # lookback cannot see either one.
     suppressed: dict[int, str] = {}
     for m in _NEGATION_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "negated")
+    for m in _POSTPOSED_NEGATION_RE.finditer(text):
         for t in _token_span(m):
             suppressed.setdefault(t, "negated")
     for m in _ATTRIBUTED_OWNERSHIP_RE.finditer(text):
