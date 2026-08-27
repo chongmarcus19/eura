@@ -199,6 +199,8 @@ export function LiveScreen() {
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
   const isOnboardingExperienceActive = areBeatsActive || firstSessionStageActive;
+  const isFirstSessionOpenerHoldingMic =
+    firstSessionStageActive && !areBeatsActive && firstSessionOpenerState !== "done";
   // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
   // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
   // itself while beats run. Board first-session-coaching #1 issue 4.
@@ -443,8 +445,8 @@ export function LiveScreen() {
     // clips play. Eura IS on screen then, so without this clause the effect
     // would immediately undo that suppression and the mic would listen to her
     // own voice — with AEC treating it as far-end speech.
-    setMicPaused(!isEuraOnScreen || areBeatsActive);
-  }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
+    setMicPaused(!isEuraOnScreen || areBeatsActive || isFirstSessionOpenerHoldingMic);
+  }, [isEuraOnScreen, areBeatsActive, isFirstSessionOpenerHoldingMic, setMicPaused]);
 
   // The beats own the speaker for exactly as long as their overlay is up. Hume's
   // automatic greeting stays suppressed; once this releases, the private opener
@@ -490,6 +492,7 @@ export function LiveScreen() {
       openerDoneTimerRef.current = setTimeout(() => {
         openerDoneTimerRef.current = null;
         setFirstSessionOpenerState("done");
+        console.log("[onboarding] first_session_mic_released=true");
       }, FIRST_SESSION_OPENER_MS);
     })();
   }, [
