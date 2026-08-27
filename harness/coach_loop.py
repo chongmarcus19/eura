@@ -487,6 +487,19 @@ class CoachRun:
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
+            # A4 (board CAMERA-AND-IMAGE-TESTING) — WHAT SHE ACTUALLY SAID BEFORE THE CHAIN,
+            # printed ONLY when it differs from what shipped. On a turn the rewriter left
+            # alone this is the same string twice and printing it would double the length of
+            # every transcript for no signal; on a turn it changed, this is the whole finding
+            # and it belongs next to the line, not in run.json.
+            #
+            # THE COMPARISON IS THE POINT, not the value. "She says the same thing to every
+            # photo" is a PROMPT defect if the model produced one line twice and a REWRITER
+            # defect if it produced two and the chain flattened them — opposite fixes, and
+            # indistinguishable from the shipped text alone.
+            raw = rw.get("resp_raw")
+            if isinstance(raw, str) and raw.strip() and raw.strip() != (t.eura or "").strip():
+                out.append(f"  [RAW] {raw.strip()}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
