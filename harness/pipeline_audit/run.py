@@ -33,7 +33,12 @@ import time
 from datetime import date
 from pathlib import Path
 
-from . import drive_state, personas as personas_mod, scenarios as scenarios_mod
+from . import (
+    drive_state,
+    families as families_mod,
+    personas as personas_mod,
+    scenarios as scenarios_mod,
+)
 from .mcp_pipeline import BoardMCP, MCPToolError, ProfileMCP
 
 HERE = Path(__file__).resolve().parent
@@ -42,7 +47,9 @@ HERE = Path(__file__).resolve().parent
 # round behind (three personas, no gender routing) and every EC2 batch since
 # PR #571 ran the stale one. One source, both surfaces.
 SHARED_SCRIPTS = personas_mod.SHARED_SKILL / "scripts"
-PHOTO_FOLDER = "Eura Visual QA (pipeline)"
+#: The outfit arm's folder. Kept as a module constant because callers and tests name it,
+#: but the registry is the source of truth now that six other folders are reachable.
+PHOTO_FOLDER = families_mod.folder_of(families_mod.CONTROL)
 AUDIT_FOLDER = drive_state.AUDIT_FOLDER
 
 
@@ -128,7 +135,11 @@ def verify() -> dict:
     checks["scripts"] = {
         p.name: p.exists() for p in (SHARED_SCRIPTS / "select_photos.py", SHARED_SCRIPTS / "build_report.py")
     }
-    checks["ok"] = rt["ok"] and pr["ok"] and all(checks["scripts"].values())
+    # A family whose scenario set is missing or malformed is the same class of problem as a
+    # drifted scenario bank, and it fails the same way: cells that look graded and are not.
+    fam = families_mod.tests_roundtrip()
+    checks["families"] = fam
+    checks["ok"] = rt["ok"] and pr["ok"] and fam["ok"] and all(checks["scripts"].values())
     return checks
 
 
@@ -138,7 +149,8 @@ def verify() -> dict:
 
 async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = None,
                     personas_override: str | None = None, operator: str = "unknown",
-                    dry_run: bool = False, gender: str | None = None) -> dict:
+                    dry_run: bool = False, gender: str | None = None,
+                    folders: str | list[str] | None = None) -> dict:
     t0 = time.monotonic()
     today = date.today().isoformat()
     workdir = HERE / "runs" / f"{today}_{int(time.time())}"
@@ -166,38 +178,88 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
         if problems:
             _log(f"  ⚠ manifest problems: {problems[:3]}")
 
-        # ---- Step 1: batch ------------------------------------------------
-        images = await board.list_drive_images(PHOTO_FOLDER)
-        names = [i["name"] if isinstance(i, dict) else str(i) for i in (images or [])]
-        _log(f"photo pool: {len(names)} images in {PHOTO_FOLDER!r}")
-        if not names:
-            raise RuntimeError(f"no photos found in Drive folder {PHOTO_FOLDER!r}")
+        # ---- Step 1: batch, ONE PER FAMILY ---------------------------------
+        # A1/A4/A5. `folders` names the photo families this run covers; omitted, it is the
+        # outfit control arm alone and every pre-existing caller runs exactly what it ran
+        # before. ALL of them in ONE invocation is the requirement, not a convenience: the
+        # box's idle watchdog would stop it between sequential waves, and `keep_up=false`
+        # is how Wahab wants it shut down when the batch finishes.
+        fam_ids = families_mod.resolve_all(folders)
+        _log(f"families: {', '.join(fam_ids)}")
 
-        batch = select_batch(names, state, count, mix_rate, seed, personas_override, gender)
-        batch_photos = batch.get("photos", [])
-        # The selector owns gender resolution and rotation — it filters the pool,
-        # picks the pair from that gender's table, and migrates the state index.
-        # run.py reads its answer instead of recomputing one that could disagree.
-        run_gender = batch.get("gender") or "male"
-        batch_personas = batch.get("personas") or list(
-            personas_mod.pair_for_index(state.get(f"{run_gender}_rotation_index", 0), run_gender))
-        _log(f"batch: {len(batch_photos)} photos, gender={run_gender}, personas={batch_personas}")
-        for p in batch_photos:
-            sids = [s.get("id") for s in p.get("scenarios", [])]
-            _log(f"    {p.get('filename')}  [{p.get('category')}]  {sids}")
+        plans: list[tuple[str, dict]] = []
+        run_gender: str | None = None
+        batch_personas: list[str] | None = None
+
+        for fam in fam_ids:
+            folder = families_mod.folder_of(fam)
+            images = await board.list_drive_images(folder)
+            names = [i["name"] if isinstance(i, dict) else str(i) for i in (images or [])]
+            _log(f"photo pool [{fam}]: {len(names)} images in {folder!r}")
+            if not names:
+                raise RuntimeError(
+                    f"no photos found in Drive folder {folder!r} (family {fam}). A folder that "
+                    "lists empty writes a valid batch of zero and exits clean — stopping here "
+                    "instead, because a run that measures nothing must not look like one that did."
+                )
+            if fam == families_mod.CONTROL:
+                batch = select_batch(names, state, count, mix_rate, seed, personas_override, gender)
+                # The selector owns gender resolution and rotation — it filters the pool,
+                # picks the pair from that gender's table, and migrates the state index.
+                # run.py reads its answer instead of recomputing one that could disagree.
+                run_gender = batch.get("gender") or "male"
+                batch_personas = batch.get("personas") or list(
+                    personas_mod.pair_for_index(
+                        state.get(f"{run_gender}_rotation_index", 0), run_gender))
+            else:
+                # GENDER FILTERING IS BYPASSED HERE, and that is the point of the branch.
+                # These photos carry no gender — a garment on a floor has none, and the
+                # filenames have no mens_/womens_ prefix — so the selector's filter would
+                # class every one of them `ambiguous` and hand a female run an empty pool.
+                batch = families_mod.batch_for(fam, names)
+            plans.append((fam, batch))
+
+        # A run with no control arm still needs a persona pair; it just has no photo pool
+        # to resolve one from. Explicit rather than alternating, and logged, because
+        # alternation is a property of the OUTFIT pool and there is none here.
+        if batch_personas is None:
+            run_gender = gender or "male"
+            if personas_override:
+                batch_personas = [p.strip() for p in personas_override.split(",") if p.strip()]
+            else:
+                batch_personas = list(personas_mod.pair_for_index(
+                    state.get(f"{run_gender}_rotation_index", 0), run_gender))
+            _log(f"no control arm in this run — personas fixed at {batch_personas} ({run_gender})")
+
+        total_photos = sum(len(b.get("photos", [])) for _, b in plans)
+        _log(f"batch: {total_photos} photos across {len(plans)} famil"
+             f"{'y' if len(plans) == 1 else 'ies'}, gender={run_gender}, personas={batch_personas}")
+        for fam, b in plans:
+            for p in b.get("photos", []):
+                sids = [s.get("id") for s in p.get("scenarios", [])]
+                _log(f"    [{fam}] {p.get('filename')}  [{p.get('category')}]  {sids}")
 
         if dry_run:
-            return {"dry_run": True, "batch": batch, "state": drive_state.summarize(state)}
+            return {
+                "dry_run": True,
+                "families": fam_ids,
+                "personas": batch_personas,
+                "batches": {fam: b for fam, b in plans},
+                "photos": total_photos,
+                "state": drive_state.summarize(state),
+            }
 
-        # Drive link for the pool folder — the report turns filenames into links.
-        drive_link = None
+        # Drive link per family — the report turns filenames into links, and a photo from
+        # the celebrity folder linked into the Visual QA folder is a link to the wrong file.
+        drive_links: dict[str, str] = {}
         try:
-            folders = await board.list_drive_folders()
-            if isinstance(folders, list):
-                for f in folders:
-                    if isinstance(f, dict) and f.get("name") == PHOTO_FOLDER and f.get("id"):
-                        drive_link = f"https://drive.google.com/drive/folders/{f['id']}"
-                        break
+            listing = await board.list_drive_folders()
+            wanted = {families_mod.folder_of(f): f for f in fam_ids}
+            if isinstance(listing, list):
+                for f in listing:
+                    if isinstance(f, dict) and f.get("name") in wanted and f.get("id"):
+                        drive_links[wanted[f["name"]]] = (
+                            f"https://drive.google.com/drive/folders/{f['id']}")
         except MCPToolError as e:
             errors.append(f"list_drive_folders: {e}")
 
@@ -222,21 +284,34 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
             "date": today,
             "personas": batch_personas,
             "operator": operator,
+            "families": fam_ids,
             "report_filename": f"audit_{today}.html",
             "photos": [],
         }
         run_path = workdir / "run.json"
         total_calls = 0
 
-        for idx, photo in enumerate(batch_photos, 1):
+        # One flat list across families, so the checkpoint, the report and the manifest all
+        # stay exactly as they were — a family is a property OF a photo here, not a second
+        # loop the downstream artifacts would each need to learn about.
+        batch_photos = [(fam, p) for fam, b in plans for p in b.get("photos", [])]
+
+        for idx, (fam, photo) in enumerate(batch_photos, 1):
             fname = photo["filename"]
-            entry = {"filename": fname, "category": photo.get("category"), "scenarios": []}
-            if drive_link:
-                entry["drive_link"] = drive_link
+            entry = {
+                "filename": fname,
+                "category": photo.get("category"),
+                "family": fam,
+                "folder": families_mod.folder_of(fam),
+                "scenarios": [],
+            }
+            if drive_links.get(fam):
+                entry["drive_link"] = drive_links[fam]
+            folder = families_mod.folder_of(fam)
 
             for sc in photo.get("scenarios", []):
                 occ, wx, said = sc.get("occasion"), sc.get("weather"), sc.get("said")
-                _log(f"  [{idx}/{len(batch_photos)}] {fname} :: {sc.get('id')}")
+                _log(f"  [{idx}/{len(batch_photos)}] [{fam}] {fname} :: {sc.get('id')}")
 
                 async def stage(name, coro):
                     """Run one stage; on failure record it and keep going.
@@ -263,11 +338,11 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
 
                 # Shared stages — once per photo x scenario, identical args.
                 obs = await stage("observation",
-                                  board.inspect_observation(fname, occ, wx, said, PHOTO_FOLDER))
+                                  board.inspect_observation(fname, occ, wx, said, folder))
                 read = await stage("read",
-                                   board.inspect_read(fname, occ, wx, said, PHOTO_FOLDER))
+                                   board.inspect_read(fname, occ, wx, said, folder))
                 room = await stage("room",
-                                   board.inspect_room(fname, occ, wx, said, PHOTO_FOLDER))
+                                   board.inspect_room(fname, occ, wx, said, folder))
 
                 cell = {
                     "id": sc.get("id"), "occasion": occ, "weather": wx, "said": said,
@@ -283,14 +358,14 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
                     cell["personas"][pid] = {
                         "taste": await stage(
                             f"taste[{pid}]",
-                            board.inspect_taste(fname, uid, occ, wx, said, PHOTO_FOLDER)),
+                            board.inspect_taste(fname, uid, occ, wx, said, folder)),
                         "call": await stage(
                             f"call[{pid}]",
-                            board.inspect_call(fname, uid, occ, wx, said, PHOTO_FOLDER)),
+                            board.inspect_call(fname, uid, occ, wx, said, folder)),
                         "coaching": await stage(
                             f"coaching[{pid}]",
                             board.inspect_coaching(fname, uid, occ, wx, said,
-                                                   folder=PHOTO_FOLDER)),
+                                                   folder=folder)),
                     }
 
                 entry["scenarios"].append(cell)
@@ -372,6 +447,10 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
             "cells": sum(len(p["scenarios"]) for p in run_doc["photos"]),
             "pipeline_calls": total_calls,
             "personas": batch_personas,
+            "families": fam_ids,
+            "photos_by_family": {
+                fam: len(b.get("photos", [])) for fam, b in plans
+            },
             "report_path": str(html_path),
             "report_url": report_url,
             "report_bytes": html_size,
@@ -397,7 +476,13 @@ def main() -> int:
     ap.add_argument("--seed", default=None, help="override the date seed for reproducibility")
     ap.add_argument("--personas", default=None, help="comma-separated override, e.g. jordan,cal")
     ap.add_argument("--gender", choices=("male", "female"), default=None,
-                    help="which gender this run covers (default: alternate from the last run)")
+                    help="which gender this run covers (default: alternate from the last run). "
+                         "Applies to the outfit control arm only — the other families carry no "
+                         "gender and are never filtered")
+    ap.add_argument("--folders", default=None,
+                    help="comma-separated photo families or Drive folder names, or 'all' for "
+                         "every one in ONE batch (default: the outfit control arm alone). "
+                         f"Known: {', '.join(families_mod.ALL)}")
     ap.add_argument("--operator", default="unknown")
     ap.add_argument("--dry-run", action="store_true",
                     help="select and print the batch, then stop before any pipeline call")
@@ -410,10 +495,19 @@ def main() -> int:
         print(json.dumps(v, indent=2))
         return 0 if v["ok"] else 1
 
+    # An unknown folder is caught HERE, before the MCPs spawn and before anything is
+    # seeded: `resolve_all` raises rather than defaulting, and a typo'd folder name that
+    # boots two MCP servers first is a typo that costs a minute of model load.
+    try:
+        families_mod.resolve_all(args.folders)
+    except families_mod.FamilyError as e:
+        print(f"--folders: {e}", file=sys.stderr)
+        return 2
+
     result = asyncio.run(run_audit(
         count=args.count, mix_rate=args.mix_rate, seed=args.seed,
         personas_override=args.personas, operator=args.operator, dry_run=args.dry_run,
-        gender=args.gender))
+        gender=args.gender, folders=args.folders))
     print(json.dumps(result, indent=2, default=str))
     return 0 if not result.get("errors") else 0
 

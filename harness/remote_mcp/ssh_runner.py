@@ -463,6 +463,7 @@ def trigger_audit(
     mix_rate: float = 0.3,
     keep_up: bool = False,
     gender: str | None = None,
+    folders: str | None = None,
 ) -> dict[str, Any]:
     """Kick off a pipeline audit and return immediately.
 
@@ -486,6 +487,9 @@ def trigger_audit(
         f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.pipeline_audit.run "
         f"--count {int(count)} --mix-rate {float(mix_rate)} "
         + (f"--gender {shlex.quote(gender)} " if gender else "")
+        # A1/A4 — the seven non-outfit folders were unreachable because this string had no
+        # way to name one. Omitted, the box runs the outfit control arm exactly as before.
+        + (f"--folders {shlex.quote(folders)} " if folders else "")
         + f">> {shlex.quote(log_path)} 2>&1 &) && "
         f"echo STARTED"
     )
@@ -498,6 +502,7 @@ def trigger_audit(
         "count": count,
         "mix_rate": mix_rate,
         "gender": gender or "alternating",
+        "folders": folders or "outfit_control",
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",
@@ -526,6 +531,9 @@ def trigger_coach(
     onboarding: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    verdict_photo: str = "",
+    photo_folder: str = "",
+    photo_turn: int = 1,
 ) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
 
@@ -609,6 +617,19 @@ def trigger_coach(
         # commerce pack could only ever measure the deflection arm.
         + (f" --shop {shlex.quote(shop)}" if shop and shop != "default" else "")
         + (f" --shop-async {shlex.quote(shop_async)}" if shop_async != "immediate" else "")
+        # A2 — THE PHOTO. Same class as --pack (X1) and --shop (X3) before it: the flag
+        # exists on the driver and there was no path to it from a trigger, so Eura's core
+        # interaction — the user pointing a camera at himself — was unreachable from EC2 and
+        # every scenario ever batched at her was text.
+        #
+        # Forwarded even alongside a --pack, UNLIKE --occasion and --turns. Those two are
+        # things a pack OWNS and would silently fight; a photo is only a conflict when the
+        # pack pins its own, and that case is refused in run_coach BEFORE the box boots
+        # rather than being quietly dropped here — a dropped photo is a photo run that
+        # comes back text-only with a clean scorecard.
+        + (f" --verdict-photo {shlex.quote(verdict_photo)}" if verdict_photo else "")
+        + (f" --photo-folder {shlex.quote(photo_folder)}" if photo_folder and verdict_photo else "")
+        + (f" --photo-turn {int(photo_turn)}" if verdict_photo and int(photo_turn) != 1 else "")
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
         f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )
@@ -634,6 +655,9 @@ def trigger_coach(
         "ref": ref,
         "shop": shop,
         "shop_async": shop_async,
+        "verdict_photo": verdict_photo or None,
+        "photo_folder": photo_folder or None,
+        "photo_turn": int(photo_turn) if verdict_photo else None,
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",

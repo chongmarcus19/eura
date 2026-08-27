@@ -119,6 +119,110 @@ def get_file_text(run_id: str, filename: str = "transcript.md",
     return buf.getvalue().decode("utf-8", errors="replace")
 
 
+# ---------------------------------------------------------------------------
+# PHOTO FOLDERS — the read side of the A7 validation.
+#
+# A SECOND IMPLEMENTATION OF FOLDER LOOKUP, deliberately, and the same argument
+# `coach_loop._link_status` makes for itself. `board_mcp/drive_images.py` owns the
+# canonical one, but it lives in `backend/` and is reached only by spawning an MCP
+# server with `cwd=backend` — on the EC2 box, at a path this laptop does not have. The
+# whole point of validating here is that it happens BEFORE the box is started, so
+# importing the canonical copy is not available at the moment the check has to run.
+#
+# What is NOT duplicated is the lesson (board #520, and again in aae4e0cc): the name
+# goes to Drive as a server-side filter and unfiltered listings PAGE. This account holds
+# hundreds of app-created `coach-*` run folders, so "Eura Test Images" fell off page one
+# and every name lookup missed it — reported, wrongly, as a scope problem.
+# ---------------------------------------------------------------------------
+
+IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+_MAX_FOLDER_PAGES = 20
+
+
+class AmbiguousImageName(DriveError):
+    """One name, two different files in the folder. See board A6 — resolution is by
+    name, so picking one makes every result citing that photo unattributable."""
+
+
+def _looks_like_id(folder: str) -> bool:
+    """Drive ids are long and space-free; folder names people type are neither."""
+    return len(folder) > 25 and " " not in folder
+
+
+def _q(value: str) -> str:
+    """Escape a value for a Drive query string. 'Eura Product page/ Screenshot' is fine,
+    an apostrophe in a folder name would otherwise terminate the literal."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def resolve_photo_folder(name_or_id: str) -> str:
+    """Folder id for a Drive folder NAME (or an id, taken at its word)."""
+    token = (name_or_id or "").strip()
+    if not token:
+        raise DriveError("empty folder name")
+    if _looks_like_id(token):
+        return token
+    svc = _service()
+    q = (f"mimeType = '{FOLDER_MIME}' and trashed = false and name = '{_q(token)}'")
+    page = None
+    for _ in range(_MAX_FOLDER_PAGES):
+        res = svc.files().list(
+            q=q, fields="nextPageToken,files(id,name)", pageSize=100, pageToken=page
+        ).execute()
+        for f in res.get("files", []):
+            if f["name"].lower() == token.lower():
+                return f["id"]
+        page = res.get("nextPageToken")
+        if not page:
+            break
+    raise DriveError(
+        f"no Drive folder named {name_or_id!r} is visible to this credential. If it exists "
+        "in the browser, the drive.file scope only reaches app-created folders — "
+        "backend/scripts/visual_qa_drive_auth.py --check reports what this token holds."
+    )
+
+
+def list_folder_images(name_or_id: str) -> list[dict[str, Any]]:
+    """Every image in the folder. Pages, for the reason in the block comment above."""
+    fid = resolve_photo_folder(name_or_id)
+    svc = _service()
+    q = (f"'{fid}' in parents and trashed = false and ("
+         + " or ".join(f"mimeType = '{m}'" for m in IMAGE_MIMES) + ")")
+    out: list[dict[str, Any]] = []
+    page = None
+    for _ in range(_MAX_FOLDER_PAGES):
+        res = svc.files().list(
+            q=q, fields="nextPageToken,files(id,name)", pageSize=100, pageToken=page
+        ).execute()
+        out.extend({"id": f["id"], "name": f["name"]} for f in res.get("files", []))
+        page = res.get("nextPageToken")
+        if not page:
+            break
+    return out
+
+
+def resolve_photo(name: str, folder: str) -> dict[str, Any]:
+    """The one image in `folder` matching `name`, by stem — or a loud failure.
+
+    Mirrors `board_mcp.pipeline_inspect.load_image`'s matching rule (stem, case-folded)
+    so the answer here and the answer on the box cannot disagree about which file a
+    manifest names. Raises AmbiguousImageName on a collision, for the same reason it
+    does there: the `Eura celebrity` folder held two different photos under one name.
+    """
+    stem = name.lower().rsplit(".", 1)[0]
+    hits = [f for f in list_folder_images(folder) if f["name"].lower().rsplit(".", 1)[0] == stem]
+    if not hits:
+        raise DriveError(f"no image named {name!r} in Drive folder {folder!r}")
+    if len(hits) > 1:
+        listed = ", ".join(f"{h['name']} (id {h['id']})" for h in hits[:6])
+        raise AmbiguousImageName(
+            f"{len(hits)} different files resolve from {name!r} in {folder!r}: {listed}. "
+            "Rename or remove the duplicate — a run that cites this photo would be "
+            "unattributable, and reruns can disagree with each other."
+        )
+    return hits[0]
+
+
 AUDIT_FOLDER = "Eura Coaching Audit"
 
 # Beyond this, return a pointer instead of the document.
