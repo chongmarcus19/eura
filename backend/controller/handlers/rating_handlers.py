@@ -706,8 +706,27 @@ def _build_fork_rating_user_msg(
         "'mechanical read', 'minor'/'major', 'on-lane'). Naming a mechanic in plain English is fine — "
         "'the proportions are off', 'the layering is thin' — but never as a label with a status "
         "attached. Say it the way Eura would to a friend.\n"
-        "- Say ONE thing about the outfit. You are choosing from the read, not summarising it — a spoken "
-        "list is a failure even when every item on it is true.\n"
+        # W4 — ONE JUDGMENT, NOT ONE THING. Ruled by Marcus, board #2/#3 (2026-08-27).
+        #
+        # The old rule read "Say ONE thing about the outfit ... a spoken list is a failure even
+        # when every item on it is true", and it collided head-on with W4's floor: >=2
+        # image-sourced attributes across >=2 categories per photo turn. Both could not hold.
+        #
+        # THE DISCARD AUDIT SAYS THIS IS THE RIGHT LAYER. Across 28 outfit cells of the
+        # 2026-08-27 audit, OBSERVATION plus THE READ make a median of 14 concrete terms
+        # available and she speaks TWO, of which one is traceable upstream — a median 7.1% of
+        # what was worked out reaches speech, and 12 of 28 turns say one concrete thing or
+        # none. Perception is not thin. The coaching stage is throwing away 93% of it, and
+        # this sentence is a large part of why.
+        #
+        # WHAT SURVIVES IS THE BAN ON ENUMERATING. One verdict and one fix, however many
+        # garments it takes to make them concrete — which is what the approved reference line
+        # does in 19 words: "The bomber is cropped at the waist and the chinos are wide — that
+        # is fighting. Switch to straight leg." Two garments, two categories, one judgment.
+        "- ONE JUDGMENT, not one detail. Name what you are actually seeing — the garments, how they "
+        "sit together, the colours — and land ONE verdict and at most one fix. Two garments in a "
+        "sentence is not a list if they are there for the same reason. What IS a list: reciting the "
+        "read back, or stacking verdicts.\n"
         "- Never say 'what's working here' or 'the weak spot' — template leakage.\n"
         f"{occasion_rule}"
         "- Respond as Eura, plain text, no preamble, no quotes."
