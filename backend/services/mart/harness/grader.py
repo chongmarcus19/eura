@@ -14,7 +14,8 @@ because they reach outside the process:
   - link_validity makes HTTP HEAD requests (only when check_links=True).
 
 A vouched-intent auxiliary signal — allowlist_compliance — is computed
-deterministically from the brand graph and folded into the vouched overall.
+deterministically from the brand graph and reported as a DIAGNOSTIC. It carries no
+weight in any intent (`4c16050f`); `legitimacy` replaced it in the vouched overall.
 The legitimacy axis is a deterministic check ON the taste judge (it can't tell a
 real brand from a dropshipper); it's reported on every run and surfaced in the
 A/B per-axis deltas, but stays out of the weighted overall for now — folding it
@@ -221,7 +222,19 @@ def grade_junk(products: list[Product]) -> AxisResult:
 
 def grade_allowlist(products: list[Product]) -> AxisResult:
     """Fraction of results whose brand resolves to a brand-graph record. Read-only
-    use of the brand graph (Marcus's data). Used in the vouched overall weighting."""
+    use of the brand graph (Marcus's data).
+
+    DIAGNOSTIC ONLY — this axis carries ZERO weight in every intent (see `_WEIGHTS`).
+    The docstring said "used in the vouched overall weighting" for two months after
+    `4c16050f` removed it from the table, and that sentence is part of why a stale
+    comment in `brand_graph_schema` kept `floor` mode unassigned on a precondition
+    that had already been met. `legitimacy` carries the source-quality signal now.
+
+    It is also a BINARY membership test against the WHOLE graph, not the gate's
+    selected brands: a Filson item on filson.com and a dropship listing both score 0
+    if the brand is off-graph. That is exactly the circularity it was demoted for, so
+    read it as "how much of this result set did we curate", never as a quality score.
+    """
     try:
         from services.fashion.brand_graph import get_brand_graph
 

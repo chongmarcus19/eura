@@ -399,7 +399,29 @@ CATEGORY_ALIASES: dict[str, str] = {
 # never got a fair trial. Floor's real value is the long tail broad categories can't
 # cover, but we cannot evaluate it fairly until (1) the grader separates brand QUALITY
 # from graph MEMBERSHIP and (2) measurement uses frozen SerpAPI fixtures (live
-# timeout variance ~±0.013 drowns effects this size). Until then: steer + none only.
+# timeout variance ~±0.013 drowns effects this size).
+#
+# BOTH PRECONDITIONS WERE MET AND THIS NOTE KEPT GATING ANYWAY (2026-08-27).
+#
+# (1) landed the SAME DAY the note was written, in the same commit that wrote it —
+# `4c16050f` removed `"allowlist_compliance": 0.30` from `grader._WEIGHTS` and put
+# `"legitimacy": 0.30` in its place. Membership is computed and reported, and carries
+# ZERO weight; `tests/test_mart_harness.py::test_vouched_overall_weights_quality_not_membership`
+# pins it. (2) landed too: `harness/fixtures/` holds recorded search + taste fixtures and
+# `test_mart_frozen.py::test_frozen_replay_is_deterministic_across_runs` pins the replay.
+#
+# So the only thing still holding `floor` unassigned was this paragraph, for two months.
+# That is worth naming rather than quietly deleting: a comment describing a blocker
+# outlived the blocker, and nobody re-read the weights table because the prose was
+# authoritative and specific. The 0.30 is not a live number and has not been since June.
+#
+# WHAT IS STILL TRUE, and what a floor assignment actually waits on: `record_fixture._CONFIGS`
+# does not include `brand_gate_filtered_sourced` — the mart feed's own ship config — so that
+# arm has never been evaluable offline at all. A missed fixture returns [] and scores 0 on
+# every missed call. Record that arm first (and see the invariant test added alongside this
+# change), then floor gets its fair trial on a deterministic replay.
+#
+# Until that record pass: steer + none only.
 GATE_MODES: tuple[str, ...] = ("steer", "floor", "none")
 _DEFAULT_GATE_MODE = "steer"
 CATEGORY_GATE_MODE: dict[str, str] = {

@@ -160,3 +160,31 @@ def test_grade_taste_uses_injected_judge_deterministically():
     res = asyncio.run(grader.grade_taste(products, spec, judge_fn=fz))
     assert res.applicable and abs(res.score - 0.73) < 1e-9
     assert res.detail["frozen"] is True
+
+
+def test_every_engine_config_has_fixture_coverage():
+    """Any arm named in ENGINE_CONFIGS must be recordable, or it cannot be A/B'd offline.
+
+    THE DEFECT THIS PINS, found 2026-08-27: `brand_gate_filtered_sourced` — the MART FEED's
+    own ship config, the one `mart_factory.MART_CONFIG` points at — was absent from
+    `record_fixture._CONFIGS`. So the config production actually runs had never been
+    evaluable on a frozen replay at all, and nobody noticed because a missed fixture returns
+    [] rather than raising: the arm scores 0 on every missed call and reads as a coverage
+    failure instead of a missing recording.
+
+    Deliberately a coverage assertion and not an equality one — an arm may legitimately be
+    exploratory and un-recorded. What must never happen again is the SHIP config being the
+    one that is missing, so ship configs are named explicitly.
+    """
+    from services.mart.harness.engine import ENGINE_CONFIGS
+    from services.mart.harness.record_fixture import _CONFIGS
+    from services.mart.mart_factory import MART_CONFIG
+
+    assert MART_CONFIG in ENGINE_CONFIGS, f"{MART_CONFIG!r} is not a registered engine config"
+    assert MART_CONFIG in _CONFIGS, (
+        f"the mart feed ships {MART_CONFIG!r} but record_fixture._CONFIGS does not record it, "
+        f"so that arm cannot be frozen and every offline comparison against it is invalid. "
+        f"_CONFIGS = {list(_CONFIGS)}"
+    )
+    unknown = [c for c in _CONFIGS if c not in ENGINE_CONFIGS]
+    assert not unknown, f"record_fixture._CONFIGS names configs that do not exist: {unknown}"

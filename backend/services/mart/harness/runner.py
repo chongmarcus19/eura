@@ -13,6 +13,7 @@ opt-in flags so a fully offline/deterministic run is the default for unit tests.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import Any
 
@@ -38,6 +39,22 @@ def _engine_search_fn() -> SearchFn:
 
     return get_search_fn()
 
+
+logger = logging.getLogger(__name__)
+
+# Axes that MOVE a score, and axes that are reported and weigh nothing. `link_validity` is
+# unweighted by long-standing design (network-dependent, see grader._WEIGHTS);
+# `allowlist_compliance` is unweighted because it measures graph MEMBERSHIP rather than brand
+# QUALITY and made 30% of the vouched score "did we curate it" (`4c16050f`).
+_WEIGHTED_AXES: tuple[str, ...] = (
+    "retrieval_correctness",
+    "constraint_satisfaction",
+    "taste_alignment",
+    "junk_rate",
+    "legitimacy",
+)
+_DIAGNOSTIC_AXES: tuple[str, ...] = ("allowlist_compliance", "link_validity")
+_ALL_AXES: tuple[str, ...] = _WEIGHTED_AXES + _DIAGNOSTIC_AXES
 
 # Bounded in-process cache so inspect_result() can re-open a recent run.
 _RESULTS: dict[str, dict[str, Any]] = {}
@@ -183,20 +200,28 @@ async def run_spec_set(
                 "overall": res["aggregate"]["overall"],
                 "axis_scores": _axis_scores(res),
                 "n_results": res["n_results"],
+                # Carried up so a comparison can prove both arms were graded on the SAME axes.
+                # `weight_coverage` is how much of the intended weight was actually gradeable;
+                # `weighted_axes` names which ones. See `applicable_axes` on the return.
+                "weight_coverage": res["aggregate"].get("weight_coverage"),
+                "weighted_axes": sorted(res["aggregate"].get("weighted_axes") or {}),
             }
         )
 
     # Aggregate by axis and by intent.
-    axis_names = [
-        "retrieval_correctness",
-        "constraint_satisfaction",
-        "taste_alignment",
-        "junk_rate",
-        "allowlist_compliance",
-        "legitimacy",
-        "link_validity",
-    ]
-    by_axis_mean = {ax: _mean([s["axis_scores"].get(ax) for s in per_spec]) for ax in axis_names}
+    #
+    # TWO LISTS, AND THE SPLIT IS THE POINT. `_WEIGHTED_AXES` are the axes that move a score;
+    # `_DIAGNOSTIC_AXES` are reported and weigh nothing. Both still land in `by_axis_mean` so
+    # nothing that reads this dict loses a key — the separation is carried alongside, in
+    # `diagnostic_axes`, for renderers and for `compare_engines`' delta block.
+    #
+    # WHY IT MATTERS HERE AND NOT ONLY IN THE GRADER: `allowlist_compliance` has carried zero
+    # weight since `4c16050f`, but it renders as a headline per-axis delta row exactly like a
+    # weighted axis. Any change that widens the feed beyond the curated graph — which is the
+    # whole point of the brand-diversity work — drives this number DOWN by construction, and a
+    # reader scanning `by_axis_delta` sees a large negative next to six real axes. That is a
+    # diagnostic reporting the opposite of the truth about the change that succeeded.
+    by_axis_mean = {ax: _mean([s["axis_scores"].get(ax) for s in per_spec]) for ax in _ALL_AXES}
     by_intent: dict[str, Any] = {}
     for intent in ("open", "vouched"):
         rows = [s for s in per_spec if s["intent"] == intent]
@@ -212,7 +237,14 @@ async def run_spec_set(
         "n_specs": len(batch),
         "mean_overall": _mean([s["overall"] for s in per_spec]),
         "by_axis_mean": by_axis_mean,
+        "diagnostic_axes": list(_DIAGNOSTIC_AXES),
         "by_intent": by_intent,
+        # The gradeable-weight footprint of this run. `mean_weight_coverage` below 1.0 means some
+        # axis went `applicable=False` and `aggregate` renormalized onto the rest — the score is
+        # then a different quantity than a full-coverage score, and comparing the two is a
+        # category error. `applicable_axes` is the union of what actually scored.
+        "mean_weight_coverage": _mean([s.get("weight_coverage") for s in per_spec]),
+        "applicable_axes": sorted({ax for s in per_spec for ax in (s.get("weighted_axes") or [])}),
         "total_search_calls": total_search_calls,
         "per_spec": per_spec,
         "result_ids": result_ids,
@@ -246,6 +278,39 @@ async def compare_engines(
     axis_delta = {
         ax: _delta(run_a["by_axis_mean"].get(ax), run_b["by_axis_mean"].get(ax)) for ax in run_a["by_axis_mean"]
     }
+
+    # COMPARABILITY GUARD. `aggregate` renormalizes over whatever axes were gradeable, so if an
+    # axis goes `applicable=False` on one arm only, the two "overall" numbers are means over
+    # different weight sets and their difference means nothing.
+    #
+    # THIS IS NOT HYPOTHETICAL AND IT IS THE LIKELIEST WAY THIS HARNESS LIES. `build_taste_prompt`
+    # embeds the top-3 products' brand, price and source, and a frozen taste fixture is keyed on
+    # that prompt STRING. So any change that reorders results — which is what a retrieval change
+    # IS — misses the taste fixture, and `taste_alignment` (0.40 of the vouched weight, plus the
+    # `garment_gate` multiplier) silently drops out on the changed arm only. The score moves, the
+    # denominator moved with it, and nothing in the output said so.
+    #
+    # Reported, not raised: `compare_engines` is also used for exploratory arms where partial
+    # coverage is expected. The caller decides; it can no longer decide by accident.
+    a_axes, b_axes = run_a["applicable_axes"], run_b["applicable_axes"]
+    a_cov, b_cov = run_a["mean_weight_coverage"], run_b["mean_weight_coverage"]
+    comparable = a_axes == b_axes
+    coverage = {
+        "comparable": comparable,
+        "a_applicable_axes": a_axes,
+        "b_applicable_axes": b_axes,
+        "a_mean_weight_coverage": a_cov,
+        "b_mean_weight_coverage": b_cov,
+    }
+    if not comparable:
+        only_a = sorted(set(a_axes) - set(b_axes))
+        only_b = sorted(set(b_axes) - set(a_axes))
+        coverage["warning"] = (
+            f"axis sets differ (a-only={only_a}, b-only={only_b}) — mean_overall_delta compares "
+            f"means over different weight sets and is NOT interpretable. Most likely cause: a "
+            f"frozen taste fixture missed because the result ordering changed."
+        )
+        logger.warning("compare_engines: %s", coverage["warning"])
     a_by_spec = {s["spec_id"]: s for s in run_a["per_spec"]}
     per_spec_delta = []
     for s in run_b["per_spec"]:
@@ -268,6 +333,8 @@ async def compare_engines(
         "config_b": run_b["engine_config"],
         "mean_overall_delta": _delta(run_a["mean_overall"], run_b["mean_overall"]),
         "by_axis_delta": axis_delta,
+        "diagnostic_axes": list(_DIAGNOSTIC_AXES),
+        "coverage": coverage,
         "per_spec_delta": per_spec_delta,
         "run_a_summary": {"mean_overall": run_a["mean_overall"], "by_axis_mean": run_a["by_axis_mean"]},
         "run_b_summary": {"mean_overall": run_b["mean_overall"], "by_axis_mean": run_b["by_axis_mean"]},

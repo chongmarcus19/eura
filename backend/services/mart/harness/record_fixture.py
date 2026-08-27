@@ -28,7 +28,25 @@ from services.mart.harness.frozen import (  # noqa: E402
 )
 from services.mart.harness.grader import _default_taste_judge  # noqa: E402
 
-_CONFIGS = ("raw_serpapi", "brand_gate", "brand_gate_filtered", "brand_gate_budget")
+# The arms a fixture recording covers. `brand_gate_filtered_sourced` is the MART FEED's ship
+# config (`mart_factory.MART_CONFIG`) and was missing from this tuple until 2026-08-27 — so the
+# config production actually runs had never been recordable, and therefore had never been
+# A/B-able on a deterministic replay. A missed fixture returns [] rather than raising, so the
+# arm scored 0 on every missed call and read as poor coverage rather than a missing recording.
+# Pinned by `test_mart_frozen.test_every_engine_config_has_fixture_coverage`.
+#
+# NOTE ON COST: adding an arm here means the record pass fetches that arm's distinct calls too.
+# `brand_gate_filtered_sourced` shares most of its calls with `brand_gate_filtered` (same gate,
+# same selection) — the sourced flags are POST-fetch — so the marginal record cost is small.
+# An arm that changes the QUERY or the brand list (a dual-call or floor-mode arm) does not share
+# keys and must be recorded after it is built; `_call_key` includes `brands`.
+_CONFIGS = (
+    "raw_serpapi",
+    "brand_gate",
+    "brand_gate_filtered",
+    "brand_gate_budget",
+    "brand_gate_filtered_sourced",
+)
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
 
