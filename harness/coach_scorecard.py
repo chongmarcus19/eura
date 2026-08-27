@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from harness import directness as _directness
+from harness import grounding as _grounding
 
 __all__ = ["CoachScorecard", "score_coach_run"]
 
@@ -497,6 +498,28 @@ class CoachScorecard:
     # Not in GATE_FIELDS on purpose. A run is not bad because it hedged once; the round
     # is bad if hedging rose across fifteen changes, and one run cannot see that.
     directness: Any = None
+    # A1 (board CAMERA-AND-IMAGE-TESTING, 2026-08-27) — WHERE EVERY CONCRETE PHRASE SHE
+    # SPOKE CAME FROM. One instrument, three readers: W4 counts image-sourced attributes
+    # off it, W1 counts closet-sourced garments and ungrounded outfit claims off it, and
+    # W5 uses it to ask whether a response earned its latency.
+    #
+    # REPORTED HERE, GATED IN W1. Like `directness` above, this carries the series; the
+    # thresholds live with the workstream that owns them. Unlike `directness`, two of its
+    # classes are destined to become hard gates — `ungrounded` on a failed look must be
+    # zero, and `closet_state` on a photo turn must be zero — so the per-class counts are
+    # promoted to their own fields rather than living only inside the blob. A gate that
+    # has to dig a number out of a nested dict is a gate nobody wires up.
+    grounding: Any = None
+    #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
+    #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
+    #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
+    #: so a count that folded the two together would be non-zero on every healthy run and
+    #: useless as a gate. `grounding.ungrounded_prescriptions` carries the other half.
+    ungrounded_phrases: int = 0
+    closet_sourced_phrases: int = 0
+    #: A1/W4 — photo turns whose spoken line carried >=2 distinct image-sourced heads.
+    #: The grounding FLOOR, counted rather than judged.
+    photo_turns_meeting_grounding_floor: int = 0
     #: X2 — set by the drive when two runs are found to have shared a user id. A run
     #: that shared a controller shared an occasion registry and an item-state map, so
     #: nothing measured in it is about this conversation.
@@ -903,6 +926,10 @@ class CoachScorecard:
             "gate_reason": self.gate_reason(),
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
+            "grounding": self.grounding.to_dict() if self.grounding else None,
+            "ungrounded_phrases": self.ungrounded_phrases,
+            "closet_sourced_phrases": self.closet_sourced_phrases,
+            "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
             "subtask_coverage": self.subtask_coverage or None,
             "subtask_coverage_asked": self.subtask_coverage_asked or None,
             "facts_saved": self.facts_saved or None,
@@ -1125,6 +1152,29 @@ class CoachScorecard:
                 else:
                     mark = "DROPPED — never answered"
                 lines.append(f"                       {label}: {mark}")
+        if self.grounding is not None and self.grounding.counts:
+            g = self.grounding.to_dict()
+            c = g["counts"]
+            if g["total_phrases"]:
+                lines.append(
+                    f"  grounding          {c['current_image']} image | {c['user_speech']} his words "
+                    f"| {c['closet_state']} closet | {c['profile_state']} profile "
+                    f"| {c['knowledge_layer']} knowledge | {g['ungrounded_claims']} UNGROUNDED"
+                )
+                # The two numbers W1's exit criteria are counted off, said out loud rather
+                # than left to be divided out of the line above. An ungrounded claim on a
+                # photo turn and a closet garment in speech are the finding, not the total.
+                if g["ungrounded_prescriptions"]:
+                    lines.append(
+                        f"                     + {g['ungrounded_prescriptions']} fix(es) nobody worked out "
+                        "(CHOOSE_RULE, reported not gated)"
+                    )
+                if self.grounding.photo_turns:
+                    lines.append(
+                        f"                     photo turns {self.grounding.photo_turns_meeting_floor}"
+                        f"/{self.grounding.photo_turns} met the >=2-attribute floor, "
+                        f"{self.grounding.photo_turns_with_nonfocal} named a non-focal garment"
+                    )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -1561,6 +1611,14 @@ def score_coach_run(
             card.camera_invites += 1
 
     card.directness = _directness.measure(said_all)
+    # A1 — over the RUN's turns, not over `said_all`. Grounding needs the artifact, the
+    # session state and the user's own words alongside each spoken line, and a flat list
+    # of strings has thrown all three away. This is the difference between an instrument
+    # that can say "she named a garment nobody saw" and one that can only count words.
+    card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    card.ungrounded_phrases = card.grounding.ungrounded_claims
+    card.closet_sourced_phrases = card.grounding.counts.get("closet_state", 0)
+    card.photo_turns_meeting_grounding_floor = card.grounding.photo_turns_meeting_floor
     # X3 — scored over the WHOLE conversation, not turn one. The defect is never
     # returning to a part, so a part answered at T4 counts; a part never answered does
     # not, and that is the finding.
