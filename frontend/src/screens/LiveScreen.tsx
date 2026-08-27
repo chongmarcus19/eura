@@ -12,7 +12,7 @@ import {
   Keyboard,
   Linking,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
 import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "lucide-react-native";
@@ -62,6 +62,7 @@ const FIRST_SESSION_OPENER_MS = 4_400;
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
   const { setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
@@ -811,10 +812,29 @@ export function LiveScreen() {
                     </Text>
                   </TouchableOpacity>
                 )}
+                {/*
+                  keyboardVerticalOffset MUST be insets.top. It is a derivation, not
+                  a tuning knob — please don't replace it with a rounder number.
+
+                  RN's KeyboardAvoidingView stores its own frame from onLayout, which
+                  is PARENT-relative, then subtracts a WINDOW-absolute keyboard Y:
+
+                      padding = frame.y + frame.height - keyboardFrame.screenY
+                                                       + keyboardVerticalOffset
+
+                  This view sits inside <SafeAreaView edges={["top"]}>, whose
+                  paddingTop is invisible to a parent-relative frame. So the computed
+                  padding came up short by exactly insets.top, and the old literal 10
+                  clawed back ten points of a ~59pt shortfall on a notched iPhone.
+                  The input row sat ~49pt behind the keyboard.
+
+                  The keyboardDidShow -> scrollToEnd below can't rescue this: it
+                  scrolls to a list bottom that is itself under the keyboard.
+                */}
                 <KeyboardAvoidingView
                   style={{ flex: 1 }}
                   behavior={Platform.OS === "ios" ? "padding" : "height"}
-                  keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
+                  keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
                 >
                   <FlatList
                     ref={chatListRef}
@@ -823,6 +843,7 @@ export function LiveScreen() {
                     keyExtractor={chatKeyExtractor}
                     contentContainerStyle={{ paddingTop: 8, paddingBottom: 16 }}
                     keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="interactive"
                     showsVerticalScrollIndicator={false}
                     ListEmptyComponent={
                       isChatLoading ? (
@@ -850,7 +871,13 @@ export function LiveScreen() {
                     attachment={chatAttachment}
                     onRemoveAttachment={() => setChatAttachment(null)}
                     isSending={isChatSending}
-                    bottomInset={0}
+                    /*
+                      The tab bar normally supplies the home-indicator clearance, but
+                      RootNavigator hides it whenever the onboarding experience is
+                      active. With a hardcoded 0 the input row sat flush on the
+                      indicator during the beats and the first session stage.
+                    */
+                    bottomInset={isOnboardingExperienceActive ? insets.bottom : 0}
                     onFocusInput={() => scrollChatToBottom(false)}
                   />
                 </KeyboardAvoidingView>
