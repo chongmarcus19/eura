@@ -132,6 +132,41 @@ class UserStats(BaseModel):
         populate_by_name = True
 
 
+# ============================================
+# PASSWORD POLICY
+# ============================================
+
+# Kept as one function so the rule has exactly one definition. The signup screen
+# renders this same wording; if you change the rule here, change the copy in
+# frontend/src/screens/OnboardingScreen.tsx to match.
+PASSWORD_RULE_TEXT = "At least 8 characters, including a letter and a number."
+
+# bcrypt truncates — and since 4.1.0, refuses — anything past 72 BYTES.
+# hash_password() is called at api/routes/auth.py outside the route's try block,
+# so without this cap a long password escapes as a 500 INTERNAL_ERROR instead of
+# a 4xx the client can explain. Count bytes, not characters: a 20-emoji password
+# is well under 72 chars and well over 72 bytes.
+PASSWORD_MAX_BYTES = 72
+
+
+def validate_password_strength(value: str) -> str:
+    """Shared password policy for account creation and password reset.
+
+    Deliberately NOT applied to LoginRequest — existing accounts predate this
+    rule, and enforcing it at login would lock out every user whose password is
+    letters-only.
+    """
+    if len(value) < 8:
+        raise ValueError(PASSWORD_RULE_TEXT)
+    if not any(c.isalpha() for c in value):
+        raise ValueError(PASSWORD_RULE_TEXT)
+    if not any(c.isdigit() for c in value):
+        raise ValueError(PASSWORD_RULE_TEXT)
+    if len(value.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        raise ValueError(f"Password must be at most {PASSWORD_MAX_BYTES} bytes long.")
+    return value
+
+
 class RegisterRequest(BaseModel):
     """User registration request"""
 
@@ -139,6 +174,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8)
     name: str = Field(..., min_length=1, max_length=255)
     style_profile: StyleProfile | None = Field(None, alias="styleProfile")
+
+    _check_password = field_validator("password")(validate_password_strength)
 
     class Config:
         populate_by_name = True
@@ -171,6 +208,8 @@ class ResetPasswordRequest(BaseModel):
 
     token: str
     new_password: str = Field(..., min_length=8, alias="newPassword")
+
+    _check_password = field_validator("new_password")(validate_password_strength)
 
     class Config:
         populate_by_name = True

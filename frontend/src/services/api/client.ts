@@ -82,6 +82,38 @@ export function isAuthenticated(): boolean {
 /**
  * API Error class
  */
+/**
+ * Pull a human-readable message out of an error body.
+ *
+ * The backend now wraps validation failures in the standard envelope, so
+ * `data.error` is a string on every path we control. This stays defensive
+ * anyway: FastAPI's built-in handler answers `{"detail": [{...}, ...]}`, and an
+ * array handed to `new ApiError(...)` stringifies to the literal "[object
+ * Object]" — which is what users saw in the signup Alert. Anything that isn't a
+ * string gets flattened here rather than reaching Error().
+ */
+function extractErrorMessage(data: any, status: number): string {
+  const candidates = [data?.error, data?.detail, data?.message];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
+
+    // FastAPI validation shape: [{ loc: [...], msg: "...", type: "..." }, ...]
+    if (Array.isArray(candidate)) {
+      const messages = candidate
+        .map((entry) => (typeof entry === "string" ? entry : entry?.msg))
+        .filter((msg): msg is string => typeof msg === "string" && msg.trim().length > 0);
+      if (messages.length) return messages.join(". ");
+    }
+
+    if (candidate && typeof candidate === "object" && typeof candidate.msg === "string") {
+      return candidate.msg;
+    }
+  }
+
+  return `HTTP ${status}`;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -159,8 +191,7 @@ async function request<T>(
     // Handle axios error responses (4xx, 5xx)
     if (error.response) {
       const data = error.response.data;
-      const errorMessage =
-        data?.detail || data?.error || data?.message || `HTTP ${error.response.status}`;
+      const errorMessage = extractErrorMessage(data, error.response.status);
       const errorCode = data?.code;
 
       // Handle 401 Unauthorized - token might be expired

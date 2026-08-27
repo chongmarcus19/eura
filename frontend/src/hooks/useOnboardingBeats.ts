@@ -112,8 +112,9 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     // settle. Await that chain before asking Mart for the first drop.
     if (lanePersistenceRef.current) await lanePersistenceRef.current;
     void prefetchFeed();
-    // The mic has been suppressed since Beat 5; Beat 6 is where she starts listening.
-    setMicPaused(false);
+    // Keep capture suppressed across the overlay handoff. LiveScreen owns the
+    // recorded Beat 6 opener and releases the mic only after that clip ends, so
+    // Hume never mistakes Eura's bundled question for the user's first answer.
     try {
       // GREETING_SEEN rides along because sitting through the beats IS meeting her.
       // Without it, LiveScreen's first-run welcome card ("Hi, I'm Eura / Tap the orb
@@ -135,7 +136,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       setBeat(6);
       setCompleted(true);
     }
-  }, [setMicPaused]);
+  }, []);
 
   // EuraArrival calls this at the exact moment its visual clock starts. Starting
   // on component mount ran the sound up to ~200ms ahead while the component was

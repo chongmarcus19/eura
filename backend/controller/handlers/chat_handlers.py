@@ -4,6 +4,7 @@ Covers general conversation, fashion Q&A, and wardrobe analytics.
 """
 
 import asyncio
+import hashlib
 import logging
 import random
 import re
@@ -426,6 +427,27 @@ def _parse_shop_budget(text: str) -> float | None:
     return None
 
 
+def _shop_result_signature(products: list[dict] | None) -> str:
+    """Stable identity for a set of narrated picks. "" when there is nothing to identify.
+
+    Keyed on product_url where a row has one and on brand+title otherwise, sorted so the same
+    five products in a different rank order still compare equal — a re-rank is not new
+    information to a user who has already seen all five.
+    """
+    keys = []
+    for p in products or []:
+        if not isinstance(p, dict):
+            continue
+        key = str(p.get("product_url") or "").strip() or (
+            f"{str(p.get('brand') or '').strip()}|{str(p.get('title') or '').strip()}"
+        )
+        if key.strip("|"):
+            keys.append(key)
+    if not keys:
+        return ""
+    return hashlib.sha256("\n".join(sorted(keys)).encode("utf-8")).hexdigest()[:16]
+
+
 def _coerce_budget(val: object) -> float | None:
     """Coerce a profile budget value to a positive float ceiling, or None.
 
@@ -572,11 +594,44 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
             return prior
         return _cap_query_words(f"{prior} {term}")
 
+    # BRAND STEER (2026-08-26). "any chance you can find something like that from taylor
+    # stitch" is an adjustment — he named a HOUSE and referred to the jacket under discussion —
+    # and it was the one adjustment shape with no branch here, so it fell through to normal
+    # extraction, found no garment noun, and deflected: "What are you hunting for? Name the
+    # piece." He had just named it, twice, over two turns.
+    #
+    # Worse than a miss: on the same pack that morning she searched Taylor Stitch and narrated
+    # the miss honestly, which is the better behaviour. And a question that does not change the
+    # recommendation, asked instead of acting, is precisely what Goal 4 exists to suppress.
+    #
+    # Placed after the attribute branches and before the general one, so "cheaper Taylor Stitch
+    # ones" still takes the budget path with the brand carried along in `prior`.
+    brand = _detect_shop_brand(text)
+    if brand:
+        if brand.lower() in prior.lower():
+            return prior
+        return _cap_query_words(f"{brand} {prior}")
+
     # Budget / general re-search: reuse prior verbatim.
     if _ADJ_BUDGET_RE.search(text) or _ADJ_GENERAL_RE.search(text):
         return prior
 
     return None
+
+
+def _detect_shop_brand(text: str) -> str:
+    """The brand-graph name the utterance names, or "". Never raises.
+
+    Reads the graph rather than a local list so a brand added to the curated data is steerable
+    the same day, and so this cannot drift from what the shop path already believes a brand is.
+    """
+    try:
+        from services.fashion.brand_graph import BrandGraph
+
+        hits = BrandGraph().detect_brands_in_text(text or "", max_brands=1)
+        return str((hits or [{}])[0].get("full_name") or "")
+    except Exception:
+        return ""
 
 
 # A PROACTIVE shop offer Eura volunteers mid-coaching ("...want me to find some?"). When
@@ -2296,6 +2351,18 @@ Top colors: {color_summary}.
         # deterministically. Set AFTER _build_coaching_context above (which ran with the fire-time
         # empty stash), so commerce_purchase does NOT render on this narration turn — only on the
         # follow-up. Shared narration path: covers the sync, async, and harness entry points.
+        # HAS HE ALREADY SEEN EXACTLY THESE? shop_live T2 repainted the identical five products
+        # under a question ABOUT them ("the second one's closer, why that one over the others").
+        # Cross-turn dedup covered reference cards and nothing covered product results.
+        #
+        # Suppresses the DISPLAY only — she still narrates them, and `last_shop_products` below
+        # still carries them for anaphora and purchase routing. The user loses a repeated strip
+        # and keeps every capability.
+        _sig = _shop_result_signature(products)
+        _already_seen = bool(_sig) and _sig == getattr(self.state, "last_shop_result_sig", None)
+        if _already_seen:
+            logger.info("[SHOP] result set unchanged (%s) — narrating without redrawing", _sig)
+        self.state.last_shop_result_sig = _sig or getattr(self.state, "last_shop_result_sig", None)
         self.state.last_shop_products = _compact_shop_products(products)
         # Board R3 P2 — stash the cleaned query so the NEXT turn can resolve an adjustment
         # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
@@ -2303,4 +2370,7 @@ Top colors: {color_summary}.
         # (inline peek-success, sync, async next-turn); only successful searches overwrite it.
         self.state.last_shop_query = query
 
-        return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}
+        _data: dict = {"query": query, "budget_max": budget_max}
+        if not _already_seen:
+            _data["products"] = products
+        return {"response": response_text, "data": _data}

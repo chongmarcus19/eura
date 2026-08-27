@@ -1562,7 +1562,11 @@ def imperative_camera_invite(text: str) -> str | None:
 # knowledgeable person verify this by examining the garment, or does it need the future?
 _SURVIVAL_VERB = (
     r"(?:outlast(?:s|ed|ing)?|outliv(?:e|es|ed|ing)|lasts?|hold(?:s|ing)?\s+up"
-    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down|wear(?:s|ing)?\s+out"
+    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down"
+    # `wear through` alongside `wear out` — CD's check on brand_comparison 571a8779, where T2
+    # fired and T1 did not. T1: "it'll wear through faster if you're on a real job site every
+    # day." Same claim, one preposition apart.
+    r"|wear(?:s|ing)?\s+(?:out|through)"
     r"|fall(?:s|ing)?\s+apart|give(?:s|ing)?\s+out|blow(?:s|ing)?\s+out"
     r"|take\s+a\s+beating|stay(?:s|ing)?\s+intact"
     r"|hold(?:s|ing)?\s+(?:its\s+|the\s+)?shape|still\s+look)"
@@ -1577,7 +1581,11 @@ _FUTURE_TENSE = r"(?:will|won'?t|will\s+not|would\s*n'?t|'ll|\u2019ll|gonna|goin
 #: deliberately NOT here: both compare FABRICS, which is examinable, and both appear in
 #: must-pass sentences on CD's own list.
 _HORIZON = (
-    r"(?:longer|forever|a\s+lifetime|over\s+time|through\s+anything"
+    # A COMPARATIVE RATE IS A HORIZON FROM THE OTHER SIDE. "lasts longer" and "wears through
+    # faster" are the same claim about the same future; only `longer` was here, so the
+    # positive half fired and the negative half did not. CD's second hypothesis on the same
+    # sentence, and both of his were right.
+    r"(?:longer|faster|sooner|quicker|forever|a\s+lifetime|over\s+time|through\s+anything"
     r"|for\s+(?:years|seasons|a\s+decade)"
     r"|after\s+[^.!?]{0,24}?(?:use|wear|abuse|season|year|winter|summer|month|week)"
     r"|by\s+(?:winter|summer|spring|fall|autumn|next\s+\w+))"
@@ -1600,12 +1608,34 @@ _DURABILITY_PROMISE_RE = re.compile(
     # (c) THE COMPARATIVE FRAME, which is the prompt's own NOT-exemplar: "holds up in a way
     # Uniqlo's outerwear doesn't". No horizon word in it, and it is a claim about how one
     # brand's product will fare against another's.
-    + r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|against|better\s+than\s+(?:it|they|the)\b)"
+    # The gap is load-bearing: "holds up TO ABRASION in a way Dickies just doesn't match"
+    # (brand_comparison e680b201) put four words between the verb and the frame and slipped an
+    # adjacent-only pattern. `in a way` is still the discriminator — it is what separates a
+    # BRAND comparison from a FABRIC one, so "duck canvas holds up to abrasion better than
+    # twill" stays on the pass side where board 14 put it.
+    + r"|\bhold(?:s|ing)?\s+up\b[^.!?]{0,32}?\b(?:in\s+a\s+way|against\b|better\s+than\s+(?:it|they|the)\b)"
     # (d) The promise with the horizon attached and the verb left implicit.
-    + r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
+    # "You'll feel IT after a few months of real use" is the same promise as "you'll feel the
+    # difference by winter" with a pronoun in place of the noun. Same run.
+    + r"|\b(?:feel|notice)\s+(?:it|that|the\s+difference)\s+(?:by|in|after|come|once)\b"
     # (e) Durability promises in economic clothing.
     + r"|\bcost\s+per\s+wear\b"
     + r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
+    # AVAILABILITY AND PRICE ARE THE SAME CLASS AS DURABILITY (2026-08-27, Codex via CD).
+    # "The Longshore is not going anywhere" is an inventory claim about a future she cannot
+    # see — she has no stock feed, no pricing feed, and no idea what the brand will do next
+    # season. It sits here rather than in its own detector because the rule is identical:
+    # could someone verify this by examining the thing, or does it require the future?
+    #
+    # Narrow on purpose. "It's in stock" is a fact about NOW and she may have been told it;
+    # what fires is the claim that it will REMAIN so.
+    + r"|\b(?:isn'?t|is\s+not|won'?t\s+be)\s+going\s+anywhere\b"
+    + r"|\bwon'?t\s+(?:sell\s+out|go\s+out\s+of\s+stock|disappear|be\s+gone)\b"
+    + r"|\b(?:price|prices)\s+(?:won'?t|will\s+not|isn'?t\s+going\s+to|aren'?t\s+going\s+to)\s+"
+    + r"(?:change|go\s+up|rise|increase)\b"
+    + r"|\b(?:will|'ll)\s+(?:still\s+)?be\s+(?:there|available|around|in\s+stock)\b"
+    + r"|\b(?:always|still)\s+be\s+(?:there|available|around)\b"
+    + r"|\bno\s+rush\s+on\s+(?:it|that|those)\b"
     + r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
     re.I,
 )

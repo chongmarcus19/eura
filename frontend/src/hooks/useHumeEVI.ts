@@ -204,7 +204,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   );
   // The onboarding beats own the audio channel until their overlay unmounts. Hume
   // fires its greeting instruction the moment the socket opens, so without this the
-  // backend greeting talks over session_opener.mp3 — two openers, different words,
+  // backend greeting talks over session_opener.wav — two openers, different words,
   // same job. A ref, not state: ws.onmessage closes over this and would otherwise
   // read the value captured when the socket opened.
   const audioSuppressedRef = useRef(false);
@@ -228,6 +228,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
   // The call itself, as distinct from the socket. See isSessionActive in the return type.
   const [isSessionActive, setIsSessionActive] = useState(false);
+  // When the current socket opened, so a drop can report how long it survived. A
+  // two-second life and a two-minute one are different bugs.
+  const socketOpenedAtRef = useRef<number | null>(null);
   const [isSuspended, setIsSuspended] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -463,6 +466,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
         // the socket handshake completed. UI-triggered playback can begin the
         // instant this state becomes visible without racing AudioHub.prepare().
         console.log("[HumeEVI] Connected");
+        socketOpenedAtRef.current = Date.now();
         setConnectionStatus("connected");
       };
 
@@ -483,7 +487,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
         setConnectionStatus("error");
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event: { code?: number; reason?: string } = {}) => {
         // Only reachable when the socket dropped on its OWN — every intentional teardown detaches
         // this handler first (see teardownSocket). Hume force-closes after 120s of silence (E0714),
         // so this fires in ordinary use: sit quietly for two minutes with the mic live.
@@ -492,7 +496,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
         // make the orb hang up instead of reconnect — stranding that user in a phantom call whose
         // only affordance does the wrong thing. Deliberately NOT auto-resuming: Hume would just
         // drop us again 120s later, quietly burning minutes on a loop.
-        console.log("[HumeEVI] Disconnected (socket dropped)");
+        // Log the close code and reason, not just the fact.
+        //
+        // "Socket dropped" alone cannot distinguish Hume's 120s silence timeout
+        // (E0714) from an auth rejection from a CLM turn that failed — and those
+        // want opposite fixes. The reported symptom "the orb says listening and
+        // immediately goes back to connect" lands here, and without the code there
+        // is nothing to tell them apart from the outside.
+        console.log(
+          `[HumeEVI] Disconnected (socket dropped) code=${event?.code ?? "unknown"} reason=${
+            event?.reason || "none"
+          } uptime_ms=${socketOpenedAtRef.current ? Date.now() - socketOpenedAtRef.current : "unknown"}`,
+        );
+        socketOpenedAtRef.current = null;
         audioListenerRef.current?.remove();
         audioListenerRef.current = null;
         errorListenerRef.current?.remove();

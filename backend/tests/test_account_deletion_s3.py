@@ -6,13 +6,18 @@ gone. 5.1.1(v) requires deletion of the account *and* its data, and migration
 057:15-20 rests its indefinite-retention ruling on "account deletion purging
 them like crops and embeddings" — a promise the code did not keep.
 
-Two things are pinned here: the sweep actually targets the prefix crops are
+Two things are pinned here: the sweep actually targets the prefixes objects are
 written under, and a failing sweep does not trap the user in their account.
+
+The reverse-search prefix joined the sweep later, when the privacy policy draft
+would otherwise have had to publish "account deletion cannot find these images".
+Making the claim true beat admitting the hole.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import sys
 from pathlib import Path
 
@@ -24,13 +29,23 @@ from services.storage import s3_storage
 
 
 class _FakePaginator:
+    """Serves pages per prefix, the way S3 does.
+
+    `pages` may be a plain list — which then belongs to the FIRST prefix asked
+    for, since most tests here care about one — or a {prefix: pages} dict when a
+    test needs both prefixes to return objects at once. An unlisted prefix yields
+    nothing, so a sweep of an empty prefix is modelled rather than doubled.
+    """
+
     def __init__(self, pages):
         self.pages = pages
         self.calls = []
 
     def paginate(self, **kwargs):
         self.calls.append(kwargs)
-        return iter(self.pages)
+        if isinstance(self.pages, dict):
+            return iter(self.pages.get(kwargs["Prefix"], []))
+        return iter(self.pages if len(self.calls) == 1 else [])
 
 
 class _FakeS3Client:
@@ -58,6 +73,10 @@ class _FakeUploader:
 def _install(monkeypatch, pages, errors=None) -> _FakeS3Client:
     client = _FakeS3Client(pages, errors)
     monkeypatch.setattr(s3_storage, "_get_uploader", lambda: _FakeUploader(client))
+    # deletion_targets reads the env directly; pin it so the test does not depend
+    # on whatever the developer happens to have in backend/.env.
+    monkeypatch.setenv("S3_BUCKET_NAME", "eura-test-bucket")
+    monkeypatch.delenv("AWS_S3_BUCKET", raising=False)
     return client
 
 
@@ -65,6 +84,70 @@ def test_prefix_matches_where_crops_are_actually_written():
     """upload_image keys on closet/{user_id}/{item_id}/{variant}.jpg. A sweep on
     "{user_id}/" — which is what the audit suggested — would match nothing."""
     assert s3_storage.user_prefix("u-123") == "closet/u-123/"
+
+
+def test_reverse_search_prefix_matches_where_temp_images_are_written():
+    """The temp uploader builds `reverse-search/{user_id}/{ts}_{uuid}.jpg`. If these
+    two ever disagree the sweep silently misses every temp image — and the privacy
+    policy's deletion claim goes quietly false."""
+    from utils.s3_uploader import reverse_search_user_prefix
+
+    assert s3_storage.reverse_search_prefix("u-123") == "reverse-search/u-123/"
+    assert reverse_search_user_prefix("u-123") == "reverse-search/u-123/"
+
+
+def test_both_prefixes_are_swept(monkeypatch):
+    """Closet crops AND leftover reverse-search temps. A lookup that crashes before
+    its `finally` leaves a temp object behind, so the sweep cannot assume they are
+    already gone."""
+    client = _install(monkeypatch, [])
+
+    s3_storage.delete_user_objects("u-7")
+
+    assert client.paginator.calls == [
+        {"Bucket": "eura-test-bucket", "Prefix": "closet/u-7/"},
+        {"Bucket": "eura-test-bucket", "Prefix": "reverse-search/u-7/"},
+    ]
+
+
+def test_separate_temp_bucket_is_swept_too(monkeypatch):
+    """S3_BUCKET_NAME and AWS_S3_BUCKET can name different buckets — closet crops go
+    to the first, temp images to the second."""
+    _install(monkeypatch, [])
+    monkeypatch.setenv("AWS_S3_BUCKET", "eura-temp-bucket")
+
+    assert s3_storage.deletion_targets("u-8") == [
+        ("eura-test-bucket", "closet/u-8/"),
+        ("eura-temp-bucket", "reverse-search/u-8/"),
+    ]
+
+
+def test_one_bucket_two_prefixes_is_two_targets(monkeypatch):
+    """The usual deployment: both kinds of object in one bucket. That is two
+    targets under disjoint prefixes — not a duplicate scan of the same ground."""
+    _install(monkeypatch, [])
+    monkeypatch.setenv("AWS_S3_BUCKET", "eura-test-bucket")
+
+    assert s3_storage.deletion_targets("u-8") == [
+        ("eura-test-bucket", "closet/u-8/"),
+        ("eura-test-bucket", "reverse-search/u-8/"),
+    ]
+
+
+def test_objects_under_both_prefixes_are_counted_together(monkeypatch):
+    """The count delete_account logs has to cover both sweeps. If it only ever
+    reported the closet prefix, a leftover temp image would be deleted silently
+    and the log would understate what was removed."""
+    client = _install(
+        monkeypatch,
+        {
+            "closet/u-5/": [{"Contents": [{"Key": f"closet/u-5/item-{i}/original.jpg"} for i in range(3)]}],
+            "reverse-search/u-5/": [{"Contents": [{"Key": "reverse-search/u-5/20260826_abc12345.jpg"}]}],
+        },
+    )
+
+    assert s3_storage.delete_user_objects("u-5") == 4
+    assert [len(b) for b in client.deleted_batches] == [3, 1]
 
 
 def test_deletes_every_page_and_reports_the_count(monkeypatch):
@@ -76,7 +159,7 @@ def test_deletes_every_page_and_reports_the_count(monkeypatch):
     client = _install(monkeypatch, pages)
 
     assert s3_storage.delete_user_objects("u-1") == 4
-    assert client.paginator.calls == [{"Bucket": "eura-test-bucket", "Prefix": "closet/u-1/"}]
+    assert client.paginator.calls[0] == {"Bucket": "eura-test-bucket", "Prefix": "closet/u-1/"}
     assert [len(b) for b in client.deleted_batches] == [3, 1]
 
 
@@ -126,6 +209,39 @@ def test_s3_sweep_runs_before_the_database_cascade(monkeypatch):
 
     assert result["success"] is True
     assert order == ["s3", "db"]
+
+
+def test_deletion_survives_boto3_being_unimportable(monkeypatch):
+    """The bug this pins was in the FAILURE LOG, not the sweep.
+
+    delete_account's `except` handler names both prefixes, and it reaches the
+    reverse-search one through `from utils.s3_uploader import ...`. While that
+    module imported boto3 at the top, an ImportError there raised INSIDE the
+    handler and propagated out of delete_account — the account could not be
+    deleted, which is the one thing 5.1.1(v) does not forgive. Reproduced by
+    evicting the module from the import cache and poisoning boto3, so the import
+    is genuinely re-attempted rather than served from cache.
+    """
+    import utils.s3_uploader
+
+    monkeypatch.setitem(sys.modules, "boto3", None)
+    monkeypatch.delitem(sys.modules, "utils.s3_uploader")
+    monkeypatch.delitem(sys.modules, "botocore.exceptions", raising=False)
+
+    # Prove the poison actually bites: importing boto3 now fails.
+    with pytest.raises(ImportError):
+        importlib.import_module("boto3")
+
+    def _boom(user_id):
+        raise ImportError("No module named 'boto3'")
+
+    result, order = _run_delete_account(monkeypatch, _boom)
+
+    assert result["success"] is True, "a missing boto3 must not trap the user in their account"
+    assert order == ["s3", "db"]
+
+    # And the prefix helper — the thing the log line calls — still resolved.
+    assert utils.s3_uploader.reverse_search_user_prefix("u-9") == "reverse-search/u-9/"
 
 
 def test_a_failed_sweep_does_not_block_deletion(monkeypatch):

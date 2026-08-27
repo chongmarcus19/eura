@@ -7,12 +7,12 @@ import {
   TouchableOpacity,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
   Platform,
   Keyboard,
+  type KeyboardEvent,
   Linking,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
 import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "lucide-react-native";
@@ -44,6 +44,7 @@ import { FirstSessionStage } from "../components/onboarding/FirstSessionStage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
 import { ReferenceCard } from "../components/ui/ReferenceCard";
+import * as Haptics from "expo-haptics";
 import { EURA_AUDIO } from "../assets/euraAudio";
 
 interface Message {
@@ -58,10 +59,11 @@ interface Message {
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
 const FIRST_SESSION_OPENER =
   "Let's get to know your style a little better. What do you usually throw on most days?";
-const FIRST_SESSION_OPENER_MS = 4_824;
+const FIRST_SESSION_OPENER_MS = 4_400;
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
   const { setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
@@ -192,6 +194,13 @@ export function LiveScreen() {
     if (beatsEligible && asset != null) void prepareBundledPcmWav(asset);
   }, [beatsEligible, prepareBundledPcmWav]);
 
+  // Prewarm the connect cue on mount. Decoding it at play time would land the chime
+  // after the moment it is meant to mark.
+  useEffect(() => {
+    const asset = EURA_AUDIO.cues.sessionReadyPcm();
+    if (asset != null) void prepareBundledPcmWav(asset);
+  }, [prepareBundledPcmWav]);
+
   const beats = useOnboardingBeats({
     active: beatsEligible,
     setMicPaused,
@@ -199,6 +208,8 @@ export function LiveScreen() {
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
   const isOnboardingExperienceActive = areBeatsActive || firstSessionStageActive;
+  const isFirstSessionOpenerHoldingMic =
+    firstSessionStageActive && !areBeatsActive && firstSessionOpenerState !== "done";
   // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
   // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
   // itself while beats run. Board first-session-coaching #1 issue 4.
@@ -443,8 +454,8 @@ export function LiveScreen() {
     // clips play. Eura IS on screen then, so without this clause the effect
     // would immediately undo that suppression and the mic would listen to her
     // own voice — with AEC treating it as far-end speech.
-    setMicPaused(!isEuraOnScreen || areBeatsActive);
-  }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
+    setMicPaused(!isEuraOnScreen || areBeatsActive || isFirstSessionOpenerHoldingMic);
+  }, [isEuraOnScreen, areBeatsActive, isFirstSessionOpenerHoldingMic, setMicPaused]);
 
   // The beats own the speaker for exactly as long as their overlay is up. Hume's
   // automatic greeting stays suppressed; once this releases, the private opener
@@ -490,6 +501,7 @@ export function LiveScreen() {
       openerDoneTimerRef.current = setTimeout(() => {
         openerDoneTimerRef.current = null;
         setFirstSessionOpenerState("done");
+        console.log("[onboarding] first_session_mic_released=true");
       }, FIRST_SESSION_OPENER_MS);
     })();
   }, [
@@ -501,6 +513,54 @@ export function LiveScreen() {
     sendAssistantInput,
     playBundledPcmWav,
   ]);
+
+  /**
+   * "The mic is live now" — a haptic and a short chime the instant the session connects.
+   *
+   * Until this, a returning user tapping the orb got two to three seconds of
+   * "Connecting to Eura…", then the word "listening", then silence. There was no
+   * greeting on any axis: the frontend's "Hi, I'm Eura" card is dead code
+   * (showGreeting is never set true) and the backend deliberately answers Hume's
+   * chat-start instruction with an empty chunk. So nothing marked the moment the
+   * microphone actually opened.
+   *
+   * READ THIS BEFORE ADDING A SPOKEN OPENER. The chime is a TRANSPORT signal, not a
+   * relationship one. It says the socket is up; it says nothing about Eura
+   * remembering you, and it should never be mistaken for having answered that
+   * question. If a memory-grounded spoken opener ships, both would fire on this same
+   * event — and the chime is the one that yields.
+   *
+   * Keyed on chatId rather than a boolean ref. connectionStatus returns to
+   * "connected" after any reconnect on a flaky network: a ref that never resets
+   * would leave a reconnected user with no cue at all (reading as a dead mic), and
+   * one that resets on disconnect would chime repeatedly through a bad connection.
+   * One chatId is one real session, so this is exactly one cue per session.
+   */
+  const connectCuePlayedForChatRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (connectionStatus !== "connected" || !chatId) return;
+    if (connectCuePlayedForChatRef.current === chatId) return;
+
+    connectCuePlayedForChatRef.current = chatId;
+    // Wrapped in try/catch, not just .catch(). If the native module is missing from
+    // the running binary, impactAsync throws SYNCHRONOUSLY — there is no promise to
+    // attach a rejection handler to, and the throw would take the rest of this
+    // effect (the chime) down with it.
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
+    } catch {
+      // No haptics engine on this build or device. The chime still carries the signal.
+    }
+    // The CHIME is skipped during onboarding and the first session, which play their
+    // own authored spoken opener — two sounds on one beat. The HAPTIC above is not
+    // skipped: it is silent, so it cannot collide, and a first-time user is exactly
+    // who most needs telling that the microphone is live.
+    if (areBeatsActive || firstSessionStageActive) return;
+    const asset = EURA_AUDIO.cues.sessionReadyPcm();
+    // Native enqueue, not expo-audio — expo-audio is released before Hume takes the
+    // audio graph, so it cannot play anything while a session is live.
+    if (asset != null) void playBundledPcmWav(asset);
+  }, [connectionStatus, chatId, areBeatsActive, firstSessionStageActive, playBundledPcmWav]);
 
   useEffect(
     () => () => {
@@ -673,6 +733,55 @@ export function LiveScreen() {
     return () => showSub.remove();
   }, [interactionMode, scrollChatToBottom]);
 
+  /**
+   * Keyboard clearance, measured rather than derived.
+   *
+   * This used to be a KeyboardAvoidingView. RN's implementation stores its own
+   * frame from onLayout — which is PARENT-relative — and subtracts a
+   * WINDOW-absolute keyboard Y, so anything between it and the window (here: a
+   * SafeAreaView's paddingTop, and the tab bar below) silently skews the result.
+   * keyboardVerticalOffset then becomes a fudge factor you have to keep re-guessing
+   * per device.
+   *
+   * measureInWindow gives the container's true bottom in the same coordinate space
+   * the keyboard reports, so the padding is just the overlap between the two. No
+   * inset arithmetic, no tab-bar constant, nothing to re-tune on a new screen size.
+   *
+   * Measuring is stable under its own padding: the container is flex:1, so
+   * paddingBottom insets its children without changing its own frame.
+   */
+  const chatContainerRef = useRef<View>(null);
+  const [keyboardClearance, setKeyboardClearance] = useState(0);
+
+  useEffect(() => {
+    if (interactionMode !== "text") {
+      setKeyboardClearance(0);
+      return;
+    }
+
+    const applyFrame = (event: KeyboardEvent) => {
+      const keyboardTop = event.endCoordinates.screenY;
+      const node = chatContainerRef.current;
+      if (!node) return;
+      node.measureInWindow((_x, y, _width, height) => {
+        const containerBottom = y + height;
+        setKeyboardClearance(Math.max(0, containerBottom - keyboardTop));
+      });
+    };
+    const clear = () => setKeyboardClearance(0);
+
+    // willShow/willChangeFrame so the padding moves with the keyboard animation
+    // rather than snapping after it. didShow is the Android-safe backstop.
+    const subs = [
+      Keyboard.addListener("keyboardWillShow", applyFrame),
+      Keyboard.addListener("keyboardWillChangeFrame", applyFrame),
+      Keyboard.addListener("keyboardDidShow", applyFrame),
+      Keyboard.addListener("keyboardWillHide", clear),
+      Keyboard.addListener("keyboardDidHide", clear),
+    ];
+    return () => subs.forEach((sub) => sub.remove());
+  }, [interactionMode]);
+
   // No camera-permission gate here on purpose — voice must work whether or not she can ever see.
 
   return (
@@ -808,11 +917,7 @@ export function LiveScreen() {
                     </Text>
                   </TouchableOpacity>
                 )}
-                <KeyboardAvoidingView
-                  style={{ flex: 1 }}
-                  behavior={Platform.OS === "ios" ? "padding" : "height"}
-                  keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
-                >
+                <View ref={chatContainerRef} style={{ flex: 1, paddingBottom: keyboardClearance }}>
                   <FlatList
                     ref={chatListRef}
                     data={chatMessages}
@@ -820,6 +925,7 @@ export function LiveScreen() {
                     keyExtractor={chatKeyExtractor}
                     contentContainerStyle={{ paddingTop: 8, paddingBottom: 16 }}
                     keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="interactive"
                     showsVerticalScrollIndicator={false}
                     ListEmptyComponent={
                       isChatLoading ? (
@@ -847,10 +953,16 @@ export function LiveScreen() {
                     attachment={chatAttachment}
                     onRemoveAttachment={() => setChatAttachment(null)}
                     isSending={isChatSending}
-                    bottomInset={0}
+                    /*
+                      The tab bar normally supplies the home-indicator clearance, but
+                      RootNavigator hides it whenever the onboarding experience is
+                      active. With a hardcoded 0 the input row sat flush on the
+                      indicator during the beats and the first session stage.
+                    */
+                    bottomInset={isOnboardingExperienceActive ? insets.bottom : 0}
                     onFocusInput={() => scrollChatToBottom(false)}
                   />
-                </KeyboardAvoidingView>
+                </View>
               </View>
             )}
 

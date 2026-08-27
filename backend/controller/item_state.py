@@ -1735,7 +1735,15 @@ def folding_keys(candidate_keys, key: str, *, inclusive: bool) -> list[str]:
     return out
 
 
-def may_rename(row_key: str, row_name: str, incoming_key: str, incoming_name: str) -> bool:
+def may_rename(
+    row_key: str,
+    row_name: str,
+    incoming_key: str,
+    incoming_name: str,
+    *,
+    by: str = "user",
+    row_by: str = "user",
+) -> bool:
     """May `incoming_name` replace `row_name` on the row keyed `row_key`?
 
     THE RULE, ONCE: a rename may ADD an identifying component and may never DELETE
@@ -1766,6 +1774,21 @@ def may_rename(row_key: str, row_name: str, incoming_key: str, incoming_name: st
     lived in `item_extractor.merge` — which is the path production actually takes, so
     the fix that closed S1.1 on the harness path left it open on the live one and the
     flannel kept renaming itself in real runs. Two sites, one rule, one function.
+
+    `by` IS THE THIRD AXIS AND IT ARRIVED LAST (2026-08-26). The rule above is about what a
+    rename does to the NAME — add a component, never delete one — and it had nothing to say
+    about who supplied the component. `celebrity_decode` f75e9257 is what that costs:
+
+        T1  OWNS: a heavyweight tee                  (seeded closet)
+        T2  EURA: "the consistent through-line is a RELAXED heavyweight tee"
+            OWNS: relaxed heavyweight tee            <- SAME ROW, still `closet`
+
+    Provenance held — the row never became `user` — and the NAME still took an adjective he
+    never said, from her own prose, on a garment he really does own. A recap reads the name.
+    CD called it the fifth laundering shape: the row is real and the adjective is invented.
+
+    So an ADDING rename now requires that the words came from HIM. A rename that neither adds
+    nor deletes is wording and is allowed from either side.
     """
     if not isinstance(incoming_name, str) or len(incoming_name) <= len(row_name or ""):
         return False
@@ -1774,6 +1797,19 @@ def may_rename(row_key: str, row_name: str, incoming_key: str, incoming_name: st
     if row_colour and not in_colour:
         return False
     if row_subtype and not in_subtype:
+        return False
+    # SHE MAY NOT RENAME A GARMENT THAT IS NOT HERS. Scoped by the ROW's provenance rather
+    # than by which component changed, and that is the correction: I tried the component test
+    # first and it does not fire, because `_phrase_key` cannot see the word that was added.
+    # "heavyweight tee" and "relaxed heavyweight tee" are BOTH `::tee` — "relaxed" is neither
+    # a colour nor a subtype, so the key is identical and there is nothing for a component
+    # check to compare. The adjective is invisible to the very thing that would have caught it.
+    #
+    # So the rule is about ownership of the words: a row he raised, or one the closet did,
+    # keeps the name it was given. She may still rename a row SHE raised — elaborating her own
+    # proposal from "chelseas" to "black chelsea boots" is her sentence getting more specific,
+    # and there is no claim about him in it.
+    if by == "eura" and row_by != "eura":
         return False
     return True
 
@@ -1847,7 +1883,7 @@ def _touch(
         #   chelseas    -> black chelsea boots  :chelsea:boot -> black:chelsea:boot -> allow
         # See `may_rename`. Both axes, and the same function `item_extractor.merge`
         # calls — the two used to be separate copies and only one of them was fixed.
-        if may_rename(st.key, st.name, key, phrase):
+        if may_rename(st.key, st.name, key, phrase, by=raised_by, row_by=st.raised_by):
             st.name = phrase
         if occasion and not st.occasion:
             st.occasion = occasion

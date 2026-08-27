@@ -168,6 +168,13 @@ _HANDLER_TIMEOUTS = {
     "shop_for_item": 25,
 }  # Default for unlisted handlers (e.g. _handle_unclear_request): 15s
 
+# Ceiling on the item-extraction leg of the intent gather (seconds). It rides along
+# with classification precisely because it is normally the FASTER of the two and so
+# costs the turn nothing — but nothing enforced that, and on 2026-08-27 a retrying
+# OpenAI call stretched it to 21s and took a voice turn hostage. Set well clear of
+# the healthy band (~0.55-2.95s observed) so it fires only on a genuine stall.
+_EXTRACT_TIMEOUT_SEC = 4.0
+
 # 2026-05-27: Fix 2 — intents that justify staying in ConversationFlow.RATING.
 # When the classified intent isn't one of these and the flow is RATING, the
 # user has moved on; the flow is reset to IDLE so a stuck rating context (often
@@ -1187,16 +1194,39 @@ class MiraController(
                         ),
                         _timed(
                             "extract",
-                            _extract_items(
-                                user_input,
-                                turn=_turn_no,
-                                occasion=(self.fsm.occasion if self.fsm else None),
+                            # BOUNDED. "Free in wall-clock" holds only while extraction is the
+                            # faster leg; it has no floor of its own. On 2026-08-27 an OpenAI
+                            # retry made this leg 20,970ms on a two-word voice turn ("Ja.") whose
+                            # classification had already finished in 446ms — the gather waits for
+                            # the slower leg, so the user sat in silence for 21 seconds. The cap
+                            # is well above every healthy observed value (~550-2,950ms) so a normal
+                            # turn never notices it. On timeout asyncio.wait_for cancels the call
+                            # and the TimeoutError lands in the return_exceptions=True gather,
+                            # which is already read as None -> _observe_user_item_state runs the
+                            # deterministic path. Item state degrades; the turn still ships.
+                            asyncio.wait_for(
+                                _extract_items(
+                                    user_input,
+                                    turn=_turn_no,
+                                    occasion=(self.fsm.occasion if self.fsm else None),
+                                ),
+                                timeout=_EXTRACT_TIMEOUT_SEC,
                             ),
                         ),
                         return_exceptions=True,
                     )
                     if isinstance(intents, BaseException):
                         raise intents
+                    if isinstance(_extracted, BaseException):
+                        # Never fatal — item state falls back to the deterministic
+                        # _observe_user_item_state path below. Logged loudly for the
+                        # timeout case because that one cost the turn real seconds.
+                        logger.warning(
+                            f"[PIPELINE] stage=extract | status="
+                            f"{'timeout' if isinstance(_extracted, asyncio.TimeoutError) else 'error'} | "
+                            f"session={self.state.session_id} | after_ms={_leg_ms.get('extract', 0):.0f} | "
+                            f"detail={_extracted!r}"
+                        )
                     self._extracted_items = None if isinstance(_extracted, BaseException) else _extracted
 
                 # 2026-05-27: Fix 2 — multi-intent → single-intent resolve.
@@ -1837,6 +1867,13 @@ class MiraController(
                 # is the cry-wolf failure. These fire only when the user's words left
                 # the blank she filled.
                 _history_text = " ".join((h.get("user") or "") for h in (self.state.conversation_history or []))
+                # 2026-08-27 — SHE FORGOT SHE WAS THE ONE BEING REJECTED. `rejects_taste` T3
+                # reproduced "What did she suggest?" on three of three runs, about her OWN
+                # recommendation two turns earlier. Ungated on occasion, unlike
+                # `invented_third_party` above, because it reads the attributed-advice frame
+                # rather than every pronoun — see its docstring for why that distinction is
+                # what makes it safe to run everywhere.
+                _rw.detect_self_reference_confusion(final_response, user_input, _history_text)
                 _rw.detect_assumed_gender(final_response, user_input, _history_text)
                 _rw.detect_invented_environment(
                     final_response,

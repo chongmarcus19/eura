@@ -290,6 +290,9 @@ def _blank_capture() -> dict:
         # GOAL 4 (2026-08-26) — questions after the first, in ONE turn. Distinct from
         # `repeat_questions`, which is the cross-turn pass and cannot see this at all.
         "extra_questions": [],
+        # 2026-08-27 — she attributed her own prior suggestion to a third party who does not
+        # exist. A conversation-grounding error, not a fashion one.
+        "self_reference": [],
         # E5 — the store noun. Declared here rather than created on first write, for the
         # reason the block above gives: a turn where it did not fire must read as
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
@@ -2512,6 +2515,82 @@ def _mirror_ngrams(text: str) -> set[str]:
 #: A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A THIRD PARTY (2026-08-25).
 #:
 #: FOUND THE MOMENT THE TRANSPORT WAS REPAIRED, AND IT IS THE REASON THAT REPAIR MATTERED
+#: SHE FORGOT THAT SHE WAS THE ONE BEING REJECTED (2026-08-27, Codex review via CD).
+#:
+#: `rejects_taste` T3, and it is not a stochastic slip — it reproduces on THREE of three runs
+#: of that pack, on the same turn, against the same user line:
+#:
+#:     USER: still not feeling it. i'm not trying to dress like an accountant on the weekend
+#:     EURA: What did she suggest?
+#:     EURA: What did she actually suggest? Walk me through it and we'll fix it.
+#:     EURA: What did she actually suggest? That'll tell me where to take it.
+#:
+#: There is no "she". Eura made the recommendation the user is rejecting, two turns earlier,
+#: and then asked him what some other stylist had said. A conversation-grounding error rather
+#: than a fashion one: the model lost track that IT is the party under criticism.
+#:
+#: WHY `detect_invented_third_party` DOES NOT COVER IT, having checked before building. That
+#: detector already matches `she` here — but only with `sensitive=True`, which is gated on a
+#: BEREAVEMENT occasion, and `rejects_taste` is not one. Its own docstring explains why it
+#: cannot simply be ungated: firing on any pronoun in any session is the cry-wolf failure,
+#: because clothes pronominalise exactly like people.
+#:
+#: So this is the narrow sibling rather than a widening. What it catches is not a pronoun, it
+#: is an ATTRIBUTED SUGGESTION — a third party named as the SOURCE OF STYLING ADVICE — which
+#: is a shape ordinary sessions do not produce by accident, and which is always wrong when the
+#: user has established nobody.
+_ATTRIBUTED_ADVICE_RE = re.compile(
+    # "what did she suggest", "which did they pick"
+    r"\b(?:what|which|why)\s+(?:did|does|would)\s+(?:she|he|they)\s+"
+    r"(?:actually\s+|originally\s+)?(?:suggest|recommend|say|said|pick|choose|put|tell|want)\b"
+    # "she suggested", "he told you to", "they picked"
+    r"|\b(?:she|he|they)\s+(?:suggested|recommended|picked|chose|styled|told\s+you|put\s+you)\b"
+    # A named stylist who does not exist.
+    r"|\byour\s+(?:last\s+|other\s+|previous\s+|old\s+)?(?:stylist|consultant|advisor|adviser)\b"
+    r"|\bwhoever\s+(?:suggested|recommended|picked|told|styled|put)\b",
+    re.I,
+)
+
+#: A person the USER has put in the conversation. Deliberately wider than the pronoun list —
+#: if he mentioned a girlfriend, a coworker or a shop assistant at any point, "what did she
+#: suggest" is a real question about a real person and must not fire.
+_ESTABLISHED_PERSON_RE = re.compile(
+    r"\b(?:she|he|they|her|him|them|his|hers|their"
+    r"|girlfriend|boyfriend|partner|wife|husband|spouse|friend|mate|colleague|coworker"
+    r"|stylist|assistant|sister|brother|mother|father|mum|mom|dad|cousin|aunt|uncle"
+    r"|someone|somebody|guy|woman|man|people)\b",
+    re.I,
+)
+
+
+def detect_self_reference_confusion(response: str, user_text: str = "", history: str = "") -> list[str]:
+    """She attributed her OWN prior suggestion to a third party who does not exist.
+
+    Detect-only, and unconditional on occasion — unlike `invented_third_party`, which has to
+    be bereavement-gated because it reads every pronoun. This reads only the attributed-advice
+    frame, which is rare enough to be safe everywhere and is the one place a phantom stylist
+    can appear.
+
+    Silent the moment the user has established ANY person. If he mentioned a girlfriend or a
+    shop assistant, "what did she suggest" is a real question about a real person, and the
+    under-fire is deliberate: this exists to catch her inventing a source, not to police
+    pronouns she was handed.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        said = f"{user_text or ''} {history or ''}"
+        if _ESTABLISHED_PERSON_RE.search(said):
+            return []
+        hits = [m.group(0) for m in _ATTRIBUTED_ADVICE_RE.finditer(response)]
+        if hits:
+            logger.warning("[SELF_REFERENCE] she attributed her own suggestion to a third party: %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("self_reference", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
 #: MORE THAN THE FINDING IT WAS BUILT FOR. `invented_third_party` is a HARD gate that had
 #: never reached a scorecard, so nobody had ever seen what it does. On the first sweep
 #: where it could speak, it failed BOTH funeral packs — for garments:

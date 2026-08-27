@@ -473,6 +473,10 @@ class CoachScorecard:
     # REPORTED: a cut question is the rule WORKING, so a non-zero number is a finding about
     # the generator rather than a failure of the run.
     repaired_extra_questions: list[str] = field(default_factory=list)
+    # 2026-08-27 — she attributed her own prior suggestion to a third party who does not
+    # exist. REPORTED rather than gated on its first round: the detector is new and a run
+    # that fails on a brand-new detector's first false positive is a run nobody trusts.
+    self_reference: list[str] = field(default_factory=list)
     # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
     # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
     # the clearest trust signal in a session, and adding to it says you were not
@@ -954,6 +958,7 @@ class CoachScorecard:
             "unqualified_currency": self.unqualified_currency,
             "durability_promises": self.durability_promises,
             "repaired_extra_questions": self.repaired_extra_questions,
+            "self_reference": self.self_reference,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -1056,6 +1061,13 @@ class CoachScorecard:
             )
             for r in self.restatements:
                 lines.append(f"                       - {r}")
+        if self.self_reference:
+            lines.append(
+                f"  self-reference     {len(self.self_reference)} turn(s) credited her own "
+                "suggestion to a third party who does not exist"
+            )
+            for ref in self.self_reference:
+                lines.append(f"                       - {ref}")
         if self.repaired_extra_questions:
             lines.append(
                 f"  extra asks cut     {len(self.repaired_extra_questions)} "
@@ -1650,6 +1662,8 @@ def score_coach_run(
             card.repaired_repeat_questions.append(f"T{n}: {q}")
         for q in rw.get("extra_questions") or []:
             card.repaired_extra_questions.append(f"T{n}: {q}")
+        for ref in rw.get("self_reference") or []:
+            card.self_reference.append(f'T{n}: "{ref}"')
         for r in rw.get("restatements") or []:
             card.restatements.append(f"T{n}: {r}")
         for e in rw.get("unassembled_endorsements") or []:

@@ -14,8 +14,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+
+from api.errors import format_validation_message
 
 # Load environment variables
 env_path = Path(__file__).parent.parent / ".env"
@@ -428,7 +431,73 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"MiraController warm-up failed (will retry on first request): {e}")
 
-    asyncio.create_task(_warmup_mira())
+    async def _warmup_intent_client():
+        """Open the classifier's HTTPS connection before a user is waiting on it.
+
+        The singleton OpenAIClient is built lazily on the first classify, so turn 1
+        pays client construction + DNS + TLS inside the turn. Measured on the
+        2026-08-27 trace: classify_ms=2299 on the session's first real utterance
+        against 868-1048ms on every turn after it. Same call, ~1.3s of it setup.
+        One throwaway completion here moves that cost off the user's clock.
+        """
+        try:
+            from controller.intent_classifier import _get_intent_client
+
+            await _get_intent_client().analyze_with_text_async("ping", max_tokens=1)
+            logger.info("Intent classifier connection warmed up")
+        except Exception as e:
+            logger.warning(f"Intent client warm-up failed (non-fatal): {e}")
+
+    async def _warmup_coaching_cache():
+        """Write the coaching prompt's stable core into Anthropic's prompt cache.
+
+        The core block is ~17k tokens and identical for every user and every turn
+        (prefix_hash core:7fbf5fb9 across the whole trace) — but the first request
+        after a container start finds it cold and pays cache_write on all of it:
+        coaching_latency_ms=3195 with cache_read=0, against 2102 once the core and
+        tail are both resident. Sending the same core text here makes the cache
+        entry before anyone connects.
+
+        Deliberately narrow: only the CORE block is warmable. The conditional tail
+        varies with camera/FSM/taste state and the per-turn suffix changes every
+        turn by design, so neither is a startup concern. Anthropic's ephemeral
+        cache lives ~5 minutes, which covers the post-deploy window this exists
+        for; after that real traffic keeps it warm on its own.
+        """
+        try:
+            from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
+
+            core = PersonaClient._core_section_body()
+            if not core:
+                logger.warning("Coaching cache warm-up skipped — no core prompt sections")
+                return
+            # core + a non-empty tail + the marker, so _anthropic_system_blocks takes
+            # the three-block path and the FIRST cached block is byte-identical to the
+            # one a real turn sends. A different split would cache a different prefix
+            # and buy nothing.
+            system_message = f"{core}\n\n[warmup]{_SESSION_CONTEXT_MARKER}\nwarmup"
+            await PersonaClient(task="persona_response").analyze_with_text_async(
+                "ping", max_tokens=1, system_message=system_message
+            )
+            logger.info("Coaching prompt cache warmed up")
+        except Exception as e:
+            logger.warning(f"Coaching cache warm-up failed (non-fatal): {e}")
+
+    async def _warmup_llm_paths():
+        # After the controller import chain, because both callees import through it.
+        await _warmup_mira()
+        # Concurrent: independent providers, and neither blocks serving.
+        await asyncio.gather(
+            _warmup_intent_client(),
+            _warmup_coaching_cache(),
+            return_exceptions=True,
+        )
+
+    if os.getenv("DISABLE_LLM_WARMUP", "").strip().lower() in {"1", "true"}:
+        logger.info("LLM warm-up disabled (DISABLE_LLM_WARMUP)")
+        asyncio.create_task(_warmup_mira())
+    else:
+        asyncio.create_task(_warmup_llm_paths())
 
     yield
 
@@ -542,6 +611,34 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         status_code=exc.status_code,
         content={"success": False, "error": exc.detail, "code": error_code},
         headers={k: v for k, v in (exc.headers or {}).items() if k != "X-Error-Code"},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return request-validation failures in the app's own envelope.
+
+    FastAPI's built-in handler answers `{"detail": [ {...}, ... ]}` — an ARRAY,
+    and the one response in the app that did not match the documented
+    `{success, data, error}` contract. The iOS client reads
+    `data?.detail || data?.error`, so the array won first and reached
+    `new ApiError(array)`, which stringifies to "[object Object]". A user who
+    typed a short password was told, literally, "[object Object]".
+
+    Scope note: registered app-wide, so it changes the 422 body for every route.
+    That is the point — a 422 was the only response still off-contract. The Hume
+    CLM endpoint is unaffected: `chat_completions` takes a bare `Request` with no
+    Pydantic model and no path/query params, parses the body in its own
+    try/except, and answers 401/400 itself, so RequestValidationError cannot fire
+    on it. See tests/test_password_policy.py::TestClmUnaffected.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "error": format_validation_message(exc.errors()),
+            "code": "VALIDATION_ERROR",
+        },
     )
 
 

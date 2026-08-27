@@ -7,6 +7,8 @@ real brand; `_dedup` collapses the same product across retailers while keeping d
 colorways and models. No network, no engine, no LLM.
 """
 
+import pytest
+
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -601,3 +603,136 @@ def test_a_title_that_will_not_resolve_is_kept_rather_than_dropped():
         [_T("Mule ~ Natural Calf Leather"), _T("Service Boot")], rc._query_constraints("boots")
     )
     assert len(kept) == 2
+
+
+# ---------------------------------------------------------------------------
+# THE BRAND STEER (2026-08-26, CD's validation wave — shop_live 6fe399ba T3).
+#
+#   USER: any chance you can find something like that from taylor stitch
+#   EURA: What are you hunting for? Name the piece and I'll pull some options.
+#
+# He named a HOUSE and referred to the jacket under discussion, two turns running. A brand
+# steer is an adjustment to the prior query — the same shape as a colour or a material — and
+# it was the one adjustment shape with no branch, so it fell through to normal extraction,
+# found no garment noun, and deflected.
+#
+# Worse than a miss: on the same pack that morning she searched Taylor Stitch and narrated the
+# miss honestly, which is better. And a question that does not change the recommendation, asked
+# instead of acting, is exactly what Goal 4 exists to suppress.
+# ---------------------------------------------------------------------------
+
+PRIOR = "lightweight jacket for spring"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "any chance you can find something like that from taylor stitch",
+        "anything from taylor stitch",
+        "same thing but taylor stitch",
+    ],
+)
+def test_a_brand_steer_adjusts_the_prior_query(said):
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query(said, PRIOR) == f"Taylor Stitch {PRIOR}"
+
+
+def test_the_brand_is_not_doubled_if_the_prior_already_carries_it():
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    prior = "Taylor Stitch lightweight jacket"
+    assert _maybe_adjust_prior_query("anything else from taylor stitch", prior) == prior
+
+
+def test_the_other_adjustment_shapes_still_take_their_own_branch():
+    """The brand branch sits after the attribute ones and before the general one, so a colour
+    or material steer is unaffected and a bare re-search still reuses the prior verbatim."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("in olive", PRIOR) == f"olive {PRIOR}"
+    assert _maybe_adjust_prior_query("show me more", PRIOR) == PRIOR
+    assert _maybe_adjust_prior_query("cheaper ones", PRIOR) == PRIOR
+
+
+def test_a_brand_with_no_prior_turn_is_not_an_adjustment():
+    """Nothing to adjust. The normal extraction path owns a first-mention brand query."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("anything from taylor stitch", None) is None
+
+
+def test_a_named_garment_is_still_a_fresh_search_even_with_a_brand():
+    """A type switch is not an adjustment — "taylor stitch chinos" is a new request, and the
+    guard that bails on a garment noun runs before every branch including this one."""
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    assert _maybe_adjust_prior_query("taylor stitch chinos instead", PRIOR) is None
+
+
+# ---------------------------------------------------------------------------
+# THE SAME FIVE PRODUCTS, TWICE (2026-08-27, Codex via CD — shop_live T2).
+#
+#   USER: the second one's closer to what i had in mind. why that one over the others
+#
+# A question ABOUT the picks, answered with the identical five products drawn again
+# underneath. Cross-turn dedup covered reference cards; nothing covered product results.
+#
+# The signature is stored rather than the rows, and NOT cleared fire-time — for the same
+# reason `last_shop_query` is not. `last_shop_products` is wiped at the start of every shop
+# turn so the async-bridge window reads empty, which means by narration time there would be
+# nothing left to compare against.
+# ---------------------------------------------------------------------------
+
+
+def test_the_same_products_in_a_different_order_are_the_same_set():
+    """A re-rank is not new information to a user who has already seen all five."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    rows = [
+        {"product_url": "https://a/1", "brand": "A", "title": "One"},
+        {"product_url": "https://b/2", "brand": "B", "title": "Two"},
+    ]
+    assert _shop_result_signature(rows) == _shop_result_signature(list(reversed(rows)))
+
+
+def test_a_different_set_gets_a_different_signature():
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    rows = [{"product_url": "https://a/1"}, {"product_url": "https://b/2"}]
+    assert _shop_result_signature(rows) != _shop_result_signature(rows[:1])
+
+
+def test_rows_with_no_url_still_key_on_brand_and_title():
+    """Open-web rows do not always carry a resolvable product_url; a set of them is still a
+    set the user has seen."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    assert _shop_result_signature([{"brand": "Taylor Stitch", "title": "The Longshore"}])
+    assert _shop_result_signature([{"brand": "A", "title": "X"}]) != _shop_result_signature(
+        [{"brand": "A", "title": "Y"}]
+    )
+
+
+def test_nothing_to_identify_is_the_empty_signature():
+    """An empty signature must never compare equal to a real one, or an empty search would
+    suppress the next real strip."""
+    from controller.handlers.chat_handlers import _shop_result_signature
+
+    assert _shop_result_signature([]) == ""
+    assert _shop_result_signature(None) == ""
+    assert _shop_result_signature([{"brand": "", "title": ""}]) == ""
+
+
+def test_the_signature_clears_with_the_rest_of_the_session():
+    """A fresh session must redraw a strip it has never shown."""
+    import sys
+    from pathlib import Path as _P
+
+    sys.path.insert(0, str(_P(__file__).parent.parent))
+    from controller.session_state import SessionState
+
+    st = SessionState(user_id="u")
+    st.last_shop_result_sig = "deadbeef"
+    st.clear_temporary_state()
+    assert st.last_shop_result_sig is None

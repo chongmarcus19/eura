@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   type SharedValue,
+  cancelAnimation,
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
@@ -9,8 +10,14 @@ import Animated, {
   withSpring,
   Easing,
 } from "react-native-reanimated";
+import { useIsFocused } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "../theme/ThemeContext";
+
+// One tempo for everything the listening state animates — the pulse below reads
+// it as `duration`, the ripple as its full travel — so the two can never drift
+// apart the way 1000ms against 1500ms did.
+const LISTENING_CYCLE_MS = 1600;
 
 interface MiraOrbProps {
   state?: "idle" | "listening" | "thinking" | "speaking";
@@ -21,6 +28,11 @@ interface MiraOrbProps {
 
 export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
   const { colors } = useTheme();
+  // The orb's loops are infinite (withRepeat(-1)), and nothing ever stopped them.
+  // Screens in the tab pager never unmount once visited, so an orb on a screen two
+  // swipes away kept driving scale, opacity and a 20s rotation on the UI thread
+  // forever — including through the pager gesture the user is currently making.
+  const isFocused = useIsFocused();
   const pulseScale = useSharedValue(1);
   const pulseOpacity = useSharedValue(0.8);
   const rotation = useSharedValue(0);
@@ -40,6 +52,11 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   // Pulsation animation based on state
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(pulseScale);
+      cancelAnimation(pulseOpacity);
+      return;
+    }
     // A measured output level owns the speaking motion. Layering the old fixed
     // 700ms pulse on top made genuine phoneme-level changes read as an unrelated
     // metronome. Numeric callers retain the legacy fallback; SharedValue callers
@@ -54,11 +71,19 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
     // touch punchier — she's producing sound, not waiting on it — and with no
     // ripple ring (the ripple means "I'm hearing you", which would be backwards
     // while she's the one talking).
+    //
+    // "listening" is deliberately the QUIETEST of the three. It is the one state
+    // the onboarding beats never render — they only ever pass speaking/idle/thinking
+    // — so it was the only thing making the first live session look like a different
+    // orb than the intro the user had just watched. It used to sit at 1.15/1000ms,
+    // louder and faster than either neighbour. Pulled to 1.08/1600ms it reads as the
+    // same instrument at a lower volume: still clearly not idle, no longer a
+    // different animation. See the ripple below, which carried the other half.
     const scaleRange =
-      state === "listening" ? [1, 1.15, 1] : state === "speaking" ? [1, 1.12, 1] : [1, 1.05, 1];
+      state === "listening" ? [1, 1.08, 1] : state === "speaking" ? [1, 1.12, 1] : [1, 1.05, 1];
     const opacityRange =
       state === "listening" ? [1, 0.7, 1] : state === "speaking" ? [1, 0.75, 1] : [0.8, 1, 0.8];
-    const duration = state === "listening" ? 1000 : state === "speaking" ? 700 : 2000;
+    const duration = state === "listening" ? LISTENING_CYCLE_MS : state === "speaking" ? 700 : 2000;
 
     pulseScale.value = withRepeat(
       withTiming(scaleRange[1], {
@@ -77,10 +102,19 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       true,
     );
-  }, [hasReactiveAudioLevel, pulseOpacity, pulseScale, state]);
+  }, [hasReactiveAudioLevel, isFocused, pulseOpacity, pulseScale, state]);
 
   // Rotation animation
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(rotation);
+      return;
+    }
+    // Reset before restarting. withRepeat(..., false) replays the same
+    // withTiming(360) each cycle, so resuming from a mid-flight angle would run
+    // one partial sweep and then sit at 360 animating nothing at all. The jump
+    // is invisible — it only ever happens behind a screen transition.
+    rotation.value = 0;
     rotation.value = withRepeat(
       withTiming(360, {
         duration: 20000,
@@ -89,14 +123,27 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       false,
     );
-  }, [rotation]);
+  }, [isFocused, rotation]);
 
-  // Listening ripple effect
+  // Listening ripple effect.
+  //
+  // 1.25x, not the 1.8x it shipped with. At size="lg" that ring travelled from
+  // 128px out to 230px — wider than anything the intro ever draws, on the one
+  // screen a user reaches straight out of the intro, so the first live session
+  // read as a different design rather than the same one continuing. 1.25x keeps
+  // the ring inside the orb's own visual weight (128px -> 160px) while still
+  // clearly expanding. Tempo matches the listening pulse above so the two breathe
+  // together instead of beating against each other at 1500 vs 1600ms.
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(rippleScale);
+      cancelAnimation(rippleOpacity);
+      return;
+    }
     if (state === "listening") {
       rippleScale.value = withRepeat(
-        withTiming(1.8, {
-          duration: 1500,
+        withTiming(1.25, {
+          duration: LISTENING_CYCLE_MS,
           easing: Easing.out(Easing.ease),
         }),
         -1,
@@ -104,14 +151,14 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       );
       rippleOpacity.value = withRepeat(
         withTiming(0, {
-          duration: 1500,
+          duration: LISTENING_CYCLE_MS,
           easing: Easing.out(Easing.ease),
         }),
         -1,
         false,
       );
     }
-  }, [rippleOpacity, rippleScale, state]);
+  }, [isFocused, rippleOpacity, rippleScale, state]);
 
   // Keep numeric callers compatible; sampled output uses a SharedValue and
   // never re-renders the orb tree per PCM frame.
@@ -139,7 +186,9 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   const rippleStyle = useAnimatedStyle(() => ({
     transform: [{ scale: rippleScale.value }],
-    opacity: rippleOpacity.value * 0.8,
+    // 0.45, down from 0.8. A shorter ring at full strength just reads as a
+    // thick band; the softer peak is what makes it a breath rather than a pulse.
+    opacity: rippleOpacity.value * 0.45,
   }));
 
   const pressScale = useSharedValue(1);

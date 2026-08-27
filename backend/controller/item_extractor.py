@@ -196,6 +196,23 @@ _ACTION_TAIL_RE = re.compile(
 )
 
 
+#: A LEADING ARTICLE IS NOT PART OF THE GARMENT'S NAME (2026-08-26). The model emits the noun
+#: phrase as it appeared, so `celebrity_decode` f75e9257 filed a seeded row as "a heavyweight
+#: tee". The KEY is unaffected — `_phrase_key` already ignores it — but a recap reads the NAME,
+#: and "you own a heavyweight tee, the navy blazer, an overshirt" is a list nobody wrote.
+#:
+#: It also decides renames: "a heavyweight tee" is longer than "heavyweight tee", so the
+#: articled form wins `may_rename` on length and the article sticks for the session.
+_LEADING_ARTICLE_RE = re.compile(r"^\s*(?:an?|the|some|those|these)\s+", re.IGNORECASE)
+
+
+def _strip_leading_article(name: str) -> str:
+    """`"a heavyweight tee"` -> `"heavyweight tee"`. Never raises."""
+    if not isinstance(name, str):
+        return ""
+    return _LEADING_ARTICLE_RE.sub("", name).strip()
+
+
 def _strip_action_tail(name: str) -> str:
     """`"blazer unbuttoned"` -> `"blazer"`. Runs to a fixed point; never raises."""
     if not isinstance(name, str):
@@ -345,7 +362,12 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
         if not isinstance(row, dict):
             malformed += 1
             continue
-        name = _strip_action_tail(str(row.get("name") or ""))
+        # THE RAW EMISSION IS WHAT THE DROP RECORD REPORTS. `dropped_names` exists to say what
+        # the MODEL said, so a reader can tell a model that drifted off the schema from a guard
+        # that is too tight — and both normalisations below would launder that. Found when the
+        # article strip turned "the other one" into "other one" in the record.
+        raw = str(row.get("name") or "")
+        name = _strip_action_tail(_strip_leading_article(raw))
         if not name:
             malformed += 1
             continue
@@ -355,11 +377,11 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
                 resolved_names.append(f"{name} -> {resolved}")
                 name = resolved
             else:
-                dropped.append(name)
+                dropped.append(raw)
                 continue
         key = _phrase_key(name)
         if not key:
-            dropped.append(name)
+            dropped.append(raw)
             continue
         stance = row.get("stance")
         stance = stance if stance in _STANCE else UNCONSIDERED
@@ -701,7 +723,9 @@ def merge(
         # to `heavier flannel from todd snyder` in live runs while the unit fixture
         # passed. Found by re-running the pack after the board-43 widening and reading
         # the row: key still `brown:flannel:shirt`, name Todd Snyder's.
-        if may_rename(existing.key, existing.name, row.key, row.name):
+        # `by` is the INCOMING row's provenance — `validate` has already decided whether HE
+        # named this garment — so a row resolved from her own proposal cannot rename his.
+        if may_rename(existing.key, existing.name, row.key, row.name, by=row.raised_by, row_by=existing.raised_by):
             existing.name = row.name
         # T1 — PROVENANCE IS NOT OVERWRITTEN BY A MERE MENTION. This line used to be
         # an unconditional `existing.raised_by = "user"`, which erased

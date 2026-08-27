@@ -191,3 +191,60 @@ def test_only_an_affirmative_param_suppresses(raw, expected):
     supposed to hear — and the only symptom is a session that opens with nothing."""
     params = {} if raw is None else {"first_session": raw}
     assert hume._client_owns_opener(params) is expected
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        (f"{GREETING_INSTRUCTION}. Hello.", "Hello."),
+        (f"{GREETING_INSTRUCTION}. Oh no hello Hello hello.", "Oh no hello Hello hello."),
+        ("Speak your greeting. Jeans and a hoodie mostly.", "Jeans and a hoodie mostly."),
+        # No sentence boundary after the pattern — a human sentence, left completely alone.
+        ("Introduce yourself to my friends", "Introduce yourself to my friends"),
+        ("jeans and a hoodie mostly", "jeans and a hoodie mostly"),
+    ],
+)
+def test_the_instruction_is_peeled_off_real_speech(content, expected):
+    """Suppressing the greeting turn means no assistant message enters Hume's history,
+    so Hume keeps the user message OPEN and grows it — every later utterance arrives
+    still wearing the instruction. Prod trace 2026-08-27 (session 453000ef) burned 32
+    seconds and four turns answering Hume instead of the user. Only what the person
+    said may reach the controller."""
+    assert hume._strip_greeting_instruction(content) == expected
+
+
+def test_the_bare_instruction_is_still_a_whole_match():
+    """Peeling must not become a second suppression route: the bare instruction is
+    caught by the whole-message check that runs first, and stays silent."""
+    assert hume._is_hume_greeting_instruction(GREETING_INSTRUCTION)
+    assert hume._is_hume_greeting_instruction(f"{GREETING_INSTRUCTION}.")
+
+
+@pytest.mark.asyncio
+async def test_only_the_user_half_reaches_the_controller(monkeypatch):
+    """The end-to-end shape of the fix: glued turn in, de-glued text out."""
+    monkeypatch.setattr(hume, "_controllers", {})
+    seen = []
+
+    class _Boom(RuntimeError):
+        pass
+
+    def _explode(*a, **k):
+        raise _Boom("controller reached")
+
+    monkeypatch.setattr(hume, "_get_or_create_controller", _explode)
+    monkeypatch.setattr(
+        hume.turn_record,
+        "note",
+        lambda **kw: seen.append(kw.get("user_text")) if "user_text" in kw else None,
+    )
+
+    with pytest.raises(_Boom):
+        await _drain(
+            hume.generate_live_response(
+                [{"role": "user", "content": f"{GREETING_INSTRUCTION}. Oh no."}],
+                "sess-glued",
+            )
+        )
+
+    assert seen == ["Oh no."], f"the instruction rode along into the pipeline: {seen}"
