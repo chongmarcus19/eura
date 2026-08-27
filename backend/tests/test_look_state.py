@@ -26,6 +26,7 @@ from controller.look_state import (
     classify_look,
     may_claim_outfit,
     may_write_closet,
+    observation_self_reported_failure,
     repair_line,
     scope_covers,
 )
@@ -320,3 +321,127 @@ class TestTheIngestHonoursTheWritePolicy:
         summary = self._ingest(should_persist=_boom)
         assert not summary.get("withheld")
         assert summary["extracted"] >= 1
+
+
+class TestObservationSelfReportsItsOwnFailure:
+    """Board #8 ruling 1 — rule from evidence, not from n=2 blind.
+
+    `framing.read_confidence` separates the 2026-08-27 audit PERFECTLY: across 43 graded
+    cells, `low` occurs on exactly the three where OBSERVATION returned zero garments and
+    nowhere else; all 31 `high` and 9 `medium` cells returned garments. No exceptions either
+    way. So the disagreement is not a question of which stage to believe in general — the
+    field that says which one to believe here already exists and nothing read it.
+
+    Both disagreeing cells carry `low`, and on both THE READ was right, verified by opening
+    the photos: IMG_3820 is a bold patterned sherpa fleece held up to the camera (THE READ:
+    "bold patterned fleece outerwear"), and PS 10.53.08 is a marketplace grid of twelve
+    hoodies (THE READ: "the COLLECTION showcases a RANGE of hoodies").
+
+    Exposed as a PREDICATE, not wired into precedence: n=2 is not enough to rule, and the
+    shipped fallback — refuse the claim, ask for another look — is safe in both directions.
+    """
+
+    def test_low_confidence_is_reported(self):
+        assert observation_self_reported_failure(_art([], full_body=False) | {}) is False
+        art = {"perception": {"garments": [], "framing": {"read_confidence": "low"}}}
+        assert observation_self_reported_failure(art) is True
+
+    @pytest.mark.parametrize("conf", ["high", "medium", "", None])
+    def test_anything_else_is_not(self, conf):
+        art = {"perception": {"garments": [], "framing": {"read_confidence": conf}}}
+        assert observation_self_reported_failure(art) is False
+
+    def test_it_does_not_change_the_state_machine(self):
+        """Ruling 1 says do NOT set a precedence rule yet. A low-confidence silence with THE
+        READ also silent is still an unreadable frame; only THE READ speaking makes it a
+        disagreement."""
+        silent = {"perception": {"garments": [], "framing": {"read_confidence": "low"}}}
+        assert classify_look(has_frame=True, artifact=silent) is LookState.LOW_QUALITY_IMAGE
+
+    def test_the_read_speaking_is_what_makes_it_a_disagreement(self):
+        art = {
+            "perception": {"garments": [], "framing": {"read_confidence": "low"}},
+            "verdict_block": {"verdict": {"judgment": "The jacket's bold pattern stands out."}},
+        }
+        assert classify_look(has_frame=True, artifact=art) is LookState.STAGE_DISAGREEMENT
+
+
+class TestTheRuledRepairCopy:
+    """Board #8 ruling 2. The audit's own line ships; the three Codex drafts are retired."""
+
+    RULED = "Can't see it yet — show me again. [LOOK]"
+
+    @pytest.mark.parametrize("state", [LookState.LOW_QUALITY_IMAGE, LookState.INVALID_MODEL_OUTPUT])
+    def test_the_ruled_line_is_what_ships(self, state):
+        assert repair_line(state) == self.RULED
+
+    def test_the_copy_defect_is_gone(self):
+        """It shipped as "turn the camera on me", which reads as point the camera AT EURA."""
+        for state in LookState:
+            assert "camera on me" not in repair_line(state, region="shoes")
+
+    def test_no_codex_draft_survives(self):
+        drafted = ("too blurry", "hold still", "Tilt the camera down", "I didn't catch the outfit")
+        for state in LookState:
+            line = repair_line(state, region="shoes")
+            for phrase in drafted:
+                assert phrase not in line, f"{state.value} still carries a retired draft"
+
+
+class TestInsufficientScopeIsReachable:
+    """Approved in ruling 2 for the case A5 found: a SUCCESSFUL look at the wrong half of the
+    question. Asked "does this work with what I have on" over a held-up garment she said
+    "Yeah, this works" and THEN asked what it is with. Nothing is occluded and the frame is
+    fine — the region asked about was never in it, which partial-occlusion does not cover."""
+
+    def _state(self):
+        from controller.session_state import SessionState
+
+        s = SessionState(session_id="s", user_id="u")
+        s.update_frame(b"photo")
+        s.set_verdict(
+            {"perception": {"garments": [{"role": "top", "description": "basketball jersey"}], "framing": {}}},
+            frame_hash="h",
+        )
+        s.look_state = LookState.SUCCESSFUL_OBSERVATION.value
+        return s
+
+    def test_a_question_about_an_unseen_region_produces_a_repair(self):
+        from controller.handlers.rating_handlers import _scope_repair
+
+        line = _scope_repair(self._state(), "does this work with the shoes")
+        assert "shoes" in line and "[LOOK]" in line
+
+    def test_it_records_the_state_so_the_scorer_can_see_it(self):
+        from controller.handlers.rating_handlers import _scope_repair
+
+        s = self._state()
+        _scope_repair(s, "does this work with the shoes")
+        assert s.look_state == LookState.INSUFFICIENT_SCOPE.value
+
+    def test_a_question_about_a_region_that_IS_in_frame_passes(self):
+        from controller.handlers.rating_handlers import _scope_repair
+
+        assert _scope_repair(self._state(), "does this jersey work") == ""
+
+    def test_no_focal_garment_means_no_scope_to_fall_short_of(self):
+        """Volunteering a limitation nobody asked about turns a good read into an apology."""
+        from controller.handlers.rating_handlers import _scope_repair
+
+        assert _scope_repair(self._state(), "how does this look") == ""
+
+    def test_it_says_it_the_way_he_said_it(self):
+        """`focal_target` canonicalises to the singular, and "not the SHOE" is not a sentence
+        anyone says."""
+        from controller.handlers.rating_handlers import _scope_repair
+
+        assert "the shoes" in _scope_repair(self._state(), "does this work with the shoes")
+
+    def test_a_failed_look_is_handled_upstream_not_here(self):
+        """`_look_repair` owns the failure states. Two repairs on one turn would be two
+        apologies."""
+        from controller.handlers.rating_handlers import _scope_repair
+
+        s = self._state()
+        s.look_state = LookState.LOW_QUALITY_IMAGE.value
+        assert _scope_repair(s, "does this work with the shoes") == ""

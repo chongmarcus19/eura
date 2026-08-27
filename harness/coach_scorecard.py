@@ -32,6 +32,10 @@ from harness import directness as _directness
 from harness import grounding as _grounding
 from harness import intent_adherence as _intent
 
+#: The coaching density cap. Mirrored from the prompt discipline rather than imported — the
+#: harness takes no backend imports — and it is the number `over_cap_turns` counts against.
+COACHING_WORD_CAP = 30
+
 __all__ = ["CoachScorecard", "score_coach_run"]
 
 _STOP = {"the", "a", "an", "and", "or", "of", "in", "with", "for", "your", "you"}
@@ -519,6 +523,25 @@ class CoachScorecard:
     # above, which measure the SHAPE of a reply and pass a confident paragraph about the
     # jacket when he asked about the shoes.
     intent_adherence: Any = None
+    # C3 (board #8 ruling 3) — THE DENSITY CONTROL, and it is a RATE AND A TAIL rather than
+    # a mean. Ruled by Marcus after the audit measured the pre-existing baseline:
+    #
+    #     n=102 spoken coaching lines, 2026-08-27 audit
+    #     mean 24.0 · median 24 · p75 28 · p90 33 · p95 36 · max 38
+    #     over the 30-word cap: 18/102 = 17.6%
+    #
+    # MEAN IS THE WRONG STATISTIC WHEN THE FAILURE IS A TAIL. The mean sits comfortably
+    # inside the cap while nearly one line in six is over it, so "word counts flat" as C3 was
+    # originally written would have read green on a run that breaks the cap every sixth turn
+    # — and would then have false-positived on the one-judgment ruling, which is expected to
+    # move the mean up while the tail is what actually matters.
+    #
+    # NOTHING MEASURED THIS BEFORE. There was no word-count field on this scorecard at all,
+    # so the control C3 named was never computed. That is the fifth dead metric this round
+    # has found, and it was found by trying to gate on it.
+    over_cap_turns: int = 0
+    spoken_turns_measured: int = 0
+    word_count_p90: Any = None
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -937,6 +960,14 @@ class CoachScorecard:
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
             "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
+            "over_cap_turns": self.over_cap_turns,
+            "spoken_turns_measured": self.spoken_turns_measured,
+            "over_cap_rate": (
+                round(self.over_cap_turns / self.spoken_turns_measured, 3)
+                if self.spoken_turns_measured
+                else None
+            ),
+            "word_count_p90": self.word_count_p90,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1629,6 +1660,16 @@ def score_coach_run(
             card.camera_invites += 1
         elif invite is True:
             card.camera_invites += 1
+
+    # C3 — the density control. `said_all` is the spoken lines, which is exactly the
+    # population the cap applies to.
+    _lens = sorted(len(str(t or "").split()) for t in said_all if str(t or "").strip())
+    if _lens:
+        card.spoken_turns_measured = len(_lens)
+        card.over_cap_turns = sum(1 for n in _lens if n > COACHING_WORD_CAP)
+        # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
+        # word count is not a thing and the reader is comparing against an integer baseline.
+        card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
 
     card.directness = _directness.measure(said_all)
     # A1 — over the RUN's turns, not over `said_all`. Grounding needs the artifact, the

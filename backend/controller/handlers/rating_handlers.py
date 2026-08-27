@@ -825,6 +825,51 @@ def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> s
     )
 
 
+def _scope_repair(state, user_input: str) -> str:
+    """W1 / `insufficient_scope` (approved, board #8 ruling 2) — the look SUCCEEDED and does
+    not contain the thing he asked about.
+
+    THE AUDIT CASE. Asked "does this work with what I have on" over a photo of a held-up
+    garment, she said "Yeah, this works — the graphic is doing exactly what it needs to. What
+    are you wearing it with?" She answered WORKS and then asked what it is with. Two of six
+    single-item cells. `partial_occluded_view` covers a CROPPED BODY and does not cover this:
+    nothing is occluded, the frame is fine, and the region being asked about was never in it.
+
+    Requires a focal garment in HIS words — with no target there is no scope to fall short
+    of, and volunteering a limitation nobody asked about would turn a good read into an
+    apology. Never raises.
+    """
+    try:
+        from controller.coaching_keywords import focal_target
+        from controller.look_state import LookState, may_claim_outfit, repair_line, scope_covers
+        from services.mart.reference_card import slot_of
+
+        st = getattr(state, "look_state", None)
+        if st is None or not may_claim_outfit(st):
+            return ""  # a failed look is already handled upstream by _look_repair
+        target = focal_target(user_input)
+        if not target:
+            return ""
+        slot = slot_of(target)
+        if scope_covers(state.get_verdict(), slot, slot_of):
+            return ""
+        state.look_state = LookState.INSUFFICIENT_SCOPE.value
+        logger.info("[LOOK_STATE] insufficient_scope | asked_about=%s slot=%s", target, slot)
+        # SAY IT THE WAY HE SAID IT. `focal_target` canonicalises to the singular, and
+        # "I can see this, but not the SHOE" is not a sentence anyone says. Prefer his own
+        # surface form when it is in his words; fall back to the canonical one.
+        import re as _re
+
+        surface = target
+        m = _re.search(rf"\b{_re.escape(target)}s?\b", user_input or "", _re.IGNORECASE)
+        if m:
+            surface = m.group(0).lower()
+        return repair_line(LookState.INSUFFICIENT_SCOPE, region=surface)
+    except Exception:  # noqa: BLE001 — a scope check must never cost the turn
+        logger.debug("[LOOK_STATE] scope check skipped", exc_info=True)
+        return ""
+
+
 def _look_repair(state) -> str:
     """W1 — the line she says instead of a verdict, or "" when a verdict is allowed.
 
@@ -1970,7 +2015,7 @@ class RatingHandlersMixin:
             # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
             # silence is a worse failure than a wrong answer, and on voice there is a next
             # beat to recover on only if she asks for one.
-            _repair = _look_repair(self.state)
+            _repair = _look_repair(self.state) or _scope_repair(self.state, user_input)
             if _repair:
                 logger.info("[LOOK_STATE] repair spoken | state=%s", getattr(self.state, "look_state", None))
                 _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))

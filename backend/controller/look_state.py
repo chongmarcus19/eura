@@ -54,6 +54,7 @@ __all__ = [
     "classify_look",
     "may_claim_outfit",
     "may_write_closet",
+    "observation_self_reported_failure",
     "repair_line",
     "scope_covers",
 ]
@@ -155,6 +156,37 @@ def _framing(artifact: Any) -> dict:
     return framing if isinstance(framing, dict) else {}
 
 
+def observation_self_reported_failure(artifact: Any) -> bool:
+    """Did OBSERVATION say it could not read this frame?
+
+    THE FIELD WAS ALREADY THERE AND NOTHING READ IT. `framing.read_confidence` separates the
+    2026-08-27 audit perfectly: across 43 graded cells, `low` occurs on EXACTLY the three
+    cells where OBSERVATION returned zero garments, and nowhere else. All 31 `high` and 9
+    `medium` cells returned garments. No exceptions in either direction.
+
+    WHY THIS IS THE ANSWER TO THE PRECEDENCE QUESTION rather than "THE READ always wins".
+    Both disagreeing cells carry `low`, and on both THE READ was right — verified by opening
+    the photos:
+
+      IMG_3820     a bold red/orange patterned sherpa fleece held up to the camera. THE READ
+                   said "bold patterned fleece outerwear". Correct. OBSERVATION returned []
+                   with occluded=['person'] — and on the ADJACENT cell, the SAME photo, it
+                   returned ['fleece jacket'] at high confidence. Same image, same stage, two
+                   answers, which is the degraded family's non-determinism one folder over.
+      PS 10.53.08  a marketplace grid of twelve second-hand hoodies. THE READ said "the
+                   COLLECTION showcases a RANGE of casual, graphic hoodies". Also correct,
+                   and more subtly so: OBSERVATION was not wrong here so much as unable to
+                   say "many garments, none of them worn".
+
+    So a low-confidence silence is not evidence of absence. Exposed as a predicate rather
+    than wired into `classify_look`, because n=2 is not enough to RULE on precedence and the
+    shipped fallback (refuse, ask for another look) is safe in both directions meanwhile.
+    This is what a precedence rule would read when there is enough evidence to write one.
+    """
+    framing = _framing(artifact)
+    return str(framing.get("read_confidence") or "").strip().lower() == "low"
+
+
 def _read_said_something(artifact: Any) -> bool:
     """Did THE READ produce a judgment? It is multimodal and sees the photo itself, so it
     can speak when OBSERVATION did not — which is the disagreement, not a bonus."""
@@ -191,8 +223,11 @@ def classify_look(
         return LookState.NO_IMAGE
     garments = _garments(artifact)
     if not garments:
-        # Both stages silent = nothing readable. One stage speaking = they disagree, and
-        # that is a different problem with a different owner.
+        # Both stages silent = nothing readable. THE READ speaking = they disagree.
+        #
+        # THE DISAGREEMENT IS NOT RESOLVED BY A PRECEDENCE RULE (Marcus, board #8 ruling 1:
+        # rule from evidence, not from n=2 blind). It is resolved by a field that already
+        # exists and that nothing read — see `observation_self_reported_failure` below.
         return LookState.STAGE_DISAGREEMENT if _read_said_something(artifact) else LookState.LOW_QUALITY_IMAGE
     framing = _framing(artifact)
     if framing.get("occluded") or framing.get("full_body_visible") is False:
@@ -242,10 +277,15 @@ def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 _REPAIRS: dict[LookState, str] = {
-    LookState.LOW_QUALITY_IMAGE: "That came through too blurry for me to be useful. Show me again? [LOOK]",
-    LookState.INVALID_MODEL_OUTPUT: "I didn't get a clear look at that. Show me the whole thing again — hold still a second. [LOOK]",
-    # Both stages saw the photo and read it differently. Saying "blurry" would be a guess
-    # about a frame that may be perfectly sharp, so this one asks without diagnosing.
+    # RULED BY MARCUS, board #8 ruling 2. This is the line the audit itself produced, minus
+    # its copy defect — it shipped as "Can't see it yet — turn the camera on me", which reads
+    # as point the camera AT EURA. Seven words, already correct on the marker. The three
+    # Codex drafts are retired.
+    LookState.LOW_QUALITY_IMAGE: "Can't see it yet — show me again. [LOOK]",
+    LookState.INVALID_MODEL_OUTPUT: "Can't see it yet — show me again. [LOOK]",
+    # Both stages saw the photo and read it differently, so it may be perfectly sharp.
+    # "Can't see it" would be a guess about the one thing we know we cannot judge, so this
+    # one asks without diagnosing.
     LookState.STAGE_DISAGREEMENT: "I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",
     LookState.NO_IMAGE: "",
 }

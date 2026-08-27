@@ -147,3 +147,55 @@ class TestRule31StaysGatedAsRichnessRises:
         widen what she may describe ABOUT HIM."""
         lowered = APPROVED.lower()
         assert "you are" not in lowered and "your body" not in lowered
+
+
+class TestTheDensityControl:
+    """C3, board #8 ruling 3. Gate on the OVER-CAP RATE against the 17.6% baseline and on
+    p90, not on mean word counts flat.
+
+    THE MEAN IS THE WRONG STATISTIC WHEN THE FAILURE IS A TAIL. Measured on the 2026-08-27
+    audit, n=102 spoken lines: mean 24.0, median 24, p75 28, p90 33, p95 36, max 38 — and 18
+    of 102 over the 30-word cap. The mean sits comfortably inside the cap while nearly one
+    line in six breaks it, so "word counts flat" reads green on a run that busts the cap
+    every sixth turn, and would then false-positive on the one-judgment ruling, which is
+    expected to move the mean while the tail is what matters.
+
+    And nothing measured this before: there was no word-count field on the scorecard at all,
+    so the control C3 named was never computed.
+    """
+
+    @staticmethod
+    def _card(lines):
+        from harness.coach_loop import CoachRun, CoachTurn
+        from harness.coach_scorecard import score_coach_run
+
+        run = CoachRun(persona_id="p", user_id="t")
+        run.turns = [CoachTurn(n=i + 1, said="q", eura=line) for i, line in enumerate(lines)]
+        return score_coach_run(run)
+
+    def test_the_rate_is_measured_and_reaches_the_scorer(self):
+        d = self._card(["ok"] * 8 + ["word " * 35] * 2).to_dict()
+        assert d["over_cap_turns"] == 2
+        assert d["spoken_turns_measured"] == 10
+        assert d["over_cap_rate"] == 0.2
+
+    def test_p90_reads_the_tail_not_the_middle(self):
+        """Nine short lines and one long one: the mean barely moves and p90 does not see it,
+        but two long ones do. That is the discrimination the control is bought for."""
+        one_long = self._card(["ok"] * 9 + ["word " * 35])
+        two_long = self._card(["ok"] * 8 + ["word " * 35] * 2)
+        assert one_long.word_count_p90 < two_long.word_count_p90
+
+    def test_a_clean_run_reports_zero_rather_than_nothing(self):
+        d = self._card(["short line here"] * 5).to_dict()
+        assert d["over_cap_rate"] == 0.0
+        assert d["word_count_p90"] == 3
+
+    def test_a_run_with_no_speech_reports_none_not_zero(self):
+        """"Nothing was spoken" and "everything spoken was inside the cap" are different
+        facts, and a rate of 0.0 on an empty run is the more flattering of the two."""
+        assert self._card([]).to_dict()["over_cap_rate"] is None
+
+    def test_the_approved_reference_line_is_inside_the_cap(self):
+        """The line the one-judgment ruling is built on must not itself be a cap breach."""
+        assert self._card([APPROVED]).over_cap_turns == 0
