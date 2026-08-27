@@ -3,11 +3,9 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import {
   View,
   Pressable,
-  ScrollView,
   TouchableOpacity,
   Alert,
   FlatList,
-  Platform,
   Keyboard,
   type KeyboardEvent,
   Linking,
@@ -15,14 +13,20 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
-import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "lucide-react-native";
+import {
+  Layers3,
+  Mic,
+  MicOff,
+  RotateCcw,
+  MessageCircle,
+  Camera as CameraIcon,
+} from "lucide-react-native";
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
 import * as ImagePicker from "expo-image-picker";
 import { MiraOrb } from "../components/MiraOrb";
 import { useTheme } from "../theme/ThemeContext";
-import { LinearGradient } from "expo-linear-gradient";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
 import { useEuraSidecar, type CameraFeedback } from "../hooks/useEuraSidecar";
@@ -40,29 +44,23 @@ import type { LiveScreenParams } from "../types/navigation";
 import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { OnboardingBeats } from "../components/onboarding/OnboardingBeats";
-import { FirstSessionStage } from "../components/onboarding/FirstSessionStage";
-import { OutfitCarousel } from "../components/live/OutfitCarousel";
-import { ShopProductStrip } from "../components/live/ShopProductStrip";
-import { ReferenceCard } from "../components/ui/ReferenceCard";
+import { LiveArtifactStage } from "../components/live/LiveArtifactStage";
+import { appendSessionArtifact, type SessionArtifact } from "../components/live/sessionArtifacts";
 import * as Haptics from "expo-haptics";
 import { EURA_AUDIO } from "../assets/euraAudio";
-
-interface Message {
-  role: "user" | "mira";
-  text: string;
-}
 
 /**
  * The turn we inject when the user hands Eura a photo. Hume treats it as a user turn, so it shows
  * in the transcript as the user's line — which is honest, since they did just show her something.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
-const FIRST_SESSION_OPENER =
-  "Let's get to know your style a little better. What do you usually throw on most days?";
-const FIRST_SESSION_OPENER_MS = 4_400;
+const FIRST_SESSION_OPENER = "Alright — what's on your mind?";
+const FIRST_SESSION_OPENER_MS = 1_600;
+// TEMP_NATIVE_DEMO: module-level so Fast Refresh can drive the explicit retry.
+let nativeDemoExplicitOutfitSent = false;
 
 export function LiveScreen() {
-  const { colors, colorScheme } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
   const { setActiveScreen } = sidebarContext;
@@ -148,12 +146,10 @@ export function LiveScreen() {
   // before the beats have played, so a cold kill mid-Beat-3 would otherwise strand
   // the user past them forever.
   const [beatsEligible, setBeatsEligible] = useState(!!liveParams.onboardingBeats);
-  // Starts behind the beats, then remains as their full-screen live handoff.
-  // Unlike BEATS_COMPLETED, this flag is created only by the new flow, so an
-  // existing onboarded user cannot be swept into a first-session stage.
-  const [firstSessionStageActive, setFirstSessionStageActive] = useState(
-    !!liveParams.onboardingBeats,
-  );
+  // Starts behind the beats, then keeps the regular Live screen in first-session
+  // conversational mode until that call ends. Unlike BEATS_COMPLETED, this flag
+  // is created only by the new flow, so an existing user cannot be swept into it.
+  const [isFirstSessionActive, setIsFirstSessionActive] = useState(!!liveParams.onboardingBeats);
   const firstSessionOpenerSentRef = useRef(false);
   const [firstSessionOpenerState, setFirstSessionOpenerState] = useState<
     "pending" | "playing" | "done"
@@ -175,7 +171,7 @@ export function LiveScreen() {
         // new user straight past the beats onto a bare Live screen.
         const eligible = (isPending || !!liveParams.onboardingBeats) && !hasPlayed;
         setBeatsEligible(eligible);
-        setFirstSessionStageActive(eligible || hasFirstSessionPending);
+        setIsFirstSessionActive(eligible || hasFirstSessionPending);
         if (__DEV__) {
           console.log(
             `[beats] eligible=${eligible} (pending=${isPending} played=${hasPlayed} navParam=${!!liveParams.onboardingBeats})`,
@@ -207,12 +203,14 @@ export function LiveScreen() {
     connectVoice,
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
-  const isOnboardingExperienceActive = areBeatsActive || firstSessionStageActive;
+  // The first conversation uses the regular Eura screen. Only the authored
+  // onboarding beats still own the entire viewport and navigation gesture.
+  const isOnboardingExperienceActive = areBeatsActive;
   const isFirstSessionOpenerHoldingMic =
-    firstSessionStageActive && !areBeatsActive && firstSessionOpenerState !== "done";
+    isFirstSessionActive && !areBeatsActive && firstSessionOpenerState !== "done";
   // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
   // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
-  // itself while beats run. Board first-session-coaching #1 issue 4.
+  // itself while the authored beats run.
   const { setBeatsActive } = sidebarContext;
   useEffect(() => {
     setBeatsActive(isOnboardingExperienceActive);
@@ -258,10 +256,10 @@ export function LiveScreen() {
     dismissOutfit,
     outfitGroups,
     activeOutfitIndex,
-    setActiveOutfitIndex,
     isMultiOutfit,
     shopProducts,
     referenceCards,
+    visualizationResult,
     dismissReferenceCards,
     dismissShopProducts,
     sendInvocationFrame,
@@ -270,6 +268,15 @@ export function LiveScreen() {
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
+  const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>([]);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+  const artifactSequenceRef = useRef(0);
+  const lastArtifactSignatureRef = useRef<string | null>(null);
+  const wasSessionActiveRef = useRef(false);
+  // TEMP_NATIVE_DEMO: removed after the watched simulator walkthrough.
+  const nativeDemoStartedRef = useRef(false);
+  const nativeDemoCommerceSentRef = useRef(false);
+  const nativeDemoOutfitSentRef = useRef(false);
   const audioLevel = agentAudioLevel;
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
@@ -350,9 +357,6 @@ export function LiveScreen() {
         return "idle";
     }
   };
-  // The call, not the socket. A suspended session has no socket but is still a call, and the mute
-  // button has to stay on screen — it's the control the user needs to bring her back.
-  const hasLiveStarted = isSessionActive || connectionStatus !== "disconnected";
   // Parked to save Hume minutes. She's still in the call; the mic is just cold.
   const isVoiceSuspended = isSessionActive && connectionStatus === "disconnected";
   const displayedOutfit = interactionMode === "voice" ? currentOutfit : null;
@@ -360,22 +364,94 @@ export function LiveScreen() {
     isMultiOutfit && outfitGroups
       ? (outfitGroups[activeOutfitIndex]?.items ?? null)
       : displayedOutfit;
-  // Shop cards ride the voice CLM path only (the text door doesn't push over the sidecar), and
-  // they share the outfit sheet's slot at the bottom of the screen — so the outfit sheet wins if
-  // both are somehow up rather than the two stacking on top of each other.
-  const displayedShopProducts =
-    interactionMode === "voice" && !activeDisplayedOutfit && !isOutfitLoading ? shopProducts : null;
-
-  // The reference card shares that same bottom slot and loses to BOTH the outfit sheet and the
-  // shop strip — it is the lightest of the three and the only one that is decoration rather than
-  // the answer itself.
-  const displayedReferenceCards =
-    interactionMode === "voice" &&
-    !activeDisplayedOutfit &&
-    !isOutfitLoading &&
-    !displayedShopProducts
-      ? referenceCards
+  const activeArtifact =
+    interactionMode === "voice"
+      ? (sessionArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? null)
       : null;
+
+  const recordArtifact = useCallback((artifact: SessionArtifact) => {
+    if (lastArtifactSignatureRef.current === artifact.signature) return;
+    lastArtifactSignatureRef.current = artifact.signature;
+    setSessionArtifacts((current) => appendSessionArtifact(current, artifact));
+    setActiveArtifactId(artifact.id);
+  }, []);
+
+  const nextArtifactId = useCallback((kind: SessionArtifact["kind"]) => {
+    artifactSequenceRef.current += 1;
+    return `${kind}-${artifactSequenceRef.current}`;
+  }, []);
+
+  useEffect(() => {
+    if (!currentOutfit?.length || isOutfitLoading) return;
+    const groups = outfitGroups?.length ? outfitGroups : null;
+    const signature = groups
+      ? `outfit:${groups
+          .map((group) => group.items.map((item) => item.item_id || item.display_name).join(","))
+          .join("|")}`
+      : `outfit:${currentOutfit.map((item) => item.item_id || item.display_name).join(",")}`;
+    recordArtifact({
+      id: nextArtifactId("outfit"),
+      signature,
+      kind: "outfit",
+      title: groups && groups.length > 1 ? `${groups.length} outfit options` : "Your outfit",
+      items: [...currentOutfit],
+      groups,
+      createdAt: Date.now(),
+    });
+  }, [currentOutfit, isOutfitLoading, nextArtifactId, outfitGroups, recordArtifact]);
+
+  useEffect(() => {
+    if (!shopProducts?.length) return;
+    recordArtifact({
+      id: nextArtifactId("shop"),
+      signature: `shop:${shopProducts
+        .map((product) => product.product_url || `${product.brand}:${product.title}`)
+        .join("|")}`,
+      kind: "shop",
+      title: shopProducts.length === 1 ? "What I found" : `${shopProducts.length} I'd look at`,
+      products: [...shopProducts],
+      createdAt: Date.now(),
+    });
+  }, [nextArtifactId, recordArtifact, shopProducts]);
+
+  useEffect(() => {
+    if (!referenceCards?.length) return;
+    recordArtifact({
+      id: nextArtifactId("reference"),
+      signature: `reference:${referenceCards
+        .map((card) => card.image_url || card.item_name)
+        .join("|")}`,
+      kind: "reference",
+      title: referenceCards.length === 1 ? "What I mean" : "Visual references",
+      cards: [...referenceCards],
+      createdAt: Date.now(),
+    });
+  }, [nextArtifactId, recordArtifact, referenceCards]);
+
+  useEffect(() => {
+    if (!visualizationResult?.success || !visualizationResult.image) return;
+    const image = visualizationResult.image;
+    recordArtifact({
+      id: nextArtifactId("visualization"),
+      signature: `visualization:${image.length}:${image.slice(0, 48)}`,
+      kind: "visualization",
+      title: "Eura's visualization",
+      image,
+      createdAt: Date.now(),
+    });
+  }, [nextArtifactId, recordArtifact, visualizationResult]);
+
+  // Session artifacts are a live-call workspace. A parked socket does not clear
+  // them because isSessionActive remains true; an intentional hang-up does.
+  useEffect(() => {
+    if (wasSessionActiveRef.current && !isSessionActive) {
+      setSessionArtifacts([]);
+      setActiveArtifactId(null);
+      artifactSequenceRef.current = 0;
+      lastArtifactSignatureRef.current = null;
+    }
+    wasSessionActiveRef.current = isSessionActive;
+  }, [isSessionActive]);
 
   // Reference cards belong to the turn that produced them. The backend pushes them only on the
   // turns that card, so without this a card from four turns ago sits on screen while she talks
@@ -386,12 +462,53 @@ export function LiveScreen() {
     if (userTranscript && userTranscript !== lastClearedTranscript.current) {
       lastClearedTranscript.current = userTranscript;
       dismissReferenceCards();
+      if (activeArtifact?.kind === "reference") setActiveArtifactId(null);
     }
-  }, [userTranscript, dismissReferenceCards]);
+  }, [activeArtifact?.kind, dismissReferenceCards, userTranscript]);
 
-  // Build conversation from transcripts
-  const conversation: Message[] = [];
-  if (userTranscript) conversation.push({ role: "user", text: userTranscript });
+  const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
+  useEffect(() => {
+    if (agentState === "speaking" && agentTranscript) {
+      setVoiceSubtitle(agentTranscript);
+      return;
+    }
+    if (!voiceSubtitle) return;
+    const timer = setTimeout(() => setVoiceSubtitle(null), 350);
+    return () => clearTimeout(timer);
+  }, [agentState, agentTranscript, voiceSubtitle]);
+
+  const visibleVoiceSubtitle =
+    isFirstSessionActive && firstSessionOpenerState === "playing"
+      ? FIRST_SESSION_OPENER
+      : voiceSubtitle;
+  // Hume's assistant transcript grows for the entire turn. A subtitle should
+  // follow the words being spoken, not quietly become a transcript card that
+  // pushes the artifact stage down the screen.
+  const rollingVoiceSubtitle = useMemo(() => {
+    if (!visibleVoiceSubtitle || visibleVoiceSubtitle.length <= 100) return visibleVoiceSubtitle;
+    const tail = visibleVoiceSubtitle.slice(-100);
+    const firstSpace = tail.indexOf(" ");
+    return `…${firstSpace >= 0 ? tail.slice(firstSpace + 1) : tail}`;
+  }, [visibleVoiceSubtitle]);
+
+  const voiceStatusText = isShowingEura
+    ? "Eura's looking..."
+    : connectionStatus === "error"
+      ? "Tap the orb to try again"
+      : connectionStatus === "disconnected" && !isSessionActive
+        ? "Tap the orb to talk to Eura"
+        : connectionStatus === "connecting" ||
+            (isFirstSessionActive && firstSessionOpenerState === "pending")
+          ? "Eura is getting ready..."
+          : isVoiceSuspended && !isAudioEnabled
+            ? "Mic off — unmute and she picks up where you left off"
+            : agentState === "listening"
+              ? "I'm listening..."
+              : agentState === "thinking"
+                ? "Let me think..."
+                : agentState === "speaking"
+                  ? "Speaking..."
+                  : "Tap the orb to end";
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -407,8 +524,6 @@ export function LiveScreen() {
       />
     </View>
   );
-  if (agentTranscript) conversation.push({ role: "mira", text: agentTranscript });
-
   // --- Schedule/save state (extracted to hook) ---
   const dismissOutfitCore = useCallback(() => {
     // Track dismiss before clearing state (fire-and-forget)
@@ -418,10 +533,6 @@ export function LiveScreen() {
     }
     dismissOutfit();
   }, [dismissOutfit, activeDisplayedOutfit, displayedOutfit]);
-
-  const dismissDisplayedOutfit = useCallback(() => {
-    dismissOutfitCore();
-  }, [dismissOutfitCore]);
 
   // --- Effects ---
   useEffect(() => {
@@ -435,7 +546,7 @@ export function LiveScreen() {
     // Camera permission is deliberately NOT requested here. Eura is voice-first and blind by
     // default — a user who never grants the camera should still get the whole coaching product.
     // We ask at the moment she's actually invited to look (handleOpenCamera).
-  }, []);
+  }, [setActiveScreen]);
 
   // Eura starts OFF. She used to pre-connect here on mount, which bought 2-3s on the orb tap and
   // cost the thing the product actually claims: "button-activated voice, no always-on mic". It also
@@ -471,7 +582,7 @@ export function LiveScreen() {
       return;
     }
     if (
-      !firstSessionStageActive ||
+      !isFirstSessionActive ||
       connectionStatus !== "connected" ||
       !chatId ||
       firstSessionOpenerSentRef.current
@@ -506,7 +617,7 @@ export function LiveScreen() {
     })();
   }, [
     areBeatsActive,
-    firstSessionStageActive,
+    isFirstSessionActive,
     connectionStatus,
     chatId,
     agentState,
@@ -555,12 +666,12 @@ export function LiveScreen() {
     // own authored spoken opener — two sounds on one beat. The HAPTIC above is not
     // skipped: it is silent, so it cannot collide, and a first-time user is exactly
     // who most needs telling that the microphone is live.
-    if (areBeatsActive || firstSessionStageActive) return;
+    if (areBeatsActive || isFirstSessionActive) return;
     const asset = EURA_AUDIO.cues.sessionReadyPcm();
     // Native enqueue, not expo-audio — expo-audio is released before Hume takes the
     // audio graph, so it cannot play anything while a session is live.
     if (asset != null) void playBundledPcmWav(asset);
-  }, [connectionStatus, chatId, areBeatsActive, firstSessionStageActive, playBundledPcmWav]);
+  }, [connectionStatus, chatId, areBeatsActive, isFirstSessionActive, playBundledPcmWav]);
 
   useEffect(
     () => () => {
@@ -617,11 +728,11 @@ export function LiveScreen() {
     // in a conversation, so the orb must hang up — not cheerfully start a second one on top.
     if (isSessionActive) {
       await disconnect();
-      if (firstSessionStageActive) {
+      if (isFirstSessionActive) {
         // The user's hang-up is the intentionally simple first-session boundary.
-        // Reveal Home immediately; persistence only decides whether a killed app
-        // needs to restore the stage on its next launch.
-        setFirstSessionStageActive(false);
+        // End first-session conversational mode immediately; persistence only
+        // decides whether a killed app needs to restore it on the next launch.
+        setIsFirstSessionActive(false);
         AsyncStorage.removeItem(ONBOARDING_KEYS.FIRST_SESSION_PENDING).catch((err) => {
           console.warn("[onboarding] could not persist first-session completion", err);
         });
@@ -633,21 +744,79 @@ export function LiveScreen() {
       await connect();
       try {
         await AsyncStorage.setItem(ONBOARDING_KEYS.GREETING_SEEN, "true");
-      } catch {}
+      } catch {
+        // A failed convenience flag must never block the voice connection.
+      }
       setShowGreeting(false);
     }
   };
+
+  // TEMP_NATIVE_DEMO: drive the real voice + sidecar paths without requiring
+  // synthetic simulator touch or microphone injection.
+  useEffect(() => {
+    if (!__DEV__ || isSessionActive) return;
+    nativeDemoStartedRef.current = true;
+    const timer = setTimeout(() => void handleConnect(), 1400);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !__DEV__ ||
+      nativeDemoExplicitOutfitSent ||
+      connectionStatus !== "connected" ||
+      !isSidecarConnected
+    ) {
+      return;
+    }
+    nativeDemoExplicitOutfitSent = true;
+    const timer = setTimeout(() => {
+      sendUserInput("Create an outfit for work and show me the pieces from my closet.");
+    }, 1600);
+    return () => clearTimeout(timer);
+  }, [connectionStatus, isSidecarConnected, sendUserInput]);
+
+  useEffect(() => {
+    const hasCommerce = sessionArtifacts.some((artifact) => artifact.kind === "shop");
+    if (
+      !__DEV__ ||
+      nativeDemoOutfitSentRef.current ||
+      !hasCommerce ||
+      agentState !== "listening"
+    ) {
+      return;
+    }
+    nativeDemoOutfitSentRef.current = true;
+    const timer = setTimeout(() => {
+      sendUserInput("Put together an outfit for me for a casual dinner tonight.");
+    }, 3200);
+    return () => clearTimeout(timer);
+  }, [agentState, sendUserInput, sessionArtifacts]);
+
+  useEffect(() => {
+    if (!__DEV__) return;
+    const outfitArtifact = [...sessionArtifacts]
+      .reverse()
+      .find((artifact) => artifact.kind === "outfit");
+    if (outfitArtifact && agentState === "listening" && activeArtifactId !== outfitArtifact.id) {
+      setActiveArtifactId(outfitArtifact.id);
+    }
+    const hasCommerce = sessionArtifacts.some((artifact) => artifact.kind === "shop");
+    if (!outfitArtifact && hasCommerce && agentState === "listening" && !nativeDemoExplicitOutfitSent) {
+      nativeDemoExplicitOutfitSent = true;
+      const timer = setTimeout(() => {
+        sendUserInput("Create an outfit for work and show me the pieces from my closet.");
+      }, 1800);
+      return () => clearTimeout(timer);
+    }
+  }, [activeArtifactId, agentState, sendUserInput, sessionArtifacts]);
 
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {
     setInteractionMode("text");
     if (!hasStartedConversation.current) {
-      try {
-        await startNewConversation();
-        hasStartedConversation.current = true;
-      } catch (err) {
-        throw err;
-      }
+      await startNewConversation();
+      hasStartedConversation.current = true;
     }
   }, [startNewConversation]);
 
@@ -955,9 +1124,9 @@ export function LiveScreen() {
                     isSending={isChatSending}
                     /*
                       The tab bar normally supplies the home-indicator clearance, but
-                      RootNavigator hides it whenever the onboarding experience is
-                      active. With a hardcoded 0 the input row sat flush on the
-                      indicator during the beats and the first session stage.
+                      RootNavigator hides it whenever the onboarding beats are
+                      active. Preserve the home-indicator clearance during that
+                      full-screen handoff.
                     */
                     bottomInset={isOnboardingExperienceActive ? insets.bottom : 0}
                     onFocusInput={() => scrollChatToBottom(false)}
@@ -967,9 +1136,8 @@ export function LiveScreen() {
             )}
 
             {/* ===== VOICE MODE UI ===== */}
-            {/* Onboarding Beats 2-5 — full-bleed above everything. Unmounts
-                after the opener, leaving the connected socket inside the
-                dedicated first-session stage. */}
+            {/* Onboarding Beats 2-5 — full-bleed above everything. Once they
+                finish, the connected socket continues on the regular Eura page. */}
             {areBeatsActive && (
               <OnboardingBeats
                 beat={beats.beat}
@@ -987,29 +1155,6 @@ export function LiveScreen() {
                 onLeavePinterest={beats.leavePinterest}
                 onArrivalStart={beats.startArrival}
                 onArrivalComplete={beats.markArrivalComplete}
-              />
-            )}
-
-            {/* The pre-recorded opener and live conversation share the same orb
-                stage. Home is revealed only when the user intentionally ends
-                this first call; the Hume and sidecar hooks never remount. */}
-            {firstSessionStageActive && !areBeatsActive && (
-              <FirstSessionStage
-                connectionStatus={connectionStatus}
-                agentState={agentState}
-                agentTranscript={agentTranscript}
-                audioLevel={audioLevel}
-                isSessionActive={isSessionActive}
-                isAudioEnabled={isAudioEnabled}
-                isSidecarConnected={isSidecarConnected}
-                isMicPermissionDenied={isMicPermissionDenied}
-                error={error}
-                isShowingEura={isShowingEura}
-                openerState={firstSessionOpenerState}
-                openerText={FIRST_SESSION_OPENER}
-                onOrbPress={handleConnect}
-                onToggleAudio={toggleAudio}
-                onOpenCamera={handleOpenCamera}
               />
             )}
 
@@ -1042,7 +1187,7 @@ export function LiveScreen() {
                       style={{ color: colors.foreground }}
                       className="font-display text-2xl mb-3 text-center"
                     >
-                      Hi, I'm Eura
+                      Hi, I&apos;m Eura
                     </Text>
                     <Text style={{ color: colors.foreground }} className="mb-8 text-center">
                       Your AI fashion stylist, ready to help you look amazing every day
@@ -1063,7 +1208,9 @@ export function LiveScreen() {
                         onPress={async () => {
                           try {
                             await AsyncStorage.setItem(ONBOARDING_KEYS.GREETING_SEEN, "true");
-                          } catch {}
+                          } catch {
+                            // This retired fallback remains dismissible if storage is unavailable.
+                          }
                           setShowGreeting(false);
                         }}
                         className="w-full rounded-full h-12 items-center justify-center shadow-lg"
@@ -1080,37 +1227,164 @@ export function LiveScreen() {
                 </Animated.View>
               )}
 
-            {/* Conversation Bubbles (voice mode transcript) */}
-            {interactionMode === "voice" && conversation.length > 0 && (
-              <ScrollView
-                className="absolute top-24 left-0 right-0 px-6 z-10"
-                contentContainerStyle={{ gap: 12 }}
+            {/* One shared voice stage for first and returning sessions. The orb
+                owns the empty state; artifacts reflow beneath Eura instead of
+                covering her and the call controls with a bottom sheet. */}
+            {interactionMode === "voice" && !areBeatsActive && (
+              <View
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: activeArtifact ? "flex-start" : "center",
+                  // Pull Eura into the unused upper space when an artifact is
+                  // present, then spend that room on separation below her.
+                  paddingTop: activeArtifact ? 40 : 24,
+                  paddingBottom: isSessionActive ? 88 : 28,
+                }}
               >
-                {conversation.map((message, index) => (
-                  <Animated.View
-                    key={index}
-                    entering={FadeIn.delay(index * 200)}
-                    className={`flex-row ${message.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <View
-                      className={`max-w-[80%] p-5 rounded-2xl shadow-lg ${message.role === "user" ? "rounded-tr-sm" : "rounded-tl-sm"}`}
+                <MiraOrb
+                  state={getOrbState()}
+                  size={activeArtifact ? "md" : "lg"}
+                  onPress={handleConnect}
+                  audioLevel={audioLevel}
+                />
+
+                <View
+                  style={{
+                    width: "100%",
+                    minHeight: activeArtifact ? 66 : 88,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingHorizontal: 28,
+                    marginTop: activeArtifact ? 18 : 22,
+                  }}
+                  pointerEvents="none"
+                  accessibilityLiveRegion="polite"
+                >
+                  {rollingVoiceSubtitle ? (
+                    <Animated.View
+                      key={rollingVoiceSubtitle}
+                      entering={FadeIn.duration(150)}
+                      exiting={FadeOut.duration(120)}
                       style={{
-                        backgroundColor:
-                          message.role === "user" ? colors.secondary : colors.primary,
+                        maxWidth: 560,
+                        borderRadius: 14,
+                        paddingHorizontal: 16,
+                        paddingVertical: 10,
+                        backgroundColor: withAlpha(colors.secondary, 0.9),
                       }}
                     >
                       <Text
                         style={{
-                          color:
-                            message.role === "user" ? colors.foreground : colors.primaryForeground,
+                          color: colors.foreground,
+                          fontSize: 16,
+                          lineHeight: 23,
+                          textAlign: "center",
                         }}
                       >
-                        {message.text}
+                        {rollingVoiceSubtitle}
                       </Text>
-                    </View>
+                    </Animated.View>
+                  ) : (
+                    <Animated.View entering={FadeIn.duration(160)} style={{ alignItems: "center" }}>
+                      {(connectionStatus === "connecting" || isShowingEura || isOutfitLoading) && (
+                        <HangerLoader
+                          size={18}
+                          color={colors.primary}
+                          style={{ marginBottom: 8 }}
+                        />
+                      )}
+                      <Text
+                        style={{
+                          color: colors.mutedForeground,
+                          opacity: 0.8,
+                          fontSize: 14,
+                          textAlign: "center",
+                        }}
+                      >
+                        {voiceStatusText}
+                      </Text>
+                    </Animated.View>
+                  )}
+                </View>
+
+                {isOutfitLoading && !activeArtifact && (
+                  <Animated.View entering={FadeIn} style={{ alignItems: "center", marginTop: 12 }}>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                      Putting your outfit together...
+                    </Text>
                   </Animated.View>
-                ))}
-              </ScrollView>
+                )}
+
+                {outfitLoadingTimedOut && !activeArtifact && (
+                  <Animated.View entering={FadeIn} style={{ alignItems: "center", marginTop: 12 }}>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                      Outfit generation timed out
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        const outfitToTrack = activeDisplayedOutfit ?? displayedOutfit;
+                        if (outfitToTrack?.length) {
+                          trackOutfitRegenerated(
+                            outfitToTrack.map((item) => item.item_id).filter(Boolean),
+                          );
+                        }
+                        sendChatMessage("Generate another outfit");
+                      }}
+                      style={{
+                        marginTop: 10,
+                        borderRadius: 18,
+                        paddingHorizontal: 16,
+                        paddingVertical: 9,
+                        backgroundColor: colors.primary,
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Try generating the outfit again"
+                    >
+                      <Text style={{ color: colors.primaryForeground, fontWeight: "600" }}>
+                        Try Again
+                      </Text>
+                    </TouchableOpacity>
+                  </Animated.View>
+                )}
+
+                {!activeArtifact && sessionArtifacts.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => setActiveArtifactId(sessionArtifacts.at(-1)?.id ?? null)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                      marginTop: 14,
+                      borderRadius: 18,
+                      paddingHorizontal: 13,
+                      paddingVertical: 9,
+                      backgroundColor: withAlpha(colors.secondary, 0.9),
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${sessionArtifacts.length} session artifacts`}
+                  >
+                    <Layers3 size={15} color={colors.foreground} />
+                    <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                      {sessionArtifacts.length === 1
+                        ? "Show artifact"
+                        : `Show ${sessionArtifacts.length} artifacts`}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <LiveArtifactStage
+                  artifact={activeArtifact}
+                  artifacts={sessionArtifacts}
+                  onSelectArtifact={setActiveArtifactId}
+                  onDismissArtifact={() => {
+                    if (activeArtifact?.kind === "outfit") dismissOutfitCore();
+                    if (activeArtifact?.kind === "shop") dismissShopProducts();
+                    if (activeArtifact?.kind === "reference") dismissReferenceCards();
+                    setActiveArtifactId(null);
+                  }}
+                />
+              </View>
             )}
 
             {/* A denied microphone is not a connection error — it's a settled OS decision, and the
@@ -1166,125 +1440,38 @@ export function LiveScreen() {
                 </View>
               </Animated.View>
             )}
-            {/* Bottom Controls — voice mode only */}
-            {interactionMode === "voice" && (
-              <View className="absolute bottom-0 left-0 right-0 pb-12 pt-24 z-10">
-                {colorScheme === "dark" && (
-                  <LinearGradient
-                    colors={["transparent", "rgba(13, 13, 15, 0.84)"]}
-                    style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-                  />
-                )}
-                {connectionStatus === "connecting" && (
-                  <View className="items-center mb-4">
-                    <HangerLoader size={20} color={colors.primary} />
-                    <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
-                      Connecting to Eura...
-                    </Text>
-                  </View>
-                )}
-                {connectionStatus === "disconnected" && !isSessionActive && !showGreeting && (
-                  <Text
-                    style={{
-                      color: colors.mutedForeground,
-                      textAlign: "center",
-                      marginBottom: 24,
-                      paddingHorizontal: 24,
-                    }}
-                  >
-                    Tap the orb to connect with Eura
-                  </Text>
-                )}
-                {/* Parked, not hung up. Says what's true — she isn't listening — and what brings
-                    her back, without implying the conversation is gone. It isn't.
-                    Gated on the MUTE specifically: that's the only suspended state the user has to
-                    act on. Suspended-because-away resumes itself the moment they're back, and
-                    would otherwise flash this copy for a frame on the way in. */}
-                {isVoiceSuspended && !isAudioEnabled && !showGreeting && (
-                  <Text
-                    style={{
-                      color: colors.mutedForeground,
-                      opacity: 0.7,
-                      textAlign: "center",
-                      marginBottom: 24,
-                      paddingHorizontal: 24,
-                    }}
-                  >
-                    Mic off — unmute and she picks up where you left off
-                  </Text>
-                )}
-                {isShowingEura && (
-                  <Animated.View entering={FadeIn} exiting={FadeOut} className="items-center mb-4">
-                    <View
-                      className="flex-row items-center gap-2 px-4 py-2 rounded-full"
-                      style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
-                    >
-                      <HangerLoader size={20} color={colors.primary} />
-                      <Text style={{ color: colors.foreground, fontSize: 14 }}>
-                        Eura's looking...
-                      </Text>
-                    </View>
-                  </Animated.View>
-                )}
-                {connectionStatus === "connected" && !isShowingEura && (
-                  <Text
-                    style={{
-                      color: colors.mutedForeground,
-                      opacity: 0.7,
-                      textAlign: "center",
-                      marginBottom: 16,
-                      paddingHorizontal: 24,
-                    }}
-                  >
-                    {agentState === "listening"
-                      ? "I'm listening..."
-                      : agentState === "thinking"
-                        ? "Let me think..."
-                        : agentState === "speaking"
-                          ? "Speaking..."
-                          : "Tap the orb to disconnect"}
-                  </Text>
-                )}
-                {/* Call controls row */}
+            {/* Mute and camera appear only after the orb has started a call. */}
+            {interactionMode === "voice" && isSessionActive && !areBeatsActive && (
+              <View className="absolute bottom-0 left-0 right-0 pb-8 pt-3 z-10">
                 <View
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "center",
-                    gap: 24,
+                    gap: 36,
                   }}
                 >
-                  {hasLiveStarted ? (
-                    <TouchableOpacity
-                      onPress={toggleAudio}
-                      style={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 24,
-                        backgroundColor: isAudioEnabled
-                          ? withAlpha(colors.foreground, 0.15)
-                          : "rgba(239, 68, 68, 0.25)",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
-                    >
-                      {isAudioEnabled ? (
-                        <Mic color={colors.foreground} size={22} />
-                      ) : (
-                        <MicOff color="#EF4444" size={22} />
-                      )}
-                    </TouchableOpacity>
-                  ) : (
-                    <View style={{ width: 48, height: 48 }} />
-                  )}
-                  <MiraOrb
-                    state={getOrbState()}
-                    size="md"
-                    onPress={handleConnect}
-                    audioLevel={audioLevel}
-                  />
+                  <TouchableOpacity
+                    onPress={toggleAudio}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 24,
+                      backgroundColor: isAudioEnabled
+                        ? withAlpha(colors.foreground, 0.15)
+                        : "rgba(239, 68, 68, 0.25)",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
+                  >
+                    {isAudioEnabled ? (
+                      <Mic color={colors.foreground} size={22} />
+                    ) : (
+                      <MicOff color="#EF4444" size={22} />
+                    )}
+                  </TouchableOpacity>
                   {/* Both sockets, not just voice: the photo rides the sidecar, so offering a
                       camera before the sidecar is up would hand her a photo with nowhere to go. */}
                   {connectionStatus === "connected" && isSidecarConnected ? (
@@ -1309,57 +1496,6 @@ export function LiveScreen() {
                   )}
                 </View>
               </View>
-            )}
-
-            {/* Outfit Carousel (loading + preview + save/schedule) */}
-            <OutfitCarousel
-              displayedOutfit={displayedOutfit}
-              activeDisplayedOutfit={activeDisplayedOutfit}
-              isOutfitLoading={isOutfitLoading}
-              outfitLoadingTimedOut={outfitLoadingTimedOut}
-              currentOutfit={currentOutfit}
-              interactionMode={interactionMode}
-              isMultiOutfit={isMultiOutfit}
-              outfitGroups={outfitGroups}
-              activeOutfitIndex={activeOutfitIndex}
-              setActiveOutfitIndex={setActiveOutfitIndex}
-              onDismiss={dismissDisplayedOutfit}
-              onRetryGeneration={() => {
-                // Track regeneration as implicit rejection of current outfit
-                const outfitToTrack = activeDisplayedOutfit ?? displayedOutfit;
-                if (outfitToTrack && outfitToTrack.length > 0) {
-                  trackOutfitRegenerated(outfitToTrack.map((i) => i.item_id).filter(Boolean));
-                }
-                sendChatMessage("Generate another outfit");
-              }}
-            />
-
-            {/* Shop picks from a shop turn — on screen while she names them. Renders nothing
-                when there are none, which is also what commerce-off looks like. */}
-            <ShopProductStrip products={displayedShopProducts} onDismiss={dismissShopProducts} />
-
-            {/* The pieces she just NAMED — a light strip along the bottom, out of the orb's way.
-                Renders nothing when there are none, which is also what the flag off looks like. */}
-            {displayedReferenceCards && displayedReferenceCards.length > 0 && (
-              <Animated.View
-                entering={SlideInDown.duration(400)}
-                exiting={SlideOutDown.duration(300)}
-                style={{ position: "absolute", bottom: 24, left: 0, right: 0, zIndex: 25 }}
-              >
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}
-                >
-                  {displayedReferenceCards.map((card, index) => (
-                    // Backend order is head-to-toe with alternatives adjacent — render as given.
-                    <ReferenceCard
-                      key={`${card.image_url || card.item_name}-${index}`}
-                      card={card}
-                    />
-                  ))}
-                </ScrollView>
-              </Animated.View>
             )}
 
             {/* Fit Preference Prompt Cards */}

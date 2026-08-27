@@ -176,9 +176,8 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
   const insets = useSafeAreaInsets();
   const { beatsActive } = useSidebar();
 
-  // Onboarding and the dedicated first conversation own the whole screen.
-  // Their overlays already render full-bleed, so hiding the tab bar removes
-  // navigation targets that would otherwise sit outside those overlays.
+  // The authored onboarding beats own the whole screen. Their overlay renders
+  // full-bleed, so hiding the tab bar removes navigation targets outside it.
   if (beatsActive) return null;
 
   return (
@@ -276,9 +275,8 @@ function MainNavigator() {
             // removed the buttons but left the swipe, so a user could slide out of
             // their first conversation with Eura into the Mart feed mid-sentence.
             //
-            // beatsActive is mirrored from LiveScreen's isOnboardingExperienceActive
-            // (= areBeatsActive || firstSessionStageActive), so this covers the first
-            // session stage as well as the beats.
+            // beatsActive is mirrored from LiveScreen's areBeatsActive. The
+            // first conversation now happens on the normal Eura page.
             swipeEnabled: !beatsActive,
             // Match a tab press to the pager's native horizontal swipe transition.
             animationEnabled: true,

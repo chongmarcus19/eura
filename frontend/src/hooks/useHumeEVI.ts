@@ -188,7 +188,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
           const timer = setTimeout(
             () => {
               envelopeTimersRef.current.delete(timer);
-              agentAudioLevel.value = level;
+              const smoothing = level > agentAudioLevel.value ? 0.58 : 0.22;
+              agentAudioLevel.value += (level - agentAudioLevel.value) * smoothing;
             },
             Math.max(0, cursor - now),
           );
@@ -559,7 +560,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
             clearOutputEnvelope();
           }
           const normalized = Math.max(0, Math.min(1, (decibels + 50) / 45));
-          agentAudioLevel.value = normalized;
+          // Match the authored onboarding audio envelope: respond quickly when
+          // Eura begins a word, then ease out between syllables. Writing the raw
+          // native meter directly made the Live orb's speaking ring chatter even
+          // though it is the exact same MiraOrb used in the intro.
+          const smoothing = normalized > agentAudioLevel.value ? 0.58 : 0.22;
+          agentAudioLevel.value += (normalized - agentAudioLevel.value) * smoothing;
         },
       );
     } catch (err: any) {
