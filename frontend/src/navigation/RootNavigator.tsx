@@ -370,8 +370,23 @@ export function RootNavigator() {
   // Determine initial route: show onboarding if not authenticated OR if authenticated but hasn't completed onboarding
   const initialRoute = isAuthenticated && hasCompletedOnboarding ? "Main" : "Onboarding";
 
+  // The `key` is load-bearing: it is what makes logout navigate.
+  //
+  // `initialRouteName` is read once per mount, so a signed-out user sitting on Main
+  // stays on Main — logout() only calls setUser(null), it never navigates. That used
+  // to work by accident: logout set the shared `isLoading`, the loader above replaced
+  // the whole navigator, and the remount recomputed initialRouteName as "Onboarding".
+  // Gating that loader on isBootstrapping (so a FAILED login stops destroying the
+  // form) removed the accident and left logout stranded on Main with a null user,
+  // rendering as "Guest User".
+  //
+  // Keying on isAuthenticated remounts on real auth transitions and only those:
+  // logout and deleteAccount flip it true->false and land on Onboarding; login and
+  // register flip it false->true exactly as the old loader remount did. A failed
+  // login does not change it, so the form survives — which was the point.
   return (
     <Stack.Navigator
+      key={isAuthenticated ? "authenticated" : "signed-out"}
       screenOptions={{
         headerShown: false,
       }}
