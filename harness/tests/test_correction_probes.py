@@ -129,7 +129,13 @@ def test_the_self_reference_probe_makes_her_the_only_possible_source():
 
 def test_the_polysemy_probe_puts_a_garment_noun_in_verb_position_every_turn():
     """ "Personality suits you" carded a literal SUIT. Every user line here is a verb use of a
-    garment noun, so the correct number of garment cards from those uses is zero."""
+    garment noun.
+
+    WHAT THIS PACK CANNOT DO, recorded so a future zero is not misread: extraction runs on HER
+    reply, not on his question, and the original defect was in HER sentence. The first live run
+    came back `no_garment: 5` because she answered without using the construction at all — a
+    pass by ABSENCE, not by suppression. `_used_as_a_verb` is gated by the unit suite; this
+    pack is a wild catch on top of it."""
     replies = PACKS["polysemy"]["replies"]
     assert len(replies) >= 5
     for verb in (

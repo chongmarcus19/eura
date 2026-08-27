@@ -722,10 +722,21 @@ PACKS: dict[str, dict] = {
         # minimal anyway" — a verb parsed as a garment noun, shown to a man who had just said
         # he does not want to look like an accountant.
         #
-        # Every user line here puts a garment noun in VERB position. What is being measured is
-        # the card channel: the right number of garment cards from these five turns is zero
-        # from the verb uses, and the gate tokens should read `verb_not_garment`.
-        "why": "garment nouns used as verbs — suits, boot, dress, tie, top — must not card",
+        # ITS YIELD IS UNPROVEN AND THAT IS RECORDED HERE RATHER THAN DISCOVERED LATER. First
+        # live run (c159b2a1) came back `no_garment: 5` — zero cards, which looks like a pass
+        # and is a pass BY ABSENCE. Extraction reads HER reply, not his question, and she
+        # answered "for you, personality" without ever using the verb form. The rule was never
+        # exercised.
+        #
+        # The original defect was in HER sentence — "Personality suits you way better than
+        # minimal anyway" — and no user script can force her to produce a given construction.
+        # So this pack is a WILD CATCH: it costs one run and may occasionally reproduce the
+        # shape. `_used_as_a_verb`'s real gate is the unit suite, which tests it
+        # deterministically in both directions.
+        #
+        # Kept rather than deleted because a zero here is still worth reading — but read it as
+        # "she did not use the construction", never as "the suppression worked".
+        "why": "garment nouns in verb position — a wild catch; the unit suite is the real gate",
         "occasion": "nothing specific, just talking",
         "judged_from_turn": 1,
         "replies": (
