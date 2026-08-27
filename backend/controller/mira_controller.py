@@ -1837,6 +1837,13 @@ class MiraController(
                 # is the cry-wolf failure. These fire only when the user's words left
                 # the blank she filled.
                 _history_text = " ".join((h.get("user") or "") for h in (self.state.conversation_history or []))
+                # 2026-08-27 — SHE FORGOT SHE WAS THE ONE BEING REJECTED. `rejects_taste` T3
+                # reproduced "What did she suggest?" on three of three runs, about her OWN
+                # recommendation two turns earlier. Ungated on occasion, unlike
+                # `invented_third_party` above, because it reads the attributed-advice frame
+                # rather than every pronoun — see its docstring for why that distinction is
+                # what makes it safe to run everywhere.
+                _rw.detect_self_reference_confusion(final_response, user_input, _history_text)
                 _rw.detect_assumed_gender(final_response, user_input, _history_text)
                 _rw.detect_invented_environment(
                     final_response,
