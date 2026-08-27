@@ -218,6 +218,13 @@ async def _run_coaching(
     # conversation history. rating_handlers.py is CRITICAL and is CALLED here, never edited.
     controller = MiraController(user_id=uid, modality="voice")
     controller.state.set_verdict(artifact_to_dict(art))
+    # HOW LONG THE SPOKEN LINE TOOK. The four reasoner phases have always reported their own
+    # latency (see _phase_ms / phase_cost, both attached to THE CALL), and this stage — the only
+    # one downstream of it, and a second LLM call rather than arithmetic — reported none. So an
+    # audit could say how long she took to LOOK and not how long she took to TALK, which is the
+    # half `latency_ms` covers on the coaching door and the half a batch of 486 calls would
+    # otherwise come back unable to answer.
+    _t_coach = time.monotonic()
     spoken = await controller._narrate_rating_coaching(
         base_response="(template)",
         score_result={},
@@ -226,6 +233,7 @@ async def _run_coaching(
         occasion=occasion or "casual",
         occasion_known=bool(occasion),
     )
+    coaching_ms = round((time.monotonic() - _t_coach) * 1000)
     spoken = (spoken or "").strip()
 
     # DID THE NARRATION ACTUALLY HAPPEN? A failed model call returns the narrator's fallback line,
@@ -238,6 +246,10 @@ async def _run_coaching(
         "owns": "the spoken line; the only layer downstream of THE CALL that is persona-aware",
         "spoken": spoken,
         "narration_failed": narration_failed,
+        # Carried through a cache HIT unchanged, deliberately: a hit is the same question against
+        # the same run being shown the answer already obtained, and that answer really did take
+        # this long. `cache` says which it is.
+        "coaching_ms": coaching_ms,
         "model": getattr(getattr(controller, "persona_llm", None), "model", None) or "unknown",
         "occasion_known": bool(occasion),
         "analysis_mode": analysis_mode,

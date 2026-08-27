@@ -240,3 +240,23 @@ def test_missing_image_names_both_places_it_looked(monkeypatch):
     with pytest.raises(FileNotFoundError) as e:
         P.load_image("no_such_photo")
     assert "no_such_photo" in str(e.value)
+
+
+def test_the_coaching_stage_reports_how_long_the_line_took():
+    """The four reasoner phases have always reported their own latency; this one — the only
+    stage downstream of THE CALL, and a second LLM call rather than arithmetic — reported
+    none. An audit could say how long she took to LOOK and not how long she took to TALK.
+
+    Source-level: the live path needs OPENAI + ANTHROPIC + DB, and what is being guarded is a
+    field's presence in a return dict.
+    """
+    import ast
+    from pathlib import Path
+
+    src = (Path(__file__).parent.parent / "board_mcp" / "pipeline_inspect.py").read_text(encoding="utf-8")
+    ast.parse(src)
+    assert '"coaching_ms": coaching_ms' in src
+    # The timer must WRAP the narration and nothing else — a clock started before _run_full
+    # would report the reasoner's time again under a name that says it is the coaching's.
+    assert src.index("_t_coach = time.monotonic()") > src.index("art = await _run_full(")
+    assert src.index("_t_coach = time.monotonic()") < src.index("spoken = await controller._narrate_rating_coaching(")
