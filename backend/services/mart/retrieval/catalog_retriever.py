@@ -332,6 +332,58 @@ class CatalogRetriever:
         if flagged:
             self.stats[f"guard_drops:{need_category}"] += len(flagged)
 
+        # --- B3: THE DUAL CALL. Turn the tier-1 gate from a WALL back into a BIAS. ------------
+        #
+        # `resolve_shop_gids` intersects the gate's <=6 selected brands with the 65 graph rows
+        # carrying a shopify_gid, and this call is then scoped `shops=[those gids]`. The response
+        # is 100% curated brands BY CONSTRUCTION — there is no ranking stage to blame, the other
+        # brands were never candidates. MEASURED 2026-08-27: 83% of needs route this way, to a
+        # mean of 2.73 reachable brands, and the feed came back 86-97% brand-graph brands.
+        #
+        # VARIANT B, NOT A. The ungated call is issued only where the gate reached <=2 brands —
+        # 40 of 88 gated needs (45%) — rather than for every routed need. The constraint is not
+        # money, it is the ~1.8 calls/sec account-wide ceiling `catalog_client._SHARED_LIMITER`
+        # enforces process-wide: variant A takes a drop from ~14.5 to ~29 serialised Catalog
+        # calls and cuts process-wide drop throughput from ~7.5/min to ~3.7/min. Variant B lands
+        # at ~21 (~5.1/min). The <=2-brand cells are also where the damage is concentrated: 8
+        # cells are gated to exactly one brand, where no rerank can help at all.
+        #
+        # THE MERGE IS THE POINT, AND SO IS WHAT COMES AFTER IT. Widening the pool here is not
+        # enough on its own — `engine._apply_taste_sourcing` sorts on
+        # `(-taste_tier, not in_graph, retailer_rank, i)` and `feed.build_feed` then cuts to
+        # per_need + reserve_per_need = 3. So every off-graph row this adds sorts BELOW every
+        # graph row at the same taste tier and is discarded before the blend layer ever sees it.
+        # That is why the reservation rule ships in the same change (see `feed._rotate_picks`);
+        # measured, a dual call without it moves nothing.
+        if (
+            getattr(cfg, "EURA_CATALOG_DUAL_CALL", False)
+            and self.fallback_enabled
+            and len(decision.shop_gids) <= int(getattr(cfg, "EURA_CATALOG_MIN_BRANDS", 2))
+        ):
+            self.stats["dual_call_eligible"] += 1
+            ungated = self._tier2(query, max_results, need_category, gender=gender)
+            if ungated:
+                # Same dedup key as Branch B, and for the same measured reason: Catalog assigns
+                # DISTINCT ids to colourway siblings carrying IDENTICAL titles, so an id-based
+                # dedup is a no-op and would let the duplicates through.
+                seen = {normalize_key(r.get("title") or "") for r in kept}
+                fresh = [r for r in ungated if normalize_key(r.get("title") or "") not in seen]
+                self.stats["dual_call_deduped"] += len(ungated) - len(fresh)
+                if fresh:
+                    self.stats["dual_call_widened"] += 1
+                    self.stats["dual_call_added"] += len(fresh)
+                    logger.info(
+                        "retrieval_route engine=catalog dual_call need=%r gated=%d added=%d gids=%d",
+                        need_category,
+                        len(kept),
+                        len(fresh),
+                        len(decision.shop_gids),
+                    )
+                    # Gated survivors still LEAD: they are brand-direct, vouched and passed both
+                    # filters. The ungated half extends the pool behind them, exactly as Branch B
+                    # keeps its survivors first.
+                    kept = kept + fresh
+
         # --- Branch B: post-call. Costs both. ---------------------------------------------
         minimum = int(getattr(cfg, "EURA_CATALOG_MIN_SURVIVING", 3))
 

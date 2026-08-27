@@ -824,3 +824,126 @@ def test_carhartt_mainline_gated_to_workwear_taste_only():
 
     work, _ = select_brands(trousers("workwear rugged utilitarian"), g)
     assert "carhartt" in work  # mainline surfaces only for genuine workwear taste
+
+
+# ---------------------------------------------------------------------------
+# B4 — the off-graph reserve slot (ships with the dual call, B3)
+# ---------------------------------------------------------------------------
+
+
+def _row(brand, source, price=120.0, title=None):
+    return {
+        "product_id": f"{brand}-{source}",
+        "title": title or f"{brand} Overshirt",
+        "brand": brand,
+        "source": source,
+        "product_url": f"https://{source.replace(' ', '').lower()}/x",
+        "price_amount": price,
+    }
+
+
+@pytest.fixture
+def _dual_on(monkeypatch):
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", True, raising=False)
+
+
+def test_offgraph_reserve_is_inert_without_the_dual_call_flag(monkeypatch):
+    """The reservation ships WITH B3 and is a no-op alone — without the dual call there is
+    nothing off-graph in the pool to reserve for."""
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", False, raising=False)
+    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Nobody Co", "nobodyco.com")]
+    ranked = pool[:3]
+    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+
+
+def test_offgraph_reserve_promotes_a_qualifying_candidate(_dual_on):
+    """The pool's off-graph rows sort below every graph row (engine sorts on `not in_graph`)
+    and are then cut away. This puts one back into the LAST reserve slot."""
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    off = _row("Nobody Has Vouched For This", "nobodyco.com")
+    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Buck Mason", "buckmason.com"), off]
+    ranked = pool[:3]
+    out = _reserve_offgraph_slot(pool, ranked, 1, 2)
+    assert out[0] is ranked[0], "the primary pick must never be displaced"
+    assert out[-1] is off
+    assert len(out) == len(ranked)
+
+
+def test_offgraph_reserve_requires_quality_and_fit_not_just_membership(_dual_on):
+    """Off-graph is the diagnostic, not the goal. A marketplace/resale/thin listing does not
+    qualify however off-graph it is — otherwise this trades concentration for blandness."""
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    marketplace = _row("Whoever", "amazon.com")
+    unpriced = _row("Someone Else", "someoneelse.com", price=0.0)
+    pool = [
+        _row("Filson", "filson.com"),
+        _row("Filson", "filson.com"),
+        _row("Filson", "filson.com"),
+        marketplace,
+        unpriced,
+    ]
+    ranked = pool[:3]
+    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+
+
+def test_offgraph_reserve_is_a_noop_when_a_reserve_already_has_one(_dual_on):
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    already = _row("Some Offgraph Brand", "someoffgraph.com")
+    other = _row("Another Offgraph", "anotheroffgraph.com")
+    pool = [_row("Filson", "filson.com"), already, _row("Buck Mason", "buckmason.com"), other]
+    ranked = [pool[0], already, pool[2]]
+    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+
+
+def test_offgraph_reserve_resolves_membership_through_the_engine_not_the_brand_field(_dual_on):
+    """`resolve_brand` under-attributes graph brands ~31% of the time on the gated path (BAPE
+    arriving as `us.bape.com`). Counting those as off-graph would credit widening for finding
+    brands it already had."""
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    # source/brand spelled the way the resolver misses, but it IS a graph brand
+    bape = _row("us.bape.com", "us.bape.com", title="BAPE College Mesh Cap")
+    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Buck Mason", "buckmason.com"), bape]
+    ranked = pool[:3]
+    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked, "promoted a graph brand as diversity"
+
+
+def test_offgraph_reserve_is_actually_wired_into_build_feed(monkeypatch):
+    """The rendered artefact, not the helper. The four cases above call
+    `_reserve_offgraph_slot` directly and all still pass if the call site is deleted from
+    `build_feed` — this one is the wiring, and it fails if the line goes.
+
+    Setup mirrors the measured shape: a pool whose graph brands sort first (the engine ranks
+    `not in_graph` above everything below taste), so the off-graph row lands outside the
+    1 pick + 2 reserves cut and is only reachable via the reservation.
+    """
+    by_query = {
+        "overshirt": [
+            _raw("g1", "Filson Mackinaw Overshirt", source="filson.com"),
+            _raw("g2", "Sunspel Jac Overshirt", source="sunspel.com"),
+            _raw("g3", "Buck Mason Ranch Overshirt", source="buckmason.com"),
+            _raw("g4", "Corridor Camp Overshirt", source="corridornyc.com"),
+            _raw("o1", "Ostrya Alpine Overshirt", source="ostrya.com"),
+        ]
+    }
+    needs = [_need("overshirt", "overshirt")]
+    kw = dict(search_fn=_keyed_search(by_query), with_taste=False, per_need=1, reserve_per_need=2, max_size=10)
+
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", False, raising=False)
+    off_res = asyncio.run(build_feed(needs, "raw_serpapi", **kw))
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", True, raising=False)
+    on_res = asyncio.run(build_feed(needs, "raw_serpapi", **kw))
+
+    def _reserve_brands(res):
+        return [r.get("brand") for r in res.get("reserves") or []]
+
+    def _has_ostrya(res):
+        return any("Ostrya" in str(b or "") for b in _reserve_brands(res))
+
+    assert not _has_ostrya(off_res), "off-graph row sat outside the cut and must not surface flag-off"
+    assert _has_ostrya(on_res), "the reservation is not wired into build_feed"

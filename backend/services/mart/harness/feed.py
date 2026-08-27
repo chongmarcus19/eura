@@ -145,6 +145,68 @@ def _rotate_picks(
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
+def _reserve_offgraph_slot(pool: list[dict], ranked: list[dict], per_need: int, reserve_per_need: int) -> list[dict]:
+    """Give ONE of the reserve slots to a quality-and-fit candidate the graph does not contain.
+
+    WHY THIS EXISTS, AND WHY IT IS HERE AND NOT IN THE BLEND LAYER.
+
+    The brand-provenance audit traced the mart's 86% brand-graph share to the Catalog router,
+    and the obvious fix — reserve a slot at `feed_blend._admit` — is a no-op, because by the time
+    `_admit` runs there is nothing off-graph left to admit. `_rotate_picks` above cuts the pool to
+    `per_need + reserve_per_need` (1 + 2 = 3) and the ranking that feeds it sorts on
+    `(-taste_tier, not in_graph, retailer_rank, i)` — `not in_graph` is axis 2, so every graph
+    brand outranks every off-graph one at the same taste tier. The widened half is discarded three
+    stages before the blend. MEASURED: reserves are drawn from the same gated response, and only
+    10 of 88 gated needs had any genuine off-graph candidate at all.
+
+    So the reservation has to happen HERE, against the full pre-cut pool, or the dual call
+    (`EURA_CATALOG_DUAL_CALL`) widens retrieval and changes nothing that ships.
+
+    QUALITY AND FIT, NEVER AN OFF-GRAPH QUOTA. "Brand does not resolve in the graph" is the
+    diagnostic, not the goal — optimising it directly admits a characterless reputable brand as
+    readily as an interesting one, which trades a concentration problem for a blandness problem.
+    A candidate qualifies only if it ALSO clears the bars a curated brand would have to clear:
+    a clean or brand-direct retailer rank (so no marketplace, resale, low-credibility or thin
+    storefront), and a real price. Graph membership is then the TIE-BREAK among qualifying
+    candidates, not the gate.
+
+    NEVER DISPLACES THE PRIMARY PICK. It only ever rewrites the last reserve slot, so the need's
+    best candidate is untouched and the change can at worst cost one reserve. A no-op when the
+    pool holds no qualifying off-graph candidate, when reserves are disabled, or when a reserve
+    slot already holds one.
+    """
+    import utils.config as cfg
+
+    if not getattr(cfg, "EURA_CATALOG_DUAL_CALL", False) or reserve_per_need < 1 or len(ranked) < per_need + 1:
+        return ranked
+
+    from services.mart.harness.engine import _retailer_rank, _score_slug
+
+    def _off_graph(p: Any) -> bool:
+        # `_score_slug` is the engine's own brand resolver and returns "" for a brand the graph
+        # does not contain. Using it rather than a bare `p["brand"]` lookup matters: `resolve_brand`
+        # under-attributes graph brands about a third of the time on the gated path (BAPE arriving
+        # as `us.bape.com`), and every one of those would otherwise be miscounted as diversity.
+        return not _score_slug(p)
+
+    def _qualifies(p: Any) -> bool:
+        return _off_graph(p) and _retailer_rank(p) == 0 and (p.get("price_amount") or 0) > 0
+
+    if any(_off_graph(p) for p in ranked[per_need:]):
+        return ranked  # a reserve already carries one
+
+    seen = {id(p) for p in ranked}
+    candidate = next((p for p in pool if id(p) not in seen and _qualifies(p)), None)
+    if candidate is None:
+        return ranked
+    logger.info(
+        "offgraph_reserve promoted brand=%r source=%r",
+        candidate.get("brand"),
+        candidate.get("source"),
+    )
+    return [*ranked[:-1], candidate]
+
+
 def _catalog_snapshot() -> dict[str, int] | None:
     """The Catalog retriever's CUMULATIVE counters right now, or None when Catalog is not the
     engine. Paired with `_catalog_delta` to turn a process-lifetime counter into a per-drop read.
@@ -568,6 +630,7 @@ async def build_feed(
             demote_keys,
             exclude_variants=exclude_variants,
         )
+        ranked = _reserve_offgraph_slot(res["products"], ranked, per_need, reserve_per_need)
         picks = ranked[:per_need]
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []

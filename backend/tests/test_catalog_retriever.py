@@ -324,3 +324,82 @@ def test_a_multi_brand_pool_is_not_brand_thin(monkeypatch):
     assert r.stats["brand_thin"] == 0
     assert serp.calls == []
     assert r.stats["served_by_catalog"] == 1
+
+
+# ---------------------------------------------------------------------------
+# B3 — the dual call: the gate becomes a bias, not a wall
+# ---------------------------------------------------------------------------
+
+
+class _TwoTierClient:
+    """Gated call returns the vouched brand; the ungated tier-2 call returns others."""
+
+    def __init__(self, gated, ungated):
+        self.gated, self.ungated = gated, ungated
+        self.calls = []
+
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+        self.calls.append({"shops": shops})
+        return self.gated if shops else self.ungated
+
+
+def _other(title, seller):
+    p = _product(title)
+    p["variants"][0]["seller"] = {"name": seller, "url": f"https://{seller.replace(' ', '').lower()}.com"}
+    return p
+
+
+def _dual(monkeypatch, on=True, min_brands=2):
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 1)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_TIER2_UNGATED", True, raising=False)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_TAXONOMY_FILTER", True)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", on, raising=False)
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_BRANDS", min_brands, raising=False)
+
+
+def test_dual_call_widens_a_narrowly_gated_need(monkeypatch):
+    """One routable gid, so the gated response can only be that one brand. The ungated call
+    runs alongside and its rows extend the pool behind the vouched survivors."""
+    _dual(monkeypatch)
+    client = _TwoTierClient(
+        gated=[_product("Sunspel Tee")],
+        ungated=[_other("Corridor Tee", "Corridor NYC"), _other("Alex Mill Tee", "Alex Mill")],
+    )
+    r = _retriever(client=client, serpapi=_Serp())
+    out = r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["dual_call_eligible"] == 1 and r.stats["dual_call_widened"] == 1
+    assert r.stats["dual_call_added"] == 2
+    assert out[0]["engine"] == "catalog"  # vouched survivor still leads
+    assert len({x.get("brand") for x in out}) > 1
+
+
+def test_dual_call_is_inert_when_the_flag_is_off(monkeypatch):
+    _dual(monkeypatch, on=False)
+    client = _TwoTierClient(gated=[_product("Sunspel Tee")], ungated=[_other("Corridor Tee", "Corridor NYC")])
+    r = _retriever(client=client, serpapi=_Serp())
+    r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["dual_call_eligible"] == 0
+    assert [c["shops"] for c in client.calls] == [[SUNSPEL]]  # only the gated call
+
+
+def test_dual_call_is_variant_b_not_variant_a(monkeypatch):
+    """It must NOT fire on a need the gate reached with more than MIN_BRANDS shops — that is
+    variant A, which doubles Catalog volume against a ~1.8 calls/sec account ceiling."""
+    _dual(monkeypatch, min_brands=1)  # 1 gid > min_brands=1 is False... so make the gate wider
+    client = _TwoTierClient(gated=[_product("Sunspel Tee")], ungated=[_other("X Tee", "X")])
+    r = _retriever(client=client, serpapi=_Serp())
+    monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_BRANDS", 0, raising=False)
+    r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["dual_call_eligible"] == 0, "fired on a need the gate had not narrowed"
+
+
+def test_dual_call_dedupes_against_the_gated_rows(monkeypatch):
+    """An ungated search over 2M merchants legitimately re-finds the gated products. Shipping
+    two copies of one product to widen a pool is the failure widening exists to prevent."""
+    _dual(monkeypatch)
+    client = _TwoTierClient(gated=[_product("Sunspel Tee")], ungated=[_product("Sunspel Tee")])
+    r = _retriever(client=client, serpapi=_Serp())
+    out = r.search("tee", ["sunspel"], 10, 0, need_category="tees")
+    assert r.stats["dual_call_deduped"] == 1
+    assert r.stats["dual_call_widened"] == 0
+    assert len(out) == 1
