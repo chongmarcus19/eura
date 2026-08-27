@@ -62,6 +62,7 @@ def ingest_frame(
     vision_fn=None,
     now=None,
     max_items: int = 5,
+    should_persist=None,
 ) -> dict:
     """Extract seen items from one frame and persist each with dedup-on-add. Pure glue.
 
@@ -71,6 +72,17 @@ def ingest_frame(
         touch_fn(target, now) -> None             : bump recency (and resurrect ARCHIVED) on a
                                                     merge (optional).
 
+    `should_persist()` is W1's write policy, checked ONCE after extraction and before any row is
+    written. None means "always", which is every pre-existing caller's behaviour unchanged.
+
+    WHY AFTER EXTRACTION RATHER THAN BEFORE. The policy depends on what the REASONER made of
+    the frame, and the reasoner is a separate, faster pipeline — this CV read runs for tens of
+    seconds against its ~12s. Checking up front would mean waiting on it, and this path must
+    never block. Checking here costs one wasted extraction on a bad frame and keeps the bad
+    rows out of the closet, which is the trade the write policy exists to make: seen items land
+    at high confidence and decay slowly, so a bad frame's rows are silent, cumulative, and
+    outlive the session.
+
     Returns a summary dict. A segmenter that raises propagates to the caller (spawn_closet_ingest
     catches it); per-item extract/persist failures are absorbed by extract_seen_items.
     """
@@ -78,6 +90,36 @@ def ingest_frame(
     items, meta = extract_seen_items(
         frame, segmenter=segmenter, embed_fn=embed_fn, vision_fn=vision_fn, user_id=user_id, max_items=max_items
     )
+    # W1 — the write policy. Evaluated once, and its refusal is REPORTED rather than silent:
+    # "nothing was extracted" and "we extracted and declined to keep it" are different facts,
+    # and a summary that conflated them would make the policy impossible to audit.
+    persist_ok = True
+    if should_persist is not None:
+        try:
+            persist_ok = bool(should_persist())
+        except Exception:  # noqa: BLE001 — an unreadable policy must not drop a good frame
+            persist_ok = True
+    if not persist_ok:
+        logger.info(
+            "closet ingest: user=%s extracted=%d WITHHELD — the look was not readable, so these "
+            "rows would be high-confidence garbage that outlives the session",
+            user_id,
+            len(items),
+        )
+        return {
+            "user_id": user_id,
+            "extracted": len(items),
+            "inserted": 0,
+            "merged": 0,
+            "withheld": True,
+            "meta": meta,
+            # cv_context is withheld TOO, and that is the half that reaches speech. On a
+            # reasoner vision failure this is very plausibly where the "closet-sourced garments"
+            # finding came from: _build_coaching_context feeds cv_context.items into the
+            # coaching turn, so garments from an unreadable frame become garments she talks
+            # about. Blocking the write and leaking the context would fix the quieter half.
+            "cv_context": None,
+        }
     existing = list(existing_fetch(user_id) or [])
     inserted = merged = 0
     worn: list[str] = []  # every garment seen on the body this frame -> cv_context.items
@@ -233,7 +275,21 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
     cv_items = 0
     try:
         deps = _build_ingest_deps(user_id)
-        summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, **deps)
+
+        def _policy() -> bool:
+            """W1 — may this frame write to the closet?
+
+            Read at CHECK time, not at spawn time: the reasoner classifies the look while this
+            CV read is still running, so by the time extraction finishes the answer usually
+            exists. Absent (a look still in flight, or no reasoner on this path) it permits the
+            write, because withholding on an unknown is how a working feature goes quiet.
+            """
+            from controller.look_state import may_write_closet
+
+            st = getattr(getattr(controller, "state", None), "look_state", None)
+            return True if st is None else may_write_closet(st)
+
+        summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, should_persist=_policy, **deps)
         cv = summary.get("cv_context")
         if controller is not None and cv is not None:
             controller.state.set_cv_context(cv)  # stamps the time so coaching can age it out

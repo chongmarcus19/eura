@@ -806,6 +806,54 @@ def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> s
     )
 
 
+def _look_repair(state) -> str:
+    """W1 — the line she says instead of a verdict, or "" when a verdict is allowed.
+
+    THE AUDIT SAYS THIS IS A DETERMINISM PROBLEM, NOT A COPY PROBLEM. Two degraded photos,
+    eight spoken lines: ONE repaired (8 words, already carrying [LOOK]), one claimed the
+    camera was off when a photo had arrived, and six gave a confident aesthetic verdict on a
+    capture too degraded to read. The model already knows the line and picks it a eighth of
+    the time. So the choice moves into code, which is the only thing this codebase has found
+    that holds — every constraint written as a prompt rule failed on the fixture.
+
+    Never raises: an error here must not mute a turn that was going to work.
+    """
+    try:
+        from controller.look_state import may_claim_outfit, repair_line
+
+        st = getattr(state, "look_state", None)
+        if st is None or may_claim_outfit(st):
+            return ""
+        return repair_line(st)
+    except Exception:  # noqa: BLE001
+        logger.debug("[LOOK_STATE] repair skipped", exc_info=True)
+        return ""
+
+
+def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False) -> str | None:
+    """W1 — stamp what the last look gave us onto the session. Never raises.
+
+    THE ONE WRITER. Both the prewarm (which swallows reasoner failures) and the synchronous
+    text path (which reports them) land here, so "it failed" and "it has not finished" stop
+    being the same absent verdict. That conflation is the whole defect: an absent verdict
+    falls back to the prod scorer, which never raises and returns a confident negative.
+    """
+    try:
+        from controller.look_state import classify_look
+
+        st = classify_look(
+            has_frame=bool(getattr(state, "current_frame", None)),
+            artifact=artifact,
+            reasoner_failed=reasoner_failed,
+        )
+        state.look_state = st.value
+        logger.info("[LOOK_STATE] %s | reasoner_failed=%s", st.value, reasoner_failed)
+        return st.value
+    except Exception:  # noqa: BLE001 — an observation about the look must not cost the turn
+        logger.debug("[LOOK_STATE] not recorded", exc_info=True)
+        return None
+
+
 class RatingHandlersMixin:
     """Mixin providing rating/analysis handler methods for MiraController."""
 
@@ -1147,7 +1195,11 @@ class RatingHandlersMixin:
         try:
             await self._compute_and_store_verdict(occasion, utterance, weather, stage="prewarm")
         except Exception as e:
-            logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; fork falls back to prod: {e}")
+            # W1 — RECORD THE FAILURE AS A STATE, not only as a log line. The swallow below is
+            # still right (a prewarm miss must not cost the voice path), but swallowing it
+            # SILENTLY is what made a failed read indistinguishable from a slow one.
+            _record_look_state(self.state, reasoner_failed=True)
+            logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; no claim may be made: {e}")
 
     async def _await_text_verdict(self, occasion: str | None, utterance: str, weather: str | None = None) -> bool:
         """SYNCHRONOUS fork run for the TEXT door (board #488/#492). Returns True when a verdict is
@@ -1165,6 +1217,7 @@ class RatingHandlersMixin:
         try:
             return await self._compute_and_store_verdict(occasion, utterance, weather, stage="text_sync")
         except Exception as e:
+            _record_look_state(self.state, reasoner_failed=True)
             logger.warning(f"[REASONER_TEXT] stage=text_sync | FAILED; the turn reports the failure: {e}")
             return False
 
@@ -1342,7 +1395,14 @@ class RatingHandlersMixin:
             # Stamp the photo's fingerprint alongside the verdict (board #484 Q1) so the narrator can
             # refuse it for a different photo. `fh` is this frame's hash, computed above for the c2
             # partial-re-run cache — the same identity, reused rather than recomputed.
-            self.state.set_verdict(artifact_to_dict(art), frame_hash=fh)
+            _artifact_d = artifact_to_dict(art)
+            self.state.set_verdict(_artifact_d, frame_hash=fh)
+            # W1 — and classify what the look actually gave us. A verdict landing is not the
+            # same as a readable photo: twice in 43 audit cells OBSERVATION returned zero
+            # garments while THE READ, which is multimodal and sees the photo itself, returned
+            # a confident judgment about a jacket. Both stages "succeeded" and they disagreed,
+            # and nothing in `run_ab` asks whether they agree.
+            _record_look_state(self.state, artifact=_artifact_d)
             # TIMING (P4.1): wall-clock to the READY verdict is the seamlessness metric — did the
             # background reasoner beat the user's next beat? Per-phase latency_ms is the diagnostic
             # (B/situation run in parallel, so the sum exceeds the wall-clock; verdict is the long pole).
@@ -1881,6 +1941,21 @@ class RatingHandlersMixin:
             _frame_ok = _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), self._frame_hash())
             if not _frame_ok:
                 logger.info("[REASONER_DIVERGENCE] read skipped | reason=verdict_is_for_another_frame")
+
+            # W1 — THE GATE. A look that produced no valid observation may not produce a claim
+            # about the current outfit, and the failure must not fall through to the prod
+            # scorer: `score_outfit_from_photo` never raises and returns {"score": 0,
+            # "reasoning": "Error during analysis: ..."} on any error, which maps to a
+            # confident negative. That is how a failed read became an opinion.
+            #
+            # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
+            # silence is a worse failure than a wrong answer, and on voice there is a next
+            # beat to recover on only if she asks for one.
+            _repair = _look_repair(self.state)
+            if _repair:
+                logger.info("[LOOK_STATE] repair spoken | state=%s", getattr(self.state, "look_state", None))
+                _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
+                return _repair
 
             _fork_msg = None
             if _frame_ok and verdict_present(coaching_ctx):

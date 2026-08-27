@@ -185,6 +185,14 @@ class SessionState:
     #: "13.8s is the wait" nor "the vision path is not the problem" is a finding.
     frame_arrived_at: float | None = None
     prewarm_completed_at: float | None = None
+    #: W1 — WHAT THE LAST LOOK ACTUALLY GAVE US (controller/look_state.LookState, as its
+    #: string value). None means no look has been attempted this session.
+    #:
+    #: THE POINT IS THAT FAILURE IS A STATE RATHER THAN AN ABSENCE. Before this, "the look
+    #: failed" and "the look has not finished yet" were the same thing — an absent verdict —
+    #: and an absent verdict falls back to the prod scorer, which never raises and returns a
+    #: confident negative on error. A failed read became an opinion.
+    look_state: str | None = None
     """Latest camera frame for outfit rating"""
 
     frame_timestamp: datetime | None = None
@@ -556,6 +564,10 @@ class SessionState:
         # green.
         self.frame_arrived_at = time.monotonic()
         self.prewarm_completed_at = None
+        # W1 — a NEW photo has not been looked at yet, so the previous frame's verdict on
+        # readability must not survive it. Leaving a stale SUCCESSFUL_OBSERVATION here would
+        # license claims about a photo nothing has read, which is the defect one frame later.
+        self.look_state = None
         self.touch()  # Update activity timestamp
 
     def set_frame(self, frame_data: bytes, provenance: str = "camera"):
@@ -770,6 +782,7 @@ class SessionState:
         # report the NEXT frame as having arrived before the session started.
         self.frame_arrived_at = None
         self.prewarm_completed_at = None
+        self.look_state = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None
         # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it
