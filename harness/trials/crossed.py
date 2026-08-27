@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log
+from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, resolve_identity
 
 FOLDER = "Eura Visual QA (pipeline)"
 
@@ -73,7 +73,7 @@ def plan(reps: int = 3, persona: str = "test_audit_jordan", images: int = 5) -> 
         "trial": "A4_crossed_replay",
         "images": pool,
         "intents": [i for i, _ in INTENTS],
-        "persona": persona,
+        **resolve_identity(persona),
         "reps_per_cell": reps,
         "planned_cells": len(pool) * len(INTENTS) * reps,
         # 8 turns per image per rep: two one-turn intents, three two-turn follow-ups.

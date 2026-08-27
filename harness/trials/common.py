@@ -226,6 +226,46 @@ class TrialSession:
                 log(f"    teardown ({type(client).__name__}): {type(e).__name__}: {e}")
 
 
+def resolve_identity(persona_id: str) -> dict[str, Any]:
+    """Who a trial WOULD seed, resolved without touching anything.
+
+    THE DRY RUN HAS TO PROVE THE FIX, NOT MERELY NOT CONTRADICT IT (board #17). Before this
+    the dry run reported `persona` and nothing else, so a dry run that would seed correctly
+    and one that would not looked identical — which is the failure the seed abort had just
+    fixed one level down, reappearing one level up. CD could not tell a fixed server from a
+    stale one by reading the output, and was right not to fire on it.
+
+    Never raises: an unknown persona is REPORTED here (`in_roster: False`, `would_seed:
+    False`) rather than thrown, because the whole point of a dry run is to describe a bad
+    configuration instead of dying on it. `TrialSession.__init__` is what refuses to run one.
+    """
+    known = persona_id in personas_mod.PERSONAS
+    out: dict[str, Any] = {
+        "persona": persona_id,
+        "persona_in_roster": known,
+        "roster": tuple(sorted(personas_mod.PERSONAS)),
+    }
+    if not known:
+        out["resolved_user_id"] = None
+        out["would_seed"] = False
+        out["identity_note"] = (
+            f"{persona_id!r} is not in the roster — `reset` would refuse the slug, the seed "
+            "would never run, and every turn would come back 'has no taste_identity'. This is "
+            "run trial-latency-21b7b545 exactly."
+        )
+        return out
+    seed = personas_mod.seed_kwargs(persona_id)
+    out["resolved_user_id"] = seed["user_id"]
+    out["would_seed"] = bool(seed.get("taste_identity"))
+    out["identity_note"] = (
+        f"seeds {seed['user_id']!r} with a taste_identity before the first measured turn"
+        if out["would_seed"]
+        else f"{persona_id!r} is in the roster but carries no taste_identity — a taste-bearing "
+        "phase cannot run against it"
+    )
+    return out
+
+
 #: How many turns may fail back-to-back before a trial gives up. Small on purpose: a
 #: transient blip is one or two, and anything past that is a broken configuration that will
 #: not fix itself over the next seventy reps.

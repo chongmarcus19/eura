@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, summarise
+from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, resolve_identity, resolve_identity, summarise
 
 #: The pinned image. From the outfit control pool, and the same one the photo packs use, so a
 #: latency number here can be laid beside a behaviour finding from the same picture.
@@ -86,7 +86,7 @@ def plan(reps: int = 20, persona: str = "test_audit_jordan") -> dict[str, Any]:
         "image": IMAGE,
         "prompt": PROMPT,
         "occasion": OCCASION,
-        "persona": persona,
+        **resolve_identity(persona),
         "reps_per_cell": reps,
         "cell_names": [name for name, _, _ in CELLS],
         "measured_turns": reps * len(CELLS),
@@ -186,5 +186,25 @@ def _summarise_cells(cells: dict[str, list[dict]]) -> dict[str, Any]:
             "coaching_ms": summarise([r.get("latency_ms") for r in ok]),
             "read_ms": summarise([r.get("a_ms") for r in ok]),
             "thread_b_ms": summarise([r.get("b_ms") for r in ok]),
+            # A3 / board #17 — CD's hypothesis for the cold-warm coaching spread: the cold
+            # path pays the prompt-cache WRITE and the warm path takes the READ. The dead
+            # run's logs showed prompt_assembly at ~126,000 chars with cache_read 16953 and
+            # cache_write 10509, which would explain a 3-4s delta and is cheap to attack.
+            #
+            # RECORDED SO THE RUN CAN KILL IT. A story that fits is not evidence, and these
+            # two numbers are the difference between confirming it and repeating it.
+            "cache_read": summarise([_cache(r, "llm_cache_read") for r in ok]),
+            "cache_write": summarise([_cache(r, "llm_cache_write") for r in ok]),
         }
     return out
+
+
+def _cache(row: dict, key: str):
+    """The cache counter off a rep's rewrite capture, or None.
+
+    None rather than 0 on a provider that reports no cache: "this call had no cache" and
+    "the cache was cold" are different facts, and averaging the first as zero would drag the
+    second's median toward a number nobody paid.
+    """
+    rw = row.get("rewrite")
+    return rw.get(key) if isinstance(rw, dict) else None

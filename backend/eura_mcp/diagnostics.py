@@ -363,6 +363,13 @@ def rewrite_snapshot() -> dict:
         "malformed_out": None,
         "llm_resp_chars": None,
         "llm_finish_reason": None,
+        # A3 (board #17). The prompt-cache pair, which `persona_client` has computed on every
+        # coaching call for months and which never left the process. CD's hypothesis for the
+        # 3-4s cold/warm spread is that the cold path pays the cache WRITE and the warm path
+        # takes the READ — unfalsifiable without these two, which is the same argument the
+        # comment beside their computation already makes.
+        "llm_cache_read": None,
+        "llm_cache_write": None,
         "self_repetition": [],
         "personal_attribute_claims": [],
         "floor_superlatives": [],
@@ -420,6 +427,8 @@ def rewrite_snapshot() -> dict:
 
         llm_chars = None
         llm_finish = None
+        llm_cache_read = None
+        llm_cache_write = None
         try:
             from services.llm import persona_client as pc
 
@@ -427,6 +436,8 @@ def rewrite_snapshot() -> dict:
             if isinstance(call, dict):
                 llm_chars = call.get("resp_chars")
                 llm_finish = call.get("finish_reason")
+                llm_cache_read = call.get("cache_read")
+                llm_cache_write = call.get("cache_write")
         except Exception:
             llm_chars = None
             llm_finish = None
@@ -453,6 +464,11 @@ def rewrite_snapshot() -> dict:
             # final line is the difference between a model-side truncation and a
             # rewriter defect, which is the question A1 could not answer from a log.
             "llm_finish_reason": llm_finish,
+            # A3 — see the default above. Absent from LAST_CALL_CAPTURE on a non-Anthropic
+            # call, which reads as None rather than 0: "this provider reports no cache" and
+            # "the cache was cold" are different facts.
+            "llm_cache_read": llm_cache_read,
+            "llm_cache_write": llm_cache_write,
             # A12 — sentences this conversation had already said verbatim.
             "self_repetition": list(cap.get("self_repetition") or []),
             # A14 — claims about the user's body or coloring with no state behind them.

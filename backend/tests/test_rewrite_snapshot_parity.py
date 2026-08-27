@@ -41,7 +41,18 @@ from eura_mcp.diagnostics import rewrite_snapshot
 
 #: Fields `rewrite_snapshot` adds that the capture does not carry. Reading the LLM call
 #: rather than the rewriter chain, so their absence from `_blank_capture()` is correct.
-_SNAPSHOT_ONLY = frozenset({"malformed_out", "llm_resp_chars", "llm_finish_reason"})
+_SNAPSHOT_ONLY = frozenset(
+    {
+        "malformed_out",
+        "llm_resp_chars",
+        "llm_finish_reason",
+        # A3 (board #17) — the prompt-cache pair. Same class as the two above: read off the
+        # LLM CALL rather than off the rewriter chain, so their absence from
+        # `_blank_capture()` is correct.
+        "llm_cache_read",
+        "llm_cache_write",
+    }
+)
 
 
 class TestEveryCapturedFieldSurvives:

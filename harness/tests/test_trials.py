@@ -510,3 +510,80 @@ class TestAFailingRunStopsInsteadOfFillingAFile:
 
         assert "check_not_dead" in inspect.getsource(latency.run_latency_trial)
         assert "check_not_dead" in inspect.getsource(crossed.run_crossed_replay)
+
+
+class TestTheDryRunProvesTheFix:
+    """Board #17. The dry run reported `persona` and nothing else, so one that would seed
+    correctly and one that would not looked identical — the failure the seed abort had just
+    fixed one level down, reappearing one level up. CD could not tell a fixed server from a
+    stale one by reading it, and was right not to fire on that."""
+
+    def _dry(self, **kw):
+        from harness.remote_mcp import server
+
+        return server.run_latency_trial(reps=20, dry_run=True, **kw)
+
+    def test_it_shows_the_resolved_user_id(self):
+        out = self._dry()
+        assert out["resolved_user_id"] == "test_audit_jordan"
+
+    def test_it_says_whether_the_persona_is_in_the_roster(self):
+        assert self._dry()["persona_in_roster"] is True
+
+    def test_it_says_whether_the_seed_would_run(self):
+        assert self._dry()["would_seed"] is True
+
+    def test_a_stale_persona_is_visibly_different(self):
+        """THE WHOLE POINT. The broken configuration must not read like the fixed one."""
+        broken = self._dry(persona="jordan")
+        assert broken["persona_in_roster"] is False
+        assert broken["resolved_user_id"] is None
+        assert broken["would_seed"] is False
+        assert "has no taste_identity" in broken["identity_note"]
+
+    def test_the_dry_run_describes_a_bad_config_rather_than_dying_on_it(self):
+        """`TrialSession.__init__` refuses to RUN an unknown persona. The dry run's job is to
+        describe one — throwing here would leave the caller with a traceback instead of an
+        answer."""
+        assert "error" not in self._dry(persona="jordan")
+
+    def test_the_crossed_dry_run_carries_identity_too(self):
+        from harness.remote_mcp import server
+
+        assert server.run_crossed_replay(reps=3, dry_run=True)["resolved_user_id"]
+
+
+class TestTheCachePairIsRecorded:
+    """CD's hypothesis for the cold-warm coaching spread, made falsifiable. The numbers were
+    computed on every coaching call for months and never left the process."""
+
+    def test_the_snapshot_forwards_them(self):
+        """Backend-side, so the path is added the way test_photo_harness does rather than by
+        inventing a second mechanism. Skipped where the backend is not importable, because
+        the harness deliberately does not depend on it."""
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+        pytest.importorskip("eura_mcp.diagnostics", reason="needs the backend on the path")
+        from eura_mcp.diagnostics import rewrite_snapshot
+
+        snap = rewrite_snapshot()
+        assert "llm_cache_read" in snap
+        assert "llm_cache_write" in snap
+
+    def test_the_summary_reports_them(self):
+        from harness.trials.latency import _summarise_cells
+
+        cells = {"cold_short": [{"rewrite": {"llm_cache_read": 0, "llm_cache_write": 10509}}]}
+        out = _summarise_cells(cells)["cold_short"]
+        assert out["cache_write"]["median"] == 10509
+        assert out["cache_read"]["median"] == 0
+
+    def test_a_missing_cache_reads_none_rather_than_zero(self):
+        """"This call had no cache" and "the cache was cold" are different facts, and
+        averaging the first as zero drags the second's median toward a number nobody paid."""
+        from harness.trials.latency import _summarise_cells
+
+        out = _summarise_cells({"c": [{"rewrite": {}}]})["c"]
+        assert out["cache_read"]["n"] == 0
