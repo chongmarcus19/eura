@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -12,8 +12,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ChevronRight, MapPin, X } from "lucide-react-native";
 
 import { AppText as Text } from "../ui/AppText";
-import * as userService from "../../services/api/user.service";
 import type { CitySearchResult } from "../../services/api/user.service";
+import { MIN_QUERY_LENGTH, useCityPicker } from "../../hooks/useCityPicker";
 import { useTheme } from "../../theme/ThemeContext";
 
 /**
@@ -38,110 +38,42 @@ import { useTheme } from "../../theme/ThemeContext";
  * conversationally and this becomes only where you correct her.
  */
 
-/** Long enough that a keystroke burst is one request, short enough to feel live. */
-const SEARCH_DEBOUNCE_MS = 220;
-
-/** Matches the server's floor; below this a query matches thousands of places. */
-const MIN_QUERY_LENGTH = 2;
-
 export function WeatherLocationRow() {
   const { colors } = useTheme();
 
-  const [label, setLabel] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
   const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<CitySearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const searchSeq = useRef(0);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const stored = await userService.getWeatherLocation();
-        if (!cancelled) setLabel(stored.label);
-      } catch {
-        // Unreadable setting reads as "Not set" — picking still works.
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Debounced search. The sequence guard drops results from a query the user has
-  // already typed past — without it, a slow early request can land after a fast
-  // later one and repopulate the list with stale matches.
-  useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    const trimmed = query.trim();
-    if (trimmed.length < MIN_QUERY_LENGTH) {
-      setResults([]);
-      setIsSearching(false);
-      return;
-    }
-
-    setIsSearching(true);
-    const seq = ++searchSeq.current;
-    debounceRef.current = setTimeout(async () => {
-      try {
-        const found = await userService.searchWeatherLocations(trimmed);
-        if (seq === searchSeq.current) setResults(found);
-      } catch {
-        if (seq === searchSeq.current) setResults([]);
-      } finally {
-        if (seq === searchSeq.current) setIsSearching(false);
-      }
-    }, SEARCH_DEBOUNCE_MS);
-
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [query]);
+  // Search, debounce, sequence guard and the save/clear writes are shared with
+  // the onboarding location beat — see hooks/useCityPicker.
+  const {
+    label,
+    isLoading,
+    query,
+    setQuery,
+    results,
+    isSearching,
+    isSaving,
+    error,
+    reset,
+    choose,
+    clear,
+  } = useCityPicker({ loadExisting: true });
 
   const open = useCallback(() => {
-    setQuery("");
-    setResults([]);
-    setError(null);
+    reset();
     setIsOpen(true);
-  }, []);
+  }, [reset]);
 
-  const choose = useCallback(async (city: CitySearchResult) => {
-    setIsSaving(true);
-    setError(null);
-    try {
-      const saved = await userService.updateWeatherLocation(city.query, city.label);
-      setLabel(saved.label);
-      setIsOpen(false);
-    } catch (err: any) {
-      setError(err?.message || "Could not save. Try again.");
-    } finally {
-      setIsSaving(false);
-    }
-  }, []);
+  const pick = useCallback(
+    async (city: CitySearchResult) => {
+      if (await choose(city)) setIsOpen(false);
+    },
+    [choose],
+  );
 
-  const clear = useCallback(async () => {
-    setIsSaving(true);
-    setError(null);
-    try {
-      await userService.updateWeatherLocation(null, null);
-      setLabel(null);
-      setIsOpen(false);
-    } catch (err: any) {
-      setError(err?.message || "Could not save. Try again.");
-    } finally {
-      setIsSaving(false);
-    }
-  }, []);
+  const remove = useCallback(async () => {
+    if (await clear()) setIsOpen(false);
+  }, [clear]);
 
   return (
     <>
@@ -273,7 +205,7 @@ export function WeatherLocationRow() {
             ListFooterComponent={
               label ? (
                 <TouchableOpacity
-                  onPress={clear}
+                  onPress={remove}
                   disabled={isSaving}
                   className="pt-5"
                   accessibilityRole="button"
@@ -287,7 +219,7 @@ export function WeatherLocationRow() {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                onPress={() => choose(item)}
+                onPress={() => pick(item)}
                 disabled={isSaving}
                 style={{ borderBottomColor: colors.border }}
                 className="py-3 border-b"

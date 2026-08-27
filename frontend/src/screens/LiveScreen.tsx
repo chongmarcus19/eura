@@ -983,6 +983,7 @@ export function LiveScreen() {
                 onSelectGender={beats.selectGender}
                 onToggleChip={beats.toggleChip}
                 onConfirmLane={beats.confirmLane}
+                onLeaveLocation={beats.leaveLocation}
                 onLeavePinterest={beats.leavePinterest}
                 onArrivalStart={beats.startArrival}
                 onArrivalComplete={beats.markArrivalComplete}

@@ -28,7 +28,14 @@ import * as authService from "../services/api/auth.service";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { prefetchFeed } from "../services/api/mart.service";
 
-export type Beat = 2 | 3 | 4 | 5 | 6;
+/**
+ * 3.5 is not a typo. The location beat was inserted AFTER the numbering was
+ * signed off and quoted all over the place — COPY.md, the coaching prompt's
+ * "Beat 6 opener", half a dozen board entries. Renumbering 4-6 would have made
+ * every one of those references silently wrong; a fractional beat leaves them
+ * all true and says plainly where this one was added.
+ */
+export type Beat = 2 | 3 | 3.5 | 4 | 5 | 6;
 
 /**
  * Set once the beats have actually played, separately from hasCompletedOnboarding.
@@ -170,16 +177,34 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, arrivalReady, playOrDwell]);
 
+  // --- Beat 3.5: the location ask. ---
+  //
+  // The clip plays once on entry; the step itself waits for a pick or a skip.
+  // Unlike the other beats this one does not self-advance when the audio ends —
+  // there is a search field on screen, and advancing out from under someone who
+  // is typing is worse than a beat with no timer.
+  //
+  // NOT A PERMISSION PROMPT. See LocationStep's header: this is the settings
+  // city picker, moved forward. The standing "no location ask" constraint
+  // (#775.2) was about expo-location's GPS prompt, which audit F2 deleted.
+  useEffect(() => {
+    if (!active || isDone || beat !== 3.5 || enteredRef.current.has(3.5)) return;
+    enteredRef.current.add(3.5);
+    (async () => {
+      await playOrDwell(EURA_AUDIO.onboarding.locationAsk(), ONBOARDING_TIMELINES.locationAsk);
+    })();
+  }, [active, isDone, beat, playOrDwell]);
+
   // --- Beat 4: the Pinterest line. ---
   //
-  // NO LOCATION PROMPT HERE. An earlier pass relocated the bridge's
-  // location request into this beat, since deleting the bridge had removed the
-  // app's only location ask. That was cut on review (board #775): location
-  // permission ships when weather coaching ships, not before. Audit F2 then
-  // removed expo-location outright — there is no GPS ask left anywhere in the
-  // app, and location is moving to a user-set city/zip in settings. useHumeEVI
-  // simply builds its WS URL without &lat=&lon=, which readCachedLocation()
-  // already handles by returning null.
+  // STILL NO GPS PROMPT HERE, and none in Beat 3.5 either. An earlier pass
+  // relocated the bridge's location REQUEST into this beat, since deleting the
+  // bridge had removed the app's only location ask. That was cut on review
+  // (board #775): location permission ships when weather coaching ships, not
+  // before. Audit F2 then removed expo-location outright. Beat 3.5 asks for a
+  // city the user picks from a list — no device access, no permission dialog —
+  // so that decision is untouched. useHumeEVI still builds its WS URL without
+  // &lat=&lon=, which readCachedLocation() already handles by returning null.
   useEffect(() => {
     if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
     enteredRef.current.add(4);
@@ -272,7 +297,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
 
     void (async () => {
       await playOrDwell(EURA_AUDIO.onboarding.reaction(), ONBOARDING_TIMELINES.reaction);
-      if (!cancelledRef.current) setBeat(4);
+      if (!cancelledRef.current) setBeat(3.5);
     })();
 
     // Persist style FIRST, including an intentional empty selection, then mark
@@ -299,6 +324,13 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [chips, gender, playOrDwell]);
 
+  // --- Beat 3.5 actions (both land on Beat 4; skipping costs only weather) ---
+  //
+  // LocationStep has already written the city by the time either fires — it
+  // saves through useCityPicker and advances on success, so there is nothing to
+  // persist here and nothing for `finish()` to await.
+  const leaveLocation = useCallback(() => setBeat(4), []);
+
   // --- Beat 4 actions (both land on Beat 5; skipping costs no data) ---
   const leavePinterest = useCallback(() => setBeat(5), []);
   const markArrivalComplete = useCallback(() => setArrivalReady(true), []);
@@ -316,6 +348,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     selectGender,
     toggleChip,
     confirmLane,
+    leaveLocation,
     leavePinterest,
     startArrival,
     markArrivalComplete,
