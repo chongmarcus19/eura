@@ -550,6 +550,102 @@ def _duplicate_stems(images: list[dict]) -> set[str]:
 
 
 @mcp.tool()
+def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "jordan",
+                      dry_run: bool = False) -> dict:
+    """A3 — where the ~10.5s actually goes. Fire this BEFORE run_crossed_replay.
+
+    Identical image, identical prompt, identical occasion, 2x2 cells (cold x warm, short x
+    long context), `reps` per cell. Reports median / p90 / p95 per phase — never a mean,
+    because the mean of a tailed distribution describes a run nobody had.
+
+    Args:
+        reps: repetitions per cell (default 20, the plan's floor). 4 cells, so 20 reps is
+            80 measured turns and 240 total once the long-context filler is counted.
+        keep_up: suppress the box's idle watchdog. TRUE by default here — A3 is the first
+            of two runs and the box must survive to take A4.
+        persona: held constant; taste identity is injected into the coaching prompt, so a
+            different persona is a different token count on the long pole.
+        dry_run: print the grid and stop, without starting the instance.
+
+    WHAT IT CANNOT REPORT, said here rather than discovered in the output:
+    `time_to_first_audio_ms`. The harness has no TTS and no transport, so the user-perceived
+    wait is not measurable from it — A2's live instrumentation is what closes that gap. Every
+    number this returns is server-side.
+
+    Auto-starts EC2. Detached: 240 turns is far past any SSH timeout. Poll ec2_status(),
+    then read the JSON from the 'Eura Coaching Audit' Drive folder.
+    """
+    return _fire_trial("latency", reps=reps, keep_up=keep_up, persona=persona, dry_run=dry_run)
+
+
+@mcp.tool()
+def run_crossed_replay(reps: int = 3, keep_up: bool = False, persona: str = "jordan",
+                       images: int = 5, dry_run: bool = False) -> dict:
+    """A4 — separates image determinism, prompt templating, intent loss and rewriter collapse.
+
+    5 images x 5 intents (overall / change / focal / doubt / reject) x `reps`. Captures
+    OBSERVATION, the verdict artifact, the RAW pre-rewriter line and the shipped line
+    separately per cell.
+
+    THE RAW CAPTURE IS THE POINT. Phase 0 established `scrub_phrase_tics` collapsing two
+    differently-worded generations into one identical string, so without the pre-rewriter
+    line a prompt fix can be applied to a rewriter defect. Using a different photo per cell
+    does NOT identify the responsible layer; this does.
+
+    Args:
+        reps: repetitions per cell (default 3, the plan's floor) — 75 cells, 120 turns.
+        keep_up: FALSE by default. A4 runs second, so the last run lets the box shut itself
+            down, which is how board #11 asked for it.
+        persona: held constant across the grid.
+        images: how many of the five pinned images to cross (default all 5). The original
+            batch used three distinct images with one in four of five packs, which confounded
+            every cross-image finding — five is the correction, not a preference.
+        dry_run: print the grid and stop, without starting the instance.
+
+    This sets W2's per-act baseline. If it says 75%, W2 shrinks to focal_query and doubt.
+    It also answers whether the closing tail is model, exemplar or rewriter, which unblocks W3.
+
+    Auto-starts EC2. Detached. Poll ec2_status(), then read the JSON from Drive.
+    """
+    return _fire_trial("crossed", reps=reps, keep_up=keep_up, persona=persona,
+                       images=images, dry_run=dry_run)
+
+
+def _fire_trial(trial: str, *, reps: int, keep_up: bool, persona: str,
+                images: int = 5, dry_run: bool = False) -> dict:
+    """Shared launch path. EVERY CHECK ABOVE THE BOOT IS FREE; EVERYTHING BELOW COSTS MONEY —
+    the same boundary run_pipeline_audit and run_coach draw."""
+    try:
+        if reps < 1:
+            return {"error": f"reps must be >= 1, got {reps}"}
+        if dry_run:
+            import asyncio
+
+            from harness.trials.crossed import run_crossed_replay as _crossed
+            from harness.trials.latency import run_latency_trial as _latency
+
+            if trial == "latency":
+                return asyncio.run(_latency(reps=reps, persona=persona, dry_run=True))
+            return asyncio.run(_crossed(reps=reps, persona=persona, images=images, dry_run=True))
+
+        cfg = _cfg()
+        # See run_scenario: `state == running` is not readiness.
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+
+        result = ssh_runner.trigger_trial(
+            cfg, host, trial=trial, reps=reps, keep_up=keep_up, persona=persona, images=images
+        )
+        if boot.get("action") == "started":
+            result["boot"] = boot
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
 def get_audit_report(date: str | None = None, format: str = "html",
                      family: str | None = None) -> str | dict:
     """Fetch a pipeline audit report from Drive.

@@ -456,6 +456,70 @@ def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
     return list(reversed(rows))
 
 
+def trigger_trial(
+    cfg: Config,
+    host: str,
+    trial: str,
+    reps: int,
+    keep_up: bool = False,
+    persona: str = "jordan",
+    images: int = 5,
+) -> dict[str, Any]:
+    """Kick off an A3 or A4 trial and return immediately.
+
+    SAME SHAPE AS `trigger_audit`, and deliberately so — A3 is 240 turns and A4 is 120, both
+    far past any SSH timeout, so both are detached with setsid+nohup. An SSH drop must not
+    kill a trial that is forty minutes in.
+
+    `git pull --ff-only origin main` first, for the reason board #10 gives: the box pulls
+    from main, so main is the gate. A trial run against a stale checkout measures the code
+    that was there last week.
+    """
+    if trial not in ("latency", "crossed"):
+        raise SSHError(f"trial must be 'latency' or 'crossed', got {trial!r}")
+    run_id = f"trial-{trial}-{uuid.uuid4().hex[:8]}"
+    log_path = f"/tmp/{run_id}.log"
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    )
+
+    remote = (
+        f"{keep_up_cmd}"
+        f"cd {cfg.remote_repo} && "
+        f"git pull --ff-only origin main >> {shlex.quote(log_path)} 2>&1 && "
+        f"touch /tmp/.harness_last_activity && "
+        f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.trials.run "
+        f"--trial {shlex.quote(trial)} --reps {int(reps)} --persona {shlex.quote(persona)} "
+        + (f"--images {int(images)} " if trial == "crossed" else "")
+        + f">> {shlex.quote(log_path)} 2>&1 &) && "
+        f"echo STARTED"
+    )
+    out = run_ssh(cfg, host, remote, timeout=120)
+    if "STARTED" not in out:
+        raise SSHError(f"unexpected trial trigger output: {out[:300]}")
+    # TURNS, NOT CELLS, because the ETA is what someone reads to decide whether a box has
+    # hung — and A4's follow-up intents send two turns per cell, so a cell count would
+    # under-state it by two thirds on three of the five.
+    # LATENCY: 4 cells at `reps` measured turns, plus 4 filler turns on each rep of the TWO
+    # long-context cells, plus one prime per warm cell. The first version read `reps * 4 * 5`,
+    # which charged filler to all four cells and told the caller 80 minutes for a 48-minute
+    # run — and the ETA is what someone reads to decide whether a box has hung.
+    # CROSSED: 8 turns per image per rep (two one-turn intents, three two-turn follow-ups).
+    turns = (reps * 4 + reps * 4 * 2 + 2) if trial == "latency" else reps * images * 8
+    return {
+        "run_id": run_id,
+        "kind": f"trial_{trial}",
+        "trial": trial,
+        "reps_per_cell": reps,
+        "cells": reps * 4 if trial == "latency" else reps * images * 5,
+        "log_path": log_path,
+        "keep_up": keep_up,
+        "status": "started",
+        "eta_minutes": max(10, round(turns * 12 / 60)),
+        "poll": "ec2_status() until idle, then get_audit_report() for the JSON in Drive",
+    }
+
+
 def trigger_audit(
     cfg: Config,
     host: str,

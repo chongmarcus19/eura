@@ -1,0 +1,174 @@
+"""A3 — where the ~10.5s actually goes, measured rather than assumed.
+
+THE DESIGN IS THE POINT. n=1 per condition cannot distinguish cold start from queueing from
+connection reuse from context length, and the 8.4-13.9s spread the round opened with came
+mostly from THE SAME IMAGE. So: identical image, identical prompt, 2x2 cells, >=20 reps
+each, and report the tail rather than the mean.
+
+FOUR THINGS HELD CONSTANT, each for a reason that has already bitten somebody.
+
+  THE IMAGE. The spread that started this was within-image, so varying it would re-confound
+  the exact thing the trial exists to separate.
+
+  THE PROMPT. Same words every rep. A different utterance is a different intent, and after
+  W2 a different intent is a different prompt assembly.
+
+  THE OCCASION STRING. The occasion floor is CACHED ON IT (`run_ab`, Thread B): warm is
+  free, cold costs 1-2s. A cold/warm axis that let the occasion vary would be measuring the
+  floor cache and calling it cold start.
+
+  THE PERSONA. Taste identity is injected into the coaching prompt, so a different persona
+  is a different token count on the long pole.
+
+WHAT VARIES IS TWO AXES.
+
+  COLD vs WARM — cold resets the session before the rep, so nothing is cached anywhere;
+  warm runs the rep against a session that has already completed one.
+
+  SHORT vs LONG CONTEXT — long prepends filler turns so the coaching call carries a real
+  conversation history. `PERSONA_RESPONSE_MAX_TOKENS` bounds the OUTPUT, not the input, and
+  the input is what grows.
+
+THE HEADLINE IS time_to_first_audio_ms AND IT IS NOT AVAILABLE HERE. The harness has no TTS
+and no transport, so what this can honestly report is the server-side halves — the reasoner,
+the coaching call, and the wall clock around both. That gap is REPORTED rather than papered
+over with a proxy; A2's live instrumentation is what closes it, and pretending otherwise
+would put a number in a report that no user ever waited through.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from harness.trials.common import Checkpoint, TrialSession, log, summarise
+
+#: The pinned image. From the outfit control pool, and the same one the photo packs use, so a
+#: latency number here can be laid beside a behaviour finding from the same picture.
+IMAGE = "mens_casual_office_look_18"
+FOLDER = "Eura Visual QA (pipeline)"
+
+#: The pinned utterance and occasion. See the module docstring for why both are constant.
+PROMPT = "how does this look"
+OCCASION = "dinner out tonight"
+
+#: What "long context" means: turns sent BEFORE the measured one, to grow the history the
+#: coaching call carries. Text-only on purpose — a photo in the filler would start a second
+#: reasoner run and the cell would measure two looks.
+FILLER = (
+    "i've got dinner out tonight",
+    "it's a nice place but not formal",
+    "i usually go for navy or charcoal",
+    "and i'd rather not wear a tie",
+)
+
+CELLS = (
+    ("cold_short", True, False),
+    ("cold_long", True, True),
+    ("warm_short", False, False),
+    ("warm_long", False, True),
+)
+
+
+async def run_latency_trial(
+    reps: int = 20,
+    persona: str = "jordan",
+    workdir: Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """>=20 reps across 4 cells. Returns the summary; the full per-rep record is on disk."""
+    t0 = time.monotonic()
+    workdir = workdir or Path(__file__).resolve().parent / "runs" / f"latency_{int(time.time())}"
+    doc: dict[str, Any] = {
+        "trial": "A3_latency",
+        "image": IMAGE,
+        "prompt": PROMPT,
+        "occasion": OCCASION,
+        "persona": persona,
+        "reps_per_cell": reps,
+        "cells": {},
+        "notes": [],
+    }
+
+    if dry_run:
+        doc["dry_run"] = True
+        # MEASURED + FILLER + THE WARM PRIME. The prime is one turn per warm cell (it is what
+        # makes "warm" true) and the cold resets cost no turn at all. Counted exactly, because
+        # the ETA off this is what someone reads to decide whether the box has hung.
+        doc["planned_turns"] = sum(
+            reps * (1 + (len(FILLER) if long else 0)) + (0 if cold else 1)
+            for _, cold, long in CELLS
+        )
+        return doc
+
+    ck = Checkpoint(workdir, "latency_trial")
+    session = TrialSession(persona)
+    await session.open()
+    log(f"A3 latency trial — {len(CELLS)} cells x {reps} reps on {IMAGE!r}")
+
+    try:
+        for cell_name, cold, long_context in CELLS:
+            rows: list[dict[str, Any]] = []
+            log(f"  cell {cell_name} (cold={cold}, long={long_context})")
+            for rep in range(1, reps + 1):
+                # RESET PER REP ON THE COLD CELLS ONLY. A cold cell whose reps share a session
+                # is a cold FIRST rep and 19 warm ones, which is the axis collapsing into
+                # itself — and it would read as "cold is fast" rather than as a broken design.
+                if cold:
+                    await session.reset()
+                elif rep == 1:
+                    # Warm means "a session that has already completed a turn". Priming once
+                    # is what makes that true; priming every rep would make it cold again.
+                    await session.say(f"i've got {OCCASION}")
+
+                if long_context:
+                    for filler in FILLER:
+                        await session.say(filler)
+
+                cell = await session.say(PROMPT, photo=IMAGE, folder=FOLDER)
+                cell.update(rep=rep, cell=cell_name, cold=cold, long_context=long_context)
+                rows.append(cell)
+                doc["cells"][cell_name] = rows
+                ck.write(doc)
+                if rep % 5 == 0 or rep == reps:
+                    log(f"    {rep}/{reps} (last wall {cell.get('wall_ms')}ms)")
+
+            doc["cells"][cell_name] = rows
+
+        doc["summary"] = _summarise_cells(doc["cells"])
+        doc["notes"].append(
+            "time_to_first_audio_ms is NOT in this report. The harness has no TTS and no "
+            "transport, so the user-perceived wait cannot be measured from here — A2's live "
+            "instrumentation is what closes that gap. Every number below is server-side."
+        )
+        ck.write(doc)
+        url = await ck.upload(session.board, f"latency_trial_{int(time.time())}.json")
+        doc["report_url"] = url
+        doc["wall_seconds"] = round(time.monotonic() - t0, 1)
+        return doc
+    finally:
+        await session.close()
+
+
+def _summarise_cells(cells: dict[str, list[dict]]) -> dict[str, Any]:
+    """Per cell, and per phase within it.
+
+    `wall_ms` is what a caller waited for the MCP round trip. `reasoner_ms` is the look and
+    `latency_ms` is the coaching call; they are reported SEPARATELY and never summed,
+    because the reasoner starts at frame arrival and the two can overlap — which is the
+    ordering question A2 exists to answer and this trial deliberately does not assume.
+    """
+    out: dict[str, Any] = {}
+    for name, rows in cells.items():
+        ok = [r for r in rows if not r.get("_failed")]
+        out[name] = {
+            "reps": len(rows),
+            "failed": len(rows) - len(ok),
+            "wall_ms": summarise([r.get("wall_ms") for r in ok]),
+            "reasoner_ms": summarise([r.get("reasoner_ms") for r in ok]),
+            "coaching_ms": summarise([r.get("latency_ms") for r in ok]),
+            "read_ms": summarise([r.get("a_ms") for r in ok]),
+            "thread_b_ms": summarise([r.get("b_ms") for r in ok]),
+        }
+    return out
