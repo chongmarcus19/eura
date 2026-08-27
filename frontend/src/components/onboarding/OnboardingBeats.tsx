@@ -1,5 +1,6 @@
 /**
- * OnboardingBeats — the Beat 2-5 overlay.
+ * OnboardingBeats — the Beat 2-5 overlay (Beat 3.5 included; see the Beat type
+ * for why the location beat is numbered fractionally).
  *
  * Renders full-bleed above LiveScreen while the beats run, then unmounts and
  * leaves the user on a Live screen whose Hume socket is already connected.
@@ -15,6 +16,7 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import type { SharedValue } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
 import { StyleStep } from "./StyleStep";
+import { LocationStep } from "./LocationStep";
 import { PinterestStep } from "./PinterestStep";
 import { useTheme } from "../../theme/ThemeContext";
 import type { Beat } from "../../hooks/useOnboardingBeats";
@@ -32,6 +34,7 @@ interface OnboardingBeatsProps {
   onSelectGender: (id: string) => void;
   onToggleChip: (id: string) => void;
   onConfirmLane: () => void;
+  onLeaveLocation: () => void;
   onLeavePinterest: () => void;
   onArrivalStart: (onAudioStart: () => void) => void;
   onArrivalComplete: () => void;
@@ -81,6 +84,7 @@ export function OnboardingBeats({
   onSelectGender,
   onToggleChip,
   onConfirmLane,
+  onLeaveLocation,
   onLeavePinterest,
   onArrivalStart,
   onArrivalComplete,
@@ -129,7 +133,7 @@ export function OnboardingBeats({
             here in the shell rather than inside StyleStep / PinterestStep: both own
             their own scrolling layout, and neither should have to know it is being
             hosted by the beats. Small size — she is presiding, not performing. */}
-        {((beat === 3 && !laneConfirmed) || beat === 4) && (
+        {((beat === 3 && !laneConfirmed) || beat === 3.5 || beat === 4) && (
           <>
             <View className="items-center pt-2 pb-1">
               <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
@@ -160,6 +164,13 @@ export function OnboardingBeats({
             <CaptionRail subtitle={subtitle} />
           </Animated.View>
         )}
+
+        {/* Beat 3.5 — the city ask. Placed after the aesthetic picker rather than
+            before it: by here the user is already making choices about themselves,
+            so a second one reads as continuation instead of as a form. Skipping
+            costs only weather; see LocationStep on why this is not the GPS ask
+            that #775.2 cut. */}
+        {beat === 3.5 && <LocationStep onComplete={onLeaveLocation} onSkip={onLeaveLocation} />}
 
         {/* Both paths land on Beat 5. Skipping costs no data — the flow past
             here is identical, which is what lets Skip be offered honestly. */}

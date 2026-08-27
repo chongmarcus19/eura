@@ -10,18 +10,24 @@ Render 3–5 takes per line and pick for energy. Filenames are snake_case. Regis
 each in `src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is
 a bundler error, so a clip cannot be referenced before it exists.
 
+After picking, regenerate the clip's `ONBOARDING_TIMELINES` entry with
+`cd backend && python -m scripts.clip_timeline <clip.mp3> --phrases "..."`. The
+envelope and captions must come from the MP3 that actually ships: a replaced take
+left with its predecessor's envelope pulses the orb against silence.
+
 **RENDERED** (board #781; intro + opener re-rendered at #789; reaction re-picked
 and Pinterest ask rewritten + entrance cue added at first-session-coaching #6-7;
 Beat 5's readback removed the same round), registered in `src/assets/euraAudio.ts`.
 Measured durations below.
 
 A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
-intro 10.0s + reaction 1.7s + Pinterest ask 1.3s + opener 4.4s + a 0.7s entrance
-cue on the handoff. No readback — Beat 5 was cut rather
-than rewritten.
+intro 10.0s + reaction 1.7s + location ask 1.1s + Pinterest ask 1.3s + opener 4.4s
+
+- a 0.7s entrance cue on the handoff. No readback — Beat 5 was cut rather
+  than rewritten.
 
 **Time-to-first-live-exchange:** the ≤45s criterion predates the Beat 5 cut and
-this round's picks. All clips are now final — worth a real device timing pass
+this round's picks — worth a real device timing pass
 rather than computing it from clip durations alone, since the criterion also
 counted StyleStep/Pinterest interaction time this doc never measured.
 
@@ -45,6 +51,7 @@ clip alone, after any re-record.
 | --- | -------------------- | --------------- | -------- |
 | 1   | `intro.mp3`          | 2               | 10.0s    |
 | 1   | `reaction.mp3`       | 3               | 1.7s     |
+| 1   | `location_ask.mp3`   | 3.5             | 1.1s     |
 | 1   | `pinterest_ask.mp3`  | 4               | 1.3s     |
 | 1   | `session_opener.wav` | 6               | 4.4s     |
 | 1   | `entrance.mp3`       | 6 (handoff cue) | 0.7s     |
@@ -115,6 +122,91 @@ receipt.
 **1.7s (take 4 of four, trailing silence trimmed)** — picked at first-session-coaching #6/#7 from the
 energy-direction re-render batch, replacing the original take.
 
+## Beat 3.5 — location ask
+
+| File               | Line                   |
+| ------------------ | ---------------------- |
+| `location_ask.mp3` | "Where are you based?" |
+
+The settings city picker (`WeatherLocationRow`), moved into onboarding so weather
+is available from session one rather than from whenever someone goes looking
+through Profile. Same search-and-pick over the static city index, same server
+write, no permission prompt anywhere — the search, debounce and save now live in
+`src/hooks/useCityPicker.ts`, shared by both surfaces so they cannot drift.
+
+**Numbered 3.5, deliberately.** Beats 4-6 are quoted by number in this file, in
+`prompts/eura_coaching_system.py`, and across the board. Renumbering would have
+made every one of those references silently wrong.
+
+Placed after the aesthetic picker, not before: by then the user is already
+choosing things about themselves, so a second choice reads as continuation
+rather than as a form.
+
+Kept as short as the Pinterest ask, for the same reason — the step itself carries
+the why, so the line only has to name the thing.
+
+**On-screen copy** (heading repeats the spoken line verbatim, so caption and
+screen agree):
+
+> **Where are you based?**
+> Eura builds your outfits around your actual weather — what to layer, what
+> fabrics work, what to leave at home. She never asks your device where you are,
+> only what you pick here.
+
+The body says what the answer CHANGES, not what it is used for. The settings row
+can afford the abstract version ("Eura factors the weather into what she
+suggests") because whoever is reading it went looking for a location setting.
+Here nobody asked, so the sentence has to earn the question — layers and fabrics
+are the outfit decisions weather actually moves, and naming them is the
+difference between a reason and a rationale. Re-record the line and this heading
+changes with it.
+
+**1.1s (candidate A, `curious` direction, take 1 of nine, trailing silence
+trimmed).** Signed off on listen. Seven candidate lines were rendered across two
+rounds, then the chosen line got a nine-take tone pass across three directions.
+All takes are kept in `_takes/location_ask/` (untracked).
+
+| Candidate | Line                                                        | Takes       |
+| --------- | ----------------------------------------------------------- | ----------- |
+| **A** ✅  | "Where are you based?"                                      | 1.6s / 2.9s |
+| B         | "Where am I styling you from? Weather changes what works."  | ~3.5s       |
+| C         | "One more — where do you live? Weather does half the work." | ~3.5s       |
+| D         | "What city are you in?"                                     | 1.3s / 1.4s |
+| E         | "Where are you dressing for?"                               | 1.9s / 2.4s |
+| F         | "Which city am I dressing you for?"                         | 1.8s / 2.0s |
+| G         | "Where are you based? I'll dress you for your weather."     | 2.5s / 3.1s |
+
+**The register that matters is what the question is ABOUT.** "Where are you?"
+and C's "where do you live" point at a body or an address, which is why they
+read as surveillance. "Based" (A) asks a life fact the way one professional asks
+another. E and F go further and are grammatically about the OUTFIT, which cannot
+read as tracking at all — but E's "dressing for" is also how you say "dressing
+for a wedding", so some users would answer with an occasion. G is A plus the
+reason spoken aloud, which the on-screen copy already carries.
+
+**Tone pass** (`_takes/location_ask/tone/`). Three directions, three takes each,
+rather than nine rolls of one:
+
+- `base` — the direction `reaction.mp3` and `pinterest_ask.mp3` use. Matches the
+  neighbours by construction.
+- `bright` — `intro.mp3`'s direction. **Rejected on level, not performance:**
+  these came back 5–9 dB hotter than every clip around them (mean −22 to −26 dB
+  against the flow's −30 to −32 dB), which reads as her raising her voice for one
+  line. Worth re-rendering at the neighbours' level if this delivery is ever
+  wanted.
+- `curious` ✅ — written for this line and kept as `LOCATION_ASK_DIRECTION` in
+  `backend/scripts/pre_render_bridge_audio.py`. Four words and a question mark is
+  not enough material for the house direction to shape; the undirected reads came
+  back clipped or survey-flat. The two things that carry it are the rising lift
+  and which word takes the weight — stress "you" and she sounds like she is
+  checking a record, stress "based" and she sounds interested.
+
+**A re-render without `LOCATION_ASK_DIRECTION` will not sound like the shipped
+take.** `--only location_ask` picks it up automatically.
+
+Skippable, like Pinterest. Everything past here is identical either way — she
+coaches without weather, which is what she does today.
+
 ## Beat 4 — Pinterest ask
 
 | File                | Line             |
@@ -130,8 +222,9 @@ the line only needs to name the thing, not sell it.
 **1.3s (take 1 of three)** — picked at first-session-coaching #7 from a fresh
 render of the shortened line.
 
-No location ask — cut at #775.2. Location permission ships when weather coaching
-ships.
+The location ask is its own beat now (3.5, below) and is NOT what #775.2 cut.
+That was a GPS **permission prompt**; expo-location was removed outright in
+audit F2 and nothing in the app asks the device where it is.
 
 ## Beat 5 — removed (first-session-coaching #6)
 
