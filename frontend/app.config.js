@@ -101,6 +101,17 @@ export default {
       // Every entry below is traced to the code that collects it. Do not add a
       // type speculatively — an over-broad manifest is a false statement in the
       // binary just as an empty one was.
+      //
+      // PURPOSES matter as much as types, and this manifest under-stated them
+      // until 2026-08-27. Apple defines Product Personalization as "customising
+      // what the user sees, such as a list of recommended products, posts, or
+      // suggestions" — a literal description of the Mart feed and of her outfit
+      // suggestions. Declaring only AppFunctionality on the three inputs that
+      // drive those (photos, other user content, product interaction) understated
+      // it. This is not cosmetic: App Store Connect's App Privacy questionnaire is
+      // cross-checked against this manifest, so the two disagreeing is a rejection.
+      // Answers for that questionnaire are in docs/plans/EXTERNAL_TESTFLIGHT.md and
+      // must be changed together with this block.
       privacyManifests: {
         // No ATT prompt, no IDFA, no NSUserTrackingUsageDescription anywhere in
         // the project. Nothing here is shared with a data broker.
@@ -136,6 +147,7 @@ export default {
             NSPrivacyCollectedDataTypeTracking: false,
             NSPrivacyCollectedDataTypePurposes: [
               "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+              "NSPrivacyCollectedDataTypePurposeProductPersonalization",
             ],
           },
           {
@@ -155,6 +167,7 @@ export default {
             NSPrivacyCollectedDataTypeTracking: false,
             NSPrivacyCollectedDataTypePurposes: [
               "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+              "NSPrivacyCollectedDataTypePurposeProductPersonalization",
             ],
           },
           {
@@ -175,6 +188,7 @@ export default {
             NSPrivacyCollectedDataTypePurposes: [
               "NSPrivacyCollectedDataTypePurposeAppFunctionality",
               "NSPrivacyCollectedDataTypePurposeAnalytics",
+              "NSPrivacyCollectedDataTypePurposeProductPersonalization",
             ],
           },
           {
