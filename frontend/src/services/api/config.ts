@@ -69,3 +69,19 @@ export const ONBOARDING_KEYS = {
   // Onboarding IS meeting her, so the beats set this on the way out.
   GREETING_SEEN: "hasSeenMiraGreeting",
 } as const;
+
+/**
+ * Device-scoped privacy flags. Separate from ONBOARDING_KEYS because these are not
+ * onboarding — a user who onboarded long ago still has to be shown a disclosure the
+ * first time the behaviour it describes can happen.
+ *
+ * They clear on logout alongside the onboarding flags (AuthContext.clearOnboardingState),
+ * and that is load-bearing rather than tidiness: these keys are device-scoped, so a flag
+ * left behind by the previous account on this device would mean the NEXT person is never
+ * told what Eura keeps from a photo.
+ */
+export const PRIVACY_KEYS = {
+  // The one-time notice shown over the camera, before the first photo can be taken,
+  // explaining that garment cuttings and embeddings persist from a camera read.
+  CAMERA_DISCLOSURE_SEEN: "hasSeenCameraDisclosure",
+} as const;

@@ -7,7 +7,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authService } from "../services/api/auth.service";
 import { resetPrefetch } from "../services/api/mart.service";
-import { ONBOARDING_KEYS } from "../services/api/config";
+import { ONBOARDING_KEYS, PRIVACY_KEYS } from "../services/api/config";
 import {
   User,
   LoginRequest,
@@ -67,6 +67,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ONBOARDING_KEYS.BEATS_COMPLETED,
       ONBOARDING_KEYS.FIRST_SESSION_PENDING,
       ONBOARDING_KEYS.GREETING_SEEN,
+      // Not an onboarding flag, but it must move with them for the same reason: it
+      // is device-scoped, so leaving it set would mean the next account on this
+      // device is never shown what Eura keeps from a camera read.
+      PRIVACY_KEYS.CAMERA_DISCLOSURE_SEEN,
     ]);
     setHasCompletedOnboardingState(false);
   }, []);
