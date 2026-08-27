@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
@@ -686,11 +687,43 @@ def _is_hume_greeting_instruction(text: str) -> bool:
     # transcript (for example, ``Speak your greeting to the user. Hello.``).
     # A prefix match silently discarded those real turns. Ignore only harmless
     # terminal punctuation and require the whole normalized message to match.
-    import re
-
     normalized = text.lower().strip().strip("\"'")
     normalized = re.sub(r"[\s.!?]+$", "", normalized)
     return normalized in _HUME_GREETING_PATTERNS
+
+
+# The instruction glued to the front of real speech. Hume re-issues the SAME user
+# message, growing, for as long as no assistant turn commits to the chat history —
+# so once the greeting turn returns silence, every later utterance arrives as
+# ``Speak your greeting to the user. Oh no hello Hello hello.`` A production trace
+# (2026-08-27, session 453000ef) spent 32 seconds and four turns in that state: the
+# controller was classifying and answering the INSTRUCTION rather than the user, and
+# the glued text also defeats `classify_chat_type`'s no-LLM fast path, so each of
+# those turns paid a full 3.6-5.2s pipeline. The user hears nothing, keeps talking,
+# barges in, and the loop feeds itself.
+#
+# Requiring a sentence boundary after the pattern is what keeps this safe. Hume always
+# emits one ("...to the user. Oh no."); a human saying "introduce yourself to my
+# friends" has none and is left completely alone. Unlike the old prefix MATCH, a false
+# hit here drops only the leading clause instead of the whole utterance.
+_GREETING_PREFIX_RE = re.compile(
+    r"^\s*[\"\']?\s*(?:" + "|".join(re.escape(p) for p in _HUME_GREETING_PATTERNS) + r")\s*[.!?,]+\s+",
+    re.IGNORECASE,
+)
+
+
+def _strip_greeting_instruction(text: str) -> str:
+    """Drop Hume's chat-start instruction when it is glued to real speech.
+
+    Returns the remainder — ``""`` when the message was nothing but the
+    instruction, which the caller reads as "suppress this turn".
+    """
+    prev = None
+    out = text
+    while prev != out:
+        prev = out
+        out = _GREETING_PREFIX_RE.sub("", out, count=1)
+    return out.strip()
 
 
 def _log_turn_latency(
@@ -895,6 +928,19 @@ async def generate_live_response(
             words=0,
         )
         return
+
+    # ...and the same instruction when it arrives welded to real speech. Suppressing the
+    # greeting turn means no assistant message enters Hume's history, so Hume keeps the
+    # user message OPEN and grows it: every following utterance reaches us still carrying
+    # the instruction. Answering that text answers Hume, not the user. Strip it and let
+    # only what the person actually said reach the controller. See _strip_greeting_instruction.
+    _deglued = _strip_greeting_instruction(user_text)
+    if _deglued != user_text:
+        logger.info(
+            f"[GREETING_PREFIX] stripped Hume chat-start instruction | session={custom_session_id} | "
+            f"kept={_deglued[:60]!r}"
+        )
+        user_text = _deglued
 
     # Resolve user_id first — token, then sidecar session match, then borrow.
     # See _resolve_turn_user_id for the order and why it matters (SEC-1).
