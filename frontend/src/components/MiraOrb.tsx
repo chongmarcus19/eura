@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   type SharedValue,
+  cancelAnimation,
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
@@ -9,6 +10,7 @@ import Animated, {
   withSpring,
   Easing,
 } from "react-native-reanimated";
+import { useIsFocused } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "../theme/ThemeContext";
 
@@ -21,6 +23,11 @@ interface MiraOrbProps {
 
 export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
   const { colors } = useTheme();
+  // The orb's loops are infinite (withRepeat(-1)), and nothing ever stopped them.
+  // Screens in the tab pager never unmount once visited, so an orb on a screen two
+  // swipes away kept driving scale, opacity and a 20s rotation on the UI thread
+  // forever — including through the pager gesture the user is currently making.
+  const isFocused = useIsFocused();
   const pulseScale = useSharedValue(1);
   const pulseOpacity = useSharedValue(0.8);
   const rotation = useSharedValue(0);
@@ -40,6 +47,11 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   // Pulsation animation based on state
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(pulseScale);
+      cancelAnimation(pulseOpacity);
+      return;
+    }
     // A measured output level owns the speaking motion. Layering the old fixed
     // 700ms pulse on top made genuine phoneme-level changes read as an unrelated
     // metronome. Numeric callers retain the legacy fallback; SharedValue callers
@@ -77,10 +89,19 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       true,
     );
-  }, [hasReactiveAudioLevel, pulseOpacity, pulseScale, state]);
+  }, [hasReactiveAudioLevel, isFocused, pulseOpacity, pulseScale, state]);
 
   // Rotation animation
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(rotation);
+      return;
+    }
+    // Reset before restarting. withRepeat(..., false) replays the same
+    // withTiming(360) each cycle, so resuming from a mid-flight angle would run
+    // one partial sweep and then sit at 360 animating nothing at all. The jump
+    // is invisible — it only ever happens behind a screen transition.
+    rotation.value = 0;
     rotation.value = withRepeat(
       withTiming(360, {
         duration: 20000,
@@ -89,10 +110,15 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       false,
     );
-  }, [rotation]);
+  }, [isFocused, rotation]);
 
   // Listening ripple effect
   useEffect(() => {
+    if (!isFocused) {
+      cancelAnimation(rippleScale);
+      cancelAnimation(rippleOpacity);
+      return;
+    }
     if (state === "listening") {
       rippleScale.value = withRepeat(
         withTiming(1.8, {
@@ -111,7 +137,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
         false,
       );
     }
-  }, [rippleOpacity, rippleScale, state]);
+  }, [isFocused, rippleOpacity, rippleScale, state]);
 
   // Keep numeric callers compatible; sampled output uses a SharedValue and
   // never re-renders the orb tree per PCM frame.

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SidebarContext, useSidebar } from "../contexts/SidebarContext";
 import {
@@ -225,27 +225,42 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
   );
 }
 
+// Stable identities for the retired sidebar surface. Declared once at module scope
+// so they cannot re-trigger the context memo below.
+const NOOP = () => {};
+const NOOP_NAVIGATION = { navigate: () => {} };
+
 function MainNavigator() {
   const [activeScreen, setActiveScreen] = useState("Live");
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
   const [beatsActive, setBeatsActive] = useState(false);
 
+  // Memoised because this value reaches every screen at once.
+  //
+  // As an inline literal it was a new object on every MainNavigator render, and
+  // MainNavigator re-renders on every tab focus (the `listeners` below call
+  // setActiveScreen). So each swipe re-rendered LiveScreen, MartScreen,
+  // ProfileScreen AND the tab bar — all while the pager was still settling. The
+  // gesture is native and was never the problem; the JS work landing on top of it was.
+  const sidebarValue = useMemo(
+    () => ({
+      // Retained temporarily for Mart's contextual shopping handoff. Navigation now lives in
+      // the visible tab bar rather than the sidebar.
+      sidebarVisible: false,
+      setSidebarVisible: NOOP,
+      activeScreen,
+      setActiveScreen,
+      navigation: NOOP_NAVIGATION,
+      martGap,
+      setMartGap,
+      beatsActive,
+      setBeatsActive,
+    }),
+    [activeScreen, martGap, beatsActive],
+  );
+
   return (
-    <SidebarContext.Provider
-      value={{
-        // Retained temporarily for Mart's contextual shopping handoff. Navigation now lives in
-        // the visible tab bar rather than the sidebar.
-        sidebarVisible: false,
-        setSidebarVisible: () => {},
-        activeScreen,
-        setActiveScreen,
-        navigation: { navigate: () => {} },
-        martGap,
-        setMartGap,
-        beatsActive,
-        setBeatsActive,
-      }}
-    >
+    <SidebarContext.Provider value={sidebarValue}>
       <View style={{ flex: 1 }}>
         <Tab.Navigator
           initialRouteName="Live"
@@ -254,7 +269,17 @@ function MainNavigator() {
           screenOptions={({ route }) => ({
             headerShown: false,
             tabBarAccessibilityLabel: route.name === "Live" ? "Eura" : route.name,
-            swipeEnabled: true,
+            // Onboarding owns the whole screen, so it must own the gesture too.
+            //
+            // Beats 2-5 render as a full-bleed overlay ON LiveScreen, which is a
+            // Tab.Screen of this pager — hiding the tab bar (see IconTabBar above)
+            // removed the buttons but left the swipe, so a user could slide out of
+            // their first conversation with Eura into the Mart feed mid-sentence.
+            //
+            // beatsActive is mirrored from LiveScreen's isOnboardingExperienceActive
+            // (= areBeatsActive || firstSessionStageActive), so this covers the first
+            // session stage as well as the beats.
+            swipeEnabled: !beatsActive,
             // Match a tab press to the pager's native horizontal swipe transition.
             animationEnabled: true,
             lazy: true,

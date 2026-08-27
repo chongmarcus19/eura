@@ -35,6 +35,7 @@ import {
 import Animated, {
   Easing,
   FadeIn,
+  cancelAnimation,
   FadeInDown,
   FadeOut,
   useAnimatedStyle,
@@ -49,6 +50,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { ProductImage } from "../components/ui/ProductImage";
+import { useIsFocused } from "@react-navigation/native";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
@@ -100,6 +102,7 @@ function getDetailText(item: MartProduct): string {
 export function MartScreen() {
   const { setActiveScreen, martGap, setMartGap } = useSidebar();
   const { colors } = useTheme();
+  const isFocused = useIsFocused();
 
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
@@ -157,6 +160,12 @@ export function MartScreen() {
 
   const feedbackGlow = useSharedValue(0.35);
   useEffect(() => {
+    // Infinite loop on a screen the pager never unmounts — see MiraOrb for the
+    // same fix. Off-screen it was driving opacity, scale and shadowOpacity forever.
+    if (!isFocused) {
+      cancelAnimation(feedbackGlow);
+      return;
+    }
     feedbackGlow.value = withRepeat(
       withSequence(
         withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
@@ -165,7 +174,7 @@ export function MartScreen() {
       -1,
       false,
     );
-  }, [feedbackGlow]);
+  }, [feedbackGlow, isFocused]);
   const feedbackGlowStyle = useAnimatedStyle(() => ({
     opacity: 0.38 + feedbackGlow.value * 0.42,
     transform: [{ scale: 1 + feedbackGlow.value * 0.01 }],
