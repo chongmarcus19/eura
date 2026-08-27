@@ -371,6 +371,13 @@ async def send_message(
     on turns that computed none, so "no verdict this turn" stays distinguishable from "the verdict
     was empty".
 
+    Such a turn ALSO carries `reasoner_ms` (the whole look: resolve the photo, run the reasoner,
+    land the frame), plus `a_ms` (perception) and `b_ms` (the taste-blind verdict) read straight
+    off the phase runs. These are IN ADDITION to `latency_ms`, which times the coaching turn and
+    nothing else — the reasoner runs before that timer starts, so on a photo turn the two numbers
+    describe different halves and neither one is the turn's total. Same absent-key contract as
+    `verdict`: no keys means she did not look, which a 0 would not say.
+
     disable_knowledge (B1 on/off diff): "off" (default), "selector" (zero the
     knowledge selector + celebrity-framework floor), or "selector+brand" (also
     zero brand-graph detection). Unknown values coerce to "off". Patches the
@@ -447,6 +454,22 @@ async def send_message(
         # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
         _cam_sim = False
         _verdict_artifact: dict | None = None
+        # HOW LONG SHE TOOK TO LOOK, as opposed to how long she took to talk (board
+        # CAMERA-AND-IMAGE-TESTING B1). `latency_ms` below times `process_user_request` and
+        # nothing else, and the whole reasoner runs ABOVE that timer — so a photo turn used to
+        # report ~6s for a turn that spent ~11s in the reasoner first, and the camera-read
+        # latency was invisible in every artifact.
+        #
+        # `t0` IS DELIBERATELY NOT MOVED. "She took 11s to look and 6s to talk" is two facts,
+        # and folding them into one number loses the half that says which to optimise. So
+        # `latency_ms` keeps meaning exactly what it meant, and these sit beside it.
+        #
+        # a_ms/b_ms were ALREADY measured — `compute_verdict_from_photo` has returned them
+        # since the seam landed, and this call site bound and discarded them, so the number
+        # Wahab asked for existed and reached only a log line and a jsonl.
+        _reasoner_ms: int | None = None
+        _a_ms: int | None = None
+        _b_ms: int | None = None
         if camera_result is not None and fsm is not None:
             from controller.camera_transport import receive_invocation_frame
             from eura_mcp import camera_sim
@@ -495,6 +518,11 @@ async def send_message(
         if verdict_photo:
             from eura_mcp.reasoner_seam import compute_verdict_from_photo
 
+            # WRAPS THE WHOLE BLOCK, not just the reasoner call. Resolving the photo can mean a
+            # Drive fetch on a cold cache, and landing the frame re-reads the bytes — both are
+            # time the turn genuinely spent before she could speak, and a number that excluded
+            # them would understate the same way `latency_ms` already does.
+            _t_reasoner = time.monotonic()
             # Resolve ONCE and reuse: the reasoner reads these bytes and the frame-hash is
             # stamped from them, so two resolutions could disagree and read as verdict_active=False.
             _photo_path = _resolve_photo(verdict_photo, photo_folder)
@@ -526,6 +554,7 @@ async def send_message(
                 )
             controller.state.set_verdict(_verdict_d, frame_hash=controller._frame_hash() if _frame_bytes else None)
             _verdict_artifact = _verdict_d
+            _reasoner_ms = round((time.monotonic() - _t_reasoner) * 1000)
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
@@ -594,6 +623,9 @@ async def send_message(
         "modality": modality,
         "response": response,
         "latency_ms": latency_ms,
+        # ABSENT on a turn that ran no reasoner, the same contract `verdict` uses: an absent key
+        # means "she did not look this turn", where a 0 would mean "looking was free".
+        **({"reasoner_ms": _reasoner_ms, "a_ms": _a_ms, "b_ms": _b_ms} if _reasoner_ms is not None else {}),
         "intent": metrics.get("intent"),
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,

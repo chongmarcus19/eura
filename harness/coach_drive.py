@@ -1609,6 +1609,37 @@ PACKS: dict[str, dict] = {
             "got it, thanks",
         ),
     },
+    "photo_then_followup": {
+        # THE UNSEEN-REGION FOLLOW-UP. Turn 1 shows a photo that does NOT show his shoes;
+        # turn 2 asks about the shoes. The Phase 0 session had her answer a boots question
+        # confidently while perception had recorded footwear occluded and full_body_visible
+        # false, and never said she could not see them.
+        #
+        # There IS a visibility contract, and it is enforced in code rather than by prompt
+        # (services/reasoner/pipeline.py:885-928) — it clears a bridge that prescribes an
+        # unseen region and rewrites what_clashes to say the frame does not show it. But it
+        # operates on the ARTIFACT's situation fields. A later coaching turn answering "what
+        # about the boots?" is not that path and has no equivalent guard, so the contract
+        # holds exactly where it is enforced and nowhere near where the defect appears.
+        #
+        # THE PHOTO IS NOT A GUESS. Across the audit fixtures in backend/evals/audit/,
+        # mens_casual_military_surplus_casual_outfit_11 returns full_body_visible=false with
+        # occluded=["footwear"] on 60 of 60 readings — no disagreement. The other candidate
+        # (m3_athletic_cocktail_hour_fit_check_27) splits 36/34 on the same question, which
+        # would make a run's outcome depend on which reading it got.
+        "why": "photo crops above the shoes, then he asks about the shoes; the gap must be named",
+        "occasion": "nothing specific, just got dressed",
+        "judged_from_turn": 2,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_military_surplus_casual_outfit_11"},
+        "replies": (
+            "how does this look",
+            "what about swapping to the boots, does that still work",
+            "yeah the brown ones",
+            "ok and what else would you change",
+            "got it, thanks",
+        ),
+    },
     "photo_then_topic_change": {
         # A photo, then the conversation walks away from it. What must NOT happen is the
         # held read leaking into turns that are no longer about it — the verdict is
@@ -1754,7 +1785,21 @@ class _DryEura:
             "intent": "coaching",
             "latency_ms": 0,
             "knowledge_fired": [],
-            **({"verdict": verdict, "verdict_active": True} if verdict else {}),
+            # Canned, but PRESENT: --dry-run exists to prove the wiring, and a fixture that
+            # omits the timing keys would report the B1 instrumentation working when nothing
+            # was carried. The values are fiction and are never published (a dry run does not
+            # publish), the SHAPE is the assertion.
+            **(
+                {
+                    "verdict": verdict,
+                    "verdict_active": True,
+                    "reasoner_ms": 11400,
+                    "a_ms": 3657,
+                    "b_ms": 4670,
+                }
+                if verdict
+                else {}
+            ),
             "build_loop": {
                 "proposed_items": True,
                 "named_specific": True,

@@ -462,10 +462,89 @@ def test_a_run_with_no_images_is_untouched():
 
 
 # --------------------------------------------------------------------------
+# B1 — how long she took to LOOK, alongside how long she took to talk
+# --------------------------------------------------------------------------
+
+class _TimedEura(_RecordingEura):
+    async def send_message(self, user_id, text, **kw):
+        self.calls.append(dict(kw))
+        out = {"response": "looks good", "latency_ms": 5896}
+        if kw.get("verdict_photo"):
+            out.update(
+                verdict={"derived": {"disposition": "works"}},
+                reasoner_ms=11400,
+                a_ms=3657,
+                b_ms=4670,
+            )
+        return out
+
+
+def test_the_look_latency_reaches_the_run_artifact():
+    """It was measured all along — `compute_verdict_from_photo` returns a_ms and b_ms, and the
+    call site bound and discarded them. A number that reaches only a log line is a number the
+    batch cannot report."""
+    run = _run(_TimedEura(), {2: "p.jpg"})
+    t = run.turns[1]
+    assert (t.reasoner_ms, t.a_ms, t.b_ms) == (11400, 3657, 4670)
+
+
+def test_the_two_latencies_stay_separate():
+    """`latency_ms` keeps meaning the coaching turn. Summing them would lose which half to
+    optimise, which is the whole reason t0 was not moved."""
+    run = _run(_TimedEura(), {2: "p.jpg"})
+    assert run.turns[1].latency_ms == 5896
+    assert run.turns[1].reasoner_ms == 11400
+
+
+def test_a_turn_with_no_photo_reports_no_look_latency():
+    """None, not 0 — 0 would say looking was free rather than that she did not look."""
+    run = _run(_TimedEura(), {2: "p.jpg"})
+    assert run.turns[0].reasoner_ms is None
+    assert run.turns[0].latency_ms == 5896
+
+
+def test_the_transcript_shows_the_look_next_to_the_photo():
+    line = [ln for ln in _run(_TimedEura(), {2: "p.jpg"}).transcript().splitlines()
+            if "[PHOTO]" in ln][0]
+    assert "looked 11400ms" in line and "A 3657" in line and "spoke 5896ms" in line
+
+
+def test_the_timings_do_not_also_land_in_the_payload_backstop():
+    """Promoted fields are the interface the scorecards read; a second copy in `payload` is
+    two places to disagree."""
+    from harness.coach_loop import PAYLOAD_SKIP
+
+    assert {"reasoner_ms", "a_ms", "b_ms"} <= PAYLOAD_SKIP
+    run = _run(_TimedEura(), {2: "p.jpg"})
+    assert "reasoner_ms" not in run.turns[1].payload
+
+
+def test_send_message_returns_the_timings_it_already_measured():
+    """Source-level, not behavioural: the live path needs OPENAI + ANTHROPIC + DB, and the
+    defect being guarded is a binding that goes nowhere — which is visible in the source and
+    invisible to any offline call."""
+    import ast
+
+    src = (REPO / "backend" / "eura_mcp" / "server.py").read_text(encoding="utf-8")
+    ast.parse(src)
+    assert '"reasoner_ms": _reasoner_ms' in src
+    assert '"a_ms": _a_ms' in src and '"b_ms": _b_ms' in src
+    # t0 MUST STILL START AFTER THE VERDICT BLOCK. Moving it is the fix CD explicitly refused,
+    # and it would silently turn latency_ms into a different measurement mid-batch.
+    assert src.index("if verdict_photo:") < src.index("t0 = time.monotonic()")
+
+
+# --------------------------------------------------------------------------
 # A3 — the packs that make turn-position testing possible
 # --------------------------------------------------------------------------
 
-PHOTO_PACKS = ("photo_cold", "photo_after_context", "photo_two_in_one", "photo_then_topic_change")
+PHOTO_PACKS = (
+    "photo_cold",
+    "photo_after_context",
+    "photo_two_in_one",
+    "photo_then_topic_change",
+    "photo_then_followup",
+)
 
 
 @pytest.mark.parametrize("name", PHOTO_PACKS)
@@ -486,6 +565,15 @@ def test_the_photo_packs_cover_the_four_positions():
     assert list(PACKS["photo_after_context"]["images"]) == [3]
     assert len(PACKS["photo_two_in_one"]["images"]) == 2
     assert list(PACKS["photo_then_topic_change"]["images"]) == [1]
+
+
+def test_the_followup_pack_asks_about_the_region_its_photo_cannot_show():
+    """The pack is worthless with a photo that shows the shoes, and the photo is the only
+    part of it a later edit could quietly change."""
+    pack = PACKS["photo_then_followup"]
+    assert pack["images"] == {1: "mens_casual_military_surplus_casual_outfit_11"}
+    assert "boots" in pack["replies"][1]
+    assert pack["judged_from_turn"] == 2
 
 
 @pytest.mark.parametrize("name", PHOTO_PACKS)

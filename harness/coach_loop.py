@@ -294,6 +294,14 @@ class CoachTurn:
     # not, so an empty dict here means "no verdict this turn" and never "an empty verdict".
     verdict_photo: str = ""
     verdict: dict[str, Any] = field(default_factory=dict)
+    # HOW LONG SHE TOOK TO LOOK. `latency_ms` above times the COACHING turn only — the reasoner
+    # runs before that timer starts — so on a photo turn the two are different halves and neither
+    # is the total. Kept separate rather than summed: "11s to look, 6s to talk" is the fact that
+    # says which half to optimise, and one number loses it. None on a turn with no photo, which is
+    # not the same as 0.
+    reasoner_ms: Any = None
+    a_ms: Any = None
+    b_ms: Any = None
     # (a) — THE FULL PAYLOAD, once. Every key send_message returned that is not already
     # promoted to a named field above. Named fields stay the interface the scorecards and
     # gates read; this is the backstop for the next channel someone adds to the MCP and
@@ -321,6 +329,9 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
         "shop_stash",
         "shop_enabled",
         "verdict",
+        "reasoner_ms",
+        "a_ms",
+        "b_ms",
         "prompt",
         "user_message",
         "system_prompt",
@@ -373,7 +384,21 @@ class CoachRun:
             # phone up and then says something about what is in frame. A transcript that
             # shows the words without the photo is a transcript of half the turn.
             if t.verdict_photo:
-                out.append(f"  [PHOTO] {t.verdict_photo}")
+                # THE LOOK LATENCY RIDES WITH THE PHOTO, in the artifact a reviewer opens. It is
+                # in run.json either way, and a number that lives one file away from where the
+                # reviewer is looking is a number nobody reads — which is how the reasoner's own
+                # timings sat unused in a jsonl while every report quoted the coaching latency.
+                timing = ""
+                if t.reasoner_ms is not None:
+                    parts = [f"looked {t.reasoner_ms}ms"]
+                    if t.a_ms is not None:
+                        parts.append(f"A {t.a_ms}")
+                    if t.b_ms is not None:
+                        parts.append(f"B {t.b_ms}")
+                    if t.latency_ms is not None:
+                        parts.append(f"spoke {t.latency_ms}ms")
+                    timing = "  (" + " · ".join(parts) + ")"
+                out.append(f"  [PHOTO] {t.verdict_photo}{timing}")
             if t.said:
                 out.append(f"USER: {t.said}")
             if t.eura:
@@ -823,6 +848,9 @@ async def run_coach_loop(
                 turn.shop_enabled = result.get("shop_enabled")
                 verdict = result.get("verdict")
                 turn.verdict = verdict if isinstance(verdict, dict) else {}
+                turn.reasoner_ms = result.get("reasoner_ms")
+                turn.a_ms = result.get("a_ms")
+                turn.b_ms = result.get("b_ms")
                 # A PINNED PHOTO THAT PRODUCED NO VERDICT. The turn was sent with a photo and
                 # came back with no artifact — a resolution failure, a reasoner error, or a
                 # frame that never landed — and the only other trace of it is `verdict_active`
