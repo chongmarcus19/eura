@@ -37,10 +37,31 @@ function passwordProblem(password: string): string | null {
   if (!/[0-9]/.test(password)) return PASSWORD_RULE_TEXT;
   // Byte count, not length: bcrypt refuses past 72 bytes and a handful of emoji
   // clears that while staying well under 72 characters.
-  if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) {
+  //
+  // Counted by hand rather than with TextEncoder. Hermes does not guarantee that
+  // global, and an undefined TextEncoder throws a ReferenceError right here — in a
+  // validator that runs before the try block, on an async onPress handler, which
+  // means the Create Account button would silently do nothing at all.
+  if (utf8ByteLength(password) > PASSWORD_MAX_BYTES) {
     return `Password must be at most ${PASSWORD_MAX_BYTES} bytes.`;
   }
   return null;
+}
+
+/** UTF-8 byte length without depending on TextEncoder. */
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      // Surrogate pair — one 4-byte code point. Consume the low surrogate too.
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
 }
 
 function emailProblem(email: string): string | null {

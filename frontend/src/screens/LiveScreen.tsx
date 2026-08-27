@@ -7,9 +7,9 @@ import {
   TouchableOpacity,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
   Platform,
   Keyboard,
+  type KeyboardEvent,
   Linking,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -539,13 +539,23 @@ export function LiveScreen() {
   const connectCuePlayedForChatRef = useRef<string | null>(null);
   useEffect(() => {
     if (connectionStatus !== "connected" || !chatId) return;
-    // Onboarding and the first session play their own authored opener. A chime on
-    // top of it would be two sounds competing for the same beat.
-    if (areBeatsActive || firstSessionStageActive) return;
     if (connectCuePlayedForChatRef.current === chatId) return;
 
     connectCuePlayedForChatRef.current = chatId;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // Wrapped in try/catch, not just .catch(). If the native module is missing from
+    // the running binary, impactAsync throws SYNCHRONOUSLY — there is no promise to
+    // attach a rejection handler to, and the throw would take the rest of this
+    // effect (the chime) down with it.
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
+    } catch {
+      // No haptics engine on this build or device. The chime still carries the signal.
+    }
+    // The CHIME is skipped during onboarding and the first session, which play their
+    // own authored spoken opener — two sounds on one beat. The HAPTIC above is not
+    // skipped: it is silent, so it cannot collide, and a first-time user is exactly
+    // who most needs telling that the microphone is live.
+    if (areBeatsActive || firstSessionStageActive) return;
     const asset = EURA_AUDIO.cues.sessionReadyPcm();
     // Native enqueue, not expo-audio — expo-audio is released before Hume takes the
     // audio graph, so it cannot play anything while a session is live.
@@ -723,6 +733,55 @@ export function LiveScreen() {
     return () => showSub.remove();
   }, [interactionMode, scrollChatToBottom]);
 
+  /**
+   * Keyboard clearance, measured rather than derived.
+   *
+   * This used to be a KeyboardAvoidingView. RN's implementation stores its own
+   * frame from onLayout — which is PARENT-relative — and subtracts a
+   * WINDOW-absolute keyboard Y, so anything between it and the window (here: a
+   * SafeAreaView's paddingTop, and the tab bar below) silently skews the result.
+   * keyboardVerticalOffset then becomes a fudge factor you have to keep re-guessing
+   * per device.
+   *
+   * measureInWindow gives the container's true bottom in the same coordinate space
+   * the keyboard reports, so the padding is just the overlap between the two. No
+   * inset arithmetic, no tab-bar constant, nothing to re-tune on a new screen size.
+   *
+   * Measuring is stable under its own padding: the container is flex:1, so
+   * paddingBottom insets its children without changing its own frame.
+   */
+  const chatContainerRef = useRef<View>(null);
+  const [keyboardClearance, setKeyboardClearance] = useState(0);
+
+  useEffect(() => {
+    if (interactionMode !== "text") {
+      setKeyboardClearance(0);
+      return;
+    }
+
+    const applyFrame = (event: KeyboardEvent) => {
+      const keyboardTop = event.endCoordinates.screenY;
+      const node = chatContainerRef.current;
+      if (!node) return;
+      node.measureInWindow((_x, y, _width, height) => {
+        const containerBottom = y + height;
+        setKeyboardClearance(Math.max(0, containerBottom - keyboardTop));
+      });
+    };
+    const clear = () => setKeyboardClearance(0);
+
+    // willShow/willChangeFrame so the padding moves with the keyboard animation
+    // rather than snapping after it. didShow is the Android-safe backstop.
+    const subs = [
+      Keyboard.addListener("keyboardWillShow", applyFrame),
+      Keyboard.addListener("keyboardWillChangeFrame", applyFrame),
+      Keyboard.addListener("keyboardDidShow", applyFrame),
+      Keyboard.addListener("keyboardWillHide", clear),
+      Keyboard.addListener("keyboardDidHide", clear),
+    ];
+    return () => subs.forEach((sub) => sub.remove());
+  }, [interactionMode]);
+
   // No camera-permission gate here on purpose — voice must work whether or not she can ever see.
 
   return (
@@ -858,30 +917,7 @@ export function LiveScreen() {
                     </Text>
                   </TouchableOpacity>
                 )}
-                {/*
-                  keyboardVerticalOffset MUST be insets.top. It is a derivation, not
-                  a tuning knob — please don't replace it with a rounder number.
-
-                  RN's KeyboardAvoidingView stores its own frame from onLayout, which
-                  is PARENT-relative, then subtracts a WINDOW-absolute keyboard Y:
-
-                      padding = frame.y + frame.height - keyboardFrame.screenY
-                                                       + keyboardVerticalOffset
-
-                  This view sits inside <SafeAreaView edges={["top"]}>, whose
-                  paddingTop is invisible to a parent-relative frame. So the computed
-                  padding came up short by exactly insets.top, and the old literal 10
-                  clawed back ten points of a ~59pt shortfall on a notched iPhone.
-                  The input row sat ~49pt behind the keyboard.
-
-                  The keyboardDidShow -> scrollToEnd below can't rescue this: it
-                  scrolls to a list bottom that is itself under the keyboard.
-                */}
-                <KeyboardAvoidingView
-                  style={{ flex: 1 }}
-                  behavior={Platform.OS === "ios" ? "padding" : "height"}
-                  keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
-                >
+                <View ref={chatContainerRef} style={{ flex: 1, paddingBottom: keyboardClearance }}>
                   <FlatList
                     ref={chatListRef}
                     data={chatMessages}
@@ -926,7 +962,7 @@ export function LiveScreen() {
                     bottomInset={isOnboardingExperienceActive ? insets.bottom : 0}
                     onFocusInput={() => scrollChatToBottom(false)}
                   />
-                </KeyboardAvoidingView>
+                </View>
               </View>
             )}
 
