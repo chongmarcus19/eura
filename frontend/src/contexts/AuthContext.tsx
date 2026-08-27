@@ -8,6 +8,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authService } from "../services/api/auth.service";
 import { resetPrefetch } from "../services/api/mart.service";
 import { ONBOARDING_KEYS, PRIVACY_KEYS } from "../services/api/config";
+import { runLogoutFlow } from "./logoutFlow";
 import {
   User,
   LoginRequest,
@@ -289,18 +290,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
 
     try {
-      await authService.logout();
-      await clearOnboardingState();
-      resetPrefetch();
-      setUser(null);
-    } catch (err: any) {
-      console.error("Logout error:", err);
+      await runLogoutFlow({
+        // This is deliberately synchronous and first. The server can take time
+        // to revoke a token; authenticated screens must not remain mounted and
+        // fire requests with that token while logout waits.
+        leaveAuthenticatedUi: () => setUser(null),
+        resetPrefetch,
+        clearRemoteAndLocalSession: authService.logout,
+        clearOnboardingState,
+        reportCleanupError: (step, error) =>
+          console.warn(`Logout ${step} cleanup failed; local logout still completed`, error),
+      });
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [clearOnboardingState]);
 
   const deleteAccount = useCallback(async () => {
     setIsLoading(true);

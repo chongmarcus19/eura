@@ -10,6 +10,7 @@ import {
   initializeTokens,
   isAuthenticated,
   getAccessToken,
+  getAuthSessionEpoch,
 } from "./client";
 import { STORAGE_KEYS } from "./config";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -124,24 +125,19 @@ export async function signInWithApple(
  * Logout current user
  */
 export async function logout(): Promise<void> {
-  try {
-    // Send the token manually via postWithHeaders, with requireAuth=false
-    // so a 401 does NOT trigger the refresh interceptor. If the token is
-    // already expired the server call simply fails — that's fine.
-    // Without this, an expired-token logout triggers refresh → revokes the
-    // freshly-issued token → next login's refresh token is dead on arrival.
-    const token = getAccessToken();
-    if (token) {
-      await http.postWithHeaders("/auth/logout", {}, { Authorization: `Bearer ${token}` }, false);
-    }
-  } catch {
-    // Best-effort — clearing local tokens is what matters
-  } finally {
-    // The Hume token is account-scoped, not user-scoped, but it is still a live
-    // voice credential sitting in memory. Drop it with the session so the next
-    // user on this device does not inherit one (audit S5).
-    clearHumeAccessToken();
-    await clearTokens();
+  // Capture the credential needed for best-effort server revocation, then end
+  // the local session FIRST. This invalidates in-flight requests before the
+  // server revokes the token, so their eventual 401s cannot trigger refresh.
+  const token = getAccessToken();
+  clearHumeAccessToken();
+  await clearTokens();
+
+  if (token) {
+    // Do not hold the signed-out UI hostage to network latency. A stale or
+    // already-revoked token is expected here and should not produce a red log.
+    void http
+      .postWithHeaders("/auth/logout", {}, { Authorization: `Bearer ${token}` }, false, false)
+      .catch(() => {});
   }
 }
 
@@ -191,6 +187,7 @@ export async function refreshAccessToken(): Promise<boolean> {
   if (_proactiveRefreshPromise) return _proactiveRefreshPromise;
 
   _proactiveRefreshPromise = (async () => {
+    const refreshSessionEpoch = getAuthSessionEpoch();
     try {
       const refreshTokenValue = await getSecureItem(STORAGE_KEYS.REFRESH_TOKEN);
       if (!refreshTokenValue) {
@@ -201,7 +198,14 @@ export async function refreshAccessToken(): Promise<boolean> {
         "/auth/refresh",
         { refreshToken: refreshTokenValue },
         false,
+        false,
       );
+
+      // Logout may have completed while the refresh request was in flight.
+      // Never let that late response restore credentials for the old session.
+      if (getAuthSessionEpoch() !== refreshSessionEpoch) {
+        return false;
+      }
 
       // Save new tokens
       await setTokens(response.accessToken, response.refreshToken);
@@ -211,6 +215,7 @@ export async function refreshAccessToken(): Promise<boolean> {
 
       return true;
     } catch (error) {
+      if (getAuthSessionEpoch() !== refreshSessionEpoch) return false;
       console.error("Failed to refresh token:", error);
       await clearTokens();
       return false;
