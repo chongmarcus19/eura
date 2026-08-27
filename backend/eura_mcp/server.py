@@ -618,6 +618,20 @@ async def send_message(
 
     response = result.get("response") if isinstance(result, dict) else result
 
+    # A2 — lifted off the turn record rather than recomputed. The rating handler owns the
+    # measurement (it is the one place every photo turn passes through); this is only the
+    # road out to the harness, which is the same discipline `rewrite`/`reference_cards`
+    # follow. Recomputing here would be a second implementation of the same arithmetic and
+    # they would disagree the first time either changed.
+    _ordering = None
+    try:
+        from services.observability import turn_record as _tr
+
+        _rec = _tr.current()
+        _ordering = (getattr(_rec, "payload", None) or {}).get("prewarm_ordering") if _rec else None
+    except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
+        _ordering = None
+
     out = {
         "user_id": user_id,
         "modality": modality,
@@ -626,6 +640,10 @@ async def send_message(
         # ABSENT on a turn that ran no reasoner, the same contract `verdict` uses: an absent key
         # means "she did not look this turn", where a 0 would mean "looking was free".
         **({"reasoner_ms": _reasoner_ms, "a_ms": _a_ms, "b_ms": _b_ms} if _reasoner_ms is not None else {}),
+        # A2 — the frame-vs-utterance ordering for this turn, when there was a frame.
+        # ABSENT rather than null on a turn with no photo, the same contract the timings
+        # above use. Read off the turn record, which is where the rating handler wrote it.
+        **({"prewarm_ordering": _ordering} if _ordering else {}),
         "intent": metrics.get("intent"),
         "knowledge_count": metrics.get("knowledge_count"),
         "knowledge_fired": knowledge_fired,

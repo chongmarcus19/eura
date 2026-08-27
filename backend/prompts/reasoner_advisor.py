@@ -401,10 +401,128 @@ FOLLOW_UP_RULE = (
 # ---------------------------------------------------------------------------
 
 
-def compute_lead(verdict: dict[str, Any] | None) -> str:
-    """The ONE thing this turn is about, decided in code. Empty when there is nothing to lead on."""
+#: W2 — WHAT THE SPEECH ACT DEMANDS, when it demands something the artifact ranking cannot
+#: supply. Each is a LEAD, in the same voice as the artifact-derived ones below, because the
+#: whole point is that they enter the same slot and OUTRANK rather than sit beside.
+#:
+#: THE `{focal}` AND `{occasion}` SLOTS ARE FILLED FROM HIS WORDS, not from the read. That is
+#: the inversion this workstream exists for: today the lead is computed from the verdict and
+#: the utterance is not an input at all, so "and the shoes?" and "how does this look" produce
+#: the same lead on the same photo.
+_ACT_LEADS: dict[str, str] = {
+    "focal_query": (
+        "the {focal} — he asked about that one thing. Answer it from the read, or say plainly "
+        "that you could not see it. Do not re-deliver the verdict."
+    ),
+    "change_request": (
+        "a change — he asked what you would change. Name ONE, or say plainly that nothing "
+        "should change and why. 'It's good' is not an answer to this question."
+    ),
+    "rejection": (
+        "his rejection — he is moving off this outfit. Engage that. Do NOT approve what he is "
+        "already leaving, and do not close the conversation."
+    ),
+}
+
+#: DOUBT IS ITS OWN SHAPE, ruled by Marcus (board #6, 2026-08-27): act-default,
+#: probe-permitted, never two questions running.
+_DOUBT_ACT = (
+    "what is actually weak — he is unsure, and you can SEE the problem. Name it and offer one "
+    "move. Do not ask him what is wrong when the photo already says. Do NOT re-affirm the "
+    "outfit: he just told you he is not convinced, and agreeing with yourself again is the "
+    "failure this rule exists to stop."
+)
+_DOUBT_PROBE = (
+    "one open question — he is unsure and the outfit reads clean, so you cannot name the weak "
+    "point honestly. Ask what is not sitting right. Short and open, not multiple choice. He "
+    "knows his own discomfort better than you do. Do NOT re-affirm the outfit."
+)
+_DOUBT_ACT_FORCED = (
+    "a direction, even one you are not certain of — he is unsure and you asked him a question "
+    "last turn. Two questions running is an intake form, not a stylist. Pick a move and say it."
+)
+
+
+def _doubt_lead(verdict: dict[str, Any] | None, asked_last_turn: bool) -> str:
+    """Marcus's doubt ruling, in code rather than as a prompt rule.
+
+    ACT WHEN THE IMAGE GIVES HER SOMETHING. A break or an occasion clash in the artifact IS
+    something to work with, so she names it and offers a move — asking what is wrong when the
+    photo already says is the deflection.
+
+    PROBE ONLY WHEN GENUINELY UNCLEAR. No break, no clash: she cannot name a weak point
+    honestly, and an open question beats a guess.
+
+    NEVER TWO QUESTIONS RUNNING. If she probed last turn she acts this turn regardless, even
+    into a direction she is not confident about.
+
+    This is the one place probe-before-prescribe widens beyond an ambiguous occasion, and it
+    widens exactly this far and no further — the consecutive cap is what stops it compounding.
+    """
+    if asked_last_turn:
+        return _DOUBT_ACT_FORCED
+    vb = verdict.get("verdict_block") if isinstance(verdict, dict) else None
+    vb = vb if isinstance(vb, dict) else {}
+    sit = verdict.get("situation_block") if isinstance(verdict, dict) else None
+    sit = sit if isinstance(sit, dict) else {}
+    has_break = any(isinstance(b, dict) and _clean(b.get("what"), _BREAK_CAP) for b in (vb.get("breaks") or []))
+    has_clash = bool(_clean(sit.get("what_clashes"), _LINE_CAP)) and sit.get("occasion_fit") in (
+        "borderline",
+        "off",
+        "conditional",
+    )
+    return _DOUBT_ACT if (has_break or has_clash) else _DOUBT_PROBE
+
+
+def compute_lead(
+    verdict: dict[str, Any] | None,
+    *,
+    act: str = "",
+    focal: str = "",
+    occasion: str = "",
+    asked_last_turn: bool = False,
+) -> str:
+    """The ONE thing this turn is about, decided in code. Empty when there is nothing to lead on.
+
+    W2 — THE SPEECH ACT OUTRANKS THE ARTIFACT, and that inversion is the whole fix. Before
+    this, the ranking below read the verdict and the user's words were not an input at all, so
+    "and the shoes?" and "how does this look" produced the same lead on the same photo. All six
+    symptoms of the governing defect are that one fact.
+
+    NOT A PROMPT RULE, on purpose. CHOOSE_RULE already says "start by asking what he actually
+    wanted to know" and the baseline shows it losing. This function exists BECAUSE an earlier
+    prompt rule lost a coin flip between candidates (C1, below); asking a second prompt rule to
+    win where the first one did not would be the third attempt at instructing a coin flip.
+
+    EVERY NEW ARGUMENT IS KEYWORD-ONLY AND DEFAULTED. `compute_lead(verdict)` is byte-identical
+    to the pre-W2 behaviour, so a caller that has not been taught about acts is unaffected.
+    """
     if not isinstance(verdict, dict):
         return ""
+
+    # ---- THE SPEECH ACT FIRST ------------------------------------------------
+    # An occasion in scope RIDES ALONG rather than competing: "would you change anything for
+    # brunch specifically" is a change request that carries an occasion, and a taxonomy that
+    # made them rivals would have to discard one of two things he plainly asked for.
+    occasion_tail = (
+        f" And he scoped it to {occasion} — the answer has to be about {occasion}, not about the outfit in general."
+        if occasion
+        else ""
+    )
+    if act == "doubt":
+        return _doubt_lead(verdict, asked_last_turn) + occasion_tail
+    if act == "focal_query" and focal:
+        return _ACT_LEADS["focal_query"].format(focal=focal) + occasion_tail
+    if act in ("change_request", "rejection"):
+        return _ACT_LEADS[act] + occasion_tail
+    if occasion:
+        # No act of its own, but he named an event. The occasion still outranks the artifact
+        # ranking — B2's failure was a photo turn judged against the profile default at the
+        # exact moment the user had named the event.
+        return (
+            f"the occasion — he asked about {occasion} specifically, so lead with whether this "
+            f"works for {occasion} and why."
+        )
     sit = verdict.get("situation_block")
     sit = sit if isinstance(sit, dict) else {}
     vb = verdict.get("verdict_block")
@@ -478,7 +596,14 @@ CHOOSE_RULE = (
 )
 
 
-def render_followup_context(verdict: dict | None) -> str:
+def render_followup_context(
+    verdict: dict | None,
+    *,
+    act: str = "",
+    focal: str = "",
+    occasion: str = "",
+    asked_last_turn: bool = False,
+) -> str:
     """(d2) board #478 Q1 — the held read, rendered for a FOLLOW-UP coaching turn.
 
     The gap this closes: the verdict is SESSION-LIVED, but chat handlers inject no verdict content at
@@ -493,4 +618,28 @@ def render_followup_context(verdict: dict | None) -> str:
     block = render_advisor_block(verdict)
     if not block:
         return ""
-    return f"\n\nWHAT YOU ALREADY WORKED OUT ABOUT THE OUTFIT HE IS WEARING:\n{block}\n\n{FOLLOW_UP_RULE}\n"
+    out = f"\n\nWHAT YOU ALREADY WORKED OUT ABOUT THE OUTFIT HE IS WEARING:\n{block}\n\n{FOLLOW_UP_RULE}\n"
+    # W2 — THE FOLLOW-UP PATH NEEDED THIS MOST. Four of the six symptoms of the governing
+    # defect happen HERE rather than on the rating beat: "and the shoes?", "what would you
+    # change", "I'm not sure about it" and "let me try something else" are all follow-ups to
+    # a read she already gave. FOLLOW_UP_RULE tells her to answer the one thing he asked —
+    # and it is a prompt rule, and the baseline shows it losing, which is exactly the ground
+    # `compute_lead` was created on for the rating beat. It goes LAST, at the highest-recency
+    # position, the same placement C1 chose for the rating narrator and for the same reason.
+    # ONLY WHEN HIS WORDS DEMAND SOMETHING. A follow-up with no act and no occasion gets NO
+    # lead, exactly as before — because the artifact-derived ranking would name a garment fix
+    # and push her to re-deliver the read, which is the one thing FOLLOW_UP_RULE two lines up
+    # exists to stop. Caught in a smoke run: the first version emitted "the garment — the
+    # chinos are wide" on a bare "why not?", turning a follow-up back into a rating beat.
+    if not (act in _ACT_LEADS or act == "doubt" or occasion):
+        return out
+    from services.reasoner.config import EURA_COACHING_LEAD
+
+    if not EURA_COACHING_LEAD:
+        # Same gate the rating narrator uses. One flag, both paths — a lead that shipped on
+        # one beat and not the other would be indistinguishable from the defect.
+        return out
+    lead = compute_lead(verdict, act=act, focal=focal, occasion=occasion, asked_last_turn=asked_last_turn)
+    if lead:
+        out = f"{out}\n{LEAD_RULE.format(lead=lead)}\n"
+    return out

@@ -302,6 +302,15 @@ class CoachTurn:
     reasoner_ms: Any = None
     a_ms: Any = None
     b_ms: Any = None
+    # A2 — WHETHER THE LOOK WAS HIDDEN OR WAITED FOR. `reasoner_ms` says how long she took
+    # to look; it cannot say whether the user was speaking through it. The reasoner fires at
+    # frame arrival on an independent channel, so on the live path some or all of it can land
+    # behind the user's own turn — and nobody has ever measured which. Absent on a turn with
+    # no photo. NOTE this stays empty in harness runs BY CONSTRUCTION: `verdict_photo` pins
+    # the photo and the utterance to the same turn, so the harness is serial and can only
+    # ever answer "fully blocking". The field rides here so a live/local capture can be read
+    # with the same tooling, not because a pack will fill it.
+    prewarm_ordering: dict[str, Any] = field(default_factory=dict)
     # (a) — THE FULL PAYLOAD, once. Every key send_message returned that is not already
     # promoted to a named field above. Named fields stay the interface the scorecards and
     # gates read; this is the backstop for the next channel someone adds to the MCP and
@@ -332,6 +341,7 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
         "reasoner_ms",
         "a_ms",
         "b_ms",
+        "prewarm_ordering",
         "prompt",
         "user_message",
         "system_prompt",
@@ -397,6 +407,16 @@ class CoachRun:
                         parts.append(f"B {t.b_ms}")
                     if t.latency_ms is not None:
                         parts.append(f"spoke {t.latency_ms}ms")
+                    # A2 — the ordering, printed only when it was actually measured. It is
+                    # empty on every harness run by construction (see CoachTurn), so a line
+                    # that always said "unknown" would be noise on every transcript.
+                    _po = t.prewarm_ordering or {}
+                    if _po.get("prewarm_hidden_ms") is not None:
+                        parts.append(
+                            f"{_po['prewarm_hidden_ms']}ms of the look hidden behind him talking"
+                        )
+                    elif _po.get("frame_arrived_first") is False:
+                        parts.append("he spoke before the photo landed")
                     timing = "  (" + " · ".join(parts) + ")"
                 out.append(f"  [PHOTO] {t.verdict_photo}{timing}")
             if t.said:
@@ -487,6 +507,19 @@ class CoachRun:
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
+            # A4 (board CAMERA-AND-IMAGE-TESTING) — WHAT SHE ACTUALLY SAID BEFORE THE CHAIN,
+            # printed ONLY when it differs from what shipped. On a turn the rewriter left
+            # alone this is the same string twice and printing it would double the length of
+            # every transcript for no signal; on a turn it changed, this is the whole finding
+            # and it belongs next to the line, not in run.json.
+            #
+            # THE COMPARISON IS THE POINT, not the value. "She says the same thing to every
+            # photo" is a PROMPT defect if the model produced one line twice and a REWRITER
+            # defect if it produced two and the chain flattened them — opposite fixes, and
+            # indistinguishable from the shipped text alone.
+            raw = rw.get("resp_raw")
+            if isinstance(raw, str) and raw.strip() and raw.strip() != (t.eura or "").strip():
+                out.append(f"  [RAW] {raw.strip()}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
@@ -851,6 +884,8 @@ async def run_coach_loop(
                 turn.reasoner_ms = result.get("reasoner_ms")
                 turn.a_ms = result.get("a_ms")
                 turn.b_ms = result.get("b_ms")
+                _ord = result.get("prewarm_ordering")
+                turn.prewarm_ordering = _ord if isinstance(_ord, dict) else {}
                 # A PINNED PHOTO THAT PRODUCED NO VERDICT. The turn was sent with a photo and
                 # came back with no artifact — a resolution failure, a reasoner error, or a
                 # frame that never landed — and the only other trace of it is `verdict_active`

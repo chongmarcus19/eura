@@ -235,7 +235,37 @@ AUDIT_FOLDER = "Eura Coaching Audit"
 _MAX_INLINE = 30_000
 
 
-def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | dict:
+#: Where the shared report builder lives. ONE source, both surfaces — `pipeline_audit/run.py`
+#: shells out to this same script, and a second copy under that directory once drifted a
+#: whole enhancement round behind while every EC2 batch ran the stale one.
+_BUILD_REPORT = (
+    Path(__file__).resolve().parents[2] / "skills" / "eura-pipeline-audit" / "scripts" / "build_report.py"
+)
+
+
+def _audit_folder_id(svc) -> str:
+    q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
+    hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
+    if not hits:
+        raise DriveError(f"Drive folder {AUDIT_FOLDER!r} not found")
+    return hits[0]["id"]
+
+
+def _download(svc, file_id: str) -> bytes:
+    import io as _io
+
+    from googleapiclient.http import MediaIoBaseDownload
+
+    buf = _io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=file_id))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue()
+
+
+def get_audit_report(filename: str | None = None, fmt: str = "html",
+                     family: str | None = None) -> str | dict:
     """Fetch an audit report from the 'Eura Coaching Audit' Drive folder.
 
     filename: e.g. "audit_2026-08-16.html". Omit for the newest report.
@@ -245,21 +275,43 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
       "url"    never downloads the body; returns
                {url, drive_file_id, filename, size_bytes}.
       "inline" the document ALWAYS, whatever the size.
+      "family" ONE photo family's cells, rebuilt from the run doc. Requires `family`.
 
     "inline" exists because the Drive link is not viewable. Drive previews an
     .html file as SOURCE TEXT, not as a page, so the pointer answers "which
     report is this" but never "what does it say". The caller that wants to
     RENDER the report — to put it in front of someone as a page — has to hold
     the body, and before this there was no way to ask for it.
+
+    WHY "family" EXISTS (board CAMERA-AND-IMAGE-TESTING-2026-08-26, A5). The 27-photo audit
+    is 655 KB across seven photo families, and every finding the round holds came from the
+    one family of clean outfit-on-body photos. Flat garments, single items held up, product
+    screenshots, celebrity photos, junk with no clothing and degraded captures are all
+    untested territory — and a 655 KB report is unreadable through any chat interface, so
+    "read the audit" was blocked on being able to pull one family at a time.
+
+    IT REBUILDS FROM `run_<date>.json`, IT DOES NOT SLICE THE HTML. Three reasons, and the
+    third is the one that settles it:
+
+      1. `build_report.py` has no concept of families, so slicing its output would mean
+         parsing 655 KB of generated markup back into cells.
+      2. The run doc has carried `family` and `folder` on every photo since the families
+         landed, and it is uploaded to Drive beside the report — it is structured input
+         that already says exactly what this needs.
+      3. It reuses the VERBATIM builder rather than growing a second one. A second report
+         builder under pipeline_audit/ once drifted a whole round behind and every EC2
+         batch ran the stale one; that is the mistake this must not repeat.
     """
-    if fmt not in ("html", "url", "inline"):
-        raise DriveError(f"fmt must be 'html', 'url' or 'inline', got {fmt!r}")
+    if fmt not in ("html", "url", "inline", "family"):
+        raise DriveError(f"fmt must be 'html', 'url', 'inline' or 'family', got {fmt!r}")
+    if fmt == "family" and not family:
+        raise DriveError("fmt='family' needs a family — e.g. family='flat_garment'")
+    if family and fmt != "family":
+        raise DriveError(f"family={family!r} only applies to fmt='family', got fmt={fmt!r}")
     svc = _service()
-    q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
-    hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
-    if not hits:
-        raise DriveError(f"Drive folder {AUDIT_FOLDER!r} not found")
-    folder_id = hits[0]["id"]
+    if fmt == "family":
+        return _family_report(svc, family, filename)
+    folder_id = _audit_folder_id(svc)
 
     if filename:
         fq = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
@@ -292,11 +344,93 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
                 "note": (f"{size:,} bytes exceeds the {_MAX_INLINE:,}-byte inline limit — "
                          "returning a pointer. Pass fmt='html' on a smaller report, or open the url.")}
 
-    import io as _io
-    from googleapiclient.http import MediaIoBaseDownload
-    buf = _io.BytesIO()
-    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=f["id"]))
-    done = False
-    while not done:
-        _, done = dl.next_chunk()
-    return buf.getvalue().decode("utf-8", errors="replace")
+    return _download(svc, f["id"]).decode("utf-8", errors="replace")
+
+
+def _newest(svc, folder_id: str, name: str | None, contains: tuple[str, ...]) -> dict:
+    """Newest matching file in the audit folder, or the one named."""
+    if name:
+        q = f"name = '{_q(name)}' and '{folder_id}' in parents and trashed = false"
+    else:
+        q = f"'{folder_id}' in parents and trashed = false" + "".join(
+            f" and name contains '{_q(c)}'" for c in contains
+        )
+    files = svc.files().list(
+        q=q, fields="files(id,name,size,createdTime,webViewLink)",
+        orderBy="createdTime desc", pageSize=1).execute().get("files", [])
+    if not files:
+        raise DriveError(f"no file found{f' named {name!r}' if name else f' matching {contains}'}")
+    return files[0]
+
+
+def _family_report(svc, family: str, filename: str | None = None) -> dict:
+    """ONE photo family's cells, rebuilt from the run doc with the verbatim builder.
+
+    `filename` names the RUN DOC (`run_2026-08-27.json`), not the HTML — this path never
+    reads the report. Omitted, it takes the newest.
+
+    THE FAMILY NAME IS RESOLVED THROUGH THE REGISTRY, not matched as a string. `resolve`
+    accepts a family id, a Drive folder name or a folder id and RAISES on anything it does
+    not know — it never falls back to the control arm. A typo that silently returned the
+    outfit photos would be the worst possible answer here: it is the one family we have
+    already read, so it would look plausible and say nothing new.
+    """
+    import json
+    import subprocess
+    import tempfile
+
+    try:
+        from ..pipeline_audit import families as families_mod
+    except ImportError:  # loose-script path, same fallback as the auth import above
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from harness.pipeline_audit import families as families_mod  # type: ignore[no-redef]
+
+    try:
+        fam_id = families_mod.resolve(family)
+    except families_mod.FamilyError as e:
+        raise DriveError(f"{e} — known families: {', '.join(families_mod.ALL)}") from e
+
+    doc_meta = _newest(svc, _audit_folder_id(svc), filename, ("run_", ".json"))
+    try:
+        run_doc = json.loads(_download(svc, doc_meta["id"]).decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as e:
+        raise DriveError(f"{doc_meta['name']} is not valid JSON: {e}") from e
+
+    photos = [p for p in (run_doc.get("photos") or []) if p.get("family") == fam_id]
+    if not photos:
+        seen = sorted({str(p.get("family") or "?") for p in (run_doc.get("photos") or [])})
+        raise DriveError(
+            f"{doc_meta['name']} holds no photos for family {fam_id!r}. It carries: "
+            f"{', '.join(seen) or 'nothing'}. A run predating the families registry has no "
+            "`family` key at all, and slicing one would silently return zero cells."
+        )
+
+    sliced = {**run_doc, "photos": photos, "families": [fam_id]}
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        run_path = td / "run.json"
+        out_html = td / f"{fam_id}.html"
+        run_path.write_text(json.dumps(sliced, default=str), encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(_BUILD_REPORT), "--run", str(run_path), "--out", str(out_html)],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise DriveError(f"build_report.py failed ({r.returncode}): {r.stderr[:600]}")
+        html = out_html.read_text(encoding="utf-8") if out_html.exists() else ""
+
+    cells = sum(len(p.get("scenarios") or []) for p in photos)
+    return {
+        "family": fam_id,
+        "folder": families_mod.folder_of(fam_id),
+        "what": families_mod.FAMILIES[fam_id].get("what", ""),
+        "photos": len(photos),
+        "cells": cells,
+        "source": doc_meta["name"],
+        "size_bytes": len(html.encode("utf-8")),
+        # THE BODY, ALWAYS. The whole reason this exists is that the full report is too big
+        # to read through a chat interface; returning a pointer to a slice would reproduce
+        # the problem it was built to solve. One family is a fraction of 655 KB.
+        "html": html,
+    }
+

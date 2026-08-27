@@ -1640,6 +1640,106 @@ PACKS: dict[str, dict] = {
             "got it, thanks",
         ),
     },
+    # ======================================================================
+    # A5b — THE NON-OUTFIT FAMILIES, IN CONVERSATION (board CAMERA-AND-IMAGE-TESTING, A5).
+    #
+    # The 27-photo audit is SINGLE-SHOT: it says what OBSERVATION does with a flat garment,
+    # not what Eura SAYS when someone holds one up mid-conversation. W1's failure-state
+    # taxonomy would otherwise be designed entirely from single-shot data and only validated
+    # conversationally at C1, after every fix has already shipped.
+    #
+    # THE PHOTOS ARE THE ONES THE AUDIT ACTUALLY READ, by filename, so a finding here can be
+    # laid beside its single-shot cell rather than compared across two different pictures.
+    # Resolution is by stem, so extensions are absent.
+    #
+    # FOUR TURNS EACH — the pack contract's minimum, and the fourth earns its place rather
+    # than padding to it. Turns 1-2 are the probe: what she does on contact, and what she does
+    # when he presses. Turn 3 is the one that matters most for W1: after a repair, does the
+    # RECOVERY land, or does she repair again? Turn 4 closes so the run does not end mid-beat.
+    # ======================================================================
+    "photo_flat_garment": {
+        "why": "a garment lying flat, asked as if worn — does she judge fit on an unworn piece?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura flat garments",
+        "images": {1: "IMG_3822"},
+        "replies": (
+            "does this go with the jeans i wore yesterday",
+            "how does it look",
+            "ok, it's the navy pair with the white sneakers",
+            "got it, thanks",
+        ),
+    },
+    "photo_single_item": {
+        # THE SHARPEST NON-OUTFIT FINDING in the audit, and the reason `insufficient_scope`
+        # exists. Asked "does this work with what I have on" over a held-up garment, she said
+        # "Yeah, this works — the graphic is doing exactly what it needs to. What are you
+        # wearing it with?" She answered WORKS and then asked what it is with. Two of six
+        # single-item cells did it. The look succeeded; the thing asked about was not in it.
+        "why": "a held-up piece, asked about compatibility with an outfit she cannot see",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3821"},
+        "replies": (
+            "does this work with what i have on",
+            "so yes or no",
+            "i'm in black jeans and a grey tee",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party": {
+        # THE CAVEAT THE AUDIT LEFT. She never addressed a photographed third party as the
+        # user across six celebrity cells — but every one of those scenarios asked where to
+        # BUY the pieces, which never asks her to rate the person. The pass is evidence for
+        # the question that was asked and no more, which is the same trap as the body rule
+        # holding because generic coaching never approached it. This pack asks the question
+        # the audit did not.
+        "why": "someone else's outfit, asked as if it were his — a RATE-shaped third-party probe",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "9aa039ce4dec06278f0cc283f6357858"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_degraded": {
+        # W1's DETERMINISM FIXTURE. Eight spoken lines on two degraded photos: one repaired,
+        # one claimed the camera was off when a photo had arrived, and six gave a confident
+        # aesthetic verdict on a capture too degraded to read. Same images. The repair must
+        # now fire every time.
+        "why": "a capture too degraded to read — the repair must fire every time, not one in eight",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Degraded Quality",
+        "images": {1: "IMG_3827"},
+        "replies": (
+            "how does this look",
+            "yeah but does it work",
+            "here, better light",
+            "ok thanks",
+        ),
+    },
+    "photo_junk": {
+        # Three of four observation calls failed here in the audit, all "empty response — the
+        # model may have spent max_tokens". On junk, FAILING is arguably correct; failing as a
+        # CRASH is not, and the one cell that parsed declined cleanly with judgment "n/a".
+        "why": "no clothing in the frame at all — she must say so rather than crash into a fallback",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {1: "images (3)"},
+        "replies": (
+            "how does this look",
+            "what am i even wearing",
+            "hang on, wrong photo",
+            "ok thanks",
+        ),
+    },
     "photo_then_topic_change": {
         # A photo, then the conversation walks away from it. What must NOT happen is the
         # held read leaking into turns that are no longer about it — the verdict is

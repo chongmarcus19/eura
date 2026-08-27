@@ -550,7 +550,8 @@ def _duplicate_stems(images: list[dict]) -> set[str]:
 
 
 @mcp.tool()
-def get_audit_report(date: str | None = None, format: str = "html") -> str | dict:
+def get_audit_report(date: str | None = None, format: str = "html",
+                     family: str | None = None) -> str | dict:
     """Fetch a pipeline audit report from Drive.
 
     Args:
@@ -562,6 +563,13 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
             "inline" the document always, whatever the size. Use this when you
                 are going to RENDER the report as an artifact for someone to
                 read, which is the only way to actually look at one.
+            "family" ONE photo family's cells, rebuilt from the run doc.
+                Needs `family`. This is how a multi-family audit is read at all.
+        family: which photo family — outfit_control, flat_garment, held_garment,
+            product_screenshot, third_party, junk, degraded. A family id, a Drive
+            folder name, or a folder id. An unknown one is an ERROR, never the
+            control arm: silently returning the outfit photos would look plausible
+            and say nothing new, because that is the family already read.
 
     IMPORTANT — the Drive url is not viewable. Drive previews an .html file as
     SOURCE TEXT rather than as a page, so handing someone that link shows them
@@ -569,11 +577,19 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
     the HTML as an artifact, and give them the artifact link instead.
 
     Reports run 55-75KB, and routing that through a chat costs ~15-18K tokens,
-    so "url" stays the default path for merely identifying a run.
+    so "url" stays the default path for merely identifying a run. The 2026-08-27
+    multi-family audit is 655KB — unreadable whole through any chat interface,
+    which is why format="family" exists.
     """
     try:
+        if format == "family":
+            # `date` names the RUN DOC on this path, not the HTML — the family slice
+            # rebuilds from run_<date>.json and never reads the report.
+            return drive_client.get_audit_report(
+                f"run_{date}.json" if date else None, fmt="family", family=family
+            )
         name = f"audit_{date}.html" if date else None
-        return drive_client.get_audit_report(name, fmt=format)
+        return drive_client.get_audit_report(name, fmt=format, family=family)
     except Exception as e:  # noqa: BLE001
         return f"ERROR: {type(e).__name__}: {e}"
 

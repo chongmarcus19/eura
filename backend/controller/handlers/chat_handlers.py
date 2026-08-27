@@ -922,7 +922,25 @@ class ChatHandlersMixin:
                 logger.info("[REASONER_FOLLOWUP] skipped | reason=turn_does_not_continue_the_read")
                 return ""
 
-            block = render_followup_context(ctx.get("verdict"))
+            # W2 — the act, on the path where four of the six symptoms actually happen.
+            # `said` is already in scope two lines up; it was never passed on.
+            from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+
+            from .rating_handlers import _asked_a_question_last_turn
+
+            block = render_followup_context(
+                ctx.get("verdict"),
+                act=classify_act(said),
+                focal=focal_target(said),
+                occasion=occasion_scope(said),
+                # getattr, NOT `self.state`. This whole block is wrapped in a broad
+                # `except Exception` that returns "" — so an AttributeError here does not
+                # degrade the consecutive-question cap, it silently disables the ENTIRE held
+                # read injection. Caught by test_d2_followup_verdict, whose controller double
+                # carries only the two attributes d2 needs. A missing state must cost the cap
+                # and nothing else.
+                asked_last_turn=_asked_a_question_last_turn(getattr(self, "state", None)),
+            )
             if block:
                 logger.info("[REASONER_FOLLOWUP] held read injected into a chat turn")
             return block

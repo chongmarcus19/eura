@@ -356,6 +356,8 @@ def rewrite_snapshot() -> dict:
         "captured": False,
         "validity_fires": 0,
         "stages": [],
+        # A4 — the model's own line before the chain ran. See `_blank_capture()`.
+        "resp_raw": None,
         "resp_chars_in": None,
         "resp_chars_out": None,
         "malformed_out": None,
@@ -433,6 +435,11 @@ def rewrite_snapshot() -> dict:
             "captured": True,
             "validity_fires": int(cap.get("validity_fires") or 0),
             "stages": stages,
+            # A4 (board CAMERA-AND-IMAGE-TESTING) — the model's line BEFORE the chain, so a
+            # transcript can be read against what was actually generated. `resp_chars_in`
+            # beside it is now the length of this exact string rather than a number whose
+            # subject had to be inferred.
+            "resp_raw": cap.get("resp_raw"),
             "resp_chars_in": cap.get("resp_chars_in"),
             "resp_chars_out": cap.get("resp_chars_out"),
             # Whether the FINAL text is still malformed. Distinct from validity_fires:

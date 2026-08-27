@@ -298,6 +298,26 @@ def _blank_capture() -> dict:
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
         # exactly what hid J4 for three rounds.
         "memory_narration": [],
+        # A4 (board CAMERA-AND-IMAGE-TESTING, 2026-08-27) — THE MODEL'S OWN WORDS, before
+        # this chain touched them. `resp_chars_in` has always carried the LENGTH of that
+        # string and never the string, which is the difference between knowing a rewrite
+        # happened and knowing what it did.
+        #
+        # WHY IT MATTERS ENOUGH TO STORE THE WHOLE THING. Phase 0 established
+        # `scrub_phrase_tics` collapsing two DIFFERENTLY-WORDED model outputs into one
+        # identical string. Without the input, "she says the same thing to every photo" is
+        # unattributable: it is a prompt defect if the model produced one line twice, and a
+        # rewriter defect if it produced two and this chain flattened them. Those are
+        # opposite fixes, and A4's crossed replay cannot tell them apart from `stages`
+        # alone — a stage records its NAME and whether it fired, not the text it consumed.
+        #
+        # NOT DERIVABLE FROM `stages`. The first stage's input IS this string, but stages
+        # are only appended when a stage RUNS, so a turn where nothing fired records
+        # nothing and the raw line is lost precisely on the turns that look clean.
+        #
+        # None (not "") on a turn that never reached the rewriter, matching `resp_chars_in`
+        # — absent and empty are different facts and this is the field A4 reads.
+        "resp_raw": None,
         "resp_chars_in": None,
         "resp_chars_out": None,
     }
@@ -330,6 +350,11 @@ def begin_rewrite_capture(response: str) -> None:
     global LAST_REWRITE_CAPTURE
     LAST_REWRITE_CAPTURE = _blank_capture()
     LAST_REWRITE_CAPTURE["captured"] = True
+    # A4 — the string, not only its length. `response` is the model's own output and this
+    # is the one moment it exists before any stage has run. Stored verbatim: truncating it
+    # would defeat the comparison it exists for, and it is bounded by
+    # PERSONA_RESPONSE_MAX_TOKENS (150) rather than by anything a caller controls.
+    LAST_REWRITE_CAPTURE["resp_raw"] = response if response is not None else None
     LAST_REWRITE_CAPTURE["resp_chars_in"] = len(response or "")
     # I2 — CLEAR THE MODEL-CALL CAPTURE TOO (board #22 finding 7). `LAST_CALL_CAPTURE`
     # is only written when a coaching call happens, so on a CANNED path (a commerce

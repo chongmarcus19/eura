@@ -13,6 +13,7 @@ import re
 from controller.coaching_keywords import (
     has_accessory_rejection,
     count_vague_garment_mentions,
+    expresses_doubt,
     extract_temperature_f,
     has_accessory_term,
     has_camera_invite,
@@ -899,6 +900,22 @@ def get_system_prompt(
             # that turn with "You wearing a watch or a chain with that blazer?". Keyed
             # on the ACTIVE occasion, so steering to the still-open one reopens the beat.
             _locked_5c1 = bool((coaching_context or {}).get("occasion_locked"))
+            # W2 / Marcus's doubt ruling (board #6, 2026-08-27) — A THIRD HARD SUPPRESSOR.
+            #
+            # "An accessory is NOT a valid first response to doubt. If the user says he is
+            # unsure and her answer is add a watch, she deflected rather than engaged."
+            #
+            # This is the baseline failure in one line: he said "hm, i'm not sure about it"
+            # and got another affirmation plus "do you wear a watch?". The accessory beat is
+            # a CONTINUATION device, and a continuation offered to someone expressing doubt
+            # reads as not listening — which is the governing defect wearing an accessory.
+            #
+            # SUPPRESSED FOR THIS TURN ONLY, keyed on the CURRENT utterance rather than the
+            # window. The ruling permits accessories "as a conclusion to a real suggestion" —
+            # so once she has engaged the doubt and named a direction, the beat is available
+            # again on the next turn. A session-lifetime suppression would read the ruling as
+            # banning the beat, which it explicitly does not.
+            _doubt_5c1 = expresses_doubt((coaching_context or {}).get("transcript") or "")
             _fire_5c1 = (
                 not _fired_12_1
                 and len(_eura_turns(_recent)) >= 3
@@ -906,6 +923,7 @@ def get_system_prompt(
                 and not _acc_rejected
                 and not _closed_5c1
                 and not _locked_5c1
+                and not _doubt_5c1
             )
             if _closed_5c1 or _acc_rejected or _locked_5c1:
                 # Module-local import, matching the idiom the rest of this file uses.
