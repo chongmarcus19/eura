@@ -4,6 +4,7 @@ Covers general conversation, fashion Q&A, and wardrobe analytics.
 """
 
 import asyncio
+import hashlib
 import logging
 import random
 import re
@@ -424,6 +425,27 @@ def _parse_shop_budget(text: str) -> float | None:
     if m2:
         return _to_float(m2.group(1) or m2.group(2))
     return None
+
+
+def _shop_result_signature(products: list[dict] | None) -> str:
+    """Stable identity for a set of narrated picks. "" when there is nothing to identify.
+
+    Keyed on product_url where a row has one and on brand+title otherwise, sorted so the same
+    five products in a different rank order still compare equal — a re-rank is not new
+    information to a user who has already seen all five.
+    """
+    keys = []
+    for p in products or []:
+        if not isinstance(p, dict):
+            continue
+        key = str(p.get("product_url") or "").strip() or (
+            f"{str(p.get('brand') or '').strip()}|{str(p.get('title') or '').strip()}"
+        )
+        if key.strip("|"):
+            keys.append(key)
+    if not keys:
+        return ""
+    return hashlib.sha256("\n".join(sorted(keys)).encode("utf-8")).hexdigest()[:16]
 
 
 def _coerce_budget(val: object) -> float | None:
@@ -2329,6 +2351,18 @@ Top colors: {color_summary}.
         # deterministically. Set AFTER _build_coaching_context above (which ran with the fire-time
         # empty stash), so commerce_purchase does NOT render on this narration turn — only on the
         # follow-up. Shared narration path: covers the sync, async, and harness entry points.
+        # HAS HE ALREADY SEEN EXACTLY THESE? shop_live T2 repainted the identical five products
+        # under a question ABOUT them ("the second one's closer, why that one over the others").
+        # Cross-turn dedup covered reference cards and nothing covered product results.
+        #
+        # Suppresses the DISPLAY only — she still narrates them, and `last_shop_products` below
+        # still carries them for anaphora and purchase routing. The user loses a repeated strip
+        # and keeps every capability.
+        _sig = _shop_result_signature(products)
+        _already_seen = bool(_sig) and _sig == getattr(self.state, "last_shop_result_sig", None)
+        if _already_seen:
+            logger.info("[SHOP] result set unchanged (%s) — narrating without redrawing", _sig)
+        self.state.last_shop_result_sig = _sig or getattr(self.state, "last_shop_result_sig", None)
         self.state.last_shop_products = _compact_shop_products(products)
         # Board R3 P2 — stash the cleaned query so the NEXT turn can resolve an adjustment
         # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
@@ -2336,4 +2370,7 @@ Top colors: {color_summary}.
         # (inline peek-success, sync, async next-turn); only successful searches overwrite it.
         self.state.last_shop_query = query
 
-        return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}
+        _data: dict = {"query": query, "budget_max": budget_max}
+        if not _already_seen:
+            _data["products"] = products
+        return {"response": response_text, "data": _data}

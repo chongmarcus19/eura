@@ -151,6 +151,23 @@ class SessionState:
     gender is recomputed each turn. NOT cleared fire-time (unlike last_shop_products) — it must
     survive so the current turn can read it at query-build. Session-only, NEVER persisted."""
 
+    last_shop_result_sig: str | None = None
+    """Identity of the product set the user has ALREADY SEEN on screen (2026-08-27).
+
+    `shop_live` T2: he asked "the second one's closer to what i had in mind, why that one over
+    the others" — a question ABOUT the picks — and got the identical five products drawn again
+    underneath the answer. Cross-turn dedup covered reference cards and nothing covered
+    product results, so the strip repainted itself on a turn that added no new information.
+
+    A SIGNATURE RATHER THAN THE ROWS, and NOT cleared fire-time — the same reason
+    `last_shop_query` is not. `last_shop_products` is wiped at the start of every shop turn so
+    the async-bridge window reads empty, which means by narration time there is nothing left to
+    compare against. This survives, so the narrator can ask "has he seen exactly this before".
+
+    Suppresses the DISPLAY only. She still narrates the picks, and `last_shop_products` still
+    carries them for anaphora ("the first one") and purchase routing — the user keeps every
+    capability, he just does not get the same five cards painted twice. Session-only."""
+
     # ============================================
     # CONVERSATION MEMORY
     # ============================================
@@ -723,6 +740,9 @@ class SessionState:
         # Clear the prior shop query (board R3 P2) so an expired session can't resolve an
         # adjustment ("cheaper", "in olive") against a stale garment type.
         self.last_shop_query = None
+        # Clear the seen-results signature so a fresh session redraws the strip it has never
+        # shown. See `last_shop_result_sig`.
+        self.last_shop_result_sig = None
         # Clear the card memory so a fresh session can't suppress a picture the user has never
         # seen. The window is short by design, and a session boundary is the shortest of all.
         self.recent_card_images = []
