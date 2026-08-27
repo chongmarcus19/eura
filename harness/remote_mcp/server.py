@@ -430,9 +430,23 @@ def run_pipeline_audit(
         # dead vLLM blocked audits that did not need it, after waiting 5 minutes to
         # find out. `grep -rn vllm harness/pipeline_audit/` is empty.
 
+        # The photo TOTAL, so the returned ETA describes the batch rather than the outfit arm.
+        # Best-effort and never fatal: a laptop with no Drive credentials still fires the run,
+        # it just gets the old count-based estimate. The box does its own listing regardless.
+        _photos = None
+        try:
+            _photos = sum(
+                min(count, len(drive_client.list_folder_images(fam_mod.folder_of(f))))
+                if f == fam_mod.CONTROL
+                else len(drive_client.list_folder_images(fam_mod.folder_of(f)))
+                for f in fam_ids
+            )
+        except Exception:  # noqa: BLE001 — an ETA is not worth failing a launch over
+            pass
+
         result = ssh_runner.trigger_audit(
             cfg, host, count=count, mix_rate=mix_rate, keep_up=keep_up, gender=gender,
-            folders=",".join(fam_ids) if folders else None,
+            folders=",".join(fam_ids) if folders else None, photos=_photos,
         )
         result["families"] = fam_ids
         if boot.get("action") == "started":

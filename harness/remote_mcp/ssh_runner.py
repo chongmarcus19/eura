@@ -464,6 +464,7 @@ def trigger_audit(
     keep_up: bool = False,
     gender: str | None = None,
     folders: str | None = None,
+    photos: int | None = None,
 ) -> dict[str, Any]:
     """Kick off a pipeline audit and return immediately.
 
@@ -506,7 +507,12 @@ def trigger_audit(
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",
-        "eta_minutes": max(3, int(count * 3.5)),
+        # `count` CAPS THE OUTFIT ARM ONLY. With six other families in the batch, every one
+        # of which runs its whole folder, an ETA off `count` alone told the caller 35 minutes
+        # for a ~95-minute run — and the ETA is what someone reads to decide whether a box has
+        # hung. `photos` is the real total when the caller could resolve it.
+        "photos": photos or count,
+        "eta_minutes": max(3, int((photos or count) * 3.5)),
         "note": (
             "Detached run. Poll ec2_status() or tail_run_log(log_path); "
             "the report lands in Drive folder 'Eura Coaching Audit'."

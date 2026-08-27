@@ -157,6 +157,20 @@ def test_trigger_audit_forwards_folders_and_omits_it_by_default(cfg, captured):
     assert "--folders" not in captured[1]
 
 
+def test_the_eta_describes_the_batch_not_the_outfit_arm(cfg, captured):
+    """`count` caps the outfit arm only; six other families run their whole folders. An ETA
+    off `count` said 35 minutes for a ~95-minute run, and the ETA is what someone reads to
+    decide whether the box has hung."""
+    r = ssh_runner.trigger_audit(cfg, "1.2.3.4", count=10, folders="all", photos=27)
+    assert r["photos"] == 27
+    assert r["eta_minutes"] == int(27 * 3.5)
+
+    # No total resolvable (no Drive credentials) falls back to the old estimate rather than
+    # failing the launch.
+    r2 = ssh_runner.trigger_audit(cfg, "1.2.3.4", count=10)
+    assert r2["photos"] == 10
+
+
 def test_trigger_coach_forwards_the_photo_arguments(cfg, captured):
     ssh_runner.trigger_coach(
         cfg, "1.2.3.4", persona="smoke_jordan", turns=4,
