@@ -11,6 +11,7 @@ import * as AppleAuthentication from "expo-apple-authentication";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { HangerLoader } from "../components/ui/HangerLoader";
+import { GoogleLogo } from "../components/ui/GoogleLogo";
 import { MiraOrb } from "../components/MiraOrb";
 import { RootStackParamList } from "../types/navigation";
 import { useAuth } from "../contexts/AuthContext";
@@ -445,7 +446,7 @@ export function OnboardingScreen() {
               accessibilityLabel="Don't have an account? Sign up"
             >
               <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-center">
-                Don't have an account?{" "}
+                Don&apos;t have an account?{" "}
                 <Text style={{ color: colors.primary }} className="font-medium">
                   Sign up
                 </Text>
@@ -629,9 +630,12 @@ export function OnboardingScreen() {
                 disabled={authLoading}
                 accessibilityLabel="Continue with Google"
               >
-                <Text style={{ color: colors.foreground }} className="font-semibold text-base">
-                  Continue with Google
-                </Text>
+                <View className="flex-row items-center gap-3">
+                  <GoogleLogo size={20} />
+                  <Text style={{ color: colors.foreground }} className="font-semibold text-base">
+                    Continue with Google
+                  </Text>
+                </View>
               </Button>
 
               {Platform.OS === "ios" && (

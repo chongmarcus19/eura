@@ -156,29 +156,22 @@ export function StyleStep({
             <Text className="text-lg font-semibold mb-1" style={{ color: colors.foreground }}>
               My style leans toward...
             </Text>
-            <Text className="text-sm mb-4" style={{ color: colors.mutedForeground, opacity: 0.7 }}>
-              Up to 3 — optional
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
+            <View className="flex-row flex-wrap gap-2 mt-3">
               {AESTHETICS.map((option) => {
                 const isSelected = chips.includes(option.id);
-                const atLimit = !isSelected && chips.length >= 3;
-                const isDisabled = atLimit;
                 return (
                   <TouchableOpacity
                     key={option.id}
                     onPress={() => onToggleChip(option.id)}
-                    disabled={isDisabled}
                     className="rounded-full px-4 py-2.5"
                     style={{
                       backgroundColor: isSelected ? colors.primary + "18" : colors.secondary,
                       borderWidth: isSelected ? 1.5 : 1,
                       borderColor: isSelected ? colors.primary : colors.border,
-                      opacity: atLimit ? 0.4 : 1,
                     }}
                     activeOpacity={0.7}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected, disabled: isDisabled }}
+                    accessibilityState={{ selected: isSelected }}
                   >
                     <Text
                       className="text-sm font-semibold"

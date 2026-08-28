@@ -241,7 +241,6 @@ export function useOnboardingBeats({ active, setMicPaused }: Params) {
   const toggleChip = useCallback((id: string) => {
     setChips((prev) => {
       if (prev.includes(id)) return prev.filter((c) => c !== id);
-      if (prev.length >= 3) return prev; // Max 3, per spec.
       return [...prev, id];
     });
   }, []);

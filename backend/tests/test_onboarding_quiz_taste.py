@@ -69,6 +69,19 @@ def test_normalize_partial_inputs():
     assert out2 == {"color_preferences": {"gravitates_toward": ["camel"]}}
 
 
+def test_more_than_three_styles_are_preserved_for_profile_consumers():
+    styles = ["minimalist", "classic", "streetwear", "bohemian", "preppy", "edgy"]
+
+    out = normalize_quiz_preferences(preferred_styles=styles)
+
+    # Coaching and Mart receive every explicit selection. Only the compact
+    # synthesized anchor below is capped, independently, to keep it readable.
+    assert out["aesthetic_references"] == styles
+    seed = synthesize_onboarding_anchor(preferred_styles=styles)
+    assert "edgy" not in seed["synthesized_anchor"]
+    assert all(style in seed["synthesized_anchor"] for style in styles[:5])
+
+
 def test_bodytype_lifestyle_are_not_plumbed():
     # The normalizer takes no bodyType/lifestyle args at all — they're deferred by design.
     import inspect
