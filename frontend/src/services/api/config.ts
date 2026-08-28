@@ -59,7 +59,7 @@ export const ONBOARDING_KEYS = {
   // nested tab navigator and evidently does not.
   BEATS_PENDING: "onboardingBeatsPending",
   BEATS_COMPLETED: "onboardingBeatsCompleted",
-  // Set as the prerecorded opener hands off to the first live conversation.
+  // Set as onboarding hands off to the first live conversation.
   // Removed only when the user intentionally ends that call, so a cold app close
   // returns them to the dedicated orb stage instead of dropping them into Home.
   FIRST_SESSION_PENDING: "onboardingFirstSessionPending",

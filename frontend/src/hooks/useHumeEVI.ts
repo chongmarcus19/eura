@@ -203,11 +203,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
     },
     [agentAudioLevel],
   );
-  // The onboarding beats own the audio channel until their overlay unmounts. Hume
-  // fires its greeting instruction the moment the socket opens, so without this the
-  // backend greeting talks over session_opener.wav — two openers, different words,
-  // same job. A ref, not state: ws.onmessage closes over this and would otherwise
-  // read the value captured when the socket opened.
+  // The onboarding beats own the audio channel until their overlay unmounts. A
+  // ref, not state: ws.onmessage closes over this and would otherwise read the
+  // value captured when the socket opened.
   const audioSuppressedRef = useRef(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -710,8 +708,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
   /**
    * Hand the audio channel to (or back from) the onboarding beats.
    *
-   * Lifting suppression also flushes whatever Hume queued while it was on, so a
-   * greeting spoken into the void does not surface late, on top of Beat 6.
+   * Lifting suppression also flushes whatever Hume queued while it was on, so
+   * speech produced during an authored beat cannot surface late.
    */
   const setAudioOutputSuppressed = useCallback(
     (suppressed: boolean) => {

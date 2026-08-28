@@ -25,10 +25,9 @@ import { prefetchFeed } from "../services/api/mart.service";
 
 /**
  * 3.5 is not a typo. The location beat was inserted AFTER the numbering was
- * signed off and quoted all over the place — COPY.md, the coaching prompt's
- * "Beat 6 opener", half a dozen board entries. Renumbering 4-6 would have made
- * every one of those references silently wrong; a fractional beat leaves them
- * all true and says plainly where this one was added.
+ * signed off and quoted all over the place — COPY.md, the coaching prompt, and
+ * half a dozen board entries. Renumbering the later beats would have made those
+ * references silently wrong; a fractional beat says plainly where this was added.
  */
 export type Beat = 2 | 3 | 3.5 | 4 | 5 | 6;
 
@@ -112,9 +111,8 @@ export function useOnboardingBeats({ active, setMicPaused }: Params) {
     // settle. Await that chain before asking Mart for the first drop.
     if (lanePersistenceRef.current) await lanePersistenceRef.current;
     void prefetchFeed();
-    // Keep capture suppressed across the overlay handoff. LiveScreen owns the
-    // recorded Beat 6 opener and releases the mic only after that clip ends, so
-    // Hume never mistakes Eura's bundled question for the user's first answer.
+    // Keep capture suppressed until the authored overlay has fully handed off.
+    // The user's orb tap starts the first live Hume session after this completes.
     try {
       // GREETING_SEEN rides along because sitting through the beats IS meeting her.
       // Without it, LiveScreen's first-run welcome card ("Hi, I'm Eura / Tap the orb

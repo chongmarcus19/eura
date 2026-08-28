@@ -108,25 +108,10 @@ export const ONBOARDING_TIMELINES = {
       { startMs: 1700, endMs: 3250, text: "Tap me when you’re ready to talk style." },
     ],
   },
-  sessionOpener: {
-    envelopeStepMs: 50,
-    envelope: [
-      0, 0.21, 0.58, 0.4, 0.19, 0.15, 0.37, 0.39, 0, 0.1, 0.52, 0.75, 0.57, 0.52, 0.4, 0.36, 0.51,
-      0.18, 0.15, 0.1, 0.18, 0.66, 0.49, 0.45, 0.38, 0.3, 0.34, 0.29, 0.27, 0.1, 0, 0.27, 0.11,
-      0.19, 0.27, 0, 0, 0.12, 0.23, 0.14, 0, 0, 0, 0, 0, 0, 0, 0.38, 0.4, 0, 0, 0.57, 0.68, 0.75,
-      0.53, 0.43, 0.54, 0.49, 0.33, 0.12, 0.34, 0.43, 0.41, 0, 0, 0.37, 0.5, 0.46, 0.38, 0.33, 0.27,
-      0.32, 0.39, 0.39, 0.35, 0, 0, 0, 0.29, 0.29, 0.25, 0.22, 0.14, 0, 0.12, 0, 0, 0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0,
-    ],
-    captions: [
-      { startMs: 0, endMs: 2015, text: "Let’s get to know your style a little better." },
-      { startMs: 2355, endMs: 4290, text: "What do you usually throw on most days?" },
-    ],
-  },
 } as const satisfies Record<string, EuraAudioTimeline>;
 
 // ---------------------------------------------------------------------------
-// Onboarding — Beats 2-6. Copy is signed off in
+// Onboarding — Beats 2-5. Copy is signed off in
 // assets/audio/eura/onboarding/COPY.md; render with
 // `backend/scripts/pre_render_bridge_audio.py`.
 //
@@ -142,10 +127,6 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
   locationAsk: require("../../assets/audio/eura/onboarding/location_ask.mp3"),
   sessionHandoff: require("../../assets/audio/eura/onboarding/session_handoff.mp3"),
-  sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
-  // Signed-off EVI 4-mini opener. The live audio module consumes its 48 kHz
-  // mono PCM directly, avoiding AVPlayer's physical-device stalls.
-  sessionOpenerPcm: require("../../assets/audio/eura/onboarding/session_opener.wav"),
   precisionLock: require("../../assets/audio/eura/onboarding/precision_lock.mp3"),
   // Not a voice line — a short sound-design cue (source + license in COPY.md).
   entrance: require("../../assets/audio/eura/onboarding/entrance.mp3"),
@@ -172,8 +153,6 @@ export const EURA_AUDIO = {
     locationAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.locationAsk ?? null,
     // Final authored beat. Plays with voice disconnected, then reveals idle Live.
     sessionHandoff: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionHandoff ?? null,
-    sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
-    sessionOpenerPcm: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpenerPcm ?? null,
     precisionLock: (): EuraAudioAsset | null => ONBOARDING_SINGLES.precisionLock ?? null,
     // One reaction, not one per lane: chips cross lanes constantly, so a
     // lane-specific reaction was mostly firing the "mixed" variant anyway.

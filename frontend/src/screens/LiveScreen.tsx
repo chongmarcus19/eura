@@ -55,8 +55,6 @@ import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
  * in the transcript as the user's line — which is honest, since they did just show her something.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
-const FIRST_SESSION_OPENER = "Alright — what's on your mind?";
-const FIRST_SESSION_OPENER_MS = 1_600;
 
 export function LiveScreen() {
   const { colors } = useTheme();
@@ -125,7 +123,6 @@ export function LiveScreen() {
     connect: connectVoice,
     disconnect: disconnectVoice,
     sendUserInput,
-    sendAssistantInput,
     prepareBundledPcmWav,
     playBundledPcmWav,
     chatId,
@@ -149,11 +146,6 @@ export function LiveScreen() {
   // conversational mode until that call ends. Unlike BEATS_COMPLETED, this flag
   // is created only by the new flow, so an existing user cannot be swept into it.
   const [isFirstSessionActive, setIsFirstSessionActive] = useState(!!liveParams.onboardingBeats);
-  const firstSessionOpenerSentRef = useRef(false);
-  const [firstSessionOpenerState, setFirstSessionOpenerState] = useState<
-    "pending" | "playing" | "done"
-  >("pending");
-  const openerDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     (async () => {
       try {
@@ -184,11 +176,6 @@ export function LiveScreen() {
     })();
   }, [liveParams.onboardingBeats]);
 
-  useEffect(() => {
-    const asset = EURA_AUDIO.onboarding.sessionOpenerPcm();
-    if (beatsEligible && asset != null) void prepareBundledPcmWav(asset);
-  }, [beatsEligible, prepareBundledPcmWav]);
-
   // Prewarm the connect cue on mount. Decoding it at play time would land the chime
   // after the moment it is meant to mark.
   useEffect(() => {
@@ -205,8 +192,6 @@ export function LiveScreen() {
   // The first conversation uses the regular Eura screen. Only the authored
   // onboarding beats still own the entire viewport and navigation gesture.
   const isOnboardingExperienceActive = areBeatsActive;
-  const isFirstSessionOpenerHoldingMic =
-    isFirstSessionActive && !areBeatsActive && firstSessionOpenerState !== "done";
   // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
   // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
   // itself while the authored beats run.
@@ -472,19 +457,15 @@ export function LiveScreen() {
     return () => clearTimeout(timer);
   }, [agentState, agentTranscript, voiceSubtitle]);
 
-  const visibleVoiceSubtitle =
-    isFirstSessionActive && firstSessionOpenerState === "playing"
-      ? FIRST_SESSION_OPENER
-      : voiceSubtitle;
   // Hume's assistant transcript grows for the entire turn. A subtitle should
   // follow the words being spoken, not quietly become a transcript card that
   // pushes the artifact stage down the screen.
   const rollingVoiceSubtitle = useMemo(() => {
-    if (!visibleVoiceSubtitle || visibleVoiceSubtitle.length <= 100) return visibleVoiceSubtitle;
-    const tail = visibleVoiceSubtitle.slice(-100);
+    if (!voiceSubtitle || voiceSubtitle.length <= 100) return voiceSubtitle;
+    const tail = voiceSubtitle.slice(-100);
     const firstSpace = tail.indexOf(" ");
     return `…${firstSpace >= 0 ? tail.slice(firstSpace + 1) : tail}`;
-  }, [visibleVoiceSubtitle]);
+  }, [voiceSubtitle]);
 
   const voiceStatusText = isShowingEura
     ? "Eura's looking..."
@@ -492,8 +473,7 @@ export function LiveScreen() {
       ? "Tap the orb to try again"
       : connectionStatus === "disconnected" && !isSessionActive
         ? "Tap the orb to talk to Eura"
-        : connectionStatus === "connecting" ||
-            (isFirstSessionActive && firstSessionOpenerState === "pending")
+        : connectionStatus === "connecting"
           ? "Eura is getting ready..."
           : isVoiceSuspended && !isAudioEnabled
             ? "Mic off — unmute and she picks up where you left off"
@@ -560,65 +540,15 @@ export function LiveScreen() {
     // clips play. Eura IS on screen then, so without this clause the effect
     // would immediately undo that suppression and the mic would listen to her
     // own voice — with AEC treating it as far-end speech.
-    setMicPaused(!isEuraOnScreen || areBeatsActive || isFirstSessionOpenerHoldingMic);
-  }, [isEuraOnScreen, areBeatsActive, isFirstSessionOpenerHoldingMic, setMicPaused]);
+    setMicPaused(!isEuraOnScreen || areBeatsActive);
+  }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
 
   // The beats own the speaker for exactly as long as their overlay is up. Hume's
-  // automatic greeting stays suppressed; once this releases, the private opener
-  // turn below delivers Q1 through Hume's reliable native live-audio path.
+  // automatic greeting stays suppressed until the authored beats are finished.
+  // The first live session then has one voice source: Hume.
   useEffect(() => {
     setAudioOutputSuppressed(areBeatsActive);
   }, [areBeatsActive, setAudioOutputSuppressed]);
-
-  useEffect(() => {
-    if (areBeatsActive) {
-      firstSessionOpenerSentRef.current = false;
-      setFirstSessionOpenerState("pending");
-      return;
-    }
-    if (
-      !isFirstSessionActive ||
-      connectionStatus !== "connected" ||
-      !chatId ||
-      firstSessionOpenerSentRef.current
-    ) {
-      return;
-    }
-
-    firstSessionOpenerSentRef.current = true;
-    setFirstSessionOpenerState("playing");
-    void (async () => {
-      const asset = EURA_AUDIO.onboarding.sessionOpenerPcm();
-      const recorded = asset != null && (await playBundledPcmWav(asset));
-      // assistant_input cannot be sent while Hume is still closing its automatic
-      // greeting turn. Native recorded playback has no such restriction and can
-      // begin immediately; only its emergency fallback waits for listening.
-      const liveFallback =
-        recorded || agentState !== "listening" ? false : sendAssistantInput(FIRST_SESSION_OPENER);
-      if (!recorded && !liveFallback) {
-        firstSessionOpenerSentRef.current = false;
-        setFirstSessionOpenerState("pending");
-        return;
-      }
-      console.log(
-        `[onboarding] first_session_opener_sent=true source=${recorded ? "recorded_native" : "hume_fallback"}`,
-      );
-      if (openerDoneTimerRef.current) clearTimeout(openerDoneTimerRef.current);
-      openerDoneTimerRef.current = setTimeout(() => {
-        openerDoneTimerRef.current = null;
-        setFirstSessionOpenerState("done");
-        console.log("[onboarding] first_session_mic_released=true");
-      }, FIRST_SESSION_OPENER_MS);
-    })();
-  }, [
-    areBeatsActive,
-    isFirstSessionActive,
-    connectionStatus,
-    chatId,
-    agentState,
-    sendAssistantInput,
-    playBundledPcmWav,
-  ]);
 
   /**
    * "The mic is live now" — a haptic and a short chime the instant the session connects.
@@ -657,23 +587,15 @@ export function LiveScreen() {
     } catch {
       // No haptics engine on this build or device. The chime still carries the signal.
     }
-    // The CHIME is skipped during onboarding and the first session, which play their
-    // own authored spoken opener — two sounds on one beat. The HAPTIC above is not
-    // skipped: it is silent, so it cannot collide, and a first-time user is exactly
-    // who most needs telling that the microphone is live.
+    // Skip the chime during onboarding and the first session so it cannot collide
+    // with authored beat audio or Hume's live greeting. The haptic above is silent
+    // and still marks that the microphone is ready.
     if (areBeatsActive || isFirstSessionActive) return;
     const asset = EURA_AUDIO.cues.sessionReadyPcm();
     // Native enqueue, not expo-audio — expo-audio is released before Hume takes the
     // audio graph, so it cannot play anything while a session is live.
     if (asset != null) void playBundledPcmWav(asset);
   }, [connectionStatus, chatId, areBeatsActive, isFirstSessionActive, playBundledPcmWav]);
-
-  useEffect(
-    () => () => {
-      if (openerDoneTimerRef.current) clearTimeout(openerDoneTimerRef.current);
-    },
-    [],
-  );
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.

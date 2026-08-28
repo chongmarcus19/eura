@@ -42,18 +42,12 @@ what she does in one breath, not hand out a menu at the moment she should be
 asking). Accepted with the number visible. If it has to come down, the frame gets
 shorter — the take pool does not.
 
-⚠️ **The pick now decides the criterion.** Everything outside these two clips is
-~30s, so intro + opener has to land around 15s. The shipped pair is 14.4s. Longer
-takes of both could miss. Re-measure the pair, not each
-clip alone, after any re-record.
-
 | #   | File                 | Beat            | Rendered |
 | --- | -------------------- | --------------- | -------- |
 | 1   | `intro.mp3`          | 2               | 10.0s    |
 | 1   | `reaction.mp3`       | 3               | 1.7s     |
 | 1   | `location_ask.mp3`   | 3.5             | 1.1s     |
 | 1   | `pinterest_ask.mp3`  | 4               | 1.3s     |
-| 1   | `session_opener.wav` | 6               | 4.4s     |
 | 1   | `entrance.mp3`       | 6 (handoff cue) | 0.7s     |
 | 1   | `precision_lock.mp3` | Before Beat 2   | 3.3s     |
 
@@ -246,7 +240,10 @@ longer says anything of its own before the session opener.
 If a personalized "I heard you" moment comes back later, it should be a new
 decision (what she says, whether it's still voice), not an un-delete of this.
 
-## Beat 6 — session opener
+## Retired — Beat 6 session opener
+
+This recording is retained only as a reference take. It is no longer registered,
+bundled, or played; the first live session uses Hume as its sole voice source.
 
 | File                 | Line                                                                                    |
 | -------------------- | --------------------------------------------------------------------------------------- |
