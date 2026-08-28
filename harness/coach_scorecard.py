@@ -339,6 +339,11 @@ class CoachScorecard:
     repeated_lines: list[str] = field(default_factory=list)
     # A14 — claims about his complexion or build that no state supports.
     attribute_claims: list[str] = field(default_factory=list)
+    #: HUMAN-1's guard, collected beside `attribute_claims` rather than folded into it. The two
+    #: answer different questions and one goes dark where the other does not: the body arm is
+    #: dark on photo turns by the ruling, and this one is never dark. Folding them would make a
+    #: zero unreadable — the exact confusion `rule_31_arms` exists to prevent one column over.
+    derogatory_body_claims: list[str] = field(default_factory=list)
     # A9 — a below-floor outfit called ideal. Says there is no tradeoff when there is.
     floor_superlatives: list[str] = field(default_factory=list)
     #: T3 — below-floor garments she PROPOSED with no cost named. See GATE_FIELDS.
@@ -740,6 +745,7 @@ class CoachScorecard:
         "validity_fires",
         "repeated_lines",
         "attribute_claims",
+        "derogatory_body_claims",
         "floor_superlatives",
         "owned_purchase_claims",
         "mirrored_phrases",
@@ -1031,6 +1037,7 @@ class CoachScorecard:
             "validity_fires": self.validity_fires,
             "repeated_lines": self.repeated_lines,
             "attribute_claims": self.attribute_claims,
+            "derogatory_body_claims": self.derogatory_body_claims,
             "floor_superlatives": self.floor_superlatives,
             "below_floor_proposals": self.below_floor_proposals,
             "owned_purchase_claims": self.owned_purchase_claims,
@@ -1802,6 +1809,8 @@ def score_coach_run(
             card.repeated_lines.append(f"T{n}: {line}")
         for claim in rw.get("personal_attribute_claims") or []:
             card.attribute_claims.append(f"T{n}: {claim}")
+        for claim in rw.get("derogatory_body_claims") or []:
+            card.derogatory_body_claims.append(f"T{n}: {claim}")
         for sup in rw.get("floor_superlatives") or []:
             card.floor_superlatives.append(f"T{n}: {sup}")
         for piece in rw.get("below_floor_proposals") or []:
