@@ -1866,6 +1866,12 @@ class MiraController(
                     has_color_analysis=self._has_color_analysis,
                     has_body_facts=self._has_body_facts,
                 )
+                # HUMAN-1's guard, and it takes NO state flags on purpose. Wiring
+                # `camera_frames_seen` takes the body arm above dark on photo turns — seeing him
+                # grounds a claim about how a garment sits on his frame, which is the point of
+                # the ruling. The licence is one-way: no amount of evidence makes a derogatory
+                # claim about his body acceptable, so this one never goes dark beside it.
+                _rw.detect_derogatory_body_claims(final_response)
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
