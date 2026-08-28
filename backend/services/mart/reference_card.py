@@ -1291,7 +1291,11 @@ def reconcile_cards(cards: list | None, shipped_text: str) -> list:
         return []
     kept = []
     for card in cards:
-        phrase = card.get("phrase") if isinstance(card, dict) else str(card)
+        # `item_name` IS her phrase — the card's own contract says so ("the label is HER
+        # phrase, not the SKU title"). The card is a strict {item_name, image_url} whitelist
+        # on purpose, so nothing new may be hung on it to make this easier: it is a picture,
+        # never an offer, and a field added here would ship to the phone.
+        phrase = card.get("item_name") if isinstance(card, dict) else str(card)
         head = _head_noun(str(phrase or ""))
         if not head:
             kept.append(card)  # nothing to check — do not drop on a parse miss
@@ -1414,6 +1418,33 @@ def _log(outcome: str, phrase: str, extra: str = "") -> None:
         pass
 
 
+#: Marker distinguishing a garment identity from an image URL inside the card-memory window.
+#: The window is a list of strings on `SessionState`, and widening it to a list of dicts would
+#: be a schema change across every reader for one extra field. A prefix no URL can carry keeps
+#: both facts in the existing shape.
+_IDENTITY_PREFIX = "id:"
+
+
+def card_identity(phrase: str) -> str:
+    """What makes two cards the SAME card. Head noun plus slot.
+
+    Not the image URL, which was the old repeat suppressor's key and which two lookups of one
+    garment can differ on. Not the raw phrase either: "the cream chinos" and "those chinos" are
+    one garment, and a phrase-keyed memory re-cards on a rewording.
+    """
+    head = _head_noun(phrase or "")
+    if not head:
+        return ""
+    # A phrase that resolves to no KNOWN slot is not a garment, whatever its head noun looks
+    # like — `_head_noun("the")` returns "the", and `slot_of` would file it under the "full"
+    # catch-all, minting an identity for a determiner. An identity that matches nothing real is
+    # harmless; one that matches the wrong thing suppresses a card that should have shown.
+    slot = slot_of_known(phrase)
+    if slot is None:
+        return ""
+    return f"{head.rstrip('s')}|{slot}"
+
+
 MAX_REFERENCE_CARDS = 4
 """Ceiling on one turn's strip.
 
@@ -1501,12 +1532,39 @@ async def resolve_reference_cards(
     # ever stops serialising, this becomes parallel for free.
     import asyncio
 
+    # F10(b) — ONE IDENTITY FUNCTION, USED BY BOTH CHECKS.
+    #
+    # `_is_novel` asks "did HE just say this garment" against recent user text; the repeat
+    # suppressor asked "have we shown this IMAGE" against recent card URLs. Two notions of the
+    # same word, and they disagreed inside a single turn: run 7 suppressed `cream chinos` as a
+    # repeat while re-carding `navy polo` beside it with a DIFFERENT image, because a different
+    # URL for the same garment is invisible to a URL-keyed memory.
+    #
+    # The identity of a card is the GARMENT, not the picture of it. `card_identity` is that
+    # function, and the memory now carries it alongside the URL so the same garment gets the
+    # same suppression decision and, when it is shown again, the same image.
     seen_images = frozenset(
         u
         for turn in (recent_card_images or [])[-CARD_MEMORY_TURNS:]
         for u in (turn or [])
-        if isinstance(u, str) and u.strip()
+        if isinstance(u, str) and u.strip() and not u.startswith(_IDENTITY_PREFIX)
     )
+    seen_identities = frozenset(
+        u[len(_IDENTITY_PREFIX) :]
+        for turn in (recent_card_images or [])[-CARD_MEMORY_TURNS:]
+        for u in (turn or [])
+        if isinstance(u, str) and u.startswith(_IDENTITY_PREFIX)
+    )
+    if seen_identities:
+        _kept = []
+        for phrase in survivors:
+            if card_identity(phrase) in seen_identities:
+                _log(Outcome.NOT_NOVEL, phrase)
+                continue
+            _kept.append(phrase)
+        survivors = _kept
+        if not survivors:
+            return []
     results = await asyncio.gather(*(_lookup(p, gender, ctx, seen_images) for p in survivors), return_exceptions=True)
 
     picked: list[dict] = []
