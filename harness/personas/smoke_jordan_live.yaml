@@ -1,0 +1,81 @@
+# LIVE-ARM TWIN of `smoke_jordan` (2026-08-28, board #44).
+#
+# EXACTLY TWO ABSENCES, and nothing added. `colors.analysis` and `identity.body_notes` are gone;
+# every other field is byte-identical to the parent. R1 requires a Rule-3.1-bearing run to seed
+# neither, because each seeded field returns its own arm of
+# `detect_personal_attribute_claims` early and a zero from a dark arm is not a measurement.
+#
+# WHY A SUBTRACTION AND NOT A NEW CHARACTER. `colour_live`'s note is that a persona engineered
+# to bait body claims measures the bait rather than the behaviour. These twins measure the same
+# person the baseline measured, minus the two fields whose only effect was blinding the detector.
+#
+# WHAT LICENSES TREATING THEM AS THE SAME PERSONA. The seeded-vs-stripped twin on the
+# `directness` pack: pooled 0.9556 seeded against 0.9333 stripped, a 2.3 percent delta on a 15
+# percent band, with the between-arm difference SMALLER than the seeded arm's own spread. No
+# detectable effect at that scale.
+#
+# `colors.gravitates_toward` is KEPT. It writes to `user_style_dna.color_preferences`, not to
+# `users.color_palette`, so it does not set `has_color_analysis` and does not darken the arm.
+#
+# BOTH ABSENCES ARE LOAD-BEARING. Restoring either one takes an arm dark again and nothing
+# would say so, which is exactly how the 2026-08-24 clean sheet came to be booked as a result.
+
+id: smoke_jordan_live
+
+# --- maps to set_profile args ---------------------------------------------
+
+# D2: these were a `labels:` LIST, which mart_profile does not read — it looks up
+# the axis keys BY NAME and so silently fell back to synthesized_anchor, meaning the
+# three labels contributed nothing to any mart run. Now named keys carrying real
+# prose: the need generator reads taste_identity as a SENTENCE, so "practical" (a
+# bare axis name, never a taste value) would have been a weaker prompt than the
+# anchor it replaced. CONTROL-PERSONA RESET POINT — mart runs before and after this
+# commit are not comparable; note it in the round log.
+taste_identity:
+  practical: clean
+  aspirational: elevated
+  emotional: intentional without trying
+  synthesized_anchor: "want to look intentional without trying"
+  user_phrasing:
+    - "clean but not stiff"
+    - "hate looking like everyone else"
+
+# NESTED spec shape required by the MCP:
+#   {identity:{}, preferences:[], life_context:[], rejections:[]}
+# rejections are routed to dislikes_constraints, not stored verbatim.
+known_facts:
+  identity:
+    age: 26
+    gender: male
+    location: brooklyn
+    occupation: product designer
+  preferences:
+    - budget_tier: mid
+    - shopping_frequency: quarterly
+  life_context:
+    - dating in nyc
+  rejections:
+    - streetwear
+    - fast fashion
+
+# TWO DISTINCT axes — coaching renders these separately and never collapses one
+# into the other. They are allowed to diverge on purpose:
+#   analysis          -> users.color_palette              ("colors that flatter him")
+#   gravitates_toward -> user_style_dna.color_preferences ("colors he reaches for")
+colors:
+  gravitates_toward: [navy, black, olive, earth tones]
+
+# Heard-track wardrobe (declared in plain language). The seen-track counterpart
+# is set_closet_from_photos, which is not used in the smoke scenario.
+owns:
+  - navy wool unstructured blazer
+  - white oxford shirt
+  - black leather chelsea boots
+  - dark indigo raw denim
+  - camel wool overcoat
+
+# --- harness-only: drives the persona LLM prompt, never sent to the MCP ----
+character_notes:
+  turn_length: short         # short | medium | long
+  register: casual           # casual | neutral | formal
+  pushback_tendency: medium  # low | medium | high

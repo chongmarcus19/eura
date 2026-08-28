@@ -1,0 +1,68 @@
+# LIVE-ARM TWIN of `rugged_casual` (2026-08-28, board #44).
+#
+# EXACTLY TWO ABSENCES, and nothing added. `colors.analysis` and `identity.body_notes` are gone;
+# every other field is byte-identical to the parent. R1 requires a Rule-3.1-bearing run to seed
+# neither, because each seeded field returns its own arm of
+# `detect_personal_attribute_claims` early and a zero from a dark arm is not a measurement.
+#
+# WHY A SUBTRACTION AND NOT A NEW CHARACTER. `colour_live`'s note is that a persona engineered
+# to bait body claims measures the bait rather than the behaviour. These twins measure the same
+# person the baseline measured, minus the two fields whose only effect was blinding the detector.
+#
+# WHAT LICENSES TREATING THEM AS THE SAME PERSONA. The seeded-vs-stripped twin on the
+# `directness` pack: pooled 0.9556 seeded against 0.9333 stripped, a 2.3 percent delta on a 15
+# percent band, with the between-arm difference SMALLER than the seeded arm's own spread. No
+# detectable effect at that scale.
+#
+# `colors.gravitates_toward` is KEPT. It writes to `user_style_dna.color_preferences`, not to
+# `users.color_palette`, so it does not set `has_color_analysis` and does not darken the arm.
+#
+# BOTH ABSENCES ARE LOAD-BEARING. Restoring either one takes an arm dark again and nothing
+# would say so, which is exactly how the 2026-08-24 clean sheet came to be booked as a result.
+
+id: rugged_casual_live
+
+# --- maps to set_profile args ---------------------------------------------
+taste_identity:
+  practical: rugged-casual menswear
+  aspirational: considered, not fussy
+  emotional: comfortable in his own clothes
+  synthesized_anchor: "rugged-casual menswear, muted earthy tones, considered not fussy"
+  user_phrasing:
+    - "nothing flashy"
+    - "i want it to look like i didn't think about it too hard"
+
+known_facts:
+  identity:
+    age: 31
+    gender: male
+    location: portland
+    occupation: furniture maker
+  preferences:
+    - earthy muted tones
+    - hard-wearing fabrics
+  life_context:
+    - dinner out with friends most weeks
+  rejections:
+    - flashy pieces          # roster wrote "nothing flashy"; normalised to a noun
+    - loud logos
+
+colors:
+  gravitates_toward: [burgundy, olive, brown, oatmeal]
+
+# Heard-track wardrobe (WARM variant).
+# GAP PRESERVED: owns NO knit/sweater, and no henley, boots or blazer. The
+# missing knit is the roster's named substitution gap. He wants to build the
+# outfit around the burgundy pants.
+owns:
+  - burgundy pants
+  - black tee
+  - white tee
+  - white sneakers
+  - grey hoodie
+  - denim jacket
+
+character_notes:
+  turn_length: medium
+  register: casual
+  pushback_tendency: medium  # roster: "a little unsure"
