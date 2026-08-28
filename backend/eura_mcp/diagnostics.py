@@ -372,6 +372,9 @@ def rewrite_snapshot() -> dict:
         "llm_cache_write": None,
         "self_repetition": [],
         "personal_attribute_claims": [],
+        "derogatory_body_claims": [],
+        "rule_31_arms_live": None,
+        "camera_frames_seen": 0,
         "floor_superlatives": [],
         "owned_purchase_claims": [],
         "mirrored_phrases": [],
@@ -468,6 +471,13 @@ def rewrite_snapshot() -> dict:
             "self_repetition": list(cap.get("self_repetition") or []),
             # A14 — claims about the user's body or coloring with no state behind them.
             "personal_attribute_claims": list(cap.get("personal_attribute_claims") or []),
+            # HUMAN-1's guard, forwarded on the same channel. A detector whose value never
+            # reaches the harness is the round's signature failure, ten times over.
+            "derogatory_body_claims": list(cap.get("derogatory_body_claims") or []),
+            # R1 per turn. A zero from a dark arm is not a measurement, and with the body arm
+            # now turn-scoped the run-level answer cannot say which turns were which.
+            "rule_31_arms_live": cap.get("rule_31_arms_live"),
+            "camera_frames_seen": cap.get("camera_frames_seen") or 0,
             # A9 — "exactly right" / "perfect" about a below-floor outfit.
             "floor_superlatives": list(cap.get("floor_superlatives") or []),
             # A6 — she told him to buy a piece he had told her he owns. The only gate

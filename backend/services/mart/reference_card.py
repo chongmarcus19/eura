@@ -1267,6 +1267,74 @@ def slot_of(phrase: str) -> str:
     return _SLOT_OF.get(canonical_garment(phrase) or "", _SLOT_OF.get(noun, _SLOT_FALLBACK))
 
 
+def reconcile_cards(cards: list | None, shipped_text: str) -> list:
+    """Drop cards whose garment did not survive the rewrite chain.
+
+    F5 — THE GATES READ PRE-REWRITE TEXT, AND THE USER HEARS THE POST-REWRITE LINE. Cards are
+    resolved inside the handler, on the model's raw output; `trim_incomplete_tail`,
+    `scrub_phrase_tics` and `reduce_em_dash_density` run afterwards in the controller and can
+    delete or re-punctuate the sentence a gate keyed on. Run 3's puffer card is the case: the
+    event was classified `interrogative` because of a trailing question that existed only in
+    raw, and the shipped sentence was declarative.
+
+    This is the SMALL half of the fix, deliberately. Moving card resolution after the chain
+    would change a handler return contract; re-checking the shipped text does not, and it
+    answers the same question — is the thing she carded still something she said.
+
+    Matching is on the head noun, because the chain rewords: "the navy polo" can ship as "that
+    polo" and it is the same garment. A card whose garment is gone entirely is dropped.
+    """
+    if not cards:
+        return []
+    text = (shipped_text or "").lower()
+    if not text.strip():
+        return []
+    kept = []
+    for card in cards:
+        # `item_name` IS her phrase — the card's own contract says so ("the label is HER
+        # phrase, not the SKU title"). The card is a strict {item_name, image_url} whitelist
+        # on purpose, so nothing new may be hung on it to make this easier: it is a picture,
+        # never an offer, and a field added here would ship to the phone.
+        phrase = card.get("item_name") if isinstance(card, dict) else str(card)
+        head = _head_noun(str(phrase or ""))
+        if not head:
+            kept.append(card)  # nothing to check — do not drop on a parse miss
+            continue
+        if head in text or head.rstrip("s") in text or f"{head}s" in text:
+            kept.append(card)
+    return kept
+
+
+def slot_of_known(phrase: str) -> str | None:
+    """`slot_of`, but `None` instead of the catch-all when nothing was recognised.
+
+    WHY THIS EXISTS. `_SLOT_FALLBACK` is "full", so `slot_of` answers "full" for EVERY word it
+    does not know — "white", "leather", "the", "xyzzy". That is right for its own callers, which
+    need a slot to sort by and would rather put an unknown piece somewhere than nowhere.
+
+    It is wrong for anything that GATES on the answer. D3's coverage instrument asks "did
+    OBSERVATION see a garment in this slot", and a description containing any unrecognised word
+    would have answered "full: visible" — a false VISIBLE, which is the one label F1 must never
+    wrongly grant, since it is the only one that may ground a claim about the current look.
+
+    Genuine full-body garments (dress, jumpsuit, romper, suit) still return "full" here; only
+    the fallback becomes None. Callers that want the old permissive behaviour keep using
+    `slot_of` — this is an addition, not a change.
+    """
+    low = (phrase or "").lower()
+    if "cap toe" in low or "moc toe" in low or any(w in low for w in _SHOE_CONSTRUCTION):
+        return "feet"
+    from services.mart.garment_vocab import canonical_garment
+
+    canon = canonical_garment(phrase) or ""
+    if canon in _SLOT_OF:
+        return _SLOT_OF[canon]
+    noun = _head_noun(phrase)
+    if noun in _SLOT_OF:
+        return _SLOT_OF[noun]
+    return None
+
+
 def order_by_slot(items: list[dict]) -> list[dict]:
     """Head-to-toe, with every alternative for one slot kept adjacent.
 
@@ -1348,6 +1416,33 @@ def _log(outcome: str, phrase: str, extra: str = "") -> None:
         current.append((outcome, (phrase or "")[:60] + extra))
     except Exception:  # pragma: no cover - a diagnostic must never cost a card
         pass
+
+
+#: Marker distinguishing a garment identity from an image URL inside the card-memory window.
+#: The window is a list of strings on `SessionState`, and widening it to a list of dicts would
+#: be a schema change across every reader for one extra field. A prefix no URL can carry keeps
+#: both facts in the existing shape.
+_IDENTITY_PREFIX = "id:"
+
+
+def card_identity(phrase: str) -> str:
+    """What makes two cards the SAME card. Head noun plus slot.
+
+    Not the image URL, which was the old repeat suppressor's key and which two lookups of one
+    garment can differ on. Not the raw phrase either: "the cream chinos" and "those chinos" are
+    one garment, and a phrase-keyed memory re-cards on a rewording.
+    """
+    head = _head_noun(phrase or "")
+    if not head:
+        return ""
+    # A phrase that resolves to no KNOWN slot is not a garment, whatever its head noun looks
+    # like — `_head_noun("the")` returns "the", and `slot_of` would file it under the "full"
+    # catch-all, minting an identity for a determiner. An identity that matches nothing real is
+    # harmless; one that matches the wrong thing suppresses a card that should have shown.
+    slot = slot_of_known(phrase)
+    if slot is None:
+        return ""
+    return f"{head.rstrip('s')}|{slot}"
 
 
 MAX_REFERENCE_CARDS = 4
@@ -1437,12 +1532,39 @@ async def resolve_reference_cards(
     # ever stops serialising, this becomes parallel for free.
     import asyncio
 
+    # F10(b) — ONE IDENTITY FUNCTION, USED BY BOTH CHECKS.
+    #
+    # `_is_novel` asks "did HE just say this garment" against recent user text; the repeat
+    # suppressor asked "have we shown this IMAGE" against recent card URLs. Two notions of the
+    # same word, and they disagreed inside a single turn: run 7 suppressed `cream chinos` as a
+    # repeat while re-carding `navy polo` beside it with a DIFFERENT image, because a different
+    # URL for the same garment is invisible to a URL-keyed memory.
+    #
+    # The identity of a card is the GARMENT, not the picture of it. `card_identity` is that
+    # function, and the memory now carries it alongside the URL so the same garment gets the
+    # same suppression decision and, when it is shown again, the same image.
     seen_images = frozenset(
         u
         for turn in (recent_card_images or [])[-CARD_MEMORY_TURNS:]
         for u in (turn or [])
-        if isinstance(u, str) and u.strip()
+        if isinstance(u, str) and u.strip() and not u.startswith(_IDENTITY_PREFIX)
     )
+    seen_identities = frozenset(
+        u[len(_IDENTITY_PREFIX) :]
+        for turn in (recent_card_images or [])[-CARD_MEMORY_TURNS:]
+        for u in (turn or [])
+        if isinstance(u, str) and u.startswith(_IDENTITY_PREFIX)
+    )
+    if seen_identities:
+        _kept = []
+        for phrase in survivors:
+            if card_identity(phrase) in seen_identities:
+                _log(Outcome.NOT_NOVEL, phrase)
+                continue
+            _kept.append(phrase)
+        survivors = _kept
+        if not survivors:
+            return []
     results = await asyncio.gather(*(_lookup(p, gender, ctx, seen_images) for p in survivors), return_exceptions=True)
 
     picked: list[dict] = []

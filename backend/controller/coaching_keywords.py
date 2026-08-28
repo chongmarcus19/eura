@@ -1334,6 +1334,113 @@ def focal_surface(text: str) -> str:
     return m.group(0).lower() if m else target
 
 
+#: F9 — SURFACES A FOLLOW-UP CAN ASK ABOUT WITHOUT NAMING A GARMENT. These are the words that
+#: make a turn a follow-up rather than a new subject: the question is about an ASPECT of
+#: something already on the table. Not a garment list — a list of the dimensions a garment has,
+#: which is a closed class and is why it can be written down at all.
+_ASPECT_WORDS = frozenset(
+    {
+        "sleeve",
+        "sleeves",
+        "shoulder",
+        "shoulders",
+        "length",
+        "hem",
+        "cuff",
+        "cuffs",
+        "collar",
+        "lapel",
+        "lapels",
+        "waist",
+        "rise",
+        "inseam",
+        "break",
+        "taper",
+        "drape",
+        "fit",
+        "colour",
+        "color",
+        "fabric",
+        "material",
+        "texture",
+        "pattern",
+        "proportion",
+        "shape",
+        "cut",
+        "size",
+        "width",
+        "seat",
+        "chest",
+        "neckline",
+    }
+)
+
+
+def asks_about_an_aspect(text: str) -> bool:
+    """Is this a question about a DIMENSION of a garment rather than about a garment?
+
+    "and what about sleeve length" names no garment. `focal_target` returns "", the act
+    classifies `direct_question`, and nothing carries the subject forward — so she answered
+    about shirt sleeves when the inherited subject was a blazer, and the baseline answer for
+    the same pack had mentioned the jacket cuff. A regression invisible to the five-act rubric.
+    """
+    if not text:
+        return False
+    return any(w in _ASPECT_WORDS for w in re.findall(r"[a-z]+", text.lower()))
+
+
+def inherited_subject(text: str, previous_subject: str = "") -> str:
+    """The garment this turn is about, INCLUDING when it does not say so.
+
+    Names a garment -> that garment, and the subject moves. Names an aspect and no garment ->
+    the previous subject, because "and what about sleeve length" is a question about whatever
+    they were just discussing. Names neither -> "", and the subject is NOT carried: a genuine
+    change of topic must be able to clear it, or every later turn inherits a garment nobody is
+    talking about, which is a worse failure than the one being fixed.
+    """
+    named = focal_target(text)
+    if named:
+        return named
+    if previous_subject and asks_about_an_aspect(text):
+        return previous_subject
+    return ""
+
+
+#: F7 — LANGUAGE THAT ASSERTS A FRESH CAPTURE. Run 2: "here, better light" answered with
+#: "Yeah, that's a good look..." and no new frame was ever pinned. She read the HELD verdict and
+#: voiced it as a verdict on a photo that does not exist.
+#:
+#: The class is presentation-of-a-new-view, not any deictic. "here" alone is ordinary speech;
+#: what makes this shape is a presentation word plus something asserting the view CHANGED —
+#: better light, another angle, a retry, a different one. Requiring both keeps "here's the
+#: thing" and "now what" out, and under-firing is the safe direction: the fallback is that she
+#: answers from the held read, which is today's behaviour.
+_PRESENTS_RE = re.compile(r"\b(?:here|here'?s|how\s+about|how(?:'?s)?\s+(?:this|that|it)|check|look|try)\b", re.I)
+_VIEW_CHANGED_RE = re.compile(
+    r"\b(?:better|different|another|again|closer|clearer|new|other|angle|light|lighting"
+    r"|now|instead|this\s+one|that\s+one)\b",
+    re.I,
+)
+
+
+def implies_a_new_frame(text: str) -> bool:
+    """Does this turn assert that she is looking at a DIFFERENT capture?
+
+    Used with the frame hash, never alone: the claim is only phantom when the language says the
+    view changed AND no new frame arrived. Language alone is not evidence of a capture, which is
+    the whole point — it is exactly the substitution the check exists to refuse.
+    """
+    if not text:
+        return False
+    if not (_PRESENTS_RE.search(text) and _VIEW_CHANGED_RE.search(text)):
+        return False
+    # NAMING A GARMENT MAKES IT A QUESTION ABOUT THAT GARMENT, not an assertion about the
+    # capture. "how about the shoes instead" matches both patterns above and is a focal query;
+    # firing on it would have her ask to see when he asked about the shoes, which is a false
+    # repair on a turn she could answer. A recapture assertion presents a VIEW, not a piece.
+    return not focal_target(text)
+
+
 def occasion_scope(text: str) -> str:
     """The occasion this turn narrows to, or "".
 

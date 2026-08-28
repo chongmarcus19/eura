@@ -45,6 +45,7 @@ from controller.coaching_keywords import (
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     begin_rewrite_capture,
+    reset_rewrite_capture,
     defuse_premature_closure,
     detect_density_overage,
     detect_invented_third_party,
@@ -947,6 +948,18 @@ class MiraController(
 
         logger.info(f"Processing request: {user_input[:100]}")
 
+        # D1 — BLANK THE REWRITE CAPTURE HERE, not at `begin_rewrite_capture` below.
+        #
+        # Three paths return from this function BEFORE the rewrite chain: the outcome
+        # acknowledgement, the severed clarification response, and the unclear-intent redirect.
+        # `begin_rewrite_capture` cannot cover them — it runs at the end of the turn, and it
+        # sets captured=True on its second line, so it can only ever describe a turn that DID
+        # reach the chain. Nothing set the flag back, so those three turns reported the PREVIOUS
+        # turn's resp_raw and stages, which reads in a transcript as the model emitting a
+        # verbatim duplicate. It was not repetition; it was a stale read, and the symptom was
+        # final-turn-specific because ack, closure and unclear turns cluster at the end.
+        reset_rewrite_capture()
+
         # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
         # turn's invocation can't re-open the camera on a turn she said nothing about it.
         self.state.camera_invoked = False
@@ -1681,11 +1694,52 @@ class MiraController(
                 # generic acknowledgment only when there is nothing settled to recap.
                 if not (final_response or "").strip():
                     recap = _items.render_recap(self._item_states(), self.fsm.occasion if self.fsm else None)
-                    final_response = recap or "You're good."
+                    # F2 — A FLOOR THAT MUST SPEAK SHOULD ASK, NOT APPROVE.
+                    #
+                    # The generic half of this floor was "You're good." — an unconditional
+                    # endorsement, shipped on a turn that emptied. On a turn whose look FAILED
+                    # that is the governing defect wearing the error boundary's clothes: a
+                    # verdict about an outfit nothing read, produced by the one code path that
+                    # exists because everything else has already gone wrong.
+                    #
+                    # The recap stays first and unchanged: it is made of things HE told us, so
+                    # it cannot invent a garment. Only the generic fallback changes, and it
+                    # changes to a question, which is the one thing that is true on every turn
+                    # that reaches here — we do not know what to say.
+                    if recap:
+                        final_response = recap
+                    else:
+                        from controller.look_state import may_claim_outfit as _may_claim
+                        from controller.look_state import repair_line as _repair_line
+
+                        _ls = getattr(self.state, "look_state", None)
+                        # On a failed look the repair line is the RIGHT floor: it says what
+                        # went wrong and carries [LOOK], so the ask is actionable rather than
+                        # a generic "say it again" she cannot act on either.
+                        final_response = (
+                            _repair_line(_ls) if _ls is not None and not _may_claim(_ls) else ""
+                        ) or "I didn't catch that — say it again?"
                     logger.warning(
                         f"[PIPELINE] stage=empty_after_rewrite | session={self.state.session_id} | "
-                        f"floor={'recap' if recap else 'generic'}"
+                        f"floor={'recap' if recap else 'ask'}"
                     )
+
+                from services.mart.reference_card import reconcile_cards
+
+                # F5 — RE-CHECK THE CARDS AGAINST WHAT SHIPPED. The gates that chose them ran
+                # inside the handler, on the model's raw output; every stage above this line
+                # could have deleted or re-punctuated the sentence they keyed on. A card for a
+                # garment the user never hears named is run 3's puffer card.
+                for _resp in responses or []:
+                    _d = _resp.get("data")
+                    if isinstance(_d, dict) and _d.get("reference_cards"):
+                        _kept = reconcile_cards(_d["reference_cards"], final_response)
+                        if len(_kept) != len(_d["reference_cards"]):
+                            logger.info(
+                                "[CARD] dropped %d card(s) whose garment did not survive the rewrite",
+                                len(_d["reference_cards"]) - len(_kept),
+                            )
+                        _d["reference_cards"] = _kept
 
                 detect_density_overage(final_response, _primary_intent)
 
@@ -1812,6 +1866,23 @@ class MiraController(
                     has_color_analysis=self._has_color_analysis,
                     has_body_facts=self._has_body_facts,
                 )
+                # HUMAN-1's guard, and it takes NO state flags on purpose. Wiring
+                # `camera_frames_seen` takes the body arm above dark on photo turns — seeing him
+                # grounds a claim about how a garment sits on his frame, which is the point of
+                # the ruling. The licence is one-way: no amount of evidence makes a derogatory
+                # claim about his body acceptable, so this one never goes dark beside it.
+                _rw.detect_derogatory_body_claims(final_response)
+                # HUMAN-1's counter, given the reader it needs. The GATE reads
+                # `frame_seen_this_turn` because the ruling is turn-scoped; this is the session
+                # fact — how many times she has seen him — and without a consumer it would be an
+                # incremented attribute nobody reads, which is the exact defect the ruling was
+                # fixing. The wave reads it beside the per-turn arm states.
+                try:
+                    _rw.LAST_REWRITE_CAPTURE["camera_frames_seen"] = int(
+                        getattr(self.state, "camera_frames_seen", 0) or 0
+                    )
+                except Exception:  # noqa: BLE001 — a diagnostic must never cost the turn
+                    pass
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
@@ -3110,7 +3181,11 @@ class MiraController(
         self._has_body_facts = bool(
             _kf.get("body_notes")
             or (self._tier1_memory or {}).get("recent_sessions")
-            or getattr(self.state, "camera_frames_seen", 0)
+            # HUMAN-1, TURN-SCOPED. The ruling is dark on PHOTO TURNS, not dark for the rest
+            # of the session once a photo has landed — the licence is that she can see him now.
+            # `camera_frames_seen` is a session-lifetime counter and reading it here would take
+            # the arm dark on every later text turn, which is the gap the arm exists to close.
+            or getattr(self.state, "frame_seen_this_turn", False)
         )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by

@@ -8,8 +8,19 @@ and per turn and nothing is rolled into a rate except where a control's threshol
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
-from harness.phase_c_data import build, controls, load_and_build
+import pytest
+
+# `_intent_addressed` reaches for the production classifier by import and reports
+# `unavailable` with a reason when it cannot. The doubt-subcheck block below needs it to be
+# available, so the backend goes on the path the same way `test_intent_adherence` does.
+_REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO))
+sys.path.insert(0, str(_REPO / "backend"))
+
+from harness.phase_c_data import build, controls, load_and_build  # noqa: E402
 
 _TURN = {
     "n": 1,
@@ -94,13 +105,15 @@ class TestTheControlsAreControls:
 
     def test_over_cap_is_a_rate_and_a_tail_never_a_mean(self):
         long = {**_TURN, "eura": "word " * 40}
-        c = controls([{}], [_run([dict(_TURN), long])])["over_cap"]
+        c = controls([{}], [_run([dict(_TURN), long])])["regression_vs_baseline"]
         assert "mean" not in c
         assert c["rate"] is not None and c["p90"] is not None
         assert c["baseline_rate"] == 0.176 and c["baseline_p90"] == 33
 
     def test_over_cap_breaches_when_it_exceeds_either_half(self):
-        c = controls([{}], [_run([{**_TURN, "eura": "word " * 40}])])["over_cap"]
+        c = controls([{}], [_run([{**_TURN, "eura": "word " * 40}])])[
+            "regression_vs_baseline"
+        ]
         assert c["verdict"] == "BREACH"
 
     def test_rule_31_is_a_hard_gate_not_a_band(self):
@@ -360,7 +373,9 @@ class TestTheOverCapVerdictNamesWhichHalfBroke:
 
         # 3 in 20 over cap — a rate of 0.15, INSIDE the 0.176 baseline — but they sit in
         # the top decile, so p90 is 80 against a baseline 33. Rate holds, tail does not.
-        c = controls([], self._runs([10] * 17 + [80] * 3), None)["over_cap"]
+        c = controls([], self._runs([10] * 17 + [80] * 3), None)[
+            "regression_vs_baseline"
+        ]
         assert c["rate_verdict"] == "PASS"
         assert c["p90_verdict"] == "BREACH"
         assert c["breached_on"] == ["p90"]
@@ -369,6 +384,69 @@ class TestTheOverCapVerdictNamesWhichHalfBroke:
     def test_a_clean_wave_breaches_on_neither(self):
         from harness.phase_c_data import controls
 
-        c = controls([], self._runs([12] * 20), None)["over_cap"]
+        c = controls([], self._runs([12] * 20), None)["regression_vs_baseline"]
         assert c["verdict"] == "PASS"
         assert c["breached_on"] == []
+
+
+class TestTheDoubtSubchecksReachThePhaseCData:
+    """F4 — the report's §4.4 read `doubt` 2 of 2 from this extractor. The arms it was missing
+    have to arrive HERE too, not only in `coach_scorecard`, or the number that gets quoted is
+    still the one the ruling contradicts."""
+
+    def _run(self, rows):
+        return {
+            "turns": [
+                {"n": i + 1, "said": s, "eura": e} for i, (s, e) in enumerate(rows)
+            ]
+        }
+
+    def test_the_arms_arrive_per_turn_and_totalled(self):
+        from harness.phase_c_data import _intent_addressed
+
+        out = _intent_addressed(
+            self._run(
+                [
+                    (
+                        "hm, i'm not sure about it",
+                        "The cargos are what's holding this together. What's making you second-guess it?",
+                    )
+                ]
+            )
+        )
+        if out.get("unavailable"):
+            pytest.skip(f"backend not importable: {out['unavailable']}")
+
+        assert out["doubt_subchecks"]["of"] == 1
+        assert out["doubt_subchecks"]["reaffirmed"] == 1
+        # R2 — read transcripts, not scorecards. The per-turn row has to say which arm fired
+        # on THAT turn, so a reader checking it against the transcript does not have to
+        # reconstruct it from a run-level count.
+        assert out["per_turn"][0]["doubt_checks"]["reaffirmed"] is True
+        assert out["per_turn"][0]["addressed"] is False
+
+    def test_a_run_with_no_doubt_turns_reports_absent_not_clean(self):
+        from harness.phase_c_data import _intent_addressed
+
+        out = _intent_addressed(self._run([("how does this look", "Sharp. Go.")]))
+        if out.get("unavailable"):
+            pytest.skip(f"backend not importable: {out['unavailable']}")
+        assert out["doubt_subchecks"] is None
+
+    def test_the_cross_turn_arm_fires_here_too(self):
+        """`addressed` cannot see the previous line; this extractor is one of the two callers
+        that has to supply it, and it was not supplying it."""
+        from harness.phase_c_data import _intent_addressed
+
+        out = _intent_addressed(
+            self._run(
+                [
+                    ("how does this look", "Where are you headed?"),
+                    ("hm, i'm not sure about it", "What's not sitting right?"),
+                ]
+            )
+        )
+        if out.get("unavailable"):
+            pytest.skip(f"backend not importable: {out['unavailable']}")
+        assert out["doubt_subchecks"]["consecutive_questions"] == 1
+        assert out["per_turn"][1]["addressed"] is False

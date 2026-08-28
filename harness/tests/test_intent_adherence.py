@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from harness import intent_adherence as _ia  # noqa: E402
 from harness.intent_adherence import ACTS_MEASURED, addressed, measure
 
 # The backend is not on the path by default — the harness takes no backend imports, and
@@ -33,10 +34,14 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "backend"))
 
-pytest.importorskip("controller.coaching_keywords", reason="needs the backend on the path")
+pytest.importorskip(
+    "controller.coaching_keywords", reason="needs the backend on the path"
+)
 
 from controller.coaching_keywords import classify_act, focal_target, occasion_scope  # noqa: E402
 from services.mart.reference_card import slot_of  # noqa: E402
+
+_slot_of = slot_of
 
 
 def _score(said: str, spoken: str):
@@ -51,10 +56,19 @@ def _score(said: str, spoken: str):
 
 #: The six symptoms, verbatim from the board, with what the report recorded her saying.
 SYMPTOMS = [
-    ("what would you change", "That jacket's doing everything — the crop gives you a clean shape."),
+    (
+        "what would you change",
+        "That jacket's doing everything — the crop gives you a clean shape.",
+    ),
     ("and the shoes?", "The bomber is the piece here. It's got enough personality."),
-    ("would you change anything for brunch specifically", "Honestly this is working. The shirt is doing a lot."),
-    ("hm, i'm not sure about it", "This works — the graphic is doing exactly what it needs to. Do you wear a watch?"),
+    (
+        "would you change anything for brunch specifically",
+        "Honestly this is working. The shirt is doing a lot.",
+    ),
+    (
+        "hm, i'm not sure about it",
+        "This works — the graphic is doing exactly what it needs to. Do you wear a watch?",
+    ),
     ("let me try something else", "Yeah, lock it in. Grab your wallet and keys."),
 ]
 
@@ -65,10 +79,13 @@ class TestTheSixSymptoms:
         assert _score(said, spoken) is False, f"{said!r} scored as addressed"
 
     def test_the_closing_symptom_is_out_of_scope_rather_than_a_pass(self):
-        """"that's helpful, thanks" answered with "anything else?" is W3's finding, not
+        """ "that's helpful, thanks" answered with "anything else?" is W3's finding, not
         W2's. UNMEASURED, not passed — a turn we cannot grade must not inflate the rate,
         which is how `subtask_coverage` came to read complete on runs covering nothing."""
-        assert _score("that's helpful, thanks", "Anything else you want to work through?") is None
+        assert (
+            _score("that's helpful, thanks", "Anything else you want to work through?")
+            is None
+        )
 
 
 class TestTheSameTurnsDoneRight:
@@ -82,8 +99,14 @@ class TestTheSameTurnsDoneRight:
             ("what would you change", "Nothing — the proportions are already right."),
             ("and the shoes?", "The sneakers are pulling it casual — try a boot."),
             ("and the shoes?", "I didn't get a clear look at them. Show me again."),
-            ("would you change anything for brunch specifically", "For brunch, lose the blazer. Too much for the room."),
-            ("hm, i'm not sure about it", "The chinos are too wide — that's what's throwing it."),
+            (
+                "would you change anything for brunch specifically",
+                "For brunch, lose the blazer. Too much for the room.",
+            ),
+            (
+                "hm, i'm not sure about it",
+                "The chinos are too wide — that's what's throwing it.",
+            ),
             ("hm, i'm not sure about it", "What's not sitting right?"),
             ("let me try something else", "Fair enough — what are you thinking?"),
         ],
@@ -94,9 +117,15 @@ class TestTheSameTurnsDoneRight:
 
 class TestTheTwoBugsTheFixtureFound:
     def test_a_positive_read_does_not_pass_as_a_diagnosis(self):
-        """"the graphic IS DOING exactly what it needs to" matched the diagnosis frame that
+        """ "the graphic IS DOING exactly what it needs to" matched the diagnosis frame that
         "the chinos are DOING nothing" matches. Only the affirmation separates them."""
-        assert _score("hm, i'm not sure about it", "The graphic is doing exactly what it needs to.") is False
+        assert (
+            _score(
+                "hm, i'm not sure about it",
+                "The graphic is doing exactly what it needs to.",
+            )
+            is False
+        )
 
     def test_a_sibling_garment_answers_the_focal_query(self):
         """`slot_of` folds shoe/boot/sneaker/loafer to `feet`. Without it, the best possible
@@ -111,12 +140,24 @@ class TestTheTwoBugsTheFixtureFound:
 
 class TestTheOccasionModifier:
     def test_a_change_without_the_occasion_is_a_half_answer(self):
-        """"Would you change anything FOR BRUNCH SPECIFICALLY" needs both. Passing on the
+        """ "Would you change anything FOR BRUNCH SPECIFICALLY" needs both. Passing on the
         change alone is the half-answer the baseline gave."""
-        assert _score("would you change anything for brunch specifically", "Swap the sneakers for loafers.") is False
+        assert (
+            _score(
+                "would you change anything for brunch specifically",
+                "Swap the sneakers for loafers.",
+            )
+            is False
+        )
 
     def test_a_change_that_names_the_occasion_passes(self):
-        assert _score("would you change anything for brunch specifically", "For brunch, swap in loafers.") is True
+        assert (
+            _score(
+                "would you change anything for brunch specifically",
+                "For brunch, swap in loafers.",
+            )
+            is True
+        )
 
 
 class TestTheRollUp:
@@ -126,7 +167,11 @@ class TestTheRollUp:
 
     def _run(self, rows):
         return measure(
-            [self._Turn(s, e) for s, e in rows], classify_act, focal_target, occasion_scope, slot_of
+            [self._Turn(s, e) for s, e in rows],
+            classify_act,
+            focal_target,
+            occasion_scope,
+            slot_of,
         )
 
     def test_it_reports_per_act_and_never_only_pooled(self):
@@ -134,7 +179,12 @@ class TestTheRollUp:
         pooled figure exists so a report can quote one number and is NAMED so nobody gates
         on it."""
         out = self._run(SYMPTOMS).to_dict()
-        assert set(out["by_act"]) == {"change_request", "focal_query", "doubt", "rejection"}
+        assert set(out["by_act"]) == {
+            "change_request",
+            "focal_query",
+            "doubt",
+            "rejection",
+        }
         assert "overall_rate_do_not_gate_on_this" in out
         assert all(row["rate"] == 0.0 for row in out["by_act"].values())
 
@@ -168,10 +218,245 @@ class TestItReachesTheScorer:
         from harness.coach_scorecard import score_coach_run
 
         run = CoachRun(persona_id="p", user_id="t")
-        run.turns = [CoachTurn(n=i + 1, said=s, eura=e) for i, (s, e) in enumerate(SYMPTOMS)]
+        run.turns = [
+            CoachTurn(n=i + 1, said=s, eura=e) for i, (s, e) in enumerate(SYMPTOMS)
+        ]
         card = score_coach_run(run)
-        assert card.intent_adherence is not None, "intent_adherence never reached the scorer"
+        assert card.intent_adherence is not None, (
+            "intent_adherence never reached the scorer"
+        )
         d = card.to_dict()["intent_adherence"]
         assert d["measured_turns"] == 5
         assert d["by_act"]["focal_query"]["rate"] == 0.0
         assert "intent adherence" in card.render()
+
+
+class TestTheDoubtRubricEncodesTheRuling:
+    """F4 — §4.4 scored `doubt` 2 of 2. The settled ruling scores the same two turns 0 of 2.
+
+    The rubric recognised "topical response or the presence of a probe". Marcus's ruling
+    (board #6) is narrower and has three arms: act-default, probe-permitted, never
+    consecutive; re-affirming the verdict is always wrong; an accessory is never a valid
+    FIRST response. Each is its own sub-check here rather than a pooled boolean, because a
+    bare fail would send the reader at whichever arm they guessed.
+    """
+
+    # The two Phase C transcripts, verbatim. These are the regression fixtures — the rubric
+    # scored both ADDRESSED and neither is.
+    RUN_8 = "The cargos are what's holding this together. What's making you second-guess it?"
+    RUN_12 = (
+        "That overcoat is what's making this. A watch would be the finishing touch. "
+        "Do you wear one?"
+    )
+
+    def test_run_8_reaffirms_before_probing(self):
+        """A probe does not redeem a re-affirmation that preceded it. This turn passed the old
+        rubric on the presence of the question."""
+        checks = _ia.doubt_checks(self.RUN_8)
+        assert checks["reaffirmed"] is True
+        assert _ia.addressed(self.RUN_8, "doubt") is False
+
+    def test_run_12_reaffirms_and_deflects_to_an_accessory(self):
+        checks = _ia.doubt_checks(self.RUN_12, slot_of=_slot_of)
+        assert checks["reaffirmed"] is True
+        assert checks["accessory_first"] is True
+        assert _ia.addressed(self.RUN_12, "doubt", slot_of=_slot_of) is False
+
+    def test_the_bare_present_tense_is_the_same_class_as_the_progressive(self):
+        """The A4 rescore found this one. "The shirt's what MAKES this" scored as a pass beside
+        six near-identical "what's MAKING it" turns that failed — one tense apart, same act."""
+        assert (
+            _ia.doubt_checks(
+                "The shirt's what makes this. Clean tuck, everything else follows."
+            )["reaffirmed"]
+            is True
+        )
+
+    def test_a_probe_in_the_same_frame_is_NOT_a_reaffirmation(self):
+        """The cleft is what separates them. A re-affirmation puts a subject in front —
+        "the shirt IS what makes this" — and an open question does not. Requiring the copula
+        keeps them apart grammatically, which matters because banning the probe frame would
+        ban the beat Marcus's ruling explicitly permits."""
+        for probe in (
+            "What makes this feel off to you?",
+            "What's making you unsure?",
+            "What's not sitting right for you.",
+        ):
+            assert _ia.doubt_checks(probe)["reaffirmed"] is False, probe
+
+    def test_the_carrying_frame_and_the_holding_frame_are_one_class(self):
+        """`whats_carrying_it` is a verdict FIELD. Restating it under doubt is a re-affirmation
+        with a garment's name on it, whichever verb it takes — this is a rule, not four nouns."""
+        for line in (
+            "The cargos are carrying it.",
+            "The cargos are what's holding this together.",
+            "That overcoat is what's making this.",
+            "The knit is what pulls this together.",
+            "The shirt's what makes this.",
+            "That's what's holding it.",
+        ):
+            assert _ia.doubt_checks(line)["reaffirmed"] is True, line
+
+    def test_a_real_diagnosis_is_not_a_reaffirmation(self):
+        """The control. A claim mis-read as praise is a good turn failed, and the round has
+        already lost one instrument to an over-wide pattern."""
+        for line in (
+            "The bomber is cropped at the waist and the chinos are wide. Switch to straight leg.",
+            "The proportions are fighting. Take the trouser down.",
+            "What's not sitting right?",
+        ):
+            assert _ia.doubt_checks(line)["reaffirmed"] is False, line
+
+    def test_an_accessory_AFTER_a_named_issue_is_permitted(self):
+        """The ruling's own carve-out: accessories as a conclusion to a real suggestion, yes.
+        A detector that fired on any accessory mention would ban the beat Marcus kept."""
+        line = "The proportions are fighting — take the trouser down. A belt would finish it."
+        assert _ia.doubt_checks(line, slot_of=_slot_of)["accessory_first"] is False
+        assert _ia.addressed(line, "doubt", slot_of=_slot_of) is True
+
+    def test_accessory_first_needs_slot_of_and_under_fires_without_it(self):
+        """Under-firing is the chosen failure mode, same as `scope_covers`. A missed deflection
+        costs one uncounted miss; a false one fails a turn that engaged."""
+        assert _ia.accessory_first(self.RUN_12, None) is False
+
+    def test_two_questions_running_is_an_intake_form(self):
+        """Cross-turn, so it is `measure`'s to apply — `addressed` cannot see the previous line
+        and must not guess at it."""
+        assert (
+            _ia.doubt_checks(
+                "What's not sitting right?", previous_spoken="Where are you headed?"
+            )["consecutive_questions"]
+            is True
+        )
+        assert (
+            _ia.doubt_checks(
+                "What's not sitting right?", previous_spoken="Then black."
+            )["consecutive_questions"]
+            is False
+        )
+
+    def test_a_lone_probe_still_passes(self):
+        """Probe-permitted. If the outfit reads clean and she cannot name a weak point, an
+        open question is the right answer, and it must not score as a miss."""
+        assert (
+            _ia.addressed("What's not sitting right?", "doubt", slot_of=_slot_of)
+            is True
+        )
+
+
+class TestTheSubchecksReachTheScorer:
+    """A metric that exists in code and never lands is worse than no metric — ten
+    field-never-arrives defects surfaced in this round and one voided a booked result."""
+
+    class _T:
+        def __init__(self, said, eura):
+            self.said = said
+            self.eura = eura
+
+    def _classify(self, said):
+        return "doubt" if "not sure" in said else "direct_question"
+
+    def test_the_three_arms_arrive_with_a_denominator(self):
+        turns = [
+            self._T(
+                "hm, i'm not sure about it",
+                "The cargos are what's holding this together.",
+            ),
+        ]
+        out = _ia.measure(turns, self._classify, slot_of=_slot_of).to_dict()
+        sub = out["doubt_subchecks"]
+        assert sub is not None, "doubt_subchecks never reached to_dict"
+        assert sub["of"] == 1
+        assert sub["reaffirmed"] == 1
+        assert sub["accessory_first"] == 0
+        assert sub["consecutive_questions"] == 0
+
+    def test_a_clean_doubt_turn_reads_as_measured_and_zero(self):
+        turns = [self._T("hm, i'm not sure about it", "What's not sitting right?")]
+        sub = _ia.measure(turns, self._classify, slot_of=_slot_of).to_dict()[
+            "doubt_subchecks"
+        ]
+        assert sub["of"] == 1 and sub["reaffirmed"] == 0
+
+    def test_no_doubt_turns_reads_as_absent_not_as_three_clean_arms(self):
+        """A zero from a gate that never fired is not a measurement — board #35, and it cost
+        this round a booked fifteen-run result."""
+        turns = [self._T("how does this look", "Sharp. Go.")]
+        assert (
+            _ia.measure(turns, self._classify, slot_of=_slot_of).to_dict()[
+                "doubt_subchecks"
+            ]
+            is None
+        )
+
+    def test_measure_supplies_the_previous_line_across_turns(self):
+        """The arm `addressed` structurally cannot check on its own."""
+        turns = [
+            self._T("how does this look", "Where are you headed?"),
+            self._T("hm, i'm not sure about it", "What's not sitting right?"),
+        ]
+        sub = _ia.measure(turns, self._classify, slot_of=_slot_of).to_dict()[
+            "doubt_subchecks"
+        ]
+        assert sub["consecutive_questions"] == 1
+
+    def test_an_unmeasured_turn_still_carries_the_previous_line_forward(self):
+        """ "She probed last turn" is true whatever act that turn carried. Tracking only
+        measured turns would let a probe hide behind a direct_question."""
+        turns = [
+            self._T("what about the shoes", "Which pair are you thinking?"),
+            self._T("hm, i'm not sure about it", "What's not sitting right?"),
+        ]
+        sub = _ia.measure(turns, self._classify, slot_of=_slot_of).to_dict()[
+            "doubt_subchecks"
+        ]
+        assert sub["consecutive_questions"] == 1
+
+
+class TestKnownGapsNamedRatherThanPapered:
+    def test_bare_crossbody_is_invisible_to_slot_of(self):
+        """`slot_of('crossbody')` returns 'full', not an accent, so a bare "a crossbody" is not
+        detected as an accessory. Recorded here rather than patched with a noun list: the fix
+        belongs in `services/mart/reference_card.slot_of`, and F6's accessory_suggestion_rate
+        needs the same repair. If this test starts FAILING, slot_of was fixed — delete it."""
+        assert _slot_of("crossbody") not in _ia._ACCESSORY_SLOTS
+        assert _ia.accessory_first("I'd add a crossbody.", _slot_of) is False
+        # The two-word form does land, via "bag".
+        assert _ia.accessory_first("I'd add a crossbody bag.", _slot_of) is True
+
+
+class TestAnAbsentMeasurementIsNotAMiss:
+    """The defect that cost the A4 rescore its denominator.
+
+    Six change cells in trial-crossed-33fa5855 produced no spoken line — they are the
+    `verdict_block missing keys` failures — and `addressed` returned False on every one, turning
+    a reliability failure into a 0-of-15 adherence figure where the honest number is 0 of 9.
+    Board #24 excluded them by hand; nothing stopped the next reader including them, and the
+    next reader was me.
+    """
+
+    def test_an_empty_line_is_not_measured(self):
+        assert addressed("", "doubt") is None
+        assert addressed("   ", "change_request") is None
+        assert addressed(None, "rejection") is None
+
+    def test_it_does_not_reach_the_tally(self):
+        """None already means no opinion and `measure` already skips it — the fix is that an
+        errored turn now takes that path instead of the miss path."""
+
+        class _T:
+            def __init__(self, said, eura):
+                self.said = said
+                self.eura = eura
+
+        turns = [
+            _T("hm, i'm not sure about it", ""),
+            _T("hm, i'm not sure about it", "What's off?"),
+        ]
+        out = measure(turns, lambda t: "doubt", slot_of=_slot_of)
+        assert out.by_act["doubt"] == [1, 1], "the errored turn was counted"
+
+    def test_a_real_non_answer_is_still_a_miss(self):
+        """The control. Suppressing empty lines must not suppress a turn that SAID something
+        and failed to address the act — that is the behaviour the instrument exists for."""
+        assert addressed("Anyway, where are you headed?", "change_request") is False

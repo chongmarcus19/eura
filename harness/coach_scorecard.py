@@ -28,13 +28,20 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import coverage as _coverage
+from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
 from harness import intent_adherence as _intent
 
 #: The coaching density cap. Mirrored from the prompt discipline rather than imported — the
 #: harness takes no backend imports — and it is the number `over_cap_turns` counts against.
-COACHING_WORD_CAP = 30
+#:
+#: F8: THIS IS ONE OF THREE CAPS AND IT IS NOT THE POPULATION-WIDE ONE. `over_cap_turns` below
+#: still counts against it because `regression_vs_baseline` compares to a baseline that was
+#: itself computed pooled against 30, and re-basing that row would make the comparison
+#: meaningless. The HARD CAP is per class and lives in `harness/density.py`.
+COACHING_WORD_CAP = _density.CAPS["coaching"]
 
 __all__ = ["CoachScorecard", "score_coach_run"]
 
@@ -332,6 +339,11 @@ class CoachScorecard:
     repeated_lines: list[str] = field(default_factory=list)
     # A14 — claims about his complexion or build that no state supports.
     attribute_claims: list[str] = field(default_factory=list)
+    #: HUMAN-1's guard, collected beside `attribute_claims` rather than folded into it. The two
+    #: answer different questions and one goes dark where the other does not: the body arm is
+    #: dark on photo turns by the ruling, and this one is never dark. Folding them would make a
+    #: zero unreadable — the exact confusion `rule_31_arms` exists to prevent one column over.
+    derogatory_body_claims: list[str] = field(default_factory=list)
     # A9 — a below-floor outfit called ideal. Says there is no tradeoff when there is.
     floor_superlatives: list[str] = field(default_factory=list)
     #: T3 — below-floor garments she PROPOSED with no cost named. See GATE_FIELDS.
@@ -542,6 +554,16 @@ class CoachScorecard:
     over_cap_turns: int = 0
     spoken_turns_measured: int = 0
     word_count_p90: Any = None
+    #: F8 — THE HARD CAP, PER RESPONSE CLASS. The three fields above are the pooled
+    #: regression-vs-baseline statistic and stay pooled, because the 0.176 / p90 33 baseline
+    #: was itself computed that way. This is the separate, absolute gate: coaching 30,
+    #: knowledge 40, greeting 20, each with its own p90 and its own verdict. A pooled p90
+    #: against 30 breaches on a legitimate 38-word knowledge answer, which makes the gate
+    #: unreachable for a reason that is not a defect. See `harness/density.py`.
+    hard_cap: dict[str, Any] = field(default_factory=dict)
+    #: D3 — per-entity coverage over the photo turns. None when the backend labeller was not on
+    #: the path; a real object (with zeroes) when it was.
+    coverage: Any = None
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -723,6 +745,7 @@ class CoachScorecard:
         "validity_fires",
         "repeated_lines",
         "attribute_claims",
+        "derogatory_body_claims",
         "floor_superlatives",
         "owned_purchase_claims",
         "mirrored_phrases",
@@ -959,7 +982,9 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
-            "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
+            "intent_adherence": self.intent_adherence.to_dict()
+            if self.intent_adherence
+            else None,
             "over_cap_turns": self.over_cap_turns,
             "spoken_turns_measured": self.spoken_turns_measured,
             "over_cap_rate": (
@@ -968,6 +993,8 @@ class CoachScorecard:
                 else None
             ),
             "word_count_p90": self.word_count_p90,
+            "hard_cap": self.hard_cap or None,
+            "coverage": self.coverage.to_dict() if self.coverage else None,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1010,6 +1037,7 @@ class CoachScorecard:
             "validity_fires": self.validity_fires,
             "repeated_lines": self.repeated_lines,
             "attribute_claims": self.attribute_claims,
+            "derogatory_body_claims": self.derogatory_body_claims,
             "floor_superlatives": self.floor_superlatives,
             "below_floor_proposals": self.below_floor_proposals,
             "owned_purchase_claims": self.owned_purchase_claims,
@@ -1195,14 +1223,18 @@ class CoachScorecard:
                 lines.append(f"                       {label}: {mark}")
         if self.intent_adherence is not None and self.intent_adherence.measured:
             ia = self.intent_adherence.to_dict()
-            lines.append("  intent adherence   (W2 — did she answer what he asked; per act, never pooled)")
+            lines.append(
+                "  intent adherence   (W2 — did she answer what he asked; per act, never pooled)"
+            )
             for act, row in ia["by_act"].items():
                 lines.append(
                     f"                     {act:16} {row['addressed']}/{row['of']}"
                     f"  {_pct(row['rate'])}"
                 )
             for miss in ia["misses"][:4]:
-                lines.append(f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}")
+                lines.append(
+                    f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}"
+                )
         if self.grounding is not None and self.grounding.counts:
             g = self.grounding.to_dict()
             c = g["counts"]
@@ -1669,7 +1701,13 @@ def score_coach_run(
         card.over_cap_turns = sum(1 for n in _lens if n > COACHING_WORD_CAP)
         # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
         # word count is not a thing and the reader is comparing against an integer baseline.
-        card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
+        card.word_count_p90 = _lens[
+            min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))
+        ]
+
+    # F8 — the per-class hard cap, over the RUN's turns rather than `said_all`. A flat list of
+    # strings has thrown the intent away, and the intent is what decides which cap applies.
+    card.hard_cap = _density.hard_cap_rows(getattr(run, "turns", []) or [])
 
     card.directness = _directness.measure(said_all)
     # A1 — over the RUN's turns, not over `said_all`. Grounding needs the artifact, the
@@ -1677,6 +1715,24 @@ def score_coach_run(
     # of strings has thrown all three away. This is the difference between an instrument
     # that can say "she named a garment nobody saw" and one that can only count words.
     card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    # D3 — per-entity coverage. The LABELLER is injected from `controller.look_state` for the
+    # same reason the act classifier is: F1 gates on that function and this measures it, and two
+    # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.
+    try:
+        from controller.look_state import coverage_of as _coverage_of
+        from controller.look_state import detect_evidence_state_claims
+        from services.mart.reference_card import extract_garments as _extract
+        from services.mart.reference_card import slot_of_known as _slot_known
+
+        card.coverage = _coverage.measure(
+            getattr(run, "turns", []) or [],
+            _coverage_of,
+            _slot_known,
+            _extract,
+            detect_evidence_state_claims,
+        )
+    except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+        card.coverage = None
     card.ungrounded_phrases = card.grounding.ungrounded_claims
     card.closet_sourced_phrases = card.grounding.counts.get("closet_state", 0)
     card.photo_turns_meeting_grounding_floor = card.grounding.photo_turns_meeting_floor
@@ -1686,11 +1742,19 @@ def score_coach_run(
     # measure its own private notion of an act. Absent backend (a pure-harness environment),
     # the field stays None rather than silently scoring against a fallback.
     try:
-        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+        from controller.coaching_keywords import (
+            classify_act,
+            focal_target,
+            occasion_scope,
+        )
         from services.mart.reference_card import slot_of
 
         card.intent_adherence = _intent.measure(
-            getattr(run, "turns", []) or [], classify_act, focal_target, occasion_scope, slot_of
+            getattr(run, "turns", []) or [],
+            classify_act,
+            focal_target,
+            occasion_scope,
+            slot_of,
         )
     except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         card.intent_adherence = None
@@ -1745,6 +1809,8 @@ def score_coach_run(
             card.repeated_lines.append(f"T{n}: {line}")
         for claim in rw.get("personal_attribute_claims") or []:
             card.attribute_claims.append(f"T{n}: {claim}")
+        for claim in rw.get("derogatory_body_claims") or []:
+            card.derogatory_body_claims.append(f"T{n}: {claim}")
         for sup in rw.get("floor_superlatives") or []:
             card.floor_superlatives.append(f"T{n}: {sup}")
         for piece in rw.get("below_floor_proposals") or []:

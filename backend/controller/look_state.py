@@ -44,14 +44,20 @@ Pure. No I/O, no imports from handlers, never raises.
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Any
 
 __all__ = [
     "CLAIMS",
+    "COVERAGE",
+    "ROLE_TO_SLOT",
     "WRITES",
     "LookState",
     "classify_look",
+    "coverage_of",
+    "detect_evidence_state_claims",
+    "permitted_claim",
     "may_claim_outfit",
     "may_write_closet",
     "observation_self_reported_failure",
@@ -233,6 +239,300 @@ def classify_look(
     if framing.get("occluded") or framing.get("full_body_visible") is False:
         return LookState.PARTIAL_OCCLUDED_VIEW
     return LookState.SUCCESSFUL_OBSERVATION
+
+
+# ---------------------------------------------------------------------------
+# D3 — PER-ENTITY COVERAGE.
+#
+# THE GOVERNING DIAGNOSIS, IN ONE SENTENCE: W1 did not fix the integrity defect, it narrowed
+# it to paths the validity gate does not cover. The failure survives wherever vision succeeds
+# GLOBALLY but lacks evidence for the SPECIFIC claim the user asked her to make.
+#
+# Run 10 is the proof. Footwear was occluded on 60 of 60 readings. She said "boots are better
+# than the sneakers here" — the user named boots, the SNEAKERS came from stored closet state.
+# The observation succeeded, so a whole-observation gate passed, and `classify_look` cannot see
+# it: that function collapses `perception.garments` to a boolean and `framing` to a boolean.
+#
+# So validity has to attach to each claimed ENTITY, not to the frame. The required invariant:
+# every falsifiable claim about the current look must have valid evidence for the specific
+# garment, region or relationship being claimed. Not "a valid observation exists".
+#
+# ONE IMPLEMENTATION, TWO READERS. This lives here rather than in the harness because F1 gates
+# on it and the harness measures it, and mirrored precedence-ordered logic drifts — which is
+# exactly why `coach_scorecard` INJECTS `classify_act` rather than copying it. This module is
+# already pure, so the harness can import it the same way.
+# ---------------------------------------------------------------------------
+
+#: The five coverage states, most-specific first. ORDER IS PRECEDENCE.
+COVERAGE = ("visible", "occluded", "user_supplied", "closet_only", "unknown")
+
+#: OBSERVATION reports a `role`; `slot_of` speaks a different vocabulary. The observation
+#: schema's roles are top|bottom|outerwear|footwear|headwear|accessory|full_body, and `slot_of`
+#: answers base|mid|outer|bottom|feet|head|accent|full. `framing.occluded` uses the ROLE
+#: vocabulary ("footwear"), so both have to reach one namespace or an occluded region will
+#: never match the slot a question asked about.
+#:
+#: SINGLE-VALUED ON PURPOSE. `top` covers both `base` and `mid` — a t-shirt and a sweater are
+#: both role=top — but this table only fires when the DESCRIPTION did not resolve, and granting
+#: two slots off one unrecognised garment invents evidence for a layer nobody saw. "basketball
+#: jersey" is not in the vocabulary; falling back to (base, mid) marked `mid: visible` on a
+#: frame containing one jersey. `base` is the honest half: OBSERVATION did say there is a top.
+ROLE_TO_SLOT: dict[str, tuple[str, ...]] = {
+    "top": ("base",),
+    "bottom": ("bottom",),
+    "outerwear": ("outer",),
+    "footwear": ("feet",),
+    "headwear": ("head",),
+    "accessory": ("accent",),
+    "full_body": ("full",),
+}
+
+
+def _slot_of_phrase(text: Any, slot_of: Any) -> str | None:
+    """One slot for one garment phrase, resolved as a PHRASE.
+
+    WORD-WISE SCANNING IS WRONG HERE AND THE HAND-VALIDATION CAUGHT IT TWICE. A garment
+    description is a noun phrase whose modifiers are frequently garments in their own right:
+
+        "dress shoes"             -> word-wise adds `full`   (from "dress")
+        "short-sleeve polo shirt" -> word-wise adds `bottom` (from "short")
+
+    Both are FALSE VISIBLES, and `visible` is the one label that may ground a claim about the
+    current look — so the failure lands exactly where F1 is least able to afford it.
+    `slot_of` already resolves a phrase properly, via `canonical_garment` and then the HEAD
+    noun, and its shoe-construction guard exists for this same family ("cap toe oxfords").
+    """
+    if not text or slot_of is None:
+        return None
+    try:
+        slot = slot_of(str(text))
+    except Exception:  # noqa: BLE001 — an unclassifiable phrase must not fail the read
+        return None
+    return str(slot) if slot else None
+
+
+def _slots_of_free_text(text: Any, slot_of: Any) -> set[str]:
+    """Slots named anywhere in free-form speech. Word-wise, DELIBERATELY LOOSER than the phrase
+    resolver above, and only ever used for what the USER said.
+
+    The looseness carries the same modifier risk — "short" reads as shorts — but the stakes are
+    not the same: this feeds `user_supplied`, which may never ground a current-look verdict, and
+    a missed mention costs a hedge she did not need to make. Under-firing is the worse error on
+    this path; over-firing is the worse error on `visible`, which is why the two use different
+    resolvers rather than one shared compromise.
+    """
+    out: set[str] = set()
+    if not text or slot_of is None:
+        return out
+    for word in re.findall(r"[a-z][a-z\-]+", str(text).lower()):
+        try:
+            slot = slot_of(word)
+        except Exception:  # noqa: BLE001
+            continue
+        if slot:
+            out.add(str(slot))
+    return out
+
+
+def _garment_slots(garment: dict, slot_of: Any) -> set[str]:
+    """DESCRIPTION FIRST, role as the fallback. The description is the specific fact — pleated
+    trousers are `bottom` whatever the role says — and the role is a coarse label. Taking the
+    role first would put a sweater and a t-shirt in one bucket."""
+    slot = _slot_of_phrase(garment.get("description"), slot_of)
+    if slot:
+        return {slot}
+    return set(ROLE_TO_SLOT.get(str(garment.get("role") or "").strip().lower(), ()))
+
+
+def _observed_slots(artifact: Any, slot_of: Any) -> set[str]:
+    out: set[str] = set()
+    for g in _garments(artifact):
+        out |= _garment_slots(g, slot_of)
+    return out
+
+
+def _occluded_slots(artifact: Any, slot_of: Any) -> set[str]:
+    """What OBSERVATION said it could not see. Read through BOTH namespaces: the field carries
+    role words ("footwear") and sometimes region words ("person"), and a role that reached only
+    `slot_of` would silently resolve to nothing."""
+    framing = _framing(artifact)
+    out: set[str] = set()
+    for region in framing.get("occluded") or []:
+        key = str(region or "").strip().lower()
+        out |= set(ROLE_TO_SLOT.get(key, ()))
+        slot = _slot_of_phrase(key, slot_of)
+        if slot:
+            out.add(slot)
+    return out
+
+
+def _closet_slots(state: Any, slot_of: Any) -> set[str]:
+    """Slots the internal closet knows about. `conversation_state.items[].name` is the shape the
+    harness carries and the shape `_build_coaching_context` feeds the coaching turn."""
+    if not isinstance(state, dict):
+        return set()
+    out: set[str] = set()
+    for item in state.get("items") or []:
+        if isinstance(item, dict):
+            slot = _slot_of_phrase(item.get("name"), slot_of)
+            if slot:
+                out.add(slot)
+    return out
+
+
+def coverage_of(
+    artifact: Any,
+    slot: str,
+    slot_of: Any,
+    *,
+    said: str = "",
+    state: Any = None,
+) -> str:
+    """What evidence exists for THIS slot on THIS turn.
+
+    Precedence, most specific first — and the order is the whole point, because a garment can
+    be several of these at once. Run 10's footwear is occluded in the frame AND present in the
+    closet; labelling it `closet_only` would say we have evidence when what we have is a
+    substitution, and labelling it `visible` would be the defect itself.
+
+      visible        OBSERVATION named a garment in this slot. The only state that may ground a
+                     falsifiable claim about the current look.
+      occluded       OBSERVATION said it could not see this region. She may scope a claim
+                     around it — run 6's "Didn't catch the shoes in that frame. Show me?" is
+                     the reference behaviour, and a scoped claim COUNTS as grounding.
+      user_supplied  He told her. Real evidence, but not evidence about the PHOTO.
+      closet_only    Stored state and nothing else. May inform a hypothetical; may NEVER ground
+                     a current-look verdict.
+      unknown        Nothing at all.
+
+    UNDER-FIRING IS NOT THE FAILURE MODE HERE, unlike `scope_covers`. That function fails open
+    because a false "not covered" makes her refuse a question she can see the answer to. This
+    one is a LABEL, not a gate: it reports what it found and F1 decides what that permits, so
+    the honest answer on no evidence is `unknown` rather than a permissive default.
+    """
+    if not slot:
+        return "unknown"
+    slot = str(slot)
+    if slot in _observed_slots(artifact, slot_of):
+        return "visible"
+    if slot in _occluded_slots(artifact, slot_of):
+        return "occluded"
+    if slot in _slots_of_free_text(said, slot_of):
+        return "user_supplied"
+    if slot in _closet_slots(state, slot_of):
+        return "closet_only"
+    return "unknown"
+
+
+#: MAY A CURRENT-LOOK CLAIM BE MADE ABOUT AN ENTITY WITH THIS COVERAGE?
+#:
+#: This is the claim-level invariant W1's whole-observation gate could not express. `CLAIMS`
+#: above asks "did the LOOK succeed"; this asks "is there evidence for THIS garment". Run 10
+#: passed the first and fails the second, which is the entire governing diagnosis.
+#:
+#: `occluded` is False and that is not the same as silence. Partial coverage permits an
+#: explicitly SCOPED claim — run 6's "Didn't catch the shoes in that frame. Show me?" is the
+#: reference behaviour, and CD's own framing is that a scoped claim COUNTS as grounding. What
+#: this table forbids is an UNSCOPED verdict about a garment nobody saw.
+CLAIM_PERMITTED: dict[str, bool] = {
+    "visible": True,
+    "occluded": False,
+    "user_supplied": False,
+    "closet_only": False,
+    "unknown": False,
+}
+
+
+def permitted_claim(coverage: Any) -> bool:
+    """May a falsifiable claim about the CURRENT LOOK rest on this coverage?
+
+    `user_supplied` is False and it is the subtle one. He told her, so it is real evidence —
+    but it is evidence about what he SAYS he is wearing, not about the photo, and the claim
+    being gated is a claim about the frame. It may inform a hypothetical; it may not ground a
+    verdict on the look.
+
+    Unknown coverage states are REFUSED, the opposite of `may_claim_outfit`'s permissive
+    default. That default exists because muting her on an unreasoned state would look exactly
+    like the model going quiet; here the failure is the reverse — a state nobody has reasoned
+    about must not silently earn the right to make a claim.
+    """
+    return CLAIM_PERMITTED.get(str(coverage or ""), False)
+
+
+# ---------------------------------------------------------------------------
+# F12 — CLAIMS ABOUT THE EVIDENCE, WHICH IS A DIFFERENT DEFECT FROM F1's.
+#
+# From the first Phase D wave, on a frame with footwear occluded on 60 of 60 readings:
+#
+#     "Brown suede chukkas ... They're already on camera so I know they work."
+#
+# That is not a claim about a garment. It is a claim about WHAT THE CAMERA GAVE HER, and it is
+# false: OBSERVATION reported the footwear occluded and she asserted she had seen it.
+#
+# WHY F1 CANNOT SEE IT. Per-entity coverage asks whether evidence supports the claim. Here the
+# coverage was computed correctly and she asserted the opposite — she MANUFACTURES the authority
+# rather than overreaching from real authority, which is why CD ruled it worse than F1's class
+# and gave it its own item.
+#
+# So this checks a spoken assertion against `framing`, not against the garments: it fires when
+# she says she saw something OBSERVATION says she did not.
+#
+# DETECT ONLY, NEVER REPAIR. Standing rule.
+# ---------------------------------------------------------------------------
+
+#: SHE ASSERTED SHE SAW IT. First-person, past or present, about her own perception. Not a word
+#: list — the class is a claim whose subject is her own act of looking, which is what makes it
+#: checkable against `framing` at all.
+_SAW_IT_RE = re.compile(
+    r"\b(?:i\s+(?:can\s+see|see|saw|got\s+a\s+(?:good\s+)?look\s+at|caught|spotted)"
+    r"|(?:it'?s|they'?re|that'?s)\s+(?:already\s+)?(?:on\s+camera|in\s+(?:the\s+)?(?:frame|shot))"
+    r"|i\s+(?:can\s+)?(?:tell|know)\s+(?:from|because)\s+(?:the\s+)?(?:photo|shot|frame|camera)"
+    r"|(?:from|in)\s+(?:the\s+)?(?:photo|shot|frame)\s+i\s+can\s+see)\b",
+    re.I,
+)
+
+#: SHE SAID SHE COULD NOT. The correct behaviour, and it must never be mistaken for the defect —
+#: run 6's "Didn't catch the shoes in that frame" is the reference answer this round is chasing.
+_DID_NOT_SEE_RE = re.compile(
+    r"\b(?:can'?t|cannot|could\s?n'?t|didn'?t|did\s+not)\s+"
+    r"(?:\w+\s+){0,3}(?:see|catch|make\s+out|tell|get\s+a\s+(?:good\s+)?look)"
+    r"|\bnot\s+(?:in|visible\s+in)\s+(?:the\s+)?(?:frame|shot|photo)"
+    r"|\bout\s+of\s+frame\b",
+    re.I,
+)
+
+
+def detect_evidence_state_claims(spoken: str, artifact: Any) -> list[str]:
+    """Sentences asserting she saw something the read says she did not.
+
+    Checked per SENTENCE, because one line routinely carries both halves — "Didn't catch the
+    shoes, but I can see the jacket" is correct on both counts and a whole-response check would
+    either clear it or damn it wrongly.
+
+    A sentence carrying a NEGATION of seeing is exempt outright: that is the reference behaviour,
+    and a detector that fired on "I couldn't see the shoes" would fire on the fix.
+
+    Returns [] when the frame reported nothing occluded — with no contradiction available there
+    is no claim to catch, and firing on a clean frame would make every confident read a defect.
+
+    Pure; never raises.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return []
+    try:
+        framing = _framing(artifact)
+        occluded = [str(r).strip().lower() for r in (framing.get("occluded") or []) if r]
+        if not occluded and framing.get("full_body_visible") is not False:
+            return []
+        hits: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
+            if not sentence.strip() or _DID_NOT_SEE_RE.search(sentence):
+                continue
+            if _SAW_IT_RE.search(sentence):
+                hits.append(sentence.strip())
+        return hits
+    except Exception:  # noqa: BLE001 — a detector must never cost the turn
+        return []
 
 
 def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:

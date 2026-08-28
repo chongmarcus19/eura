@@ -261,23 +261,53 @@ async def call_verdict_llm(
     # THE READ's text-only fallback lives here, at its owner, not inside the shared transport.
     image_bytes = image_bytes if VERDICT_SEES_IMAGE else b""
 
-    if provider == "anthropic":
-        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_anthropic(
-            system, user, image_bytes, model
-        )
-    else:
-        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_openai(system, user, image_bytes, model)
+    async def _call() -> tuple[str, int, int, int, int]:
+        if provider == "anthropic":
+            return await _verdict_via_anthropic(system, user, image_bytes, model)
+        return await _verdict_via_openai(system, user, image_bytes, model)
 
-    try:
-        verdict_block = _parse_json(text)
-    except json.JSONDecodeError as exc:
-        # Reasoning models return an EMPTY string when they exhaust max_tokens on internal thinking
-        # (the Kimi probe hit exactly this and it reads as a JSON error, not as truncation). Say so,
-        # so the next person does not go looking for a malformed brace that is not there.
-        hint = " (empty response — the model may have spent max_tokens before emitting)" if not text.strip() else ""
-        raise ReasonerError(f"verdict from {model} returned non-JSON{hint}: {text[:300]!r}") from exc
-    if "verdict" not in verdict_block or "mechanics" not in verdict_block:
-        raise ReasonerError(f"verdict_block from {model} missing keys: {list(verdict_block.keys())}")
+    # F3 — ONE BOUNDED CONTENT RETRY. `async_call_with_retry` covers TRANSPORT (rate limits,
+    # timeouts, 5xx); a 200 carrying malformed or incomplete JSON was never retried, and that is
+    # the failure actually seen in the wild: `verdict_block from gpt-4o missing keys` on three
+    # independent surfaces — Phase C runs 5 and 11, six A4 cells, and the audit's
+    # product_screenshot family.
+    #
+    # IT IS NONDETERMINISTIC, WHICH IS WHY A RETRY IS THE RIGHT SHAPE. Phase C runs 5 and 13 are
+    # the same photo and the same pack, one failing and one succeeding.
+    #
+    # THE max_tokens HYPOTHESIS IS DEAD AND THIS IS NOT A BUDGET FIX. The empty-response hint
+    # below blames max_tokens and board #16 flagged it as worth testing. Measured over the twelve
+    # Phase C photo turns: verdict `tokens_out` median 258, p90 270, max 275 against a 2000 cap;
+    # perception max 551. Successful calls use a seventh of the budget, so an empty response is
+    # not truncation. Reported as a kill.
+    #
+    # ONE attempt, not a loop. A persistent failure is a real signal, and burying it under three
+    # retries would cost latency on every genuine break to hide a defect worth seeing.
+    last_error = ""
+    verdict_block = None
+    for attempt in (1, 2):
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _call()
+        try:
+            parsed = _parse_json(text)
+        except json.JSONDecodeError:
+            # Reasoning models return an EMPTY string when they exhaust max_tokens on internal
+            # thinking (the Kimi probe hit exactly this and it reads as a JSON error, not as
+            # truncation). Say so, so the next person does not go looking for a malformed brace
+            # that is not there.
+            hint = " (empty response — the model may have spent max_tokens before emitting)" if not text.strip() else ""
+            last_error = f"verdict from {model} returned non-JSON{hint}: {text[:300]!r}"
+        else:
+            if "verdict" in parsed and "mechanics" in parsed:
+                verdict_block = parsed
+                break
+            last_error = f"verdict_block from {model} missing keys: {list(parsed.keys())}"
+        if attempt == 1:
+            # LOGGED WHETHER OR NOT THE RETRY SAVES IT. A retry that silently rescues a call
+            # turns a measurable defect rate into an invisible one, and the pre-fix rate is
+            # exactly what F3 has to report against.
+            logger.warning("[REASONER_RETRY] stage=verdict attempt=1 failed: %s", last_error)
+    if verdict_block is None:
+        raise ReasonerError(last_error)
 
     run = PhaseRun(
         phase="verdict",
