@@ -669,12 +669,12 @@ def _build_fork_rating_user_msg(
         # whole time and was never passed; the lead was computed from the artifact alone, which
         # is why "and the shoes?" and "how does this look" produced the same lead on the same
         # photo. Six symptoms of the governing defect are that one missing argument.
-        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+        from controller.coaching_keywords import classify_act, focal_surface, occasion_scope
 
         _lead = compute_lead(
             verdict,
             act=classify_act(user_input),
-            focal=focal_target(user_input),
+            focal=focal_surface(user_input),
             occasion=occasion_scope(user_input),
             asked_last_turn=asked_last_turn,
         )
@@ -840,7 +840,7 @@ def _scope_repair(state, user_input: str) -> str:
     apology. Never raises.
     """
     try:
-        from controller.coaching_keywords import focal_target
+        from controller.coaching_keywords import focal_surface, focal_target
         from controller.look_state import LookState, may_claim_outfit, repair_line, scope_covers
         from services.mart.reference_card import slot_of
 
@@ -860,16 +860,9 @@ def _scope_repair(state, user_input: str) -> str:
         # including A1's scorer — when it was only ever true of one turn. A field that
         # misreports is the failure mode this whole round has been chasing; logged instead.
         logger.info("[LOOK_STATE] insufficient_scope (turn-scoped) | asked_about=%s slot=%s", target, slot)
-        # SAY IT THE WAY HE SAID IT. `focal_target` canonicalises to the singular, and
-        # "I can see this, but not the SHOE" is not a sentence anyone says. Prefer his own
-        # surface form when it is in his words; fall back to the canonical one.
-        import re as _re
-
-        surface = target
-        m = _re.search(rf"\b{_re.escape(target)}s?\b", user_input or "", _re.IGNORECASE)
-        if m:
-            surface = m.group(0).lower()
-        return repair_line(LookState.INSUFFICIENT_SCOPE, region=surface)
+        # SAY IT THE WAY HE SAID IT — `focal_surface` is the one implementation of that,
+        # shared with the lead call sites. It was written inline here first.
+        return repair_line(LookState.INSUFFICIENT_SCOPE, region=focal_surface(user_input) or target)
     except Exception:  # noqa: BLE001 — a scope check must never cost the turn
         logger.debug("[LOOK_STATE] scope check skipped", exc_info=True)
         return ""

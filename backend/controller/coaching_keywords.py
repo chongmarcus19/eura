@@ -1318,6 +1318,22 @@ def focal_target(text: str) -> str:
     return canonical_garment(text) or first_garment_noun(text) or ""
 
 
+def focal_surface(text: str) -> str:
+    """The focal garment AS HE SAID IT, or "" — his plural, his wording.
+
+    `focal_target` canonicalises to the singular, which is right for matching and wrong for
+    anything a human reads. "I can see this, but not the SHOE" is not a sentence anyone says,
+    and neither is a lead that opens "the shoe". ONE implementation, because this was written
+    inline in `_scope_repair` first and a second copy is how two spellings of one answer drift
+    apart.
+    """
+    target = focal_target(text)
+    if not target:
+        return ""
+    m = re.search(rf"\b{re.escape(target)}s?\b", text or "", re.IGNORECASE)
+    return m.group(0).lower() if m else target
+
+
 def occasion_scope(text: str) -> str:
     """The occasion this turn narrows to, or "".
 

@@ -924,14 +924,14 @@ class ChatHandlersMixin:
 
             # W2 — the act, on the path where four of the six symptoms actually happen.
             # `said` is already in scope two lines up; it was never passed on.
-            from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+            from controller.coaching_keywords import classify_act, focal_surface, occasion_scope
 
             from .rating_handlers import _asked_a_question_last_turn
 
             block = render_followup_context(
                 ctx.get("verdict"),
                 act=classify_act(said),
-                focal=focal_target(said),
+                focal=focal_surface(said),
                 occasion=occasion_scope(said),
                 # getattr, NOT `self.state`. This whole block is wrapped in a broad
                 # `except Exception` that returns "" — so an AttributeError here does not

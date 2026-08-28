@@ -60,6 +60,34 @@ def _grooming_line(state) -> str:
     return _GROOMING_CLOSES[sum(session_id.encode()) % len(_GROOMING_CLOSES)]
 
 
+def _selection_lead(user_input: str, verdict: dict, state=None) -> str:
+    """W2 (board #25) — the lead for a selection turn, from what he actually asked.
+
+    The same computation the fork rating narrator does, on the path the crossed replay showed
+    the failing acts take. Never raises: a lead is a hint, and losing it must cost the hint
+    rather than the turn.
+    """
+    try:
+        from controller.coaching_keywords import classify_act, focal_surface, occasion_scope
+        from prompts.reasoner_advisor import compute_lead
+        from services.reasoner.config import EURA_COACHING_LEAD
+
+        if not EURA_COACHING_LEAD:
+            return ""
+        from .rating_handlers import _asked_a_question_last_turn
+
+        return compute_lead(
+            verdict,
+            act=classify_act(user_input),
+            focal=focal_surface(user_input),
+            occasion=occasion_scope(user_input),
+            asked_last_turn=_asked_a_question_last_turn(state),
+        )
+    except Exception:  # noqa: BLE001 — a lead hint must never cost the turn
+        logger.debug("selection lead skipped", exc_info=True)
+        return ""
+
+
 class SelectionHandlersMixin:
     """Mixin providing selection/rejection/complementary handler methods for MiraController."""
 
@@ -114,7 +142,13 @@ class SelectionHandlersMixin:
             response = await self._narrate_selection_coaching(
                 f"The one thing I'd change: {handed}",
                 user_input,
-                {"kind": "improvements", "issues": [handed], "held_read": block, "rule": FOLLOW_UP_RULE},
+                {
+                    "kind": "improvements",
+                    "issues": [handed],
+                    "held_read": block,
+                    "rule": FOLLOW_UP_RULE,
+                    "lead": _selection_lead(user_input, verdict, getattr(self, "state", None)),
+                },
             )
             return {"response": response, "data": [handed]}
         except Exception:
@@ -185,7 +219,12 @@ class SelectionHandlersMixin:
         response = await self._narrate_selection_coaching(
             " ".join(parts),
             user_input,
-            {"kind": "clean_yes", "held_read": block, "rule": FOLLOW_UP_RULE},
+            {
+                "kind": "clean_yes",
+                "held_read": block,
+                "rule": FOLLOW_UP_RULE,
+                "lead": _selection_lead(user_input, verdict, getattr(self, "state", None)),
+            },
         )
         # Appended, not narrated: an authored line handed to the narrator comes back rephrased,
         # and C6 established that rephrasing both converges and drifts (#776 ruling 3).
@@ -256,8 +295,38 @@ class SelectionHandlersMixin:
                     "1 sentence, under 25 words. Give a verdict and stop. "
                     "Do NOT restate both item names back — the user said them."
                 )
+            elif kind == "clean_yes":
+                # W2 ROUTING (board #25). THIS BRANCH DID NOT EXIST, and its absence is the whole
+                # mechanism. `_answer_a_clean_yes` handed the narrator kind=clean_yes, nothing
+                # matched, and control fell to `return base_response` below — so the handler's
+                # authored strings went out VERBATIM, never narrated and never touched by the act.
+                #
+                # That is why the crossed replay found two strings at 37 occurrences each,
+                # co-occurring on all 37 cells, and why change/reject scored 0 percent and focal
+                # 7: every act routed here was answered with a canned endorsement regardless of
+                # what was asked. The lead is what makes the difference, exactly as it does on the
+                # fork rating narrator.
+                data_line = "A clean read: there is nothing that needs fixing."
+                length_hint = "1-2 sentences, under 30 words."
+                _held = structured.get("held_read")
+                if _held:
+                    data_line = f"{data_line}\n\nWHAT YOU ALREADY WORKED OUT ABOUT THIS OUTFIT:\n{_held}"
+                    _rule = structured.get("rule")
+                    if _rule:
+                        data_line = f"{data_line}\n\n{_rule}"
             else:
                 return base_response
+
+            # W2 — THE SPEECH ACT, on the path where change, focal and reject actually land.
+            # `compute_lead` was wired into the fork rating narrator and the chat follow-up and
+            # never into this one, so the acts that fail hardest were the acts it could not
+            # reach. Appended LAST for the reason C1 gives: the tail is the one position this
+            # codebase has found instructions reliably survive.
+            _lead = structured.get("lead")
+            if _lead:
+                from prompts.reasoner_advisor import LEAD_RULE
+
+                data_line = f"{data_line}\n\n{LEAD_RULE.format(lead=_lead)}"
 
             user_msg = (
                 f'User said: "{user_input[:400]}"\n\n'
