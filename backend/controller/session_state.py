@@ -193,6 +193,12 @@ class SessionState:
     #: and an absent verdict falls back to the prod scorer, which never raises and returns a
     #: confident negative on error. A failed read became an opinion.
     look_state: str | None = None
+    #: F9 — the garment the conversation is currently ABOUT, carried across turns so a
+    #: follow-up that names an aspect and no garment ("and what about sleeve length") inherits
+    #: it. NOT cleared with the frame, unlike `look_state`: the subject of a conversation
+    #: outlives any one photo, and clearing it on a new frame is how the inheritance would go
+    #: dark on exactly the multi-turn shapes it exists for.
+    last_garment_subject: str | None = None
     #: W3 — has she already said goodbye this session? A farewell repeated on a later turn is
     #: the defect `photo_cold` recorded: closure fired at turn 3 and the identical line fired
     #: again at turn 4, in answer to a new question. Session-lived, cleared with the session.

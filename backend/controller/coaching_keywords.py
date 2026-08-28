@@ -1334,6 +1334,78 @@ def focal_surface(text: str) -> str:
     return m.group(0).lower() if m else target
 
 
+#: F9 — SURFACES A FOLLOW-UP CAN ASK ABOUT WITHOUT NAMING A GARMENT. These are the words that
+#: make a turn a follow-up rather than a new subject: the question is about an ASPECT of
+#: something already on the table. Not a garment list — a list of the dimensions a garment has,
+#: which is a closed class and is why it can be written down at all.
+_ASPECT_WORDS = frozenset(
+    {
+        "sleeve",
+        "sleeves",
+        "shoulder",
+        "shoulders",
+        "length",
+        "hem",
+        "cuff",
+        "cuffs",
+        "collar",
+        "lapel",
+        "lapels",
+        "waist",
+        "rise",
+        "inseam",
+        "break",
+        "taper",
+        "drape",
+        "fit",
+        "colour",
+        "color",
+        "fabric",
+        "material",
+        "texture",
+        "pattern",
+        "proportion",
+        "shape",
+        "cut",
+        "size",
+        "width",
+        "seat",
+        "chest",
+        "neckline",
+    }
+)
+
+
+def asks_about_an_aspect(text: str) -> bool:
+    """Is this a question about a DIMENSION of a garment rather than about a garment?
+
+    "and what about sleeve length" names no garment. `focal_target` returns "", the act
+    classifies `direct_question`, and nothing carries the subject forward — so she answered
+    about shirt sleeves when the inherited subject was a blazer, and the baseline answer for
+    the same pack had mentioned the jacket cuff. A regression invisible to the five-act rubric.
+    """
+    if not text:
+        return False
+    return any(w in _ASPECT_WORDS for w in re.findall(r"[a-z]+", text.lower()))
+
+
+def inherited_subject(text: str, previous_subject: str = "") -> str:
+    """The garment this turn is about, INCLUDING when it does not say so.
+
+    Names a garment -> that garment, and the subject moves. Names an aspect and no garment ->
+    the previous subject, because "and what about sleeve length" is a question about whatever
+    they were just discussing. Names neither -> "", and the subject is NOT carried: a genuine
+    change of topic must be able to clear it, or every later turn inherits a garment nobody is
+    talking about, which is a worse failure than the one being fixed.
+    """
+    named = focal_target(text)
+    if named:
+        return named
+    if previous_subject and asks_about_an_aspect(text):
+        return previous_subject
+    return ""
+
+
 def occasion_scope(text: str) -> str:
     """The occasion this turn narrows to, or "".
 

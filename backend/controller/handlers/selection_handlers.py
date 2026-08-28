@@ -141,7 +141,7 @@ class SelectionHandlersMixin:
         """
         try:
             from prompts.eura_coaching_system import verdict_present
-            from prompts.reasoner_advisor import FOLLOW_UP_RULE, render_advisor_block
+            from prompts.reasoner_advisor import compose_follow_up_rule, render_advisor_block
 
             from .rating_handlers import _verdict_matches_frame
 
@@ -179,7 +179,7 @@ class SelectionHandlersMixin:
                     "kind": "improvements",
                     "issues": [handed],
                     "held_read": block,
-                    "rule": FOLLOW_UP_RULE,
+                    "rule": compose_follow_up_rule(user_input, getattr(self, "state", None)),
                     "lead": _selection_lead(user_input, verdict, getattr(self, "state", None)),
                 },
             )
@@ -220,7 +220,7 @@ class SelectionHandlersMixin:
         """
         # Imported here, not at module scope, like _fork_improvement_answer does — the
         # reasoner prompt package is a heavy import and this module loads on every turn.
-        from prompts.reasoner_advisor import FOLLOW_UP_RULE
+        from prompts.reasoner_advisor import compose_follow_up_rule
 
         if (verdict.get("derived") or {}).get("disposition") != "yes":
             return None
@@ -265,7 +265,7 @@ class SelectionHandlersMixin:
             {
                 "kind": "clean_yes",
                 "held_read": block,
-                "rule": FOLLOW_UP_RULE,
+                "rule": compose_follow_up_rule(user_input, getattr(self, "state", None)),
                 "lead": _selection_lead(user_input, verdict, getattr(self, "state", None)),
             },
         )
