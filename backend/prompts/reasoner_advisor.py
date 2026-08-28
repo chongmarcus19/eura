@@ -316,7 +316,7 @@ _MAX_IN_FRAME = 6
 _GARMENT_ATTRS = ("colorway", "pattern", "material", "fit_descriptors")
 
 
-def _in_frame_lines(verdict: dict[str, Any], coverage: dict[str, str] | None = None) -> list[str]:
+def _in_frame_lines(verdict: dict[str, Any]) -> list[str]:
     """WHAT IS IN FRAME — the observed garments, with their concrete attributes.
 
     THIS IS THE DISCARD AUDIT'S ANSWER, AND IT MOVED THE ITEM. W4 booked "OBSERVATION plus THE
@@ -378,14 +378,26 @@ def _in_frame_lines(verdict: dict[str, Any], coverage: dict[str, str] | None = N
             f"{'them' if len(missing) > 1 else 'it'} — if he asks, say you did not catch "
             f"{'them' if len(missing) > 1 else 'it'} and ask for another look."
         )
-    if coverage:
-        stale = sorted(k for k, v in coverage.items() if v == "closet_only")
-        if stale:
-            lines.append(
-                f"  - FROM MEMORY, NOT FROM THIS PHOTO: {', '.join(stale)}. You may suggest "
-                "against these. Do not state them as what he is wearing now."
-            )
     return lines
+
+
+# WHAT IS NOT HERE, AND WHY IT WAS TAKEN OUT BEFORE IT SHIPPED.
+#
+# This block carried a second section — FROM MEMORY, NOT FROM THIS PHOTO — naming the slots whose
+# only evidence is closet state, so the model is told not to state them as what he is wearing.
+# That is the instruction F1 wants most, because it is run 10's substitution in one line.
+#
+# It was UNREACHABLE. Nothing passed the coverage map: `render_advisor_block` takes the verdict
+# and nothing else, and `closet_only` cannot be derived from a verdict at all — it needs the
+# session's closet state, which this module never sees. The branch fired only in its own test.
+# That is the round's signature failure — a value computed for a reader that never receives it —
+# committed inside the change that names it, so it comes out rather than shipping as a section
+# a reader would believe was live.
+#
+# THE FOLLOW-UP IS REAL: thread the closet state into `render_advisor_block` (its callers in
+# `rating_handlers` and `selection_handlers` both have `self.state`) and restore the section.
+# Until then the closet-only instruction is NOT shipped, and F1 leans on the gates rather than
+# on the prompt for that half — which is the safer half to lean on anyway.
 
 
 def render_advisor_block(verdict: dict[str, Any] | None) -> str:

@@ -100,13 +100,21 @@ class TestTheFramesLimitsArriveToo:
         }
         assert not any("NOT IN THIS FRAME" in x for x in _in_frame_lines(clean))
 
-    def test_closet_sourced_slots_are_marked_as_memory(self):
-        """The run 10 shape, told to the model in the only place it can act on it: closet state
-        may inform a suggestion and may never be stated as what he is wearing."""
-        lines = _in_frame_lines(_REAL, coverage={"feet": "closet_only", "base": "visible"})
-        joined = "\n".join(lines)
-        assert "FROM MEMORY, NOT FROM THIS PHOTO: feet" in joined
-        assert "base" not in joined.split("FROM MEMORY")[1]
+    def test_the_closet_only_section_is_NOT_shipped_and_that_is_deliberate(self):
+        """It was written, found unreachable, and taken out before it shipped.
+
+        Nothing could pass the coverage map — `render_advisor_block` takes the verdict alone,
+        and `closet_only` cannot be derived from a verdict at all; it needs the session's closet
+        state, which this module never sees. The branch fired only in its own test, which is the
+        round's signature failure inside the change that names it.
+
+        This test exists so the absence is a DECISION rather than an oversight. If the follow-up
+        lands — thread the closet state through and restore the section — this test is what tells
+        you to update it."""
+        assert "coverage" not in _in_frame_lines.__code__.co_varnames, (
+            "the coverage parameter is back; make sure a real caller passes it"
+        )
+        assert "FROM MEMORY" not in "\n".join(_in_frame_lines(_REAL))
 
 
 class TestItDegradesQuietly:
