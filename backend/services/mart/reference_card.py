@@ -1267,6 +1267,36 @@ def slot_of(phrase: str) -> str:
     return _SLOT_OF.get(canonical_garment(phrase) or "", _SLOT_OF.get(noun, _SLOT_FALLBACK))
 
 
+def slot_of_known(phrase: str) -> str | None:
+    """`slot_of`, but `None` instead of the catch-all when nothing was recognised.
+
+    WHY THIS EXISTS. `_SLOT_FALLBACK` is "full", so `slot_of` answers "full" for EVERY word it
+    does not know — "white", "leather", "the", "xyzzy". That is right for its own callers, which
+    need a slot to sort by and would rather put an unknown piece somewhere than nowhere.
+
+    It is wrong for anything that GATES on the answer. D3's coverage instrument asks "did
+    OBSERVATION see a garment in this slot", and a description containing any unrecognised word
+    would have answered "full: visible" — a false VISIBLE, which is the one label F1 must never
+    wrongly grant, since it is the only one that may ground a claim about the current look.
+
+    Genuine full-body garments (dress, jumpsuit, romper, suit) still return "full" here; only
+    the fallback becomes None. Callers that want the old permissive behaviour keep using
+    `slot_of` — this is an addition, not a change.
+    """
+    low = (phrase or "").lower()
+    if "cap toe" in low or "moc toe" in low or any(w in low for w in _SHOE_CONSTRUCTION):
+        return "feet"
+    from services.mart.garment_vocab import canonical_garment
+
+    canon = canonical_garment(phrase) or ""
+    if canon in _SLOT_OF:
+        return _SLOT_OF[canon]
+    noun = _head_noun(phrase)
+    if noun in _SLOT_OF:
+        return _SLOT_OF[noun]
+    return None
+
+
 def order_by_slot(items: list[dict]) -> list[dict]:
     """Head-to-toe, with every alternative for one slot kept adjacent.
 
