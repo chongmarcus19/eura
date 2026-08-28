@@ -100,3 +100,91 @@ class TestItReachesTheScorer:
         line = "You're too short for that break."
         detect_derogatory_body_claims(line)
         assert line == "You're too short for that break."
+
+
+class TestTheTurnFlagsLifecycleIsComplete:
+    """HUMAN-1 is turn-scoped, so every path that ends a turn or a session must clear it.
+    A flag that survives its frame takes the body arm dark on a turn with no photo in it —
+    the gap the arm exists to close, re-opened by the fix for a different one."""
+
+    def _state(self):
+        from controller.session_state import SessionState
+
+        return SessionState(user_id="u", session_id="s")
+
+    def test_a_completed_turn_clears_it(self):
+        st = self._state()
+        st.update_frame(b"jpeg")
+        assert st.frame_seen_this_turn is True
+        st.add_to_history("how does this look", "Sharp.", ["rate_outfit"])
+        assert st.frame_seen_this_turn is False
+
+    def test_a_session_timeout_clears_it_too(self):
+        """`clear_temporary_state` runs on timeout and clears the frame. A timeout landing
+        mid-turn would otherwise leave the flag set with no frame behind it."""
+        st = self._state()
+        st.update_frame(b"jpeg")
+        st.clear_temporary_state()
+        assert st.current_frame is None
+        assert st.frame_seen_this_turn is False
+
+
+class TestTheArmStatesReachTheHarness:
+    """R1 under the new regime. `rule_31_arms` reads the persona YAML and answers LIVE/DARK per
+    RUN, which was right while both arms were session-scoped. HUMAN-1 makes the body arm
+    TURN-scoped, so a per-run answer can no longer say which turns were measured — and a zero
+    from a dark arm is not a measurement."""
+
+    def test_the_detector_records_which_arms_were_live(self):
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        _rw.detect_personal_attribute_claims("Looks good.", has_color_analysis=False, has_body_facts=True)
+        arms = _rw.rewrite_capture()["rule_31_arms_live"]
+        assert arms == {"colour": True, "body": False}, arms
+
+    def test_a_text_turn_has_both_arms_live(self):
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        _rw.detect_personal_attribute_claims("Looks good.", has_color_analysis=False, has_body_facts=False)
+        assert _rw.rewrite_capture()["rule_31_arms_live"] == {"colour": True, "body": True}
+
+    def test_none_until_the_detector_runs(self):
+        """ "The detector never ran" and "both arms were live" are different facts, and the
+        round has twice booked a result that conflated an absent measurement with a clean one."""
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        assert _rw.rewrite_capture()["rule_31_arms_live"] is None
+
+    def test_it_arrives_at_the_snapshot(self, monkeypatch):
+        from eura_mcp.diagnostics import rewrite_snapshot
+
+        cap = _rw._blank_capture()
+        cap["captured"] = True
+        cap["rule_31_arms_live"] = {"colour": True, "body": False}
+        monkeypatch.setattr(_rw, "rewrite_capture", lambda: cap)
+        assert rewrite_snapshot()["rule_31_arms_live"] == {"colour": True, "body": False}
+
+
+class TestTheSessionCounterHasAReader:
+    """`camera_frames_seen` is what HUMAN-1 named. The GATE reads `frame_seen_this_turn`,
+    because the ruling is turn-scoped — so without a consumer the counter would be an attribute
+    that is incremented and never read, which is the exact defect the ruling was fixing. It is
+    reported beside the per-turn arm states instead."""
+
+    def test_it_is_declared_as_a_measured_zero(self):
+        """0 rather than None: a session with no photo is a measured zero, and the wave needs
+        to tell that from a field nobody wrote."""
+        assert _rw._blank_capture()["camera_frames_seen"] == 0
+
+    def test_it_arrives_at_the_snapshot(self, monkeypatch):
+        from eura_mcp.diagnostics import rewrite_snapshot
+
+        cap = _rw._blank_capture()
+        cap["captured"] = True
+        cap["camera_frames_seen"] = 3
+        monkeypatch.setattr(_rw, "rewrite_capture", lambda: cap)
+        assert rewrite_snapshot()["camera_frames_seen"] == 3
+
+    def test_the_controller_writes_it(self):
+        from pathlib import Path
+
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert 'LAST_REWRITE_CAPTURE["camera_frames_seen"]' in code

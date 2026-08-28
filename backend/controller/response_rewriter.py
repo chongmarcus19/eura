@@ -263,6 +263,12 @@ def _blank_capture() -> dict:
         # did not fire reads as MEASURED-AND-ZERO rather than as a key that happens to be
         # absent — the distinction that hid J4 for three rounds.
         "derogatory_body_claims": [],
+        #: R1 per TURN, not per run — see `detect_personal_attribute_claims`. None until the
+        #: detector runs, so "the detector never ran" and "both arms were live" stay distinct.
+        "rule_31_arms_live": None,
+        #: HUMAN-1's session counter. 0 rather than None: a session with no photo is a
+        #: MEASURED zero, and the wave needs to tell that from an absent field.
+        "camera_frames_seen": 0,
         # J5 — third parties she invented on a bereavement turn.
         "invented_third_party": [],
         # J3 — a rationale contradicting a known fact about the garment on the table.
@@ -2455,6 +2461,15 @@ def detect_personal_attribute_claims(
     Also silent inside a knowledge DISCLAIMER: see `_ATTRIBUTE_DISCLAIMER_RE`. Pure;
     never raises.
     """
+    # R1, UNDER THE NEW PER-TURN REGIME. `rule_31_arms` reads the persona YAML and answers
+    # LIVE/DARK per RUN, which was right while the arms were session-scoped. HUMAN-1 makes the
+    # body arm turn-scoped — dark on photo turns, live on the rest — so a per-run answer can no
+    # longer tell a measured zero from an unmeasured one on any given turn. Recorded here, where
+    # both flags are known, so the wave can read it the way it reads the claims themselves.
+    LAST_REWRITE_CAPTURE["rule_31_arms_live"] = {
+        "colour": not has_color_analysis,
+        "body": not has_body_facts,
+    }
     if not response or not isinstance(response, str):
         return []
     try:
