@@ -58,6 +58,7 @@ import { martService } from "../services/api/mart.service";
 import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
 import { withAlpha } from "../utils/withAlpha";
+import { FeatureFlags } from "../config/featureFlags";
 import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 import { MartProductCard } from "../components/mart/MartProductCard";
 
@@ -1714,7 +1715,7 @@ export function MartScreen() {
                   </Text>
 
                   {/* Gap info — composed from structured fields */}
-                  {selectedItem && (
+                  {FeatureFlags.ENABLE_MART_DETAIL_RATIONALE && selectedItem && (
                     <View
                       style={{ backgroundColor: colors.secondary }}
                       className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
@@ -1727,20 +1728,21 @@ export function MartScreen() {
                   )}
 
                   {/* Starter Mode Section */}
-                  {selectedItem?.mode === "starter" && (
-                    <View
-                      style={{ backgroundColor: colors.secondary }}
-                      className="mt-4 p-4 rounded-xl"
-                    >
-                      <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
-                        Wardrobe Essential
-                      </Text>
-                      <Text style={{ color: colors.mutedForeground }}>
-                        A foundation piece that goes with everything. Perfect for building a
-                        versatile wardrobe.
-                      </Text>
-                    </View>
-                  )}
+                  {FeatureFlags.ENABLE_MART_WARDROBE_ESSENTIAL &&
+                    selectedItem?.mode === "starter" && (
+                      <View
+                        style={{ backgroundColor: colors.secondary }}
+                        className="mt-4 p-4 rounded-xl"
+                      >
+                        <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
+                          Wardrobe Essential
+                        </Text>
+                        <Text style={{ color: colors.mutedForeground }}>
+                          A foundation piece that goes with everything. Perfect for building a
+                          versatile wardrobe.
+                        </Text>
+                      </View>
+                    )}
 
                   {/* Bottom spacing for buy button */}
                   <View className="h-24" />
