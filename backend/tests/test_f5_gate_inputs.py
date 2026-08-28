@@ -28,33 +28,33 @@ class TestACardSurvivesOnlyIfItsGarmentDid:
     def test_the_trailing_question_case(self):
         """Run 3, in shape. The raw line carried a question naming the puffer; the chain cut
         the severed tail; the card stayed."""
-        raw_cards = [{"phrase": "the puffer"}]
+        raw_cards = [{"item_name": "the puffer"}]
         shipped = "Really relaxed, and the stripe keeps it sharp."
         assert reconcile_cards(raw_cards, shipped) == []
 
     def test_a_garment_that_shipped_keeps_its_card(self):
-        cards = [{"phrase": "the navy polo"}]
+        cards = [{"item_name": "the navy polo"}]
         shipped = "The navy polo is clean but the chinos are wide. Straight leg."
         assert reconcile_cards(cards, shipped) == cards
 
     def test_matching_is_on_the_head_noun_because_the_chain_rewords(self):
         """ "the navy polo" can ship as "that polo" and it is the same garment. Matching the
         whole phrase would drop a card for a garment she plainly named."""
-        assert reconcile_cards([{"phrase": "the navy polo"}], "That polo is clean.")
+        assert reconcile_cards([{"item_name": "the navy polo"}], "That polo is clean.")
 
     def test_plurals_match_either_way(self):
-        assert reconcile_cards([{"phrase": "white sneakers"}], "The sneaker is the problem.")
-        assert reconcile_cards([{"phrase": "a sneaker"}], "Those sneakers are the problem.")
+        assert reconcile_cards([{"item_name": "white sneakers"}], "The sneaker is the problem.")
+        assert reconcile_cards([{"item_name": "a sneaker"}], "Those sneakers are the problem.")
 
     def test_an_unparseable_phrase_is_kept_not_dropped(self):
         """Under-firing is the chosen failure mode: dropping a card on a parse miss removes a
         visual the user was meant to see, and the gate cannot tell that from a real absence."""
-        assert reconcile_cards([{"phrase": ""}], "Anything at all.") == [{"phrase": ""}]
+        assert reconcile_cards([{"item_name": ""}], "Anything at all.") == [{"item_name": ""}]
 
     def test_an_empty_shipped_line_drops_everything(self):
         """A turn that shipped nothing cannot have named a garment, whatever the raw said."""
-        assert reconcile_cards([{"phrase": "the puffer"}], "") == []
-        assert reconcile_cards([{"phrase": "the puffer"}], "   ") == []
+        assert reconcile_cards([{"item_name": "the puffer"}], "") == []
+        assert reconcile_cards([{"item_name": "the puffer"}], "   ") == []
 
     def test_no_cards_is_not_an_error(self):
         assert reconcile_cards(None, "anything") == []
