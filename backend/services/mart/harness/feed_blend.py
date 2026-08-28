@@ -729,7 +729,7 @@ def assemble_blend(
     dedup: bool = True,
     tag_scores: dict[str, float] | None = None,
     cold_tags: list[str] | None = None,
-    max_per_brand: int = 2,
+    max_per_brand: int | None = None,
     exclude: set[tuple[str, str]] | None = None,
     exclude_variants: set[tuple[str, str]] | None = None,
     reserves: list[dict[str, Any]] | None = None,
@@ -777,6 +777,23 @@ def assemble_blend(
 
     Defaults keep every existing caller byte-identical: no reserves, no backfill, no garment cap.
     Pure + deterministic; the orchestrator and the simulator both call it."""
+    import utils.config as _cfg
+
+    # B7 — `max_per_brand` is 2, and 2 of 8 standalone slots is a LICENSED 25% share for one
+    # brand. MEASURED over six live drops 2026-08-27: Taylor Stitch held 16.7% of standalone cards
+    # in ALL THREE arms — production, tier2-off, and every diversity flag on — identical to three
+    # significant figures. The widening levers added brands at the TAIL and did not move the head
+    # at all, and head concentration is the complaint this workstream started from.
+    #
+    # SCOPED HONESTLY: this reaches the standalone mix and nothing else. Look items never pass
+    # through `_admit` — :855-859 records that what crosses the look/standalone boundary is dedup
+    # and only dedup — so a third of a blended drop is untouched and the looks half still has no
+    # brand cap of any kind. Stated because a top-brand share computed over ALL cards would credit
+    # this lever for a population it cannot move.
+    #
+    # `None` means "ask the flag", so every existing caller that passes an explicit value keeps it.
+    if max_per_brand is None:
+        max_per_brand = 1 if getattr(_cfg, "EURA_MART_MAX_PER_BRAND_ONE", False) else 2
     exclude = exclude or set()
     exclude_variants = exclude_variants or set()
     # R3 Pass F (item 5): the taste term was computed inside the sort key and DISCARDED, so the one

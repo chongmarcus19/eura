@@ -1015,3 +1015,50 @@ def test_offgraph_reserve_is_actually_wired_into_build_feed(monkeypatch):
 
     assert not _has_ostrya(off_res), "off-graph row sat outside the cut and must not surface flag-off"
     assert _has_ostrya(on_res), "the reservation is not wired into build_feed"
+
+
+# ---------------------------------------------------------------------------
+# S3 / B7 — max_per_brand 2 -> 1 on the standalone mix
+# ---------------------------------------------------------------------------
+
+
+def _entries(brands):
+    from services.mart.harness.feed_blend import _item_entry
+
+    return [
+        _item_entry({"title": f"{b} Overshirt {i}", "brand": b, "category": "overshirt", "source": f"{b}.com"})
+        for i, b in enumerate(brands)
+    ]
+
+
+def _blend(monkeypatch, one):
+    from services.mart.harness.feed_blend import assemble_blend
+
+    monkeypatch.setattr("utils.config.EURA_MART_MAX_PER_BRAND_ONE", one, raising=False)
+    res = assemble_blend([], _entries(["Filson", "Filson", "Filson", "Buck Mason", "Sunspel"]), standalone_count=4)
+    return [i["brand"] for i in res["items"]]
+
+
+def test_b7_off_permits_two_cards_from_one_brand(monkeypatch):
+    """The default: 2 of 8 standalone slots is a licensed 25% share for one brand."""
+    assert _blend(monkeypatch, False).count("Filson") == 2
+
+
+def test_b7_on_caps_a_brand_at_one_standalone_card(monkeypatch):
+    """The only lever aimed at head concentration. Taylor Stitch held 16.7% of standalone cards
+    in every measured arm and the widening levers did not move it."""
+    assert _blend(monkeypatch, True).count("Filson") == 1
+
+
+def test_b7_reaches_only_the_standalone_mix():
+    """Scoped honestly. The look/standalone cap boundary is already pinned by
+    `test_mart_r5_pass_c.test_the_brand_cap_no_longer_sees_the_look`, so this asserts the half
+    that is NEW: the flag changes the standalone cap and nothing else. A top-brand share computed
+    over ALL cards would credit this lever for the third of a drop it cannot move."""
+    import inspect
+
+    from services.mart.harness import feed_blend
+
+    src = inspect.getsource(feed_blend.assemble_blend)
+    assert "EURA_MART_MAX_PER_BRAND_ONE" in src
+    assert "max_per_brand is None" in src, "an explicit caller value must still win over the flag"

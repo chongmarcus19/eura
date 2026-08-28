@@ -453,6 +453,19 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 
 
+# EURA_MART_MAX_PER_BRAND_ONE (brand-diversity B7): cap the STANDALONE mix at one card per
+# brand instead of two.
+#
+# 2 of 8 standalone slots is a licensed 25% share. MEASURED over six live drops on 2026-08-27,
+# Taylor Stitch held 16.7% of standalone cards in every arm — production, tier2-off, and all
+# diversity flags on — identical to three significant figures. The widening levers added brands
+# at the TAIL and did not touch the head, and head concentration is the complaint this workstream
+# started from.
+#
+# LAST AND CONDITIONAL, per the sequencing: it treats the symptom rather than the cause, it
+# reaches only the ~67% of cards that are standalone (look items never pass through
+# `feed_blend._admit`), and it costs feed size against the `garment_cap` shortfalls already
+# firing on 2 of 8 needs. Worth having; not worth leading with.
 # EURA_MART_STOREFRONT_DEPTH (brand-diversity B5): demote THIN storefronts one tier in
 # `engine._retailer_rank`, between clean/brand-direct(0) and the discount band.
 #
@@ -466,6 +479,13 @@ EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 # axis that is load-bearing for scam and P2P handling. Different question, different mechanism.
 # It also has to live in the RANK rather than the blend, because look items never pass through
 # `feed_blend._admit` (they carry no brand cap at all) but do go through the engine's sort.
+EURA_MART_MAX_PER_BRAND_ONE = os.getenv("EURA_MART_MAX_PER_BRAND_ONE", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 EURA_MART_STOREFRONT_DEPTH = os.getenv("EURA_MART_STOREFRONT_DEPTH", "").strip().lower() in (
     "1",
     "true",
