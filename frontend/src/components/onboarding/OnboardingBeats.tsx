@@ -21,7 +21,6 @@ import { PinterestStep } from "./PinterestStep";
 import { useTheme } from "../../theme/ThemeContext";
 import type { Beat } from "../../hooks/useOnboardingBeats";
 import { EuraArrival } from "./EuraArrival";
-import { MAIN_TAB_BAR_HEIGHT } from "../../navigation/layout";
 
 interface OnboardingBeatsProps {
   beat: Beat;
@@ -97,11 +96,10 @@ export function OnboardingBeats({
       entering={FadeIn.duration(400)}
       exiting={FadeOut.duration(500)}
       className="absolute inset-0 z-50"
-      style={{ backgroundColor: colors.background }}
+      style={{ backgroundColor: beat === 5 ? "transparent" : colors.background }}
+      pointerEvents={beat === 5 ? "box-only" : "auto"}
     >
-      {/* LiveScreen already owns the top safe area. Applying it again here moved
-          every onboarding orb down relative to its live-page counterpart. */}
-      <SafeAreaView edges={["bottom"]} className="flex-1">
+      <SafeAreaView className="flex-1">
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
             purpose: the first thing that happens is a person showing up. */}
         {beat === 2 && (
@@ -179,36 +177,10 @@ export function OnboardingBeats({
             here is identical, which is what lets Skip be offered honestly. */}
         {beat === 4 && <PinterestStep onComplete={onLeavePinterest} onSkip={onLeavePinterest} />}
 
-        {/* Beat 5 — the authored handoff gets the same clear stage as the intro:
-            Eura alone, speaking through the orb. Voice remains disconnected. */}
-        {beat === 5 && (
-          <Animated.View
-            entering={FadeIn.duration(350)}
-            className="absolute inset-0 items-center justify-center"
-            style={{
-              // Match LiveScreen's idle-stage geometry exactly. The tab bar is
-              // hidden during onboarding, so reserve its height here; when it
-              // returns under the fading overlay, the underlying orb occupies
-              // this same screen coordinate.
-              paddingTop: 24,
-              paddingBottom: MAIN_TAB_BAR_HEIGHT + 28,
-            }}
-          >
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            <View
-              style={{
-                width: "100%",
-                minHeight: 88,
-                alignItems: "center",
-                justifyContent: "center",
-                paddingHorizontal: 28,
-                marginTop: 22,
-              }}
-            >
-              <CaptionRail subtitle={subtitle} />
-            </View>
-          </Animated.View>
-        )}
+        {/* Beat 5 intentionally renders no second orb. LiveScreen exposes its
+            real idle stage underneath this transparent interaction blocker and
+            temporarily drives that orb with the handoff recording. The same
+            component therefore survives the transition at the exact position. */}
       </SafeAreaView>
     </Animated.View>
   );

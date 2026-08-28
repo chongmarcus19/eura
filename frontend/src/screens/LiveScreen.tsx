@@ -48,6 +48,7 @@ import { LiveArtifactStage } from "../components/live/LiveArtifactStage";
 import { appendSessionArtifact, type SessionArtifact } from "../components/live/sessionArtifacts";
 import * as Haptics from "expo-haptics";
 import { EURA_AUDIO } from "../assets/euraAudio";
+import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
 
 /**
  * The turn we inject when the user hands Eura a photo. Hume treats it as a user turn, so it shows
@@ -200,6 +201,7 @@ export function LiveScreen() {
     setMicPaused,
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
+  const isHandoffBeatActive = areBeatsActive && beats.beat === 5;
   // The first conversation uses the regular Eura screen. Only the authored
   // onboarding beats still own the entire viewport and navigation gesture.
   const isOnboardingExperienceActive = areBeatsActive;
@@ -1163,8 +1165,9 @@ export function LiveScreen() {
             {/* One shared voice stage for first and returning sessions. The orb
                 owns the empty state; artifacts reflow beneath Eura instead of
                 covering her and the call controls with a bottom sheet. */}
-            {interactionMode === "voice" && !areBeatsActive && (
-              <View
+            {interactionMode === "voice" && (!areBeatsActive || isHandoffBeatActive) && (
+              <Animated.View
+                entering={isHandoffBeatActive ? FadeIn.duration(350) : undefined}
                 style={{
                   flex: 1,
                   alignItems: "center",
@@ -1172,14 +1175,22 @@ export function LiveScreen() {
                   // Pull Eura into the unused upper space when an artifact is
                   // present, then spend that room on separation below her.
                   paddingTop: activeArtifact ? 40 : 24,
-                  paddingBottom: isSessionActive ? 88 : 28,
+                  // While onboarding hides the tab bar, reserve the same space
+                  // it will occupy afterward. Key this to the shared context so
+                  // the reservation disappears in the exact render that brings
+                  // the tab bar back—no one-frame vertical jump.
+                  paddingBottom:
+                    (sidebarContext.beatsActive ? MAIN_TAB_BAR_HEIGHT + insets.bottom : 0) +
+                    (isSessionActive ? 88 : 28),
                 }}
               >
                 <MiraOrb
-                  state={getOrbState()}
+                  state={
+                    isHandoffBeatActive ? (beats.isSpeaking ? "speaking" : "idle") : getOrbState()
+                  }
                   size={activeArtifact ? "md" : "lg"}
-                  onPress={handleConnect}
-                  audioLevel={audioLevel}
+                  onPress={isHandoffBeatActive ? undefined : handleConnect}
+                  audioLevel={isHandoffBeatActive ? beats.audioLevel : audioLevel}
                 />
 
                 <View
@@ -1194,9 +1205,9 @@ export function LiveScreen() {
                   pointerEvents="none"
                   accessibilityLiveRegion="polite"
                 >
-                  {rollingVoiceSubtitle ? (
+                  {(isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle) ? (
                     <Animated.View
-                      key={rollingVoiceSubtitle}
+                      key={isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
                       entering={FadeIn.duration(150)}
                       exiting={FadeOut.duration(120)}
                       style={{
@@ -1215,10 +1226,10 @@ export function LiveScreen() {
                           textAlign: "center",
                         }}
                       >
-                        {rollingVoiceSubtitle}
+                        {isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
                       </Text>
                     </Animated.View>
-                  ) : (
+                  ) : !isHandoffBeatActive ? (
                     <Animated.View entering={FadeIn.duration(160)} style={{ alignItems: "center" }}>
                       {(connectionStatus === "connecting" || isShowingEura || isOutfitLoading) && (
                         <HangerLoader
@@ -1238,7 +1249,7 @@ export function LiveScreen() {
                         {voiceStatusText}
                       </Text>
                     </Animated.View>
-                  )}
+                  ) : null}
                 </View>
 
                 {isOutfitLoading && !activeArtifact && (
@@ -1317,7 +1328,7 @@ export function LiveScreen() {
                     setActiveArtifactId(null);
                   }}
                 />
-              </View>
+              </Animated.View>
             )}
 
             {/* A denied microphone is not a connection error — it's a settled OS decision, and the
