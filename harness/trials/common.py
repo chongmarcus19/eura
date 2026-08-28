@@ -266,6 +266,49 @@ def resolve_identity(persona_id: str) -> dict[str, Any]:
     return out
 
 
+def _cell_count(doc: dict) -> int:
+    """How many cells a run doc holds, whichever shape it is."""
+    cells = doc.get("cells")
+    if isinstance(cells, list):
+        return len(cells)
+    if isinstance(cells, dict):
+        return sum(len(v) for v in cells.values() if isinstance(v, list))
+    return 0
+
+
+def verify_images(names: tuple[str, ...] | list[str], folder: str) -> dict[str, Any]:
+    """Do these photos exist in the Drive folder? Answerable for free, before the box boots.
+
+    THIS IS WHAT A4 NEEDED AND DID NOT HAVE. Two of the five crossed-replay images did not
+    exist in the pool, the run completed three images, hit four straight "no image named ..."
+    failures on the fourth, and the circuit breaker aborted it — correctly, 24 minutes in.
+    The same question is answerable from a laptop in two seconds.
+
+    Same argument `run_pipeline_audit` makes for refusing a folder that lists empty: the
+    single check most worth paying nothing for. Drive being unreachable is REPORTED as
+    `checked: False` rather than swallowed — saying "unchecked" is honest where saying "ok"
+    would not be.
+    """
+    out: dict[str, Any] = {"folder": folder, "checked": False, "missing": [], "present": []}
+    try:
+        from harness.remote_mcp import drive_client
+
+        pool = {i["name"] for i in drive_client.list_folder_images(folder)}
+    except Exception as e:  # noqa: BLE001 — a laptop with no Drive creds still gets a grid
+        out["note"] = f"could not list {folder!r}: {type(e).__name__}: {e}"
+        return out
+    out["checked"] = True
+    for name in names:
+        (out["present"] if any(n.startswith(name) for n in pool) else out["missing"]).append(name)
+    if out["missing"]:
+        out["note"] = (
+            f"{len(out['missing'])} image(s) are not in {folder!r} — every cell using them "
+            "would fail 'no image named ...', and five in a row stops the trial. This is A4 run "
+            "trial-crossed-653bf0ee exactly."
+        )
+    return out
+
+
 #: How many turns may fail back-to-back before a trial gives up. Small on purpose: a
 #: transient blip is one or two, and anything past that is a broken configuration that will
 #: not fix itself over the next seventy reps.

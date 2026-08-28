@@ -42,7 +42,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, resolve_identity, resolve_identity, summarise
+from harness.trials.common import (
+    Checkpoint,
+    TrialSession,
+    _cell_count,
+    check_not_dead,
+    log,
+    resolve_identity,
+    summarise,
+    verify_images,
+)
 
 #: The pinned image. From the outfit control pool, and the same one the photo packs use, so a
 #: latency number here can be laid beside a behaviour finding from the same picture.
@@ -97,12 +106,14 @@ def plan(reps: int = 20, persona: str = "test_audit_jordan") -> dict[str, Any]:
             reps * (1 + (len(FILLER) if long else 0)) + (0 if cold else 1)
             for _, cold, long in CELLS
         ),
+        "images_verified": verify_images([IMAGE], FOLDER),
         "cells": {},
         "notes": [],
     }
 
 
 async def run_latency_trial(
+    run_id: str = "",
     reps: int = 20,
     persona: str = "test_audit_jordan",
     workdir: Path | None = None,
@@ -116,6 +127,12 @@ async def run_latency_trial(
     if dry_run:
         doc["dry_run"] = True
         return doc
+
+    # THE FILENAME IS THE RUN ID. A3 uploaded successfully and was unretrievable by every
+    # discovery path CD had, because the box-side runner never knew the run_id the trigger
+    # returned — the two halves picked names independently, so nothing could join them.
+    # Uploading and being findable are different properties and only one was tested.
+    run_filename = f"{run_id or 'latency_trial_' + str(int(time.time()))}.json"
 
     ck = Checkpoint(workdir, "latency_trial")
     session = TrialSession(persona)
@@ -152,6 +169,7 @@ async def run_latency_trial(
 
             doc["cells"][cell_name] = rows
 
+        doc["aborted"] = False
         doc["summary"] = _summarise_cells(doc["cells"])
         doc["notes"].append(
             "time_to_first_audio_ms is NOT in this report. The harness has no TTS and no "
@@ -159,10 +177,29 @@ async def run_latency_trial(
             "instrumentation is what closes that gap. Every number below is server-side."
         )
         ck.write(doc)
-        url = await ck.upload(session.board, f"latency_trial_{int(time.time())}.json")
+        url = await ck.upload(session.board, run_filename)
         doc["report_url"] = url
         doc["wall_seconds"] = round(time.monotonic() - t0, 1)
         return doc
+    except BaseException as e:
+        # AN ABORT MUST NOT THROW AWAY WHAT IT MEASURED. A4 run trial-crossed-653bf0ee had 49
+        # of 75 cells — three complete images, enough to answer the templating and intent-loss
+        # question — and the circuit breaker raised past the upload, so none of it reached
+        # Drive. The breaker was right to fire; the design was wrong to lose the evidence.
+        #
+        # BaseException, because the breaker raises RuntimeError and a cancel-scope teardown
+        # raises CancelledError, and both cost the same data. Re-raised after saving: this
+        # captures the results, it does not swallow the failure.
+        doc["aborted"] = True
+        doc["abort_reason"] = f"{type(e).__name__}: {e}"
+        try:
+            doc["summary"] = _summarise_cells(doc["cells"])
+            ck.write(doc)
+            doc["report_url"] = await ck.upload(session.board, run_filename)
+            log(f"  aborted after {_cell_count(doc)} cells — partial results saved and uploaded")
+        except Exception:  # noqa: BLE001 — a rescue that raises loses what it came to save
+            log("  aborted; the partial rescue itself failed, results remain on disk")
+        raise
     finally:
         await session.close()
 
@@ -184,8 +221,27 @@ def _summarise_cells(cells: dict[str, list[dict]]) -> dict[str, Any]:
             "wall_ms": summarise([r.get("wall_ms") for r in ok]),
             "reasoner_ms": summarise([r.get("reasoner_ms") for r in ok]),
             "coaching_ms": summarise([r.get("latency_ms") for r in ok]),
-            "read_ms": summarise([r.get("a_ms") for r in ok]),
-            "thread_b_ms": summarise([r.get("b_ms") for r in ok]),
+            # THE LABELS WERE SWAPPED AND CD READ THEM (board #19). `compute_verdict_from_photo`
+            # returns a_ms = ab.perception_run.latency_ms, which is THREAD B (OBSERVATION+ROOM
+            # merged), and b_ms = ab.verdict_run.latency_ms, which is THE READ. My first
+            # version called a_ms "read_ms". Named off the phase they actually time now.
+            "thread_b_ms": summarise([r.get("a_ms") for r in ok]),
+            "read_ms": summarise([r.get("b_ms") for r in ok]),
+            # TASTE, WHICH WAS UNREPORTED AND IS THE ANSWER TO THE CONCURRENCY QUESTION.
+            # reasoner_ms wraps run_ab AND run_c; without this, "READ + ThreadB is near-
+            # additive" has two readings — sequential with a small taste, or concurrent with a
+            # large one — and the merge argument for W5 turns on which. Read off the artifact's
+            # own phase_runs rather than a new timer, so it cannot disagree with the cost graph.
+            "taste_ms": summarise([_phase(r, "fit") for r in ok]),
+            # What reasoner_ms does NOT account for: gather overhead, the occasion floor call,
+            # artifact assembly. Stated rather than left as a silent remainder.
+            "reasoner_unattributed_ms": summarise(
+                [
+                    r["reasoner_ms"] - max(r.get("a_ms") or 0, r.get("b_ms") or 0) - (_phase(r, "fit") or 0)
+                    for r in ok
+                    if isinstance(r.get("reasoner_ms"), (int, float))
+                ]
+            ),
             # A3 / board #17 — CD's hypothesis for the cold-warm coaching spread: the cold
             # path pays the prompt-cache WRITE and the warm path takes the READ. The dead
             # run's logs showed prompt_assembly at ~126,000 chars with cache_read 16953 and
@@ -197,6 +253,19 @@ def _summarise_cells(cells: dict[str, list[dict]]) -> dict[str, Any]:
             "cache_write": summarise([_cache(r, "llm_cache_write") for r in ok]),
         }
     return out
+
+
+def _phase(row: dict, name: str):
+    """One phase's latency off the artifact's own `phase_runs`, or None.
+
+    THE ARTIFACT, NOT A NEW TIMER. `phase_runs` is described in its own docstring as "the cost
+    graph for free"; adding a second measurement of the same thing is how two numbers come to
+    disagree about one call.
+    """
+    for p in (row.get("verdict") or {}).get("phase_runs") or []:
+        if isinstance(p, dict) and p.get("phase") == name:
+            return p.get("latency_ms")
+    return None
 
 
 def _cache(row: dict, key: str):

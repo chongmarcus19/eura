@@ -446,6 +446,17 @@ class PersonaClient:
                 if isinstance(LAST_CALL_CAPTURE, dict):
                     LAST_CALL_CAPTURE["resp_chars"] = len(content)
                     LAST_CALL_CAPTURE["finish_reason"] = finish_reason
+                    # A3 (board #19). The cache pair went ONLY to `turn_record.record_llm_call`
+                    # below, and the harness reads LAST_CALL_CAPTURE — so `rewrite_snapshot`
+                    # forwarded a key nothing ever wrote and A3 came back n=0 on all 80 reps.
+                    # That reads as a fact about caching and is a fact about plumbing.
+                    #
+                    # WRITTEN AT BOTH SITES, and at the same place as resp_chars, because the
+                    # two sinks having different contents is what made this invisible: the
+                    # numbers were demonstrably present in the logs the whole time.
+                    if cache_info:
+                        LAST_CALL_CAPTURE["cache_read"] = cache_info["cache_read"]
+                        LAST_CALL_CAPTURE["cache_write"] = cache_info["cache_write"]
             except Exception:
                 pass
             logger.info(
@@ -525,6 +536,13 @@ class PersonaClient:
             if isinstance(LAST_CALL_CAPTURE, dict):
                 LAST_CALL_CAPTURE["resp_chars"] = len(content)
                 LAST_CALL_CAPTURE["finish_reason"] = finish_reason
+                # NO CACHE KEYS HERE, and that is deliberate — see the note beside
+                # `usage_info` below. This is the OpenAI branch; prompt caching is the
+                # Anthropic mechanism, and absent keys are what let a reader tell "no cache on
+                # this provider" from "the cache missed". Reporting 0 here would be the
+                # wrong-default mistake #588 named. (My first draft wrote them here anyway,
+                # from a variable defined thirty lines further down — a NameError straight into
+                # the bare except above, which is the same silent-failure shape twice over.)
         except Exception:
             pass
         logger.info(

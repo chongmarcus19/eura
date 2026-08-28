@@ -587,3 +587,131 @@ class TestTheCachePairIsRecorded:
 
         out = _summarise_cells({"c": [{"rewrite": {}}]})["c"]
         assert out["cache_read"]["n"] == 0
+
+
+class TestUploadingAndBeingFindableAreDifferentProperties:
+    """Board #20. A3 uploaded successfully and was unretrievable by every discovery path CD
+    had: `get_audit_report` matches `audit_*.html` and `run_*.json`, and the trials wrote
+    `latency_trial_<epoch>.json`. The acceptance test is not that the file uploads — it is
+    that the run_id returned in the START payload can be handed to a read tool."""
+
+    def test_the_start_payload_names_the_file_it_will_write(self):
+        """The two halves used to pick names independently, so nothing could join them: the
+        trigger minted a run_id and the box-side runner minted an epoch."""
+        import inspect
+
+        from harness.remote_mcp import ssh_runner as sr
+
+        src = inspect.getsource(sr.trigger_trial)
+        assert "report_filename" in src
+        assert "--run-id" in src, "the run_id never reaches the box"
+
+    def test_the_runner_accepts_the_run_id(self):
+        import inspect
+
+        from harness.trials import crossed, latency
+
+        for fn in (latency.run_latency_trial, crossed.run_crossed_replay):
+            assert "run_id" in inspect.signature(fn).parameters
+
+    def test_the_start_payload_names_the_read_tool(self):
+        """CD was left with a Drive file id and no way to ask for it by name. The payload now
+        says which tool to call."""
+        import inspect
+
+        from harness.remote_mcp import ssh_runner as sr
+
+        assert "get_trial_report" in inspect.getsource(sr.trigger_trial)
+
+    def test_the_read_tool_exists_and_reports_errors_in_band(self):
+        from harness.remote_mcp import server
+
+        assert hasattr(server, "get_trial_report")
+        out = server.get_trial_report(run_id="trial-latency-does-not-exist")
+        assert "error" in out
+
+
+class TestAnAbortKeepsWhatItMeasured:
+    """A4 run trial-crossed-653bf0ee had 49 of 75 cells — three complete images, enough to
+    answer the templating and intent-loss question — and the breaker raised past the upload,
+    so none of it reached Drive. The breaker was right to fire; the design was wrong to lose
+    the evidence."""
+
+    def test_both_trials_rescue_their_partial(self):
+        import inspect
+
+        from harness.trials import crossed, latency
+
+        for fn in (latency.run_latency_trial, crossed.run_crossed_replay):
+            src = inspect.getsource(fn)
+            assert "except BaseException" in src, f"{fn.__name__} loses its partial on abort"
+            assert "aborted" in src
+            assert "raise" in src, f"{fn.__name__} swallows the failure it rescued from"
+
+    def test_the_cell_counter_handles_both_run_shapes(self):
+        from harness.trials.common import _cell_count
+
+        assert _cell_count({"cells": [1, 2, 3]}) == 3
+        assert _cell_count({"cells": {"a": [1, 2], "b": [3]}}) == 3
+        assert _cell_count({}) == 0
+
+
+class TestTheImagesAreVerifiedBeforeTheBoxBoots:
+    """Two of A4's five images did not exist in the pool. The run completed three images, hit
+    four straight "no image named ..." failures on the fourth, and the breaker aborted it 24
+    minutes in. The same question is answerable from a laptop in two seconds."""
+
+    def test_the_dry_run_reports_image_verification(self):
+        from harness.remote_mcp import server
+
+        v = server.run_crossed_replay(reps=3, dry_run=True)["images_verified"]
+        assert "checked" in v and "missing" in v
+
+    def test_a_missing_image_is_named_rather_than_discovered_at_runtime(self):
+        from harness.trials.common import verify_images
+
+        out = verify_images(["definitely_not_a_real_photo_xyz"], "Eura Visual QA (pipeline)")
+        if not out["checked"]:
+            pytest.skip("no Drive credentials on this machine")
+        assert out["missing"] == ["definitely_not_a_real_photo_xyz"]
+        assert "five in a row stops the trial" in out["note"]
+
+    def test_unreachable_drive_reports_unchecked_rather_than_ok(self):
+        """Saying "unchecked" is honest where saying "ok" would not be."""
+        from harness.trials.common import verify_images
+
+        out = verify_images(["x"], "a folder that does not exist at all")
+        assert out["checked"] is False or out["missing"] == ["x"]
+
+
+class TestTheReasonerBreakdownIsLabelledCorrectly:
+    """Board #19's decision-relevant question. `compute_verdict_from_photo` returns
+    a_ms = perception (THREAD B) and b_ms = verdict (THE READ); my first summary called a_ms
+    "read_ms" and CD read the swapped labels."""
+
+    def test_a_ms_is_reported_as_thread_b(self):
+        from harness.trials.latency import _summarise_cells
+
+        cells = {"c": [{"a_ms": 3254, "b_ms": 2864, "reasoner_ms": 6596, "verdict": {}}]}
+        out = _summarise_cells(cells)["c"]
+        assert out["thread_b_ms"]["median"] == 3254
+        assert out["read_ms"]["median"] == 2864
+
+    def test_taste_is_reported_from_the_artifacts_own_phase_runs(self):
+        """The cost graph, not a second timer — two measurements of one call disagree."""
+        from harness.trials.latency import _summarise_cells
+
+        cells = {
+            "c": [
+                {
+                    "a_ms": 3254,
+                    "b_ms": 2864,
+                    "reasoner_ms": 6596,
+                    "verdict": {"phase_runs": [{"phase": "fit", "latency_ms": 2776}]},
+                }
+            ]
+        }
+        out = _summarise_cells(cells)["c"]
+        assert out["taste_ms"]["median"] == 2776
+        # max(3254, 2864) + 2776 = 6030; reasoner 6596 leaves 566 unattributed.
+        assert out["reasoner_unattributed_ms"]["median"] == 566

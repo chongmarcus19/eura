@@ -363,6 +363,68 @@ def _newest(svc, folder_id: str, name: str | None, contains: tuple[str, ...]) ->
     return files[0]
 
 
+def get_trial_report(run_id: str | None = None, trial: str | None = None) -> dict:
+    """An A3 or A4 result, by the run_id the trigger returned.
+
+    BOARD #20'S ACCEPTANCE TEST, and it is not "the file uploads". A3 uploaded successfully
+    and was unretrievable by every discovery path CD had: `get_audit_report` matches
+    `audit_*.html` and `run_*.json`, and the trials wrote `latency_trial_<epoch>.json`, which
+    nothing looked for. Uploading and being findable are different properties and only one of
+    them was ever tested.
+
+    The run_id is now the filename, so this is a direct lookup. `trial` finds the newest of a
+    kind for the case where the id has been lost — which is how CD was left with a Drive file
+    id and no way to ask for it by name.
+
+    Returns the parsed document, not a pointer: these are results to read, and a pointer is
+    what made the last one unreadable.
+    """
+    svc = _service()
+    folder_id = _audit_folder_id(svc)
+    if run_id:
+        name = run_id if run_id.endswith(".json") else f"{run_id}.json"
+        q = f"name = '{_q(name)}' and '{folder_id}' in parents and trashed = false"
+    else:
+        kind = {"latency": "trial-latency", "crossed": "trial-crossed"}.get(trial or "", "trial-")
+        q = (
+            f"'{folder_id}' in parents and trashed = false "
+            f"and name contains '{_q(kind)}' and name contains '.json'"
+        )
+    files = svc.files().list(
+        q=q, fields="files(id,name,size,createdTime,webViewLink)",
+        orderBy="createdTime desc", pageSize=1).execute().get("files", [])
+    if not files:
+        raise DriveError(
+            f"no trial report found for {run_id or trial or 'any trial'!r}. Runs before the "
+            "run_id became the filename uploaded under `latency_trial_<epoch>.json` and are "
+            "findable only by listing the folder."
+        )
+    f = files[0]
+    import json as _json
+
+    try:
+        doc = _json.loads(_download(svc, f["id"]).decode("utf-8", errors="replace"))
+    except _json.JSONDecodeError as e:
+        raise DriveError(f"{f['name']} is not valid JSON: {e}") from e
+
+    cells = doc.get("cells")
+    n = len(cells) if isinstance(cells, list) else sum(
+        len(v) for v in (cells or {}).values() if isinstance(v, list)
+    )
+    return {
+        "run_id": f["name"].removesuffix(".json"),
+        "filename": f["name"],
+        "created": f.get("createdTime"),
+        "url": f.get("webViewLink"),
+        "trial": doc.get("trial"),
+        "cells": n,
+        "aborted": doc.get("aborted"),
+        "abort_reason": doc.get("abort_reason"),
+        "summary": doc.get("summary"),
+        "notes": doc.get("notes"),
+    }
+
+
 def _family_report(svc, family: str, filename: str | None = None) -> dict:
     """ONE photo family's cells, rebuilt from the run doc with the verbatim builder.
 

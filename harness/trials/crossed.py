@@ -32,19 +32,25 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.trials.common import Checkpoint, TrialSession, check_not_dead, log, resolve_identity
+from harness.trials.common import Checkpoint, TrialSession, _cell_count, check_not_dead, log, resolve_identity, verify_images
 
 FOLDER = "Eura Visual QA (pipeline)"
 
 #: Five distinct images from the outfit control pool. Every one is a real filename the
 #: 2026-08-27 audit or the photo packs already read, so a cell here can be laid beside a
 #: single-shot finding on the same picture rather than compared across two.
+#: VERIFIED AGAINST THE FOLDER, not asserted from memory. The first version claimed these
+#: were "real filenames the audit read" and two of the five did not exist in the pool:
+#: `m3_athletic_cocktail_hour_fit_check_27` and `mens_smart_rose_day_date_outfit_27`. A4 run
+#: trial-crossed-653bf0ee completed three images, hit four straight "no image named ..."
+#: failures on the fourth, and the circuit breaker correctly aborted it. The claim was the
+#: defect, not the breaker.
 IMAGES = (
     "mens_casual_office_look_18",
     "mens_casual_military_surplus_casual_outfit_11",
     "mens_fit_issue_fit_check_for_coffee_date_53",
-    "m3_athletic_cocktail_hour_fit_check_27",
-    "mens_smart_rose_day_date_outfit_27",
+    "mens_casual_cocktail_hour_fit_check_27",
+    "mens_casual_does_this_combination_work_09",
 )
 
 #: The plan's five intents, verbatim as the user said them.
@@ -80,12 +86,14 @@ def plan(reps: int = 3, persona: str = "test_audit_jordan", images: int = 5) -> 
         "planned_turns": len(pool)
         * reps
         * sum(2 if key in NEEDS_A_READ_FIRST else 1 for key, _ in INTENTS),
+        "images_verified": verify_images(pool, FOLDER),
         "cells": [],
         "notes": [],
     }
 
 
 async def run_crossed_replay(
+    run_id: str = "",
     reps: int = 3,
     persona: str = "test_audit_jordan",
     images: int = 5,
@@ -101,6 +109,12 @@ async def run_crossed_replay(
     if dry_run:
         doc["dry_run"] = True
         return doc
+
+    # THE FILENAME IS THE RUN ID. A3 uploaded successfully and was unretrievable by every
+    # discovery path CD had, because the box-side runner never knew the run_id the trigger
+    # returned — the two halves picked names independently, so nothing could join them.
+    # Uploading and being findable are different properties and only one was tested.
+    run_filename = f"{run_id or 'crossed_replay_' + str(int(time.time()))}.json"
 
     ck = Checkpoint(workdir, "crossed_replay")
     session = TrialSession(persona)
@@ -146,12 +160,32 @@ async def run_crossed_replay(
                     if n % 5 == 0 or n == total:
                         log(f"  {n}/{total} cells")
 
+        doc["aborted"] = False
         doc["summary"] = _summarise(doc["cells"])
         ck.write(doc)
-        url = await ck.upload(session.board, f"crossed_replay_{int(time.time())}.json")
+        url = await ck.upload(session.board, run_filename)
         doc["report_url"] = url
         doc["wall_seconds"] = round(time.monotonic() - t0, 1)
         return doc
+    except BaseException as e:
+        # AN ABORT MUST NOT THROW AWAY WHAT IT MEASURED. A4 run trial-crossed-653bf0ee had 49
+        # of 75 cells — three complete images, enough to answer the templating and intent-loss
+        # question — and the circuit breaker raised past the upload, so none of it reached
+        # Drive. The breaker was right to fire; the design was wrong to lose the evidence.
+        #
+        # BaseException, because the breaker raises RuntimeError and a cancel-scope teardown
+        # raises CancelledError, and both cost the same data. Re-raised after saving: this
+        # captures the results, it does not swallow the failure.
+        doc["aborted"] = True
+        doc["abort_reason"] = f"{type(e).__name__}: {e}"
+        try:
+            doc["summary"] = _summarise(doc["cells"])
+            ck.write(doc)
+            doc["report_url"] = await ck.upload(session.board, run_filename)
+            log(f"  aborted after {_cell_count(doc)} cells — partial results saved and uploaded")
+        except Exception:  # noqa: BLE001 — a rescue that raises loses what it came to save
+            log("  aborted; the partial rescue itself failed, results remain on disk")
+        raise
     finally:
         await session.close()
 

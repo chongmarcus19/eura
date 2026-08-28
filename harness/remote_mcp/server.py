@@ -550,6 +550,28 @@ def _duplicate_stems(images: list[dict]) -> set[str]:
 
 
 @mcp.tool()
+def get_trial_report(run_id: str | None = None, trial: str | None = None) -> dict:
+    """Read an A3 or A4 result by the run_id `run_latency_trial` / `run_crossed_replay` returned.
+
+    Args:
+        run_id: e.g. "trial-latency-558519ba". Omit to take the newest of `trial`.
+        trial: "latency" | "crossed" — which kind, when the id has been lost.
+
+    Returns the summary, cell count, and whether the run aborted (with the reason). The full
+    per-cell record stays in the file; this is what you read to decide whether to open it.
+
+    WHY THIS EXISTS. A3 uploaded successfully and was unretrievable by every discovery path
+    there was — `get_audit_report` matches `audit_*.html` and `run_*.json`, and the trials
+    wrote `latency_trial_<epoch>.json`. Uploading and being findable are different properties
+    and only one of them was tested.
+    """
+    try:
+        return drive_client.get_trial_report(run_id=run_id, trial=trial)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
 def run_latency_trial(reps: int = 20, keep_up: bool = True, persona: str = "test_audit_jordan",
                       dry_run: bool = False) -> dict:
     """A3 — where the ~10.5s actually goes. Fire this BEFORE run_crossed_replay.

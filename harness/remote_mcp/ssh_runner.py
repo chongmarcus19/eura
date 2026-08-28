@@ -502,6 +502,7 @@ def trigger_trial(
         f"touch /tmp/.harness_last_activity && "
         f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.trials.run "
         f"--trial {shlex.quote(trial)} --reps {int(reps)} --persona {shlex.quote(persona)} "
+        f"--run-id {shlex.quote(run_id)} "
         + (f"--images {int(images)} " if trial == "crossed" else "")
         + f">> {shlex.quote(log_path)} 2>&1 &) && "
         f"echo STARTED"
@@ -528,7 +529,11 @@ def trigger_trial(
         "keep_up": keep_up,
         "status": "started",
         "eta_minutes": max(10, round(turns * 12 / 60)),
-        "poll": "ec2_status() until idle, then get_audit_report() for the JSON in Drive",
+        # THE READ PATH, named in the payload that starts the run. Board #20's acceptance
+        # test is that the run_id here can be handed to a read tool and comes back with
+        # content — A3 uploaded fine and was unretrievable by every discovery path there was.
+        "report_filename": f"{run_id}.json",
+        "poll": f"ec2_status() until idle, then get_trial_report('{run_id}')",
     }
 
 
