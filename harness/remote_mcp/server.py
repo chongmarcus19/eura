@@ -574,7 +574,9 @@ def get_phase_c_data(run_ids: str) -> dict:
         ids = [r.strip() for r in (run_ids or "").split(",") if r.strip()]
         if not ids:
             return {"error": "run_ids is empty — pass a comma-separated list of coach run ids"}
-        return phase_c_data.load_and_build(ids, drive_client.get_file_text)
+        return phase_c_data.load_and_build(
+            ids, drive_client.get_file_text, drive_client.list_runs
+        )
     except Exception as e:  # noqa: BLE001
         return _err(e)
 

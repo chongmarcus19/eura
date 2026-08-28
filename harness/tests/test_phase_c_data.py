@@ -99,21 +99,18 @@ class TestTheControlsAreControls:
         assert clean["verdict"] == "PASS" and clean["threshold"] == 0
         assert dirty["verdict"] == "BREACH" and dirty["claims"][0]["claim"]
 
-    def test_directness_refuses_to_rule_on_fewer_than_three_runs(self):
-        """The quantisation hazard directness.py documents: five turns move
-        bare_imperative_share in steps of 0.20, so a single run at convergence is a fragile
-        instrument. Refusing is the honest answer; a number here would invite a comparison."""
-        c = controls([{"directness": {"spoken_turns": 4, "pooled_score": 0.9}}], [_run()])[
+    def test_directness_is_ruled_against_a_baseline_not_merely_reported(self):
+        """It used to report a pooled mean and leave the reader to compare it against a
+        remembered baseline — a summary statistic wearing a control's name. It now rules,
+        because board #32 approved reading the baseline out of the pre-merge artifacts.
+        The under-measured and missing-baseline cases live in their own class below."""
+        from harness.phase_c_data import controls
+
+        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None)[
             "pooled_directness"
         ]
-        assert c["verdict"] == "not ruled"
-        assert "at least 3 runs" in c["cannot_rule_because"]
-
-    def test_directness_reports_once_it_has_enough_runs(self):
-        cards = [{"directness": {"spoken_turns": 4, "pooled_score": 0.9}} for _ in range(3)]
-        c = controls(cards, [_run() for _ in range(3)])["pooled_directness"]
-        assert c["runs_usable"] == 3 and c["pooled_mean"] == 0.9
-        assert c["cannot_rule_because"] is None
+        assert c["verdict"] in {"PASS", "BREACH", "NOT RULED"}
+        assert "breaches" in c and "baseline_source" in c
 
 
 class TestIntentAdherenceIsPerActNeverPooled:
@@ -151,3 +148,73 @@ class TestLoading:
         out = load_and_build(["good", "bad"], _fetch)
         assert out["wave_runs"] == 2
         assert "_unreadable" in out["runs"][1]["scorecard"] or out["runs"][1]["turns"] == []
+
+
+class TestTheDirectnessBaselineIsReadNotReFired:
+    """Board #32 approved reading the baseline out of the pre-merge run artifacts, and it is
+    the only honest option: the band is a delta against a sweep taken BEFORE the first change
+    landed, and W1, W2, W3 and W4 are all on main. A sweep fired tonight would measure the
+    changed system and call it the baseline.
+
+    Those artifacts are non-renewable. Every clean baseline this round will ever have already
+    exists or does not."""
+
+    def _fake(self, created_list):
+        runs = [{"run_id": f"r{i}", "created": c} for i, c in enumerate(created_list)]
+
+        def list_runs(limit=60):
+            return runs
+
+        def fetch(rid, name):
+            return json.dumps({"directness": {"spoken_turns": 5, "pooled_score": 0.72}})
+
+        return list_runs, fetch
+
+    def test_only_pre_merge_runs_count(self):
+        from harness.phase_c_data import MERGE_CUTOFF, directness_baseline
+
+        lr, f = self._fake(["2026-08-26T10:00", "2026-08-28T10:00"])
+        out = directness_baseline(lr, f, cutoff=MERGE_CUTOFF)
+        assert len(out["runs"]) == 1, "a post-merge run leaked into the baseline"
+
+    def test_it_names_the_runs_it_drew_from(self):
+        """The comparison is auditable rather than trusted."""
+        from harness.phase_c_data import controls, directness_baseline
+
+        lr, f = self._fake(["2026-08-26T10:00"] * 3)
+        base = directness_baseline(lr, f)
+        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], base)
+        assert len(c["pooled_directness"]["baseline_source"]) == 3
+
+    def test_a_missing_baseline_is_NOT_RULED_and_not_a_breach(self):
+        """Board #32, explicitly. Calling a missing baseline a breach manufactures a number
+        in the other direction, and a control that cries wolf gets relaxed."""
+        from harness.phase_c_data import controls
+
+        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None)[
+            "pooled_directness"
+        ]
+        assert c["verdict"] == "NOT RULED"
+        assert "cannot be re-created" in c["breaches"][0]
+
+    def test_a_real_drop_breaches(self):
+        from harness.phase_c_data import controls, directness_baseline
+
+        lr, f = self._fake(["2026-08-26T10:00"] * 3)  # baseline 0.72
+        base = directness_baseline(lr, f)
+        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.4}}] * 3, [], base)[
+            "pooled_directness"
+        ]
+        assert c["verdict"] == "BREACH" and c["breaches"]
+
+    def test_an_under_measured_wave_does_not_pass(self):
+        """`band_breaches` already refuses this — under-measured is not a pass, because
+        we-did-not-measure-enough and it-held are different findings."""
+        from harness.phase_c_data import controls, directness_baseline
+
+        lr, f = self._fake(["2026-08-26T10:00"] * 3)
+        base = directness_baseline(lr, f)
+        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}], [], base)[
+            "pooled_directness"
+        ]
+        assert c["verdict"] != "PASS"

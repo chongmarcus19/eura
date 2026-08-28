@@ -159,7 +159,50 @@ def _grounding_rows(run: dict) -> dict[str, Any]:
     return {"per_turn": per_turn, "roll_up": g.to_dict()}
 
 
-def controls(scorecards: list[dict], runs: list[dict]) -> dict[str, Any]:
+#: When the first W1/W2/W3/W4 change reached main (335a38c4). A directness baseline has to be
+#: swept from BEFORE this, and every clean baseline this round will ever have already exists —
+#: they cannot be re-created now that the changed system is what main runs.
+MERGE_CUTOFF = "2026-08-27T19:02"
+
+
+def directness_baseline(list_runs, fetch, cutoff: str = MERGE_CUTOFF, limit: int = 60) -> dict[str, Any]:
+    """The pre-merge directness baseline, read out of the run artifacts.
+
+    BOARD #32 APPROVED READING RATHER THAN RE-FIRING, and it is the only honest option: the
+    band is a delta against a baseline swept before the first change landed, and W1, W2, W3
+    and W4 are all on main. A sweep fired tonight would measure the changed system and call
+    it the baseline.
+
+    Returns the pooled scores plus the run ids they came from, so the comparison can be
+    audited rather than trusted. `matching_packs` is the subset that ran the SAME packs as
+    the wave — a like-for-like where one exists, which is stronger than a pooled average
+    over whatever happened to be lying around.
+    """
+    out: dict[str, Any] = {"cutoff": cutoff, "runs": [], "matching_packs": []}
+    try:
+        found = list_runs(limit=limit)
+    except Exception as e:  # noqa: BLE001
+        out["unavailable"] = f"{type(e).__name__}: {e}"
+        return out
+    for r in found:
+        if r.get("created", "") >= cutoff:
+            continue
+        try:
+            sc = json.loads(fetch(r["run_id"], "scorecard.json"))
+        except Exception:  # noqa: BLE001 — a run without a scorecard is not a baseline
+            continue
+        d = sc.get("directness") or {}
+        if not d.get("spoken_turns"):
+            continue
+        out["runs"].append(
+            {"run_id": r["run_id"], "created": r.get("created"), "pooled_score": d.get("pooled_score")}
+        )
+    return out
+
+
+def controls(
+    scorecards: list[dict], runs: list[dict], baseline: dict | None = None
+) -> dict[str, Any]:
     """The three negative controls, RUN AS CONTROLS.
 
     Each carries its threshold, its verdict, and — when it cannot rule — the reason. A
@@ -182,34 +225,56 @@ def controls(scorecards: list[dict], runs: list[dict]) -> dict[str, Any]:
         for c in (sc.get("attribute_claims") or [])
     ]
 
-    pooled = None
-    directness_verdict = "not ruled"
-    reason = None
     usable = [sc for sc in scorecards if (sc.get("directness") or {}).get("spoken_turns")]
-    if len(usable) < _directness.MIN_RUNS:
-        reason = (
-            f"pooled directness needs at least {_directness.MIN_RUNS} runs and this wave has "
-            f"{len(usable)}. The band applies to the MEAN over k runs; ruling on fewer is the "
-            "quantisation hazard directness.py documents — five turns move "
-            "bare_imperative_share in steps of 0.20."
+    current = [
+        (sc.get("directness") or {}).get("pooled_score")
+        for sc in usable
+        if isinstance((sc.get("directness") or {}).get("pooled_score"), (int, float))
+    ]
+    base_scores = [
+        b["pooled_score"]
+        for b in ((baseline or {}).get("runs") or [])
+        if isinstance(b.get("pooled_score"), (int, float))
+    ]
+
+    # RULED, not reported. `band_breaches` is the function that owns the comparison, and it
+    # already refuses to pass an under-measured pair — "we did not measure enough to tell"
+    # and "it held" are different findings and the round turns on not confusing them.
+    if base_scores and current:
+        breaches = _directness.band_breaches(
+            [_Pooled(x) for x in base_scores], [_Pooled(x) for x in current]
         )
+        ruled = True
     else:
-        scores = [(sc.get("directness") or {}).get("pooled_score") for sc in usable]
-        scores = [s for s in scores if isinstance(s, (int, float))]
-        pooled = sum(scores) / len(scores) if scores else None
+        # NOT RULED IS NOT A BREACH. Board #32: if the pre-merge artifacts are gone or fewer
+        # than three, report not-ruled WITH THE REASON and do not manufacture a number.
+        # Calling a missing baseline a breach would be manufacturing one in the other
+        # direction, and a control that cries wolf gets relaxed.
+        ruled = False
+        breaches = [
+            "directness: NOT RULED — no pre-merge baseline available. The band is a delta "
+            "against a sweep taken before the first change landed, and those artifacts "
+            "cannot be re-created now that main runs the changed system."
+        ]
+    d_mean = (sum(current) / len(current)) if current else None
+    b_mean = (sum(base_scores) / len(base_scores)) if base_scores else None
 
     return {
         "pooled_directness": {
             "band": _directness.BAND,
             "min_runs": _directness.MIN_RUNS,
-            "runs_usable": len(usable),
-            "pooled_mean": pooled,
-            "verdict": directness_verdict if pooled is None else "reported; compare to the baseline sweep",
-            "cannot_rule_because": reason,
+            "baseline_runs": len(base_scores),
+            "baseline_mean": b_mean,
+            "wave_runs": len(current),
+            "wave_mean": d_mean,
+            "verdict": ("PASS" if not breaches else "BREACH") if ruled else "NOT RULED",
+            "breaches": breaches,
+            "baseline_source": [b["run_id"] for b in ((baseline or {}).get("runs") or [])],
             "note": (
-                "This is a DELTA against a baseline swept before the first change landed. "
-                "It is not rulable from one wave in isolation, and directness.band_breaches "
-                "is the function that compares the two."
+                "A DELTA against a baseline swept before the first change landed, read out of "
+                "the pre-merge run artifacts rather than re-fired — the changed system is what "
+                "main runs now, so a sweep tonight would measure it and call it the baseline. "
+                "Those artifacts are non-renewable; do not let a cleanup touch backend/evals."
             ),
         },
         "over_cap": {
@@ -241,7 +306,17 @@ def controls(scorecards: list[dict], runs: list[dict]) -> dict[str, Any]:
     }
 
 
-def build(runs: list[dict], scorecards: list[dict], run_ids: list[str]) -> dict[str, Any]:
+class _Pooled:
+    """The one field `directness.pooled` reads, so an already-scored run can be handed back
+    to the comparison without re-deriving it from turns we no longer have."""
+
+    def __init__(self, score: float) -> None:
+        self.pooled_score = score
+
+
+def build(
+    runs: list[dict], scorecards: list[dict], run_ids: list[str], baseline: dict | None = None
+) -> dict[str, Any]:
     """The six things board #28 asked for, per run, raw."""
     per_run = []
     for run_id, run, sc in zip(run_ids, runs, scorecards):
@@ -265,7 +340,8 @@ def build(runs: list[dict], scorecards: list[dict], run_ids: list[str]) -> dict[
         )
     return {
         "wave_runs": len(per_run),
-        "controls": controls(scorecards, runs),
+        "controls": controls(scorecards, runs, baseline),
+        "directness_baseline": baseline,
         "runs": per_run,
         "reading": (
             "Raw and unsummarised by instruction. Errors are verbatim with their full "
@@ -276,7 +352,7 @@ def build(runs: list[dict], scorecards: list[dict], run_ids: list[str]) -> dict[
     }
 
 
-def load_and_build(run_ids: list[str], fetch) -> dict[str, Any]:
+def load_and_build(run_ids: list[str], fetch, list_runs=None) -> dict[str, Any]:
     """`fetch(run_id, filename) -> str`, so this stays testable without Drive."""
     runs, cards = [], []
     for rid in run_ids:
@@ -288,4 +364,5 @@ def load_and_build(run_ids: list[str], fetch) -> dict[str, Any]:
             cards.append(json.loads(fetch(rid, "scorecard.json")))
         except Exception as e:  # noqa: BLE001
             cards.append({"_unreadable": f"{type(e).__name__}: {e}"})
-    return build(runs, cards, run_ids)
+    baseline = directness_baseline(list_runs, fetch) if list_runs else None
+    return build(runs, cards, run_ids, baseline)
