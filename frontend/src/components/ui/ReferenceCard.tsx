@@ -15,6 +15,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Pressable, View, useWindowDimensions } from "react-native";
+import type { ImageLoadEventData } from "expo-image";
 import { ImageIcon, X } from "lucide-react-native";
 import Animated, {
   Easing,
@@ -58,10 +59,20 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
   const { colors } = useTheme();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [imageAspectRatio, setImageAspectRatio] = useState(1);
   const isClosingRef = useRef(false);
   const transition = useSharedValue(0);
-  const previewWidth = Math.min(screenWidth - 32, 520);
-  const previewHeight = Math.min(screenHeight * 0.72, 680);
+  const maxPreviewWidth = Math.min(screenWidth - 32, 520);
+  const maxPreviewHeight = Math.min(screenHeight * 0.72, 680);
+  const previewWidth = Math.min(maxPreviewWidth, maxPreviewHeight * imageAspectRatio);
+  const previewHeight = previewWidth / imageAspectRatio;
+
+  const handleImageLoad = useCallback((event: ImageLoadEventData) => {
+    const { width: sourceWidth, height: sourceHeight } = event.source;
+    if (sourceWidth > 0 && sourceHeight > 0) {
+      setImageAspectRatio(sourceWidth / sourceHeight);
+    }
+  }, []);
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: interpolate(transition.value, [0, 1], [0, 1], Extrapolation.CLAMP),
@@ -141,6 +152,7 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
               url={card.image_url}
               style={{ width: "100%", height: "100%" }}
               contentFit="contain"
+              onLoad={handleImageLoad}
             />
           ) : (
             <ImageIcon size={28} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
@@ -192,8 +204,6 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
                 borderRadius: 22,
                 overflow: "hidden",
                 backgroundColor: colors.card,
-                borderWidth: 1,
-                borderColor: colors.border,
               }}
               onPress={(event) => event.stopPropagation()}
               accessibilityViewIsModal
@@ -203,6 +213,7 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
                   url={card.image_url}
                   style={{ width: "100%", height: "100%" }}
                   contentFit="contain"
+                  onLoad={handleImageLoad}
                 />
               )}
               <Pressable

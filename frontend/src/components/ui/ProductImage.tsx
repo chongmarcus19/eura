@@ -23,7 +23,7 @@
  */
 
 import React, { useState } from "react";
-import { Image } from "expo-image";
+import { Image, type ImageLoadEventData } from "expo-image";
 import { Image as ImageIcon } from "lucide-react-native";
 import { getAccessToken } from "../../services/api";
 import { API_BASE_URL } from "../../services/api/config";
@@ -65,10 +65,12 @@ function noteProxySuccess(): void {
 export function ProductImage({
   url,
   style,
+  onLoad,
   ...rest
 }: {
   url: string;
   style?: any;
+  onLoad?: (event: ImageLoadEventData) => void;
   [key: string]: any;
 }) {
   const { colors } = useTheme();
@@ -112,7 +114,10 @@ export function ProductImage({
       recyclingKey={url}
       transition={200}
       placeholder={{ blurhash: "L6PZfSi_.AyE_3t7t7R**0o#DgR4" }}
-      onLoad={canProxy ? noteProxySuccess : undefined}
+      onLoad={(event) => {
+        if (canProxy) noteProxySuccess();
+        onLoad?.(event);
+      }}
       onError={() => {
         if (canProxy) {
           noteProxyFailure(url);
