@@ -2,9 +2,9 @@
  * ReferenceCard — a picture of the piece Eura just named.
  *
  * When she says "a camp collar shirt would work here", a user who has never seen one cannot act
- * on the advice. This answers that, and nothing else: image and the words she used. No price, no
- * brand, no link, no "shop" button, no strip of alternatives to choose between. It is a
- * comprehension aid, not a storefront — which is exactly why it is a separate component from
+ * on the advice. This answers that, and nothing else: the image itself. No caption, price, brand,
+ * link, "shop" button, or strip of alternatives to choose between. It is a comprehension aid,
+ * not a storefront — which is exactly why it is a separate component from
  * `ShopProductCard` rather than a `variant` prop on it. A shared component with a flag would
  * drift back toward the storefront one field at a time.
  *
@@ -25,7 +25,6 @@
 import React from "react";
 import { View } from "react-native";
 import { ImageIcon } from "lucide-react-native";
-import { AppText as Text } from "./AppText";
 import { useTheme } from "../../theme/ThemeContext";
 import { ProductImage } from "./ProductImage";
 import type { ReferenceCard as ReferenceCardData } from "../../services/api/types";
@@ -41,18 +40,11 @@ export const REFERENCE_CARD_WIDTH = 120;
  * and the bubble runs past the bottom of the screen, burying every message after it. Shipped
  * exactly that way: an outfit reply produced an endless bubble.
  *
- * The image well is SQUARE here (the shop card's is 1.25x), and there is no price row — this
- * card is image and name and nothing else, which is the whole point of it being a separate
- * component. So the number cannot be borrowed from `shopCardHeight`; it has to come from here.
- *
- * Text block: label only (up to two 12pt lines + 6 margin). The 15pt brand line this used to
- * reserve went with the brand field — leaving it would have left a visible gap under every
- * card and pushed every bubble 15pt taller than its content.
+ * The image well is SQUARE here (the shop card's is 1.25x), with no text rows below it.
+ * So the number cannot be borrowed from `shopCardHeight`; it has to come from here.
  */
 export function referenceCardHeight(width: number = REFERENCE_CARD_WIDTH): number {
-  const imageWell = width; // square
-  const titleLines = 6 + 2 * 17;
-  return imageWell + titleLines;
+  return width;
 }
 
 export interface ReferenceCardProps {
@@ -93,13 +85,6 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
           <ImageIcon size={28} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
         )}
       </View>
-
-      <Text
-        style={{ color: colors.foreground, fontSize: 12, fontWeight: "500", marginTop: 6 }}
-        numberOfLines={2}
-      >
-        {card.item_name}
-      </Text>
     </View>
   );
 }
