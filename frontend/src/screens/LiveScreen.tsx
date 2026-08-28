@@ -1181,7 +1181,11 @@ export function LiveScreen() {
                   // the tab bar back—no one-frame vertical jump.
                   paddingBottom:
                     (sidebarContext.beatsActive ? MAIN_TAB_BAR_HEIGHT + insets.bottom : 0) +
-                    (isSessionActive ? 88 : 28),
+                    // The session buttons are absolutely positioned in the
+                    // large empty area below this stage, so merely starting a
+                    // call must not re-center the orb upward. Artifacts do use
+                    // that lower space and retain the larger safety clearance.
+                    (isSessionActive && activeArtifact ? 88 : 28),
                 }}
               >
                 <MiraOrb
