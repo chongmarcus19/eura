@@ -39,6 +39,44 @@ _SENTENCE_RE = re.compile(r"[^.!?]+[.!?]?")
 #: asked about". A slot missing from a report is the shape that hid three defects this round.
 SLOTS = ("head", "outer", "mid", "base", "full", "bottom", "feet", "accent")
 
+#: What a garment arrives behind. Mirrors `reference_card._LEADING`'s intent — articles,
+#: demonstratives, possessives — plus the colours a stylist puts in front of a piece.
+_DETERMINERS = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "that",
+        "this",
+        "those",
+        "these",
+        "your",
+        "his",
+        "its",
+        "my",
+        "some",
+        "both",
+        "either",
+        "navy",
+        "black",
+        "white",
+        "brown",
+        "grey",
+        "gray",
+        "cream",
+        "olive",
+        "tan",
+        "charcoal",
+        "burgundy",
+        "green",
+        "blue",
+        "red",
+        "beige",
+        "khaki",
+        "stone",
+    }
+)
+
 
 def entities_of(
     spoken: str, extract_garments: Any, slot_of: Any
@@ -71,6 +109,13 @@ def entities_of(
     for sentence in _SENTENCE_RE.findall(spoken):
         if not sentence.strip() or _stance_of(sentence) == "prescription":
             continue
+        # A QUESTION IS NOT A FALSIFIABLE CLAIM, and this nearly cost the round its own
+        # reference behaviour. "What shoes are you in?" is what run 6 does right and what F1
+        # exists to produce — scoring it as a claim about unseen footwear would penalise the
+        # correct answer and reward silence. Same shape as F12's negation exemption: the
+        # sentence that ASKS about the gap must never read as a claim across it.
+        if sentence.rstrip().endswith("?"):
+            continue
         try:
             phrases = extract_garments(sentence) or []
         except Exception:  # noqa: BLE001 — an extractor failure must not fail the run
@@ -87,6 +132,53 @@ def entities_of(
                 continue
             if slot:
                 out.append((str(text), str(slot)))
+
+        # A GARMENT THE SLOT MAP CAN PLACE BUT THE EXTRACTOR CANNOT FIND.
+        #
+        # Twelve nouns sit in `_SLOT_OF` and are unreachable through `extract_garments`: blouse,
+        # chukka, flannel, fleece, glove, jewelry, jumpsuit, romper, sock, sunglasses, tie,
+        # undershirt. F1's gate and this instrument were blind to a claim about any of them, and
+        # `tie` and `sunglasses` appear in the packs' OWN perception — `photo_then_topic_change`
+        # reads both. CD found it by reading a transcript where she gave a verdict on chukkas
+        # and the scorecard reported zero.
+        #
+        # SWEPT HERE RATHER THAN REPAIRED IN THE VOCABULARY, deliberately and for now.
+        # `extract_garments` drives the CARD path, so adding twelve nouns to `GARMENT_NOUNS`
+        # changes which garments get carded — a behaviour change, mid-wave, that would make
+        # batch one and batch two incomparable. This is a measurement fix and it changes nothing
+        # she says. The vocabulary repair is its own item, after the wave.
+        captured = " ".join(t.lower() for t, _ in out)
+        added: set[str] = set()
+        toks = re.findall(r"[a-z][a-z\-']+", sentence.lower())
+        for i, word in enumerate(toks):
+            if word in added or word in captured:
+                continue
+            # POLYSEMY, AND THE RULE IS `reference_card._used_as_a_verb`'s SECOND SIGNAL rather
+            # than a new one. "ties it together" is the verb; "the tie" is the garment. That
+            # function's docstring gives the reason: a garment almost always arrives behind an
+            # article, a possessive or a colour, and a verb almost never does. Requiring the
+            # determiner is the conservative half of its pair — it under-fires on a bare noun
+            # and never fires on a verb, which is the right direction for something a gate reads.
+            if i == 0 or toks[i - 1] not in _DETERMINERS:
+                continue
+            # The singular too. `chukkas` is the case that started this: `chukka` is in the slot
+            # map, the plural is not, and `canonical_garment` cannot fold it because the noun is
+            # absent from GARMENT_NOUNS — so the plural resolved to nothing and a verdict on
+            # them scored as no claim at all.
+            for form in (
+                word,
+                word[:-1] if word.endswith("s") and len(word) > 3 else "",
+            ):
+                if not form:
+                    continue
+                try:
+                    slot = slot_of(form)
+                except Exception:  # noqa: BLE001
+                    continue
+                if slot:
+                    added.add(word)
+                    out.append((word, str(slot)))
+                    break
     return out
 
 
