@@ -13,9 +13,19 @@
  * the user inside the live session and gives the image room without turning it into an offer.
  */
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Pressable, View, useWindowDimensions } from "react-native";
 import { ImageIcon, X } from "lucide-react-native";
+import Animated, {
+  Easing,
+  Extrapolation,
+  cancelAnimation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
 import { ProductImage } from "./ProductImage";
 import type { ReferenceCard as ReferenceCardData } from "../../services/api/types";
@@ -48,14 +58,66 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
   const { colors } = useTheme();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const isClosingRef = useRef(false);
+  const transition = useSharedValue(0);
   const previewWidth = Math.min(screenWidth - 32, 520);
   const previewHeight = Math.min(screenHeight * 0.72, 680);
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(transition.value, [0, 1], [0, 1], Extrapolation.CLAMP),
+  }));
+
+  const previewStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(transition.value, [0, 0.3, 1], [0, 0.86, 1], Extrapolation.CLAMP),
+    transform: [
+      { scale: interpolate(transition.value, [0, 1], [0.78, 1], Extrapolation.CLAMP) },
+      { translateY: interpolate(transition.value, [0, 1], [20, 0], Extrapolation.CLAMP) },
+    ],
+  }));
+
+  const finishClose = useCallback(() => {
+    isClosingRef.current = false;
+    setIsPreviewOpen(false);
+  }, []);
+
+  const openPreview = useCallback(() => {
+    if (!card.image_url) return;
+    isClosingRef.current = false;
+    transition.value = 0;
+    setIsPreviewOpen(true);
+    transition.value = withTiming(1, {
+      duration: 320,
+      easing: Easing.bezier(0.2, 0.8, 0.2, 1),
+    });
+  }, [card.image_url, transition]);
+
+  const closePreview = useCallback(() => {
+    if (!isPreviewOpen || isClosingRef.current) return;
+    isClosingRef.current = true;
+    transition.value = withTiming(
+      0,
+      {
+        duration: 240,
+        easing: Easing.bezier(0.4, 0, 0.6, 1),
+      },
+      (finished) => {
+        if (finished) runOnJS(finishClose)();
+      },
+    );
+  }, [finishClose, isPreviewOpen, transition]);
+
+  useEffect(
+    () => () => {
+      cancelAnimation(transition);
+    },
+    [transition],
+  );
 
   return (
     <>
       <Pressable
         style={{ width }}
-        onPress={() => setIsPreviewOpen(true)}
+        onPress={openPreview}
         disabled={!card.image_url}
         accessibilityRole={card.image_url ? "button" : "image"}
         accessibilityLabel={
@@ -89,10 +151,10 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
       <Modal
         visible={isPreviewOpen}
         transparent
-        animationType="fade"
+        animationType="none"
         presentationStyle="overFullScreen"
         statusBarTranslucent
-        onRequestClose={() => setIsPreviewOpen(false)}
+        onRequestClose={closePreview}
       >
         <Pressable
           style={{
@@ -100,53 +162,72 @@ export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceC
             alignItems: "center",
             justifyContent: "center",
             padding: 16,
-            backgroundColor: "rgba(0,0,0,0.72)",
           }}
-          onPress={() => setIsPreviewOpen(false)}
+          onPress={closePreview}
           accessibilityLabel="Close image preview"
         >
-          <Pressable
-            style={{
-              width: previewWidth,
-              height: previewHeight,
-              borderRadius: 22,
-              overflow: "hidden",
-              backgroundColor: colors.card,
-              borderWidth: 1,
-              borderColor: colors.border,
-            }}
-            onPress={(event) => event.stopPropagation()}
-            accessibilityViewIsModal
-          >
-            {card.image_url && (
-              <ProductImage
-                url={card.image_url}
-                style={{ width: "100%", height: "100%" }}
-                contentFit="contain"
-              />
-            )}
-            <Pressable
-              onPress={() => setIsPreviewOpen(false)}
-              style={{
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
                 position: "absolute",
-                top: 12,
-                right: 12,
-                width: 40,
-                height: 40,
-                borderRadius: 20,
-                alignItems: "center",
-                justifyContent: "center",
+                inset: 0,
+                backgroundColor: "rgba(0,0,0,0.72)",
+              },
+              backdropStyle,
+            ]}
+          />
+          <Animated.View
+            style={[
+              {
+                width: previewWidth,
+                height: previewHeight,
+              },
+              previewStyle,
+            ]}
+          >
+            <Pressable
+              style={{
+                flex: 1,
+                borderRadius: 22,
+                overflow: "hidden",
                 backgroundColor: colors.card,
                 borderWidth: 1,
                 borderColor: colors.border,
               }}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Close image preview"
+              onPress={(event) => event.stopPropagation()}
+              accessibilityViewIsModal
             >
-              <X size={20} color={colors.foreground} />
+              {card.image_url && (
+                <ProductImage
+                  url={card.image_url}
+                  style={{ width: "100%", height: "100%" }}
+                  contentFit="contain"
+                />
+              )}
+              <Pressable
+                onPress={closePreview}
+                style={{
+                  position: "absolute",
+                  top: 12,
+                  right: 12,
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Close image preview"
+              >
+                <X size={20} color={colors.foreground} />
+              </Pressable>
             </Pressable>
-          </Pressable>
+          </Animated.View>
         </Pressable>
       </Modal>
     </>
