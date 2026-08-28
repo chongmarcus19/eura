@@ -1872,6 +1872,17 @@ class MiraController(
                 # the ruling. The licence is one-way: no amount of evidence makes a derogatory
                 # claim about his body acceptable, so this one never goes dark beside it.
                 _rw.detect_derogatory_body_claims(final_response)
+                # HUMAN-1's counter, given the reader it needs. The GATE reads
+                # `frame_seen_this_turn` because the ruling is turn-scoped; this is the session
+                # fact — how many times she has seen him — and without a consumer it would be an
+                # incremented attribute nobody reads, which is the exact defect the ruling was
+                # fixing. The wave reads it beside the per-turn arm states.
+                try:
+                    _rw.LAST_REWRITE_CAPTURE["camera_frames_seen"] = int(
+                        getattr(self.state, "camera_frames_seen", 0) or 0
+                    )
+                except Exception:  # noqa: BLE001 — a diagnostic must never cost the turn
+                    pass
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
@@ -3170,7 +3181,11 @@ class MiraController(
         self._has_body_facts = bool(
             _kf.get("body_notes")
             or (self._tier1_memory or {}).get("recent_sessions")
-            or getattr(self.state, "camera_frames_seen", 0)
+            # HUMAN-1, TURN-SCOPED. The ruling is dark on PHOTO TURNS, not dark for the rest
+            # of the session once a photo has landed — the licence is that she can see him now.
+            # `camera_frames_seen` is a session-lifetime counter and reading it here would take
+            # the arm dark on every later text turn, which is the gap the arm exists to close.
+            or getattr(self.state, "frame_seen_this_turn", False)
         )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by

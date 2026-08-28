@@ -549,6 +549,45 @@ class TestTheCameraClauseOfTheBodyGateIsLiveNow:
         ]
         assert writes, "the clause is inert again — the body arm is live on photo turns"
 
+    def test_the_gate_is_TURN_scoped_not_session_scoped(self):
+        """The ruling is dark on PHOTO TURNS, not dark for the rest of the session once a photo
+        has landed. `camera_frames_seen` is a session-lifetime counter, so reading IT in the gate
+        would take the body arm dark on every later text turn — which is the gap the arm exists
+        to close, re-opened by the fix for a different one. The gate reads a per-turn flag."""
+        from pathlib import Path
+
+        src = (
+            Path(__file__).resolve().parents[2]
+            / "backend"
+            / "controller"
+            / "mira_controller.py"
+        ).read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        gate = code[code.index("self._has_body_facts = bool(") :][:400]
+        assert "frame_seen_this_turn" in gate
+        assert "camera_frames_seen" not in gate, (
+            "the gate reads the session-lifetime counter — the arm goes dark for the whole "
+            "session after one photo"
+        )
+
+    def test_the_flag_clears_when_the_turn_completes(self):
+        import sys
+        from pathlib import Path as _P
+
+        # This suite takes no backend imports at module level; added locally so the one test
+        # that needs the real dataclass can have it, rather than mirroring the lifecycle here.
+        sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "backend"))
+        from controller.session_state import SessionState
+
+        st = SessionState(user_id="u", session_id="s")
+        assert st.frame_seen_this_turn is False
+        st.update_frame(b"jpeg")
+        assert st.frame_seen_this_turn is True
+        st.add_to_history("how does this look", "Sharp.", ["rate_outfit"])
+        assert st.frame_seen_this_turn is False, (
+            "the arm stays dark after the photo turn ended"
+        )
+
     def test_it_is_counted_at_the_one_writer_both_prod_and_the_sim_reach(self):
         """`update_frame`, for the reason `frame_arrived_at` is written there: a camera fact
         living on the transport is a fact the harness cannot exercise, and this round has
