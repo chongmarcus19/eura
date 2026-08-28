@@ -425,22 +425,17 @@ def rewrite_snapshot() -> dict:
             final = entry.get("after")
             break
 
-        llm_chars = None
-        llm_finish = None
-        llm_cache_read = None
-        llm_cache_write = None
-        try:
-            from services.llm import persona_client as pc
-
-            call = pc.LAST_CALL_CAPTURE
-            if isinstance(call, dict):
-                llm_chars = call.get("resp_chars")
-                llm_finish = call.get("finish_reason")
-                llm_cache_read = call.get("cache_read")
-                llm_cache_write = call.get("cache_write")
-        except Exception:
-            llm_chars = None
-            llm_finish = None
+        # THE CAPTURE'S OWN COPY, taken by `begin_rewrite_capture` at capture-open.
+        #
+        # This used to read `persona_client.LAST_CALL_CAPTURE` live, and that global was
+        # NULLED by begin_rewrite_capture on the same turn — which is why llm_resp_chars and
+        # llm_finish_reason have read None in every harness artifact since I2 shipped, and why
+        # A3 reported n=0 on the cache pair. The values are copied at the one moment they are
+        # guaranteed to be this turn's; reading them live raced a shared global.
+        llm_chars = cap.get("llm_resp_chars")
+        llm_finish = cap.get("llm_finish_reason")
+        llm_cache_read = cap.get("llm_cache_read")
+        llm_cache_write = cap.get("llm_cache_write")
 
         return {
             "captured": True,

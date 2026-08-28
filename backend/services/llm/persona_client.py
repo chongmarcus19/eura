@@ -90,6 +90,18 @@ _PREFIX_HASH_CHARS = 8
 # pattern): module global, written on the live path, read by nothing on it.
 LAST_CALL_CAPTURE: dict | None = None
 
+#: Monotonic per-call counter, stamped into every capture.
+#:
+#: WHY A SEQUENCE AND NOT A CLEAR. `begin_rewrite_capture` runs AFTER the coaching call — it
+#: takes the model's response as its argument — and it used to null this global to stop a
+#: CANNED turn (no coaching call) reporting the previous turn's numbers. Correct intent,
+#: wrong mechanism: it destroyed the very call data it wanted to report, so `llm_resp_chars`
+#: and `llm_finish_reason` have read None in every harness artifact since I2 shipped.
+#:
+#: The sequence separates the two cases without destroying either: a capture whose seq the
+#: reader has not seen before is THIS turn's, and one it has already consumed is stale.
+LAST_CALL_SEQ: int = 0
+
 
 class PersonaClient:
     """Task-routed LLM client. One instance per task.
@@ -302,8 +314,10 @@ class PersonaClient:
         # Capture both messages for the harness (see LAST_CALL_CAPTURE). Read-only, guarded,
         # and first so a later raise still leaves the inputs of the failing call inspectable.
         try:
-            global LAST_CALL_CAPTURE
+            global LAST_CALL_CAPTURE, LAST_CALL_SEQ
+            LAST_CALL_SEQ += 1
             LAST_CALL_CAPTURE = {
+                "seq": LAST_CALL_SEQ,
                 "task": self.task,
                 "system_message": system_message,
                 "prompt": prompt,

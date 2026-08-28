@@ -101,30 +101,56 @@ class TestCaptureResetIsTotal:
     value is not a diagnostic.
     """
 
-    def test_the_model_call_capture_is_cleared_too(self):
-        from controller.response_rewriter import begin_rewrite_capture
+    # THE MECHANISM CHANGED AND THE PROPERTY DID NOT (board #19, 2026-08-28). These used to
+    # assert that `begin_rewrite_capture` NULLS `persona_client.LAST_CALL_CAPTURE`. It no
+    # longer does, because that clear destroyed the CURRENT turn's data too: this function
+    # runs AFTER the coaching call (`response` is the model's output), so llm_resp_chars and
+    # llm_finish_reason read None in every harness artifact from I2 until now, and A3's cache
+    # pair came back n=0 for the same reason.
+    #
+    # The property these tests exist to protect is unchanged and is what they assert now: a
+    # value from a previous turn must never be reported as this turn's. A per-call `seq`
+    # separates the two — a capture carrying a seq nobody has consumed is this turn's; one
+    # already consumed, or carrying none, is stale and is skipped.
+
+    def test_a_stale_capture_is_not_imported(self):
+        """The canned path: a turn with no coaching call at all. The previous turn's capture
+        is still in the global and must not be picked up."""
+        from controller.response_rewriter import begin_rewrite_capture, rewrite_capture
         from services.llm import persona_client
 
-        persona_client.LAST_CALL_CAPTURE = {"llm_resp_chars": 812}
-        begin_rewrite_capture("Navy blazer, dark denim.")
-        assert persona_client.LAST_CALL_CAPTURE is None
+        persona_client.LAST_CALL_CAPTURE = {"seq": 1, "resp_chars": 812}
+        begin_rewrite_capture("first turn")
+        begin_rewrite_capture("second turn, no model call")
+        assert rewrite_capture()["llm_resp_chars"] is None
 
     def test_a_stale_value_cannot_survive_into_the_next_turn(self):
         """The defect as it read on the report: a turn the model never saw, carrying a
         plausible character count from the turn before it."""
-        from controller.response_rewriter import begin_rewrite_capture
+        from controller.response_rewriter import begin_rewrite_capture, rewrite_capture
         from services.llm import persona_client
 
-        persona_client.LAST_CALL_CAPTURE = {"llm_resp_chars": 812}
+        persona_client.LAST_CALL_CAPTURE = {"resp_chars": 812}  # no seq: pre-sequence shape
         begin_rewrite_capture("Navy blazer, dark denim.")
-        chars = (persona_client.LAST_CALL_CAPTURE or {}).get("llm_resp_chars")
-        assert chars is None
+        assert rewrite_capture()["llm_resp_chars"] is None
 
-    def test_a_real_call_after_the_reset_is_still_reported(self):
-        """THE CONTROL. A reset that outlived the turn would blank every diagnostic."""
-        from controller.response_rewriter import begin_rewrite_capture
+    def test_this_turns_call_IS_reported(self):
+        """THE CONTROL, and the bug that was live for months. A capture the reader has not
+        consumed is this turn's and must reach the report — the previous mechanism blanked
+        it, so the field was structurally incapable of ever holding a value."""
+        from controller.response_rewriter import begin_rewrite_capture, rewrite_capture
         from services.llm import persona_client
 
+        persona_client.LAST_CALL_CAPTURE = {
+            "seq": 99,
+            "resp_chars": 640,
+            "finish_reason": "stop",
+            "cache_read": 16953,
+            "cache_write": 10509,
+        }
         begin_rewrite_capture("Navy blazer, dark denim.")
-        persona_client.LAST_CALL_CAPTURE = {"llm_resp_chars": 640}
-        assert persona_client.LAST_CALL_CAPTURE["llm_resp_chars"] == 640
+        cap = rewrite_capture()
+        assert cap["llm_resp_chars"] == 640
+        assert cap["llm_finish_reason"] == "stop"
+        assert cap["llm_cache_read"] == 16953
+        assert cap["llm_cache_write"] == 10509

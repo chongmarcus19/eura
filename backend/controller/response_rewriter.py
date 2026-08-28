@@ -317,6 +317,12 @@ def _blank_capture() -> dict:
         #
         # None (not "") on a turn that never reached the rewriter, matching `resp_chars_in`
         # — absent and empty are different facts and this is the field A4 reads.
+        # A3 — the model-call numbers, copied by value at capture-open. See
+        # `begin_rewrite_capture` for why they live here rather than being read live.
+        "llm_resp_chars": None,
+        "llm_finish_reason": None,
+        "llm_cache_read": None,
+        "llm_cache_write": None,
         "resp_raw": None,
         "resp_chars_in": None,
         "resp_chars_out": None,
@@ -342,6 +348,10 @@ def _blank_capture() -> dict:
 #: harness pack, every profile-injection pass — are unaffected.
 LAST_REWRITE_CAPTURE: dict = _blank_capture()
 
+#: The last `persona_client` call sequence this module has already reported. A capture whose
+#: seq matches has been consumed by a previous turn and is stale — that is the canned path.
+_LAST_CONSUMED_CALL_SEQ: int | None = None
+
 
 def begin_rewrite_capture(response: str) -> None:
     """Open a capture for one turn's post-processing chain. Called by the controller
@@ -356,17 +366,30 @@ def begin_rewrite_capture(response: str) -> None:
     # PERSONA_RESPONSE_MAX_TOKENS (150) rather than by anything a caller controls.
     LAST_REWRITE_CAPTURE["resp_raw"] = response if response is not None else None
     LAST_REWRITE_CAPTURE["resp_chars_in"] = len(response or "")
-    # I2 — CLEAR THE MODEL-CALL CAPTURE TOO (board #22 finding 7). `LAST_CALL_CAPTURE`
-    # is only written when a coaching call happens, so on a CANNED path (a commerce
-    # deflection, a handler fallback) it still held the PREVIOUS turn's numbers:
-    # `llm_resp_chars` read 242 against `resp_chars_in` of 151. That is a stale value
-    # in the exact channel I2 uses to separate a generation failure from a
-    # post-processing one — the field has to read null on a turn that never called the
-    # model, not last turn's answer.
+    # I2 — TAKE THE MODEL-CALL NUMBERS, DO NOT DESTROY THEM (board #19, 2026-08-28).
+    #
+    # This used to null `LAST_CALL_CAPTURE`, to stop a CANNED path (a commerce deflection, a
+    # handler fallback) reporting the PREVIOUS turn's numbers. The intent was right and the
+    # mechanism was not: this function runs AFTER the coaching call — `response` IS the
+    # model's output — so nulling the capture threw away the current turn's data too.
+    # `llm_resp_chars` and `llm_finish_reason` have therefore read None in every harness
+    # artifact since I2 shipped, and A3 came back n=0 on the cache pair for the same reason.
+    #
+    # The per-call SEQUENCE separates the two cases without destroying either: a capture
+    # carrying a seq this consumer has not seen is THIS turn's and is copied by value; one
+    # already consumed is stale and is skipped, which is exactly the canned path.
+    global _LAST_CONSUMED_CALL_SEQ
     try:
         from services.llm import persona_client as _pc
 
-        _pc.LAST_CALL_CAPTURE = None
+        cap = _pc.LAST_CALL_CAPTURE
+        seq = cap.get("seq") if isinstance(cap, dict) else None
+        if seq is not None and seq != _LAST_CONSUMED_CALL_SEQ:
+            _LAST_CONSUMED_CALL_SEQ = seq
+            LAST_REWRITE_CAPTURE["llm_resp_chars"] = cap.get("resp_chars")
+            LAST_REWRITE_CAPTURE["llm_finish_reason"] = cap.get("finish_reason")
+            LAST_REWRITE_CAPTURE["llm_cache_read"] = cap.get("cache_read")
+            LAST_REWRITE_CAPTURE["llm_cache_write"] = cap.get("cache_write")
     except Exception:
         pass
 
