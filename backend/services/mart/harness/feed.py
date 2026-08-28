@@ -145,7 +145,16 @@ def _rotate_picks(
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
-def _reserve_offgraph_slot(pool: list[dict], ranked: list[dict], per_need: int, reserve_per_need: int) -> list[dict]:
+def _reserve_offgraph_slot(
+    pool: list[dict],
+    ranked: list[dict],
+    per_need: int,
+    reserve_per_need: int,
+    *,
+    category: str | None = None,
+    gender: str = "",
+    breadth: dict[str, set[str]] | None = None,
+) -> tuple[list[dict], dict[str, Any] | None]:
     """Give ONE of the reserve slots to a quality-and-fit candidate the graph does not contain.
 
     WHY THIS EXISTS, AND WHY IT IS HERE AND NOT IN THE BLEND LAYER.
@@ -178,9 +187,10 @@ def _reserve_offgraph_slot(pool: list[dict], ranked: list[dict], per_need: int, 
     import utils.config as cfg
 
     if not getattr(cfg, "EURA_CATALOG_DUAL_CALL", False) or reserve_per_need < 1 or len(ranked) < per_need + 1:
-        return ranked
+        return ranked, None
 
-    from services.mart.harness.engine import _retailer_rank, _score_slug
+    from services.mart.harness.admission import admit_offgraph
+    from services.mart.harness.engine import _score_slug
 
     def _off_graph(p: Any) -> bool:
         # `_score_slug` is the engine's own brand resolver and returns "" for a brand the graph
@@ -189,22 +199,39 @@ def _reserve_offgraph_slot(pool: list[dict], ranked: list[dict], per_need: int, 
         # as `us.bape.com`), and every one of those would otherwise be miscounted as diversity.
         return not _score_slug(p)
 
-    def _qualifies(p: Any) -> bool:
-        return _off_graph(p) and _retailer_rank(p) == 0 and (p.get("price_amount") or 0) > 0
-
     if any(_off_graph(p) for p in ranked[per_need:]):
-        return ranked  # a reserve already carries one
+        return ranked, None  # a reserve already carries one
 
+    # THE ADMISSION BAR IS A POSITIVE ONE (S2). The first cut asked `_retailer_rank == 0` plus a
+    # real price — which means "not on a blocklist", and a blocklist cannot gate an open
+    # population: it admitted every storefront nobody had named yet. See `harness/admission`.
     seen = {id(p) for p in ranked}
-    candidate = next((p for p in pool if id(p) not in seen and _qualifies(p)), None)
+    rejected: list[dict[str, Any]] = []
+    candidate = None
+    for p in pool:
+        if id(p) in seen or not _off_graph(p):
+            continue
+        ok, trace = admit_offgraph(p, category=category, gender=gender, breadth=breadth)
+        if ok:
+            candidate = p
+            candidate_trace = trace
+            break
+        rejected.append({"brand": p.get("brand"), **trace})
     if candidate is None:
-        return ranked
+        # REPORTED, INCLUDING EMPTY. A reserved slot that silently stays unfilled is
+        # indistinguishable from one that had no candidate to fill it, and the two mean opposite
+        # things about whether the bar is calibrated.
+        return ranked, ({"admitted": None, "rejected": rejected[:5]} if rejected else None)
     logger.info(
-        "offgraph_reserve promoted brand=%r source=%r",
+        "offgraph_reserve promoted brand=%r source=%r signals=%s",
         candidate.get("brand"),
         candidate.get("source"),
+        candidate_trace.get("signals"),
     )
-    return [*ranked[:-1], candidate]
+    return [*ranked[:-1], candidate], {
+        "admitted": {"brand": candidate.get("brand"), **candidate_trace},
+        "rejected": rejected[:5],
+    }
 
 
 def _catalog_snapshot() -> dict[str, int] | None:
@@ -618,6 +645,15 @@ async def build_feed(
     results = await asyncio.gather(*[_run(need) for need in needs])
     catalog = _catalog_delta(catalog_before)
 
+    # MERCHANT BREADTH IS A CROSS-NEED FACT (S2). A storefront selling 15 unrelated categories is
+    # a white-label signal and a single product row cannot show it, so it is computed ONCE here
+    # over every need's pool — the only point in the drop that sees all of them — and handed down
+    # to the per-need admission check. Costs nothing: these candidates are already fetched.
+    from services.mart.harness.admission import merchant_breadth
+
+    breadth = merchant_breadth([r["products"] for r in results])
+    offgraph_reserve: list[dict[str, Any]] = []
+
     for need, res in zip(needs, results):
         # One ranked slice, split: the first `per_need` are the feed's picks, the rest are
         # reserves. Ranking already applied the no-repeat window + brand soft-demote, so a
@@ -630,7 +666,17 @@ async def build_feed(
             demote_keys,
             exclude_variants=exclude_variants,
         )
-        ranked = _reserve_offgraph_slot(res["products"], ranked, per_need, reserve_per_need)
+        ranked, _og_trace = _reserve_offgraph_slot(
+            res["products"],
+            ranked,
+            per_need,
+            reserve_per_need,
+            category=need.category,
+            gender=str((getattr(need, "user_context", None) or {}).get("gender") or ""),
+            breadth=breadth,
+        )
+        if _og_trace:
+            offgraph_reserve.append({"need": need.spec_id, "category": need.category, **_og_trace})
         picks = ranked[:per_need]
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []
@@ -1041,6 +1087,13 @@ async def build_feed(
         # indistinguishable from a broken instrument — the Pass B failure mode wearing a new hat.
         # Key PRESENCE is what separates the two: a report written before this block simply has
         # no `coverage`, and the renderer stays silent rather than inventing a zero.
+        # THE ADMISSION BAR'S OWN READ (S2). Sparse — absent when no off-graph candidate was
+        # considered at all. Present with `admitted: null` when candidates WERE considered and
+        # every one was rejected, and the reasons ride along: a reserved slot that silently stays
+        # empty is indistinguishable from one that had nothing to fill it, and those two mean
+        # opposite things about whether the bar is calibrated. Same discipline as `coverage`
+        # below — a computed zero has to be present.
+        **({"offgraph_reserve": offgraph_reserve} if offgraph_reserve else {}),
         "coverage": {
             "pool_empty": pool_empty,
             "rejection_short": rejection_short,

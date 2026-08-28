@@ -827,19 +827,31 @@ def test_carhartt_mainline_gated_to_workwear_taste_only():
 
 
 # ---------------------------------------------------------------------------
-# B4 — the off-graph reserve slot (ships with the dual call, B3)
+# B4 / S2 — the off-graph reserve slot and its POSITIVE admission bar
 # ---------------------------------------------------------------------------
 
 
-def _row(brand, source, price=120.0, title=None):
+def _row(brand, source, price=120.0, title=None, reviews=None, rating=None, image=True, engine="catalog"):
     return {
         "product_id": f"{brand}-{source}",
         "title": title or f"{brand} Overshirt",
         "brand": brand,
         "source": source,
-        "product_url": f"https://{source.replace(' ', '').lower()}/x",
+        "seller_domain": source,
+        "product_url": f"https://{source}/x",
         "price_amount": price,
+        "price_currency": "USD",
+        "image_url": "https://img/x.jpg" if image else "",
+        "reviews": reviews,
+        "rating": rating,
+        "engine": engine,
     }
+
+
+def _good_offgraph():
+    """A brand a stylist would surface: first-party (domain echoes the name) and reviewed.
+    Modelled on Drew's Boots and Bareline from CD's labelling round."""
+    return _row("Bareline", "bareline.com", price=68.0, title="Bareline Selvedge Denim", reviews=27, rating=4.9)
 
 
 @pytest.fixture
@@ -853,51 +865,94 @@ def test_offgraph_reserve_is_inert_without_the_dual_call_flag(monkeypatch):
     from services.mart.harness.feed import _reserve_offgraph_slot
 
     monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", False, raising=False)
-    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Nobody Co", "nobodyco.com")]
-    ranked = pool[:3]
-    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _good_offgraph()]
+    out, trace = _reserve_offgraph_slot(pool, pool[:3], 1, 2, category="denim")
+    assert out == pool[:3] and trace is None
 
 
 def test_offgraph_reserve_promotes_a_qualifying_candidate(_dual_on):
-    """The pool's off-graph rows sort below every graph row (engine sorts on `not in_graph`)
-    and are then cut away. This puts one back into the LAST reserve slot."""
+    """The pool's off-graph rows sort below every graph row (the engine sorts on `not in_graph`)
+    and are then cut away. This puts a QUALIFYING one back into the last reserve slot."""
     from services.mart.harness.feed import _reserve_offgraph_slot
 
-    off = _row("Nobody Has Vouched For This", "nobodyco.com")
+    off = _good_offgraph()
     pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Buck Mason", "buckmason.com"), off]
     ranked = pool[:3]
-    out = _reserve_offgraph_slot(pool, ranked, 1, 2)
+    out, trace = _reserve_offgraph_slot(pool, ranked, 1, 2, category="denim")
     assert out[0] is ranked[0], "the primary pick must never be displaced"
     assert out[-1] is off
-    assert len(out) == len(ranked)
+    assert trace["admitted"]["brand"] == "Bareline"
+    assert "first_party" in trace["admitted"]["signals"]
 
 
-def test_offgraph_reserve_requires_quality_and_fit_not_just_membership(_dual_on):
-    """Off-graph is the diagnostic, not the goal. A marketplace/resale/thin listing does not
-    qualify however off-graph it is — otherwise this trades concentration for blandness."""
-    from services.mart.harness.feed import _reserve_offgraph_slot
+def test_a_blocklist_bar_would_have_admitted_valmont_and_the_positive_bar_does_not(_dual_on):
+    """THE CASE THAT CALIBRATED THE BAR. Valmont Wear cleared first-party, price band and the
+    silhouette guard — three for three — and should not ship: EU-only, no reviews, and selling
+    15 unrelated categories. Breadth is the discriminator the other three cannot supply."""
+    from services.mart.harness.admission import admit_offgraph
 
-    marketplace = _row("Whoever", "amazon.com")
-    unpriced = _row("Someone Else", "someoneelse.com", price=0.0)
-    pool = [
-        _row("Filson", "filson.com"),
-        _row("Filson", "filson.com"),
-        _row("Filson", "filson.com"),
-        marketplace,
-        unpriced,
-    ]
-    ranked = pool[:3]
-    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+    valmont = _row("Valmont Wear", "valmontwear.com", price=124.0, title="Penny Loafers", engine="serpapi")
+    wide = {"valmontwearcom": {"suits", "watch", "socks", "bag", "sandals", "loafers"}}
+    ok, trace = admit_offgraph(valmont, category="boots_dress_shoes", breadth=wide)
+    assert ok is False and trace["rejected"] == "merchant_breadth"
+
+
+def test_geography_is_a_hard_gate_on_the_serpapi_path_only(_dual_on):
+    """Catalog already sends ships_to:{US} on every call, so re-checking a Catalog row would be a
+    second reader for one question. SerpAPI carries no geography at all — and that is the path a
+    loafer need takes, because dress_shoes has no taxonomy node."""
+    from services.mart.harness.admission import admit_offgraph
+
+    eu = _row(
+        "Somebrand", "somebrand.nl", price=124.0, title="Somebrand Loafers", reviews=30, rating=4.8, engine="serpapi"
+    )
+    ok, trace = admit_offgraph(eu, category="boots_dress_shoes")
+    assert ok is False and trace["rejected"] == "geography"
+
+    same_row_via_catalog = {**eu, "engine": "catalog"}
+    ok2, _ = admit_offgraph(same_row_via_catalog, category="boots_dress_shoes")
+    assert ok2 is True, "a Catalog row is already geography-gated at the source"
+
+
+def test_a_non_usd_price_is_also_a_geography_signal(_dual_on):
+    from services.mart.harness.admission import admit_offgraph
+
+    p = _row("Somebrand", "somebrand.com", title="Somebrand Loafers", reviews=30, rating=4.8, engine="serpapi")
+    p["price_currency"] = "EUR"
+    ok, trace = admit_offgraph(p, category="boots_dress_shoes")
+    assert ok is False and trace["rejected"] == "geography"
+
+
+def test_the_bar_is_positive_not_a_blocklist(_dual_on):
+    """A storefront nobody has named yet, with nothing to show for itself, is REJECTED — under
+    the old `_retailer_rank == 0` bar it was admitted, because that only asked whether anyone had
+    got round to blocklisting it."""
+    from services.mart.harness.admission import admit_offgraph
+    from services.mart.harness.engine import _retailer_rank
+
+    unknown = _row("Dressmezee", "dressmezee.com", price=90.0, title="Polished Presence Trousers", image=False)
+    assert _retailer_rank(unknown) == 0, "the old bar admitted this"
+    ok, trace = admit_offgraph(unknown, category="trousers")
+    assert ok is False and trace["rejected"] == "score"
+
+
+def test_an_implausible_price_is_a_hard_gate(_dual_on):
+    from services.mart.harness.admission import admit_offgraph
+
+    p = _good_offgraph()
+    p["price_amount"] = 4.0  # a $4 "selvedge denim"
+    ok, trace = admit_offgraph(p, category="denim")
+    assert ok is False and trace["rejected"] == "price_band"
 
 
 def test_offgraph_reserve_is_a_noop_when_a_reserve_already_has_one(_dual_on):
     from services.mart.harness.feed import _reserve_offgraph_slot
 
-    already = _row("Some Offgraph Brand", "someoffgraph.com")
-    other = _row("Another Offgraph", "anotheroffgraph.com")
-    pool = [_row("Filson", "filson.com"), already, _row("Buck Mason", "buckmason.com"), other]
+    already = _good_offgraph()
+    pool = [_row("Filson", "filson.com"), already, _row("Buck Mason", "buckmason.com"), _good_offgraph()]
     ranked = [pool[0], already, pool[2]]
-    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked
+    out, trace = _reserve_offgraph_slot(pool, ranked, 1, 2, category="denim")
+    assert out == ranked and trace is None
 
 
 def test_offgraph_reserve_resolves_membership_through_the_engine_not_the_brand_field(_dual_on):
@@ -906,11 +961,24 @@ def test_offgraph_reserve_resolves_membership_through_the_engine_not_the_brand_f
     brands it already had."""
     from services.mart.harness.feed import _reserve_offgraph_slot
 
-    # source/brand spelled the way the resolver misses, but it IS a graph brand
-    bape = _row("us.bape.com", "us.bape.com", title="BAPE College Mesh Cap")
+    bape = _row("us.bape.com", "us.bape.com", title="BAPE College Mesh Cap", reviews=40, rating=4.8)
     pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Buck Mason", "buckmason.com"), bape]
     ranked = pool[:3]
-    assert _reserve_offgraph_slot(pool, ranked, 1, 2) == ranked, "promoted a graph brand as diversity"
+    out, _ = _reserve_offgraph_slot(pool, ranked, 1, 2, category="tees")
+    assert out == ranked, "promoted a graph brand as diversity"
+
+
+def test_an_unfilled_slot_reports_why(_dual_on):
+    """A reserved slot that silently stays empty is indistinguishable from one that had no
+    candidate, and those mean opposite things about whether the bar is calibrated."""
+    from services.mart.harness.feed import _reserve_offgraph_slot
+
+    bad = _row("Dressmezee", "dressmezee.com", price=90.0, title="Dressmezee Tailored Trousers", image=False)
+    pool = [_row("Filson", "filson.com"), _row("Filson", "filson.com"), _row("Buck Mason", "buckmason.com"), bad]
+    out, trace = _reserve_offgraph_slot(pool, pool[:3], 1, 2, category="trousers")
+    assert out == pool[:3]
+    assert trace["admitted"] is None
+    assert trace["rejected"][0]["rejected"] == "score"
 
 
 def test_offgraph_reserve_is_actually_wired_into_build_feed(monkeypatch):
