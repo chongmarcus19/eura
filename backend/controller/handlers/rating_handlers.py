@@ -842,7 +842,7 @@ def _scope_repair(state, user_input: str) -> str:
     try:
         from controller.coaching_keywords import focal_surface, focal_target
         from controller.look_state import LookState, may_claim_outfit, repair_line, scope_covers
-        from services.mart.reference_card import slot_of
+        from services.mart.reference_card import slot_of_known
 
         st = getattr(state, "look_state", None)
         if st is None or not may_claim_outfit(st):
@@ -850,8 +850,17 @@ def _scope_repair(state, user_input: str) -> str:
         target = focal_target(user_input)
         if not target:
             return ""
-        slot = slot_of(target)
-        if scope_covers(state.get_verdict(), slot, slot_of):
+        # STRICT RESOLUTION, AND IT RESTORES THIS FUNCTION'S OWN DOCUMENTED FAILURE MODE.
+        # `slot_of` answers "full" for any garment it does not recognise, so an unresolvable
+        # focal target — "and the basketball jersey?" — resolved to `full`, found no full-body
+        # garment in the read, and fired a repair: "I can see this, but not the jersey", about
+        # a garment that may well have been in frame. `scope_covers` says under-firing is the
+        # chosen failure mode because a false "not covered" makes her refuse a question she can
+        # see the answer to — and the catch-all was producing exactly that false negative.
+        # `slot_of_known` returns None, which its `if not focal_slot: return True` guard already
+        # handles as "nothing to check".
+        slot = slot_of_known(target)
+        if scope_covers(state.get_verdict(), slot, slot_of_known):
             return ""
         # DOES NOT STAMP `look_state`, and that is the correction. Scope is a fact about THIS
         # QUESTION, not about the frame: the same photo is in-scope for "does the jacket work"
@@ -1897,6 +1906,26 @@ class RatingHandlersMixin:
         scoring is deferred, so total first-turn latency ends up roughly
         comparable to the old unconditional scoring path.
         """
+        # F1 — THE W1 GATE, WHICH THIS ARM RETURNED IN FRONT OF.
+        #
+        # `_narrate_rating_coaching` checks `_look_repair` before it lets a verdict be voiced.
+        # This arm does not go through it: on a camera-active turn control reaches here and
+        # returns a PARTIAL READ built by a persona call — which is a claim about the outfit,
+        # made on whatever the look yielded. If the reasoner had already failed, the seam W1
+        # exists to hold was bypassed on the first beat, and F1 without this is F1 plus a way
+        # around it.
+        #
+        # Case B (`_camera_partial_read_warm`) deliberately does NOT get this: its templates are
+        # a bridge — "Got it, brunch. Let me take a closer look." — and carry no claim to gate.
+        # Gating a line that asserts nothing would trade a bypass for a false repair.
+        _look_gate = _look_repair(self.state)
+        if _look_gate:
+            logger.info(
+                "[LOOK_STATE] repair spoken (occasion gate) | state=%s",
+                getattr(self.state, "look_state", None),
+            )
+            return {"response": _look_gate, "data": None}
+
         # FAST partial read — text-only persona call (~1s), NO vision ID.
         # The gpt-4o vision call takes 3-5s even at detail="low" which defeats
         # the sub-2s partial-read goal. The deep scoring (running in background)

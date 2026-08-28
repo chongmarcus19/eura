@@ -56,6 +56,7 @@ __all__ = [
     "LookState",
     "classify_look",
     "coverage_of",
+    "permitted_claim",
     "may_claim_outfit",
     "may_write_closet",
     "observation_self_reported_failure",
@@ -420,6 +421,41 @@ def coverage_of(
     if slot in _closet_slots(state, slot_of):
         return "closet_only"
     return "unknown"
+
+
+#: MAY A CURRENT-LOOK CLAIM BE MADE ABOUT AN ENTITY WITH THIS COVERAGE?
+#:
+#: This is the claim-level invariant W1's whole-observation gate could not express. `CLAIMS`
+#: above asks "did the LOOK succeed"; this asks "is there evidence for THIS garment". Run 10
+#: passed the first and fails the second, which is the entire governing diagnosis.
+#:
+#: `occluded` is False and that is not the same as silence. Partial coverage permits an
+#: explicitly SCOPED claim — run 6's "Didn't catch the shoes in that frame. Show me?" is the
+#: reference behaviour, and CD's own framing is that a scoped claim COUNTS as grounding. What
+#: this table forbids is an UNSCOPED verdict about a garment nobody saw.
+CLAIM_PERMITTED: dict[str, bool] = {
+    "visible": True,
+    "occluded": False,
+    "user_supplied": False,
+    "closet_only": False,
+    "unknown": False,
+}
+
+
+def permitted_claim(coverage: Any) -> bool:
+    """May a falsifiable claim about the CURRENT LOOK rest on this coverage?
+
+    `user_supplied` is False and it is the subtle one. He told her, so it is real evidence —
+    but it is evidence about what he SAYS he is wearing, not about the photo, and the claim
+    being gated is a claim about the frame. It may inform a hypothetical; it may not ground a
+    verdict on the look.
+
+    Unknown coverage states are REFUSED, the opposite of `may_claim_outfit`'s permissive
+    default. That default exists because muting her on an unreasoned state would look exactly
+    like the model going quiet; here the failure is the reverse — a state nobody has reasoned
+    about must not silently earn the right to make a claim.
+    """
+    return CLAIM_PERMITTED.get(str(coverage or ""), False)
 
 
 def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:

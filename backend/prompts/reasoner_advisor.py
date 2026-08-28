@@ -306,6 +306,88 @@ def _subject_lines(verdict: dict[str, Any]) -> list[str]:
     ]
 
 
+#: F6 — how many observed garments the frame block names. Bounded for the same reason
+#: `_MAX_BREAKS` is: the block is a selection, not a dump, and an unbounded list at a 30-word
+#: cap invites her to read it out. Six covers a full outfit head to toe with an accessory.
+_MAX_IN_FRAME = 6
+
+#: Per-garment attributes worth carrying, in the order a stylist would say them. `role` is
+#: omitted deliberately — it is a schema label, not a word anyone speaks.
+_GARMENT_ATTRS = ("colorway", "pattern", "material", "fit_descriptors")
+
+
+def _in_frame_lines(verdict: dict[str, Any], coverage: dict[str, str] | None = None) -> list[str]:
+    """WHAT IS IN FRAME — the observed garments, with their concrete attributes.
+
+    THIS IS THE DISCARD AUDIT'S ANSWER, AND IT MOVED THE ITEM. W4 booked "OBSERVATION plus THE
+    READ make a median of fourteen concrete terms available and she speaks two; the coaching
+    stage is discarding 93 percent". The coaching stage cannot discard what it was never shown:
+    `render_advisor_block` never read `perception.garments` at all. `_subject_lines` touches
+    only `perception["subjects"]`. Every colorway, pattern, material and fit descriptor died at
+    the PROMPT BOUNDARY, and what reached the coaching call was five judgment scalars. She was
+    compressing five phrases into two, not fourteen into two.
+
+    So this block is where F6 lives, and F1 needs the same lines for a different reason: a model
+    that cannot see WHICH garments were observed cannot scope a claim to them. Coverage labels
+    ride along for exactly that — "not in this frame" is what turns an unscoped verdict about
+    the shoes into run 6's "Didn't catch the shoes in that frame. Show me?", which is the
+    reference behaviour and which counts AS grounding rather than against it.
+    """
+    perception = verdict.get("perception")
+    if not isinstance(perception, dict):
+        return []
+    garments = [g for g in (perception.get("garments") or []) if isinstance(g, dict)]
+    if not garments:
+        return []
+
+    lines: list[str] = []
+    for garment in garments[:_MAX_IN_FRAME]:
+        desc = _clean(garment.get("description"), 60)
+        if not desc:
+            continue
+        # PER TERM, NOT PER FIELD, and the first version got this wrong. `fit_descriptors` is a
+        # LIST; joining it before the check tested "high-waisted, loose" against a description
+        # reading "grey high-waisted trousers", found no match, and re-emitted a term already
+        # in the line. At a 30-word cap a duplicated term costs a real one.
+        candidates: list[str] = []
+        for key in (*_GARMENT_ATTRS, "colors"):
+            value = garment.get(key)
+            for term in value if isinstance(value, list) else [value]:
+                term = _clean(term, 40)
+                if term:
+                    candidates.append(term)
+
+        attrs: list[str] = []
+        low = desc.lower()
+        for term in candidates:
+            # A term already inside the description is not a second term.
+            if term.lower() in low or any(term.lower() == a.lower() for a in attrs):
+                continue
+            attrs.append(term)
+        lines.append(f"  - {desc}" + (f" ({'; '.join(attrs[:3])})" if attrs else ""))
+
+    framing = perception.get("framing") if isinstance(perception.get("framing"), dict) else {}
+    missing = [str(r) for r in (framing.get("occluded") or []) if r]
+    if missing:
+        # NAMED, NOT COUNTED. "I didn't catch the shoes" is answerable; "part of the outfit was
+        # occluded" is not, and the difference is whether she can scope to the region he asked
+        # about or only gesture at a gap.
+        lines.append(
+            f"  - NOT IN THIS FRAME: {', '.join(missing[:4])}. You did not see "
+            f"{'these' if len(missing) > 1 else 'this'}. Do not judge "
+            f"{'them' if len(missing) > 1 else 'it'} — if he asks, say you did not catch "
+            f"{'them' if len(missing) > 1 else 'it'} and ask for another look."
+        )
+    if coverage:
+        stale = sorted(k for k, v in coverage.items() if v == "closet_only")
+        if stale:
+            lines.append(
+                f"  - FROM MEMORY, NOT FROM THIS PHOTO: {', '.join(stale)}. You may suggest "
+                "against these. Do not state them as what he is wearing now."
+            )
+    return lines
+
+
 def render_advisor_block(verdict: dict[str, Any] | None) -> str:
     """Render the reasoner's full structured reasoning for the coaching call.
 
@@ -327,6 +409,12 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
     subject_lines = _subject_lines(verdict)
     if subject_lines:
         sections.append("WHO THIS READ IS ABOUT:\n" + "\n".join(subject_lines))
+
+    # BEFORE the mechanical read, because it is what that read is ABOUT. A judgment arriving
+    # first is a judgment about an unnamed outfit, and she fills the gap from somewhere.
+    in_frame = _in_frame_lines(verdict)
+    if in_frame:
+        sections.append("WHAT IS IN FRAME (what OBSERVATION actually saw):\n" + "\n".join(in_frame))
 
     mechanical: list[str] = []
     inner = verdict_block.get("verdict")
@@ -377,6 +465,57 @@ FOLLOW_UP_RULE = (
     "right answer and it is not a failure.\n"
     "- Nothing above is a script. Most of it will not be said."
 )
+
+#: F9 — TARGET CONTINUITY. Appended to the follow-up injection when the turn names an aspect
+#: and no garment. Run 9: "how should a blazer fit in the shoulder" answered correctly, then
+#: "and what about sleeve length" answered about SHIRT sleeves under flannels. The inherited
+#: subject was the blazer, and the baseline answer for the same pack had mentioned the jacket
+#: cuff — so it is a regression, and it is invisible to the five-act rubric because the turn
+#: classifies as `direct_question`, which carries no target at all.
+TARGET_CONTINUITY_RULE = (
+    "THE SUBJECT OF THIS QUESTION IS THE {subject}. He did not say so — he asked about an "
+    "aspect of it, which means the thing you were both already discussing. Answer about the "
+    "{subject}. Do not switch to a different garment that has the same aspect."
+)
+
+
+def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
+    """FOLLOW_UP_RULE, plus the inherited subject when this turn did not name one.
+
+    ONE COMPOSER, TWO CALL SITES. Both follow-up injections in `selection_handlers` pass the
+    rule as a bare constant; appending the continuity line at each of them is how two spellings
+    of one answer drift apart — the same reason `focal_surface` was pulled out of `_scope_repair`.
+
+    It also ADVANCES the subject, because reading and writing it in one place is the only way
+    the two cannot disagree. A turn that names a garment moves the subject to it; a turn that
+    names an aspect inherits; a turn that names neither clears it, so a genuine change of topic
+    is not answered about a garment nobody mentioned.
+    """
+    if state is None:
+        return FOLLOW_UP_RULE
+    try:
+        from controller.coaching_keywords import inherited_subject
+
+        previous = getattr(state, "last_garment_subject", None) or ""
+        subject = inherited_subject(user_input or "", previous)
+        state.last_garment_subject = subject or None
+        # The line is only worth its words when the subject was INHERITED. If he named the
+        # garment himself the model can already see it, and repeating it spends prompt on a
+        # fact that is not in doubt.
+        if subject and subject != _clean(_focal_of(user_input), 40):
+            return FOLLOW_UP_RULE + "\n" + TARGET_CONTINUITY_RULE.format(subject=subject)
+    except Exception:  # noqa: BLE001 — continuity must never cost the turn
+        pass
+    return FOLLOW_UP_RULE
+
+
+def _focal_of(text: str) -> str:
+    try:
+        from controller.coaching_keywords import focal_target
+
+        return focal_target(text or "")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 # ---------------------------------------------------------------------------
