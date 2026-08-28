@@ -199,6 +199,12 @@ class SessionState:
     #: outlives any one photo, and clearing it on a new frame is how the inheritance would go
     #: dark on exactly the multi-turn shapes it exists for.
     last_garment_subject: str | None = None
+    #: F7 — the frame hash a verdict-derived CLAIM was last voiced about. Distinct from the
+    #: verdict's own hash: the verdict may be recomputed, superseded or never spoken, and what
+    #: this answers is "has she already given a read on these pixels". A new visual claim needs
+    #: a hash NEWER than this one, or the language asserting a new capture is the only thing
+    #: that changed.
+    last_claimed_frame_hash: str | None = None
     #: W3 — has she already said goodbye this session? A farewell repeated on a later turn is
     #: the defect `photo_cold` recorded: closure fired at turn 3 and the identical line fired
     #: again at turn 4, in answer to a new question. Session-lived, cleared with the session.

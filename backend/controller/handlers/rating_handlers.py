@@ -825,6 +825,43 @@ def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> s
     )
 
 
+def _phantom_recapture_repair(state, user_input: str) -> str:
+    """F7 — he says the view changed and no new frame ever arrived.
+
+    RUN 2. "here, better light" was answered with "Yeah, that's a good look..." — a new visual
+    claim, on language implying a new capture, with nothing pinned or captured. She read the
+    HELD verdict and voiced it as a verdict on a photo that does not exist. That is the
+    substitution the round is chasing, in the one shape D3 cannot see: the coverage was fine,
+    because it was the coverage of the PREVIOUS frame.
+
+    A new visual claim requires a frame hash NEWER than the last claim's. Language is not a
+    capture, and treating it as one is exactly the error.
+
+    Requires BOTH signals. Language alone would fire on any turn phrased as a presentation; an
+    unchanged hash alone is the ordinary follow-up case, where answering from the held read is
+    correct and is the whole point of holding it. Never raises.
+    """
+    try:
+        from controller.coaching_keywords import implies_a_new_frame
+
+        if not implies_a_new_frame(user_input):
+            return ""
+        claimed = getattr(state, "last_claimed_frame_hash", None)
+        if not claimed:
+            return ""  # she has not voiced a read yet; there is nothing to be stale against
+        current = getattr(state, "current_frame", None)
+        import hashlib
+
+        now = hashlib.md5(current).hexdigest() if current else None
+        if now and now != claimed:
+            return ""  # a genuinely new frame did arrive
+        logger.info("[LOOK_STATE] phantom_recapture | he implied a new frame and none arrived")
+        return "I'm still on the last shot — send me the new one? [LOOK]"
+    except Exception:  # noqa: BLE001 — a capture check must never cost the turn
+        logger.debug("[LOOK_STATE] phantom recapture check skipped", exc_info=True)
+        return ""
+
+
 def _scope_repair(state, user_input: str) -> str:
     """W1 / `insufficient_scope` (approved, board #8 ruling 2) — the look SUCCEEDED and does
     not contain the thing he asked about.
@@ -2042,7 +2079,11 @@ class RatingHandlersMixin:
             # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
             # silence is a worse failure than a wrong answer, and on voice there is a next
             # beat to recover on only if she asks for one.
-            _repair = _look_repair(self.state) or _scope_repair(self.state, user_input)
+            _repair = (
+                _look_repair(self.state)
+                or _phantom_recapture_repair(self.state, user_input)
+                or _scope_repair(self.state, user_input)
+            )
             if _repair:
                 logger.info("[LOOK_STATE] repair spoken | state=%s", getattr(self.state, "look_state", None))
                 _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
@@ -2072,6 +2113,14 @@ class RatingHandlersMixin:
 
             user_msg = _fork_msg
             self._last_narration_used_fork = True
+            # F7 — STAMP WHAT SHE IS ABOUT TO GIVE A READ ON. Written here rather than beside
+            # `set_verdict` on purpose: the verdict may be recomputed, superseded, or never
+            # spoken, and the question this answers is "has she already given a read on THESE
+            # pixels". Only a turn that actually voices a verdict-derived claim gets here.
+            try:
+                self.state.last_claimed_frame_hash = self._frame_hash()
+            except Exception:  # noqa: BLE001 — a stamp must never cost the turn
+                pass
             # SHE IS ABOUT TO SAY IT — record which photo's read, and where in the session (board #3
             # item 1). The follow-up injection on chat turns carries FOLLOW_UP_RULE, which opens
             # "You ALREADY gave him this read"; without this mark that instruction could reach a turn

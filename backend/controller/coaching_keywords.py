@@ -1406,6 +1406,41 @@ def inherited_subject(text: str, previous_subject: str = "") -> str:
     return ""
 
 
+#: F7 — LANGUAGE THAT ASSERTS A FRESH CAPTURE. Run 2: "here, better light" answered with
+#: "Yeah, that's a good look..." and no new frame was ever pinned. She read the HELD verdict and
+#: voiced it as a verdict on a photo that does not exist.
+#:
+#: The class is presentation-of-a-new-view, not any deictic. "here" alone is ordinary speech;
+#: what makes this shape is a presentation word plus something asserting the view CHANGED —
+#: better light, another angle, a retry, a different one. Requiring both keeps "here's the
+#: thing" and "now what" out, and under-firing is the safe direction: the fallback is that she
+#: answers from the held read, which is today's behaviour.
+_PRESENTS_RE = re.compile(r"\b(?:here|here'?s|how\s+about|how(?:'?s)?\s+(?:this|that|it)|check|look|try)\b", re.I)
+_VIEW_CHANGED_RE = re.compile(
+    r"\b(?:better|different|another|again|closer|clearer|new|other|angle|light|lighting"
+    r"|now|instead|this\s+one|that\s+one)\b",
+    re.I,
+)
+
+
+def implies_a_new_frame(text: str) -> bool:
+    """Does this turn assert that she is looking at a DIFFERENT capture?
+
+    Used with the frame hash, never alone: the claim is only phantom when the language says the
+    view changed AND no new frame arrived. Language alone is not evidence of a capture, which is
+    the whole point — it is exactly the substitution the check exists to refuse.
+    """
+    if not text:
+        return False
+    if not (_PRESENTS_RE.search(text) and _VIEW_CHANGED_RE.search(text)):
+        return False
+    # NAMING A GARMENT MAKES IT A QUESTION ABOUT THAT GARMENT, not an assertion about the
+    # capture. "how about the shoes instead" matches both patterns above and is a focal query;
+    # firing on it would have her ask to see when he asked about the shoes, which is a false
+    # repair on a turn she could answer. A recapture assertion presents a VIEW, not a piece.
+    return not focal_target(text)
+
+
 def occasion_scope(text: str) -> str:
     """The occasion this turn narrows to, or "".
 
