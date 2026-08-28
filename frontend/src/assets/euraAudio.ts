@@ -65,11 +65,13 @@ export const ONBOARDING_TIMELINES = {
       { startMs: 7985, endMs: 9270, text: "Let me see what you’re drawn to." },
     ],
   },
+  // reaction.mp3 — normalized from the shipped take so this short beat drives
+  // the speaking rings through the same 0.75 peak range as the longer clips.
   reaction: {
     envelopeStepMs: 50,
     envelope: [
-      0, 0.48, 0.52, 0, 0.1, 0.42, 0.53, 0.44, 0.36, 0.21, 0, 0, 0.21, 0.46, 0.14, 0.1, 0.51, 0.49,
-      0.5, 0.52, 0.09, 0, 0.22, 0.21, 0, 0.46, 0.47, 0.41, 0, 0, 0, 0, 0, 0,
+      0, 0.65, 0.7, 0, 0.16, 0.49, 0.75, 0.53, 0.4, 0.23, 0, 0, 0.25, 0.58, 0.18, 0.16, 0.68, 0.64,
+      0.66, 0.72, 0.14, 0, 0.25, 0.23, 0, 0.59, 0.6, 0.49, 0.09, 0, 0, 0, 0, 0,
     ],
     captions: [{ startMs: 0, endMs: 1410, text: "Okay, I can work with that." }],
   },
