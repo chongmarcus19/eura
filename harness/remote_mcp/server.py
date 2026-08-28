@@ -965,6 +965,18 @@ def run_coach(
                     "photo": fname, "folder": folder, "drive_unchecked": str(e)
                 }
 
+        # BOARD #30 — THE PERSONA HAS TO EXIST. This door accepted any string: a dry run with
+        # a name that is not in the roster validated clean, and a real run would have fired
+        # and produced something indistinguishable from the other six in a wave. Refused with
+        # the roster in the message, the way the trials refuse, and checked HERE so it costs
+        # nothing to find out.
+        try:
+            from harness.scenario import ScenarioError, available_personas, resolve_persona
+
+            persona = resolve_persona(persona)
+        except ScenarioError as e:
+            return {"error": str(e), "roster": available_personas()}
+
         # EVERY CHECK ABOVE THIS LINE IS FREE; EVERYTHING BELOW IT COSTS MONEY. The boundary is
         # deliberate and is the whole point of the flag — see the docstring.
         if dry_run:
@@ -972,6 +984,9 @@ def run_coach(
                 "dry_run": True,
                 "would_run": {
                     "persona": persona,
+                    # Named in the dry run for the same reason the trials name resolved_user_id:
+                    # a validated persona and an unvalidated one must not read the same.
+                    "persona_in_roster": True,
                     "pack": pack or None,
                     "turns": run_turns,
                     "closet": "onboarded" if onboarding else ("cold" if cold else "warm"),

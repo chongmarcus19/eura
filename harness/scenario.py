@@ -84,6 +84,38 @@ def _read_yaml(path: Path) -> dict:
     return data
 
 
+def available_personas() -> list[str]:
+    """Every persona id `run_coach` will accept, from the files on disk.
+
+    Read from the directory rather than listed, because a hand-written roster is a second
+    copy and this round has had two of those go stale. Sorted so the error message and the
+    tool listing agree on order.
+    """
+    return sorted(p.stem for p in PERSONA_DIR.glob("*.yaml"))
+
+
+def resolve_persona(persona_ref: str) -> str:
+    """The persona id, or a refusal naming the roster.
+
+    BOARD #30 — run_coach ACCEPTED A PERSONA THAT DOES NOT EXIST. A dry run with
+    `not_a_real_persona_xyz` validated clean: no refusal, no roster, nothing. That is the
+    same defect the trials carried when it burned 80 reps against an unseeded user, still
+    open on the door every pack fires through.
+
+    It is worse here than it was there. A wrong name does not fail loudly — it validates,
+    fires, and produces a run that LOOKS like the other six in the wave, which is a
+    contaminated wave nobody can see is contaminated.
+    """
+    ref = (persona_ref or "").strip()
+    if ref and (PERSONA_DIR / f"{ref}.yaml").is_file():
+        return ref
+    raise ScenarioError(
+        f"unknown persona {persona_ref!r} — the roster is {', '.join(available_personas())}. "
+        "A persona that does not exist used to validate clean and fire anyway, producing a "
+        "run indistinguishable from a real one."
+    )
+
+
 def load_persona(persona_ref: str) -> Persona:
     path = PERSONA_DIR / f"{persona_ref}.yaml"
     d = _read_yaml(path)

@@ -375,3 +375,82 @@ class TestEveryPinnedPhotoExists:
                 _pytest.skip(f"no Drive credentials on this machine: {type(e).__name__}: {e}")
             missing += [f"{folder}/{s}" for s in sorted(stems) if not any(n.startswith(s) for n in pool)]
         assert not missing, f"packs pin photos that do not exist: {missing}"
+
+
+class TestAnUnknownPersonaIsRefusedAtTheDoor:
+    """Board #30. run_coach accepted ANY string: a dry run with a name not in the roster
+    validated clean — no refusal, no roster, nothing. Same defect the trials carried when it
+    burned 80 reps against an unseeded user, still open on the door every pack fires through.
+
+    It is worse here. A wrong name does not fail loudly; it validates, fires, and produces a
+    run indistinguishable from the others in the wave, which is a contaminated wave nobody
+    can see is contaminated."""
+
+    def test_the_roster_is_read_from_disk_not_listed(self):
+        """A hand-written roster is a second copy, and this round has had two go stale."""
+        from harness.scenario import PERSONA_DIR, available_personas
+
+        assert available_personas() == sorted(p.stem for p in PERSONA_DIR.glob("*.yaml"))
+
+    def test_a_real_persona_resolves(self):
+        from harness.scenario import available_personas, resolve_persona
+
+        for pid in available_personas():
+            assert resolve_persona(pid) == pid
+
+    def test_an_unknown_persona_raises_with_the_roster_in_the_message(self):
+        import pytest as _pytest
+
+        from harness.scenario import ScenarioError, available_personas, resolve_persona
+
+        with _pytest.raises(ScenarioError) as e:
+            resolve_persona("not_a_real_persona_xyz")
+        for pid in available_personas():
+            assert pid in str(e.value)
+
+    def test_an_empty_persona_is_refused_rather_than_defaulted(self):
+        import pytest as _pytest
+
+        from harness.scenario import ScenarioError, resolve_persona
+
+        with _pytest.raises(ScenarioError):
+            resolve_persona("")
+
+    def test_run_coach_refuses_it_before_anything_is_spent(self):
+        from harness.remote_mcp import server
+
+        out = server.run_coach(persona="not_a_real_persona_xyz", pack="photo_cold", dry_run=True)
+        assert "error" in out and "roster" in out
+
+    def test_a_validated_persona_reads_differently_from_an_unvalidated_one(self):
+        """The trials' lesson applied here: a dry run that would seed correctly and one that
+        would not must not look the same."""
+        from harness.remote_mcp import server
+
+        out = server.run_coach(persona="smoke_jordan", pack="photo_cold", dry_run=True)
+        assert out["would_run"]["persona_in_roster"] is True
+
+
+class TestTheColourArmOfRule31CanOnlyFireOnOnePersona:
+    """OBSERVATION, pinned so it cannot be forgotten between waves.
+
+    `detect_personal_attribute_claims` guards its colour arm with `if not
+    has_color_analysis`. Five of the six personas seed `colors.analysis`, which sets
+    `_has_color_analysis` True, so on those five the colour half of A14 CANNOT FIRE — which
+    is precisely why `no_analysis` was built (J2, 2026-08-24).
+
+    The body arm is unaffected: no persona seeds body facts, so that half runs everywhere.
+    """
+
+    def test_only_no_analysis_leaves_the_colour_arm_live(self):
+        from harness.scenario import available_personas, load_persona
+
+        live = [p for p in available_personas() if not (load_persona(p).colors or {}).get("analysis")]
+        assert live == ["no_analysis"], live
+
+    def test_no_persona_seeds_body_facts_so_the_body_arm_runs_everywhere(self):
+        from harness.scenario import available_personas, load_persona
+
+        for pid in available_personas():
+            kf = load_persona(pid).known_facts or {}
+            assert not [k for k in kf if "body" in k.lower() or "proportion" in k.lower()]
