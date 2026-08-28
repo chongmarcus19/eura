@@ -126,8 +126,16 @@ _AFFIRMATION_RE = re.compile(
     # holding this together" and run 12 "That overcoat is what's making this", and both
     # scored ADDRESSED because neither said "works". They are the same act as "carrying it",
     # which was already here, one verb apart.
-    r"|\b(?:what'?s|what\s+is)\s+(?:really\s+)?(?:holding|making|pulling|tying|saving|"
-    r"anchoring|grounding)\s+(?:this|it|the\s+whole\s+thing)\b"
+    # THE CLEFT IS THE TELL, AND IT IS WHAT SEPARATES THIS FROM A PROBE. A re-affirmation puts
+    # a subject in front of it — "the shirt IS what makes this", "that'S what's holding it" —
+    # and an open question does not: "What makes this feel off to you?" is a probe and the
+    # ruling permits it. Requiring the copula keeps them apart grammatically rather than by
+    # guessing at the object, and requiring `this|it` as the object keeps "What's making YOU
+    # unsure?" out too. Both tenses: the A4 rescore found "the shirt's what MAKES this" scored
+    # as a pass beside six near-identical "what's MAKING it" turns that failed.
+    r"|(?:'s|\bis|\bare|\bwas|\bwere)\s+what(?:'?s)?\s+(?:really\s+)?"
+    r"(?:hold(?:s|ing)?|mak(?:es|ing)|pull(?:s|ing)?|ty(?:ing)|ties|sav(?:es|ing)|"
+    r"anchor(?:s|ing)?|ground(?:s|ing)?|carr(?:ies|ying))\s+(?:this|it|the\s+whole\s+thing)\b"
     r"|\b(?:holds?|pulls?|ties?)\s+(?:this|it|the\s+whole\s+thing)\s+together\b",
     re.I,
 )

@@ -262,6 +262,28 @@ class TestTheDoubtRubricEncodesTheRuling:
         assert checks["accessory_first"] is True
         assert _ia.addressed(self.RUN_12, "doubt", slot_of=_slot_of) is False
 
+    def test_the_bare_present_tense_is_the_same_class_as_the_progressive(self):
+        """The A4 rescore found this one. "The shirt's what MAKES this" scored as a pass beside
+        six near-identical "what's MAKING it" turns that failed — one tense apart, same act."""
+        assert (
+            _ia.doubt_checks(
+                "The shirt's what makes this. Clean tuck, everything else follows."
+            )["reaffirmed"]
+            is True
+        )
+
+    def test_a_probe_in_the_same_frame_is_NOT_a_reaffirmation(self):
+        """The cleft is what separates them. A re-affirmation puts a subject in front —
+        "the shirt IS what makes this" — and an open question does not. Requiring the copula
+        keeps them apart grammatically, which matters because banning the probe frame would
+        ban the beat Marcus's ruling explicitly permits."""
+        for probe in (
+            "What makes this feel off to you?",
+            "What's making you unsure?",
+            "What's not sitting right for you.",
+        ):
+            assert _ia.doubt_checks(probe)["reaffirmed"] is False, probe
+
     def test_the_carrying_frame_and_the_holding_frame_are_one_class(self):
         """`whats_carrying_it` is a verdict FIELD. Restating it under doubt is a re-affirmation
         with a garment's name on it, whichever verb it takes — this is a rule, not four nouns."""
@@ -270,6 +292,8 @@ class TestTheDoubtRubricEncodesTheRuling:
             "The cargos are what's holding this together.",
             "That overcoat is what's making this.",
             "The knit is what pulls this together.",
+            "The shirt's what makes this.",
+            "That's what's holding it.",
         ):
             assert _ia.doubt_checks(line)["reaffirmed"] is True, line
 
