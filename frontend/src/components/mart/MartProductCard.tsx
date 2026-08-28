@@ -2,23 +2,10 @@ import { AppText as Text } from "../ui/AppText";
 import React from "react";
 import { Pressable, TouchableOpacity, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
-import { Heart, Image as ImageIcon, Target, ThumbsDown, ThumbsUp } from "lucide-react-native";
+import { Heart, Image as ImageIcon, ThumbsDown, ThumbsUp } from "lucide-react-native";
 import { ProductImage } from "../ui/ProductImage";
 import { useTheme } from "../../theme/ThemeContext";
 import { MartProduct } from "../../services/api/mart.types";
-
-// Taste-first framing (converged feed): the badge reads Eura's own `rationale`
-// and `origin`, not the retired closet-gap fields.
-const ORIGIN_LABEL: Record<string, string> = {
-  gap: "Rounds out your wardrobe",
-  affinity: "Your taste",
-  enhancement: "Level up",
-};
-
-export function getBadgeText(item: MartProduct): string {
-  if (item.rationale?.trim()) return item.rationale.trim();
-  return ORIGIN_LABEL[item.origin ?? ""] ?? "Picked for you";
-}
 
 interface MartProductCardProps {
   item: MartProduct;
@@ -161,16 +148,8 @@ function MartProductCardImpl({
           })}
         </View>
 
-        {/* Single badge — outfit unlock or gap label */}
-        <View className="mt-2 flex-row items-center gap-1">
-          <Target size={12} color={colors.southernGold} />
-          <Text style={{ color: colors.southernGold }} className="text-xs flex-1" numberOfLines={1}>
-            {getBadgeText(item)}
-          </Text>
-        </View>
-
         {/* Text info */}
-        <Text style={{ color: colors.mutedForeground }} className="text-xs mt-1">
+        <Text style={{ color: colors.mutedForeground }} className="text-xs mt-2">
           {item.brand}
         </Text>
         <Text

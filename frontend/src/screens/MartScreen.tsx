@@ -81,9 +81,8 @@ function pluralize(cat: string): string {
   return PLURAL_MAP[lower] ?? (lower.endsWith("s") ? lower : `${lower}s`);
 }
 
-// Taste-first framing (converged feed): the badge/detail read Eura's own `rationale`
-// and `origin`, not the retired closet-gap fields. ORIGIN_LABEL and getBadgeText live
-// in components/mart/MartProductCard, alongside the card that renders them.
+// Product details use Eura's own `rationale` and `origin`, not the retired
+// closet-gap fields. The grid itself intentionally stays focused on product info.
 
 function getDetailText(item: MartProduct): string {
   if (item.rationale?.trim()) return item.rationale.trim();
