@@ -499,6 +499,37 @@ EURA_MART_REGISTER_TOWARD = os.getenv("EURA_MART_REGISTER_TOWARD", "").strip().l
     "on",
 )
 
+# EURA_MART_RATIONALE_CATEGORY_LEVEL (board 47, Wahab ruling — fix option c).
+#
+# THE DEFECT. A need's `rationale` is written by the LLM BEFORE any product exists
+# (`need_generator._to_spec`), copied verbatim onto the card, and never re-read. A generated need
+# carries `constraints={"currency": "USD"}` and nothing else, so an attribute like "camel" or
+# "fine merino" lives in exactly two places: the QUERY, which is a retrieval BIAS that SerpAPI and
+# Catalog are free to ignore, and the RATIONALE, which is a PROMISE to the user. MEASURED across
+# two arms of a cole drop: promises the product then contradicted on garment subtype, colour and
+# pattern, and 18 fabric promises the deterministic classes could not even check.
+#
+# THE FIX, and it is the cheap half of the three that were scoped. Not constraining retrieval
+# (which empties pools — the reason colour was left unconstrained in the first place), and not
+# rewriting the rationale after selection (which is the expensive one and touches coaching voice).
+# Just stop promising what retrieval was never asked to enforce: say why this CATEGORY suits his
+# taste, not which exact attributes will arrive.
+#
+# THE QUERY IS UNTOUCHED AND MUST STAY THAT WAY. "waxed cotton field jacket" is still the search
+# string; only the sentence the user reads stops repeating it. Narrowing the query would trade a
+# copy defect for a retrieval one.
+#
+# DEFAULT ON, which departs from the workstream's own "every step gets its own flag, default off"
+# rule. Deliberate and flagged on the board: Wahab ruled this SHIPS for TestFlight, so a default-off
+# flag would mean it does not. The flag exists so it stays a one-env-var revert, not so it stays
+# dark.
+EURA_MART_RATIONALE_CATEGORY_LEVEL = os.getenv("EURA_MART_RATIONALE_CATEGORY_LEVEL", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 EURA_MART_MAX_PER_BRAND_ONE = os.getenv("EURA_MART_MAX_PER_BRAND_ONE", "").strip().lower() in (
     "1",
     "true",

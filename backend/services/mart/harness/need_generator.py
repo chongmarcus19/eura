@@ -1086,7 +1086,43 @@ def build_generation_prompt(
         f'is the one reading this. "your APC denim", never "his APC denim".\n'
         f"- Talk like a friend who knows his taste, not like a stylist presenting a curation. No "
         f"performance, no 'curated', no 'aesthetic profile', no 'pieces that complement'.\n\n"
-        f"Also write ONE `drop_summary`: a single sentence, to him, about what you picked this "
+        # RATIONALE SCOPE — board 47, Wahab ruling (fix option c). Appended INSIDE the VOICE block
+        # because it is a constraint on the same output, and placed before `drop_summary` so the
+        # summary rules read as a separate instruction rather than as an exception to this one.
+        #
+        # The rationale is written BEFORE any product exists and is never re-read, and a generated
+        # need carries no attribute constraints at all — so every attribute in this sentence is a
+        # promise nothing downstream was asked to keep. MEASURED on a cole drop, both arms: a
+        # "camp cap" answered with a trucker cap, a "cream wide-leg" answered in brown, an
+        # "ecru" tee answered in navy, and three cards delivering a pattern into copy that implied
+        # solid. The copy was not wrong about the category once.
+        #
+        # So the sentence keeps the half retrieval can honour — WHY THIS CATEGORY, in his taste —
+        # and drops the half it cannot. The QUERY is deliberately untouched two rules above and
+        # still asks for "waxed cotton field jacket": the bias stays, only the promise goes.
+        + (
+            (
+                "WHAT A `rationale` MAY AND MAY NOT PROMISE:\n"
+                "- Say why THIS KIND OF THING suits him, and why now. That is the whole job.\n"
+                "- Do NOT name the colour, the fabric, the weight, the cut, the wash, the pattern, "
+                "or the sub-style of the item you are proposing. You are choosing a category for "
+                "him, not describing a product — the actual product is found afterwards and will "
+                "not match your description.\n"
+                "- You MAY describe things he ALREADY OWNS in as much detail as you like. The rule "
+                "is only about the thing being offered.\n"
+                'GOOD: "A tee that fits the workwear direction you\'ve been going."\n'
+                "GOOD: \"You wear those boots constantly, so a second pair for the days they're "
+                'drying out."\n'
+                'GOOD: "Nothing in your rotation covers a cold morning right now."\n'
+                'BAD:  "An ecru heavyweight cotton tee with chest pockets."  (four promises)\n'
+                'BAD:  "A clean structured coat in camel."  (colour + cut)\n'
+                'BAD:  "A thin tan leather belt."  (cut + colour)\n'
+                'BAD:  "Ripstop utility trousers in a straight cut."  (fabric + sub-style + cut)\n\n'
+            )
+            if _rationale_is_category_level()
+            else ""
+        )
+        + f"Also write ONE `drop_summary`: a single sentence, to him, about what you picked this "
         f"time and roughly why. Specific enough that he could push back on it (\"actually I don't "
         f'like earth tones", "my budget is lower") — so name the actual things and any budget you '
         f"stuck to.\n"
@@ -1200,6 +1236,14 @@ def _coerce_need(
         origin=origin,
         rationale=(d.get("rationale") or "").strip(),
     )
+
+
+def _rationale_is_category_level() -> bool:
+    """Board 47. Read at CALL time, not import time, so a test or an env flip takes effect without
+    re-importing this module — the same door `mart_mcp`'s preset uses to swap flags per arm."""
+    import utils.config as cfg
+
+    return bool(getattr(cfg, "EURA_MART_RATIONALE_CATEGORY_LEVEL", True))
 
 
 def _record_taste_resolution(profile: dict[str, Any], trace: dict[str, Any] | None) -> None:
