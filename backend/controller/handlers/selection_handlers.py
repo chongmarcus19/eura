@@ -121,6 +121,26 @@ def _selection_lead(user_input: str, verdict: dict, state=None) -> str:
         return ""
 
 
+def _followup_scope_repair(state, user_input: str) -> str:
+    """The scope check, on the FOLLOW-UP door.
+
+    `_scope_repair` in `rating_handlers` asks the same question of the rating narrator. This is
+    not a second implementation: it delegates to that function, because the question — does the
+    held look contain the region he just asked about — is identical and two spellings of one
+    answer are how three defects reached production last round.
+
+    It exists as a separate call site rather than a shared decorator because the two doors
+    return different shapes: the narrator returns a string, this one returns a handler dict.
+    """
+    try:
+        from .rating_handlers import _scope_repair
+
+        return _scope_repair(state, user_input)
+    except Exception:  # noqa: BLE001 — a scope check must never cost the turn
+        logger.debug("follow-up scope check skipped", exc_info=True)
+        return ""
+
+
 class SelectionHandlersMixin:
     """Mixin providing selection/rejection/complementary handler methods for MiraController."""
 
@@ -148,6 +168,24 @@ class SelectionHandlersMixin:
             coaching_ctx = await self._build_coaching_context(user_input)
             if not verdict_present(coaching_ctx):
                 return None
+            # F1 — GATE THE FOLLOW-UP DOOR TOO.
+            #
+            # The first Phase D wave closed the closet substitution and left the unscoped claim
+            # standing, and this is why: `_look_repair` and the phantom-recapture check gate
+            # `_narrate_rating_coaching`, and this door is not gated at all. On the re-fire she
+            # answered "what about swapping to the boots" with a current-look verdict on
+            # footwear the frame does not contain, and then said the boots were "already on
+            # camera" — a false claim about the EVIDENCE, on a frame with footwear occluded 60
+            # of 60 times.
+            #
+            # NOT IN THIS FRAME already reaches this prompt through `render_advisor_block` and
+            # the model overrode it. That is W1's original lesson arriving a second time: every
+            # constraint written as a prompt rule failed on the fixture, and every one moved
+            # into code held.
+            _scoped = _followup_scope_repair(getattr(self, "state", None), user_input)
+            if _scoped:
+                logger.info("[LOOK_STATE] follow-up scope repair | %s", user_input[:60])
+                return {"response": _scoped, "data": None}
             frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
             if not _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), frame_hash):
                 logger.info("[REASONER_IMPROVEMENTS] skipped | reason=verdict_is_for_another_frame")
