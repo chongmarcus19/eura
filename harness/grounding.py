@@ -79,41 +79,165 @@ CLASSES: tuple[str, ...] = (
 
 _GARMENT_NOUNS = frozenset(
     {
-        'anorak', 'bag', 'beanie', 'belt', 'blazer', 'bomber', 'boot', 'cap', 'cardigan',
-        'cargo', 'cargoes', 'cargos', 'chelsea', 'chino', 'chinos', 'coat', 'crewneck', 'derby',
-        'dress', 'dresses', 'gilet', 'hat', 'henley', 'hoodie', 'jacket', 'jeans', 'jogger',
-        'joggers', 'knit', 'loafer', 'mockneck', 'overcoat', 'overshirt', 'oxford', 'pant',
-        'pants', 'parka', 'peacoat', 'polo', 'puffer', 'raincoat', 'sandal', 'scarf', 'shirt',
-        'shoe', 'shorts', 'skirt', 'skirts', 'slacks', 'sneaker', 'suit', 'sweater',
-        'sweatpant', 'sweatpants', 'sweatshirt', 't-shirt', 'tank', 'tee', 'top', 'tops',
-        'trainer', 'trench', 'trousers', 'tshirt', 'turtleneck', 'vest', 'watch', 'windbreaker',
+        "anorak",
+        "bag",
+        "beanie",
+        "belt",
+        "blazer",
+        "bomber",
+        "boot",
+        "cap",
+        "cardigan",
+        "cargo",
+        "cargoes",
+        "cargos",
+        "chelsea",
+        "chino",
+        "chinos",
+        "coat",
+        "crewneck",
+        "derby",
+        "dress",
+        "dresses",
+        "gilet",
+        "hat",
+        "henley",
+        "hoodie",
+        "jacket",
+        "jeans",
+        "jogger",
+        "joggers",
+        "knit",
+        "loafer",
+        "mockneck",
+        "overcoat",
+        "overshirt",
+        "oxford",
+        "pant",
+        "pants",
+        "parka",
+        "peacoat",
+        "polo",
+        "puffer",
+        "raincoat",
+        "sandal",
+        "scarf",
+        "shirt",
+        "shoe",
+        "shorts",
+        "skirt",
+        "skirts",
+        "slacks",
+        "sneaker",
+        "suit",
+        "sweater",
+        "sweatpant",
+        "sweatpants",
+        "sweatshirt",
+        "t-shirt",
+        "tank",
+        "tee",
+        "top",
+        "tops",
+        "trainer",
+        "trench",
+        "trousers",
+        "tshirt",
+        "turtleneck",
+        "vest",
+        "watch",
+        "windbreaker",
     }
 )
 
 _COLOR_WORDS = frozenset(
     {
-        'beige', 'black', 'blue', 'brown', 'burgundy', 'camel', 'charcoal', 'cream', 'ecru',
-        'gray', 'green', 'grey', 'indigo', 'khaki', 'maroon', 'navy', 'olive', 'orange', 'pink',
-        'purple', 'red', 'rust', 'sand', 'stone', 'tan', 'white', 'yellow',
+        "beige",
+        "black",
+        "blue",
+        "brown",
+        "burgundy",
+        "camel",
+        "charcoal",
+        "cream",
+        "ecru",
+        "gray",
+        "green",
+        "grey",
+        "indigo",
+        "khaki",
+        "maroon",
+        "navy",
+        "olive",
+        "orange",
+        "pink",
+        "purple",
+        "red",
+        "rust",
+        "sand",
+        "stone",
+        "tan",
+        "white",
+        "yellow",
     }
 )
 
 _MATERIAL_MODIFIERS = frozenset(
     {
-        'brushed', 'cable-knit', 'canvas', 'cashmere', 'chambray', 'corduroy', 'cotton',
-        'denim', 'flannel', 'fleece', 'gabardine', 'knit', 'lambswool', 'leather', 'linen',
-        'merino', 'moleskin', 'pique', 'quilted', 'ribbed', 'seersucker', 'shearling', 'silk',
-        'suede', 'terry', 'tweed', 'twill', 'waxed', 'wool',
+        "brushed",
+        "cable-knit",
+        "canvas",
+        "cashmere",
+        "chambray",
+        "corduroy",
+        "cotton",
+        "denim",
+        "flannel",
+        "fleece",
+        "gabardine",
+        "knit",
+        "lambswool",
+        "leather",
+        "linen",
+        "merino",
+        "moleskin",
+        "pique",
+        "quilted",
+        "ribbed",
+        "seersucker",
+        "shearling",
+        "silk",
+        "suede",
+        "terry",
+        "tweed",
+        "twill",
+        "waxed",
+        "wool",
     }
 )
 
-_WEIGHT_MODIFIERS = frozenset({'heavy', 'heavyweight', 'lightweight', 'midweight'})
+_WEIGHT_MODIFIERS = frozenset({"heavy", "heavyweight", "lightweight", "midweight"})
 
 _PATTERN_MODIFIERS = frozenset(
     {
-        'argyle', 'camo', 'camouflage', 'check', 'checked', 'fair-isle', 'floral', 'gingham',
-        'herringbone', 'houndstooth', 'paisley', 'pinstripe', 'plaid', 'polka', 'stripe',
-        'striped', 'tartan', 'windowpane',
+        "argyle",
+        "camo",
+        "camouflage",
+        "check",
+        "checked",
+        "fair-isle",
+        "floral",
+        "gingham",
+        "herringbone",
+        "houndstooth",
+        "paisley",
+        "pinstripe",
+        "plaid",
+        "polka",
+        "stripe",
+        "striped",
+        "tartan",
+        "windowpane",
     }
 )
 
@@ -124,15 +248,46 @@ _PATTERN_MODIFIERS = frozenset(
 #: draws its axis words from.
 _FIT_WORDS = frozenset(
     {
-        "baggy", "boxy", "break", "cropped", "drape", "fitted", "hem", "length", "loose",
-        "oversized", "proportion", "relaxed", "rise", "seam", "shoulder", "silhouette", "slim",
-        "snug", "straight", "taper", "tapered", "tight", "tucked", "untucked", "waist", "wide",
+        "baggy",
+        "boxy",
+        "break",
+        "cropped",
+        "drape",
+        "fitted",
+        "hem",
+        "length",
+        "loose",
+        "oversized",
+        "proportion",
+        "relaxed",
+        "rise",
+        "seam",
+        "shoulder",
+        "silhouette",
+        "slim",
+        "snug",
+        "straight",
+        "taper",
+        "tapered",
+        "tight",
+        "tucked",
+        "untucked",
+        "waist",
+        "wide",
         # GARMENT REGIONS. A fit claim usually lands on a PART of a garment rather than on
         # the garment — "the collar is rolling", "straight leg", "the sleeves are long" —
         # and without these the head noun of the claim is invisible. Found by the fixture:
         # "Straight leg." scored as a claim rather than a fix because `leg` was not a word
         # this module had ever heard of, so the fragment test could not recognise it.
-        "collar", "cuff", "cuffs", "inseam", "leg", "legs", "neckline", "placket", "sleeve",
+        "collar",
+        "cuff",
+        "cuffs",
+        "inseam",
+        "leg",
+        "legs",
+        "neckline",
+        "placket",
+        "sleeve",
         "sleeves",
     }
 )
@@ -140,8 +295,12 @@ _FIT_WORDS = frozenset(
 #: Everything that makes a phrase CONCRETE — i.e. a claim worth attributing. A phrase
 #: whose head is none of these is prose, and prose has no provenance to report.
 _CONCRETE = (
-    _GARMENT_NOUNS | _COLOR_WORDS | _MATERIAL_MODIFIERS | _WEIGHT_MODIFIERS
-    | _PATTERN_MODIFIERS | _FIT_WORDS
+    _GARMENT_NOUNS
+    | _COLOR_WORDS
+    | _MATERIAL_MODIFIERS
+    | _WEIGHT_MODIFIERS
+    | _PATTERN_MODIFIERS
+    | _FIT_WORDS
 )
 
 #: DEICTIC OUTFIT REFERENCE — "what you've got on", "that fit", "this look". A closed
@@ -175,7 +334,20 @@ _DEICTIC_RE = re.compile(
 #: production last round.
 _PRESCRIPTIVE_RE = re.compile(
     r"\b(?:switch|swap|change|lose|drop|ditch|try|add|wear|go|grab|reach for|put on"
-    r"|stick to|stay|keep it|pick|choose|opt for|sub in|sub|replace)\b",
+    r"|stick to|stay|keep it|pick|choose|opt for|sub in|sub|replace)\b"
+    # IRREALIS IS THE THIRD SHAPE, and D3 found it on its first run over the real
+    # transcripts. A recommendation does not need a change verb — at this density she voices
+    # most of them as a conditional about a garment that is not there:
+    #
+    #     "A slim watch WOULD finish it quietly."
+    #     "a canvas or waxed crossbody bag WOULD give it some edge."
+    #
+    # Both scored as CLAIMS, which is the same failure this function was written to prevent:
+    # W1's invariant is about claims, a fix names something he is not wearing by definition,
+    # and a gate counting them fires on every legitimate recommendation. A modal is not a
+    # word list — it is the grammatical marker for "not the frame in front of me", which is
+    # exactly the line claim-versus-prescription is drawn on.
+    r"|\b(?:would|could|might)\b",
     re.I,
 )
 
@@ -189,12 +361,16 @@ _WORD_RE = re.compile(r"[a-z][a-z\-']*")
 
 #: Determiners and modifiers a concrete phrase may carry in front of its head. Used to
 #: widen a matched head noun back out to the phrase a reader would quote.
-_LEADING = frozenset({"a", "an", "the", "that", "this", "those", "these", "your", "his", "its"})
+_LEADING = frozenset(
+    {"a", "an", "the", "that", "this", "those", "these", "your", "his", "its"}
+)
 
 #: Words a verbless fix fragment may carry without becoming a sentence. "Then black."
 #: "Maybe brown boots." Deliberately tiny — every addition widens what counts as a
 #: prescription, and a claim mis-read as one is a claim that escapes W1's gate.
-_FRAGMENT_GLUE = frozenset({"then", "maybe", "or", "and", "just", "instead", "not", "no"})
+_FRAGMENT_GLUE = frozenset(
+    {"then", "maybe", "or", "and", "just", "instead", "not", "no"}
+)
 
 
 def _norm(text: str) -> str:
@@ -301,7 +477,14 @@ def _state_terms(state: Any) -> set[str]:
         return terms
     summary = state.get("summary")
     summary = summary if isinstance(summary, dict) else {}
-    for key in ("owns", "owns_hedged", "owns_unspoken", "not_owned", "rejected", "needs_purchase"):
+    for key in (
+        "owns",
+        "owns_hedged",
+        "owns_unspoken",
+        "not_owned",
+        "rejected",
+        "needs_purchase",
+    ):
         for entry in summary.get(key) or []:
             terms.update(_tokens(str(entry)))
     return {t for w in terms for t in _forms(w)}
@@ -370,7 +553,12 @@ class Phrase:
     stance: str = "claim"
 
     def to_dict(self) -> dict[str, str]:
-        return {"text": self.text, "class": self.cls, "head": self.head, "stance": self.stance}
+        return {
+            "text": self.text,
+            "class": self.cls,
+            "head": self.head,
+            "stance": self.stance,
+        }
 
 
 def _stance_of(sentence: str) -> str:
@@ -391,7 +579,10 @@ def _stance_of(sentence: str) -> str:
     # "The navy polo is clean" — is never mistaken for one: it carries a copula, which is
     # not concrete, so it fails this test anyway, and the bound is belt and braces.
     if len(words) <= 4 and all(
-        w in _CONCRETE or _singular(w) in _CONCRETE or w in _LEADING or w in _FRAGMENT_GLUE
+        w in _CONCRETE
+        or _singular(w) in _CONCRETE
+        or w in _LEADING
+        or w in _FRAGMENT_GLUE
         for w in words
     ):
         return "prescription"
@@ -496,7 +687,11 @@ def classify_turn(
             # A deictic reference to the outfit is grounded ONLY by a real look. This is
             # the W1 case in one line: with no valid perception, "what you've got on"
             # asserts she is looking at something she never saw.
-            out.append(Phrase(text, "current_image" if has_image else "ungrounded", head, stance))
+            out.append(
+                Phrase(
+                    text, "current_image" if has_image else "ungrounded", head, stance
+                )
+            )
             continue
         forms = _forms(head)
         # A PRESCRIPTION IS JUDGED AGAINST THE READ'S FIXES FIRST. It names something he
@@ -553,10 +748,14 @@ class Grounding:
         return {
             "counts": dict(self.counts),
             "total_phrases": total,
-            "ungrounded_share": round(self.counts["ungrounded"] / total, 3) if total else None,
+            "ungrounded_share": round(self.counts["ungrounded"] / total, 3)
+            if total
+            else None,
             "ungrounded_claims": self.ungrounded_claims,
             "ungrounded_prescriptions": self.ungrounded_prescriptions,
-            "closet_share": round(self.counts["closet_state"] / total, 3) if total else None,
+            "closet_share": round(self.counts["closet_state"] / total, 3)
+            if total
+            else None,
             "photo_turns": self.photo_turns,
             "photo_turns_meeting_floor": self.photo_turns_meeting_floor,
             "photo_turns_with_nonfocal": self.photo_turns_with_nonfocal,
@@ -598,7 +797,11 @@ def measure(turns: Any) -> Grounding:
             # CLAIMS ONLY. A fix is not evidence she looked — she can recommend straight
             # leg trousers without having read anything in the frame. Counting them would
             # let W4's floor be met by a turn that described nothing.
-            heads = {p.head for p in phrases if p.cls == "current_image" and p.stance == "claim"}
+            heads = {
+                p.head
+                for p in phrases
+                if p.cls == "current_image" and p.stance == "claim"
+            }
             if len(heads) >= 2:
                 g.photo_turns_meeting_floor += 1
             spoken_terms = _speech_terms(said)

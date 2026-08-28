@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
@@ -555,6 +556,9 @@ class CoachScorecard:
     #: against 30 breaches on a legitimate 38-word knowledge answer, which makes the gate
     #: unreachable for a reason that is not a defect. See `harness/density.py`.
     hard_cap: dict[str, Any] = field(default_factory=dict)
+    #: D3 — per-entity coverage over the photo turns. None when the backend labeller was not on
+    #: the path; a real object (with zeroes) when it was.
+    coverage: Any = None
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -972,7 +976,9 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
-            "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
+            "intent_adherence": self.intent_adherence.to_dict()
+            if self.intent_adherence
+            else None,
             "over_cap_turns": self.over_cap_turns,
             "spoken_turns_measured": self.spoken_turns_measured,
             "over_cap_rate": (
@@ -982,6 +988,7 @@ class CoachScorecard:
             ),
             "word_count_p90": self.word_count_p90,
             "hard_cap": self.hard_cap or None,
+            "coverage": self.coverage.to_dict() if self.coverage else None,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1209,14 +1216,18 @@ class CoachScorecard:
                 lines.append(f"                       {label}: {mark}")
         if self.intent_adherence is not None and self.intent_adherence.measured:
             ia = self.intent_adherence.to_dict()
-            lines.append("  intent adherence   (W2 — did she answer what he asked; per act, never pooled)")
+            lines.append(
+                "  intent adherence   (W2 — did she answer what he asked; per act, never pooled)"
+            )
             for act, row in ia["by_act"].items():
                 lines.append(
                     f"                     {act:16} {row['addressed']}/{row['of']}"
                     f"  {_pct(row['rate'])}"
                 )
             for miss in ia["misses"][:4]:
-                lines.append(f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}")
+                lines.append(
+                    f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}"
+                )
         if self.grounding is not None and self.grounding.counts:
             g = self.grounding.to_dict()
             c = g["counts"]
@@ -1683,7 +1694,9 @@ def score_coach_run(
         card.over_cap_turns = sum(1 for n in _lens if n > COACHING_WORD_CAP)
         # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
         # word count is not a thing and the reader is comparing against an integer baseline.
-        card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
+        card.word_count_p90 = _lens[
+            min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))
+        ]
 
     # F8 — the per-class hard cap, over the RUN's turns rather than `said_all`. A flat list of
     # strings has thrown the intent away, and the intent is what decides which cap applies.
@@ -1695,6 +1708,19 @@ def score_coach_run(
     # of strings has thrown all three away. This is the difference between an instrument
     # that can say "she named a garment nobody saw" and one that can only count words.
     card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    # D3 — per-entity coverage. The LABELLER is injected from `controller.look_state` for the
+    # same reason the act classifier is: F1 gates on that function and this measures it, and two
+    # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.
+    try:
+        from controller.look_state import coverage_of as _coverage_of
+        from services.mart.reference_card import extract_garments as _extract
+        from services.mart.reference_card import slot_of_known as _slot_known
+
+        card.coverage = _coverage.measure(
+            getattr(run, "turns", []) or [], _coverage_of, _slot_known, _extract
+        )
+    except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+        card.coverage = None
     card.ungrounded_phrases = card.grounding.ungrounded_claims
     card.closet_sourced_phrases = card.grounding.counts.get("closet_state", 0)
     card.photo_turns_meeting_grounding_floor = card.grounding.photo_turns_meeting_floor
@@ -1704,11 +1730,19 @@ def score_coach_run(
     # measure its own private notion of an act. Absent backend (a pure-harness environment),
     # the field stays None rather than silently scoring against a fallback.
     try:
-        from controller.coaching_keywords import classify_act, focal_target, occasion_scope
+        from controller.coaching_keywords import (
+            classify_act,
+            focal_target,
+            occasion_scope,
+        )
         from services.mart.reference_card import slot_of
 
         card.intent_adherence = _intent.measure(
-            getattr(run, "turns", []) or [], classify_act, focal_target, occasion_scope, slot_of
+            getattr(run, "turns", []) or [],
+            classify_act,
+            focal_target,
+            occasion_scope,
+            slot_of,
         )
     except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         card.intent_adherence = None

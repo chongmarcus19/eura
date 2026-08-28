@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
@@ -164,6 +165,38 @@ def _intent_addressed(run: dict) -> dict[str, Any]:
             a: {"addressed": h, "of": n} for a, (h, n) in sorted(by_act.items())
         },
     }
+
+
+class _T:
+    """A turn dict wearing the attribute shape `coverage.measure` duck-types on. The Phase C
+    extractor works in dicts and the scorecard works in objects; one adapter here beats a second
+    measure() that reads dicts and drifts from the first."""
+
+    __slots__ = ("n", "said", "eura", "verdict", "conversation_state")
+
+    def __init__(self, t: dict):
+        self.n = t.get("n")
+        self.said = t.get("said") or ""
+        self.eura = t.get("eura") or ""
+        self.verdict = t.get("verdict") or {}
+        self.conversation_state = t.get("conversation_state") or {}
+
+
+def _coverage_rows(run: dict) -> dict[str, Any]:
+    """D3 — per entity, per turn. `unavailable` with a reason rather than an empty result when
+    the backend is not importable: reporting nothing and reporting zero are different facts."""
+    try:
+        from controller.look_state import coverage_of
+        from services.mart.reference_card import extract_garments, slot_of_known
+    except Exception as e:  # noqa: BLE001
+        return {"unavailable": f"{type(e).__name__}: {e}"}
+    cov = _coverage.measure(
+        [_T(t) for t in (run.get("turns") or [])],
+        coverage_of,
+        slot_of_known,
+        extract_garments,
+    )
+    return cov.to_dict() if cov else {"unavailable": "labeller not injected"}
 
 
 def _grounding_rows(run: dict) -> dict[str, Any]:
@@ -530,6 +563,10 @@ def build(
                 "turns": _turn_rows(run),
                 "intent_addressed": _intent_addressed(run),
                 "grounding": _grounding_rows(run),
+                # D3 — per-entity coverage. Beside grounding rather than inside it: A1 answers
+                # where a PHRASE came from, this answers whether the ENTITY it is about had
+                # evidence, and folding them would lose the distinction the round turns on.
+                "coverage": _coverage_rows(run),
                 "errors": [
                     {"turn": t.get("n"), "said": t.get("said"), "error": t.get("error")}
                     for t in (run.get("turns") or [])
