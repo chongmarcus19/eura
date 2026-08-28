@@ -3,7 +3,10 @@ import { AccessibilityInfo, View } from "react-native";
 import Animated, {
   Easing,
   Extrapolation,
+  FadeIn,
+  FadeOut,
   interpolate,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -17,6 +20,10 @@ import { useTheme } from "../../theme/ThemeContext";
 interface Props {
   onStart: (onAudioStart: () => void) => void;
   onComplete: () => void;
+  isIntroActive: boolean;
+  isSpeaking: boolean;
+  audioLevel: SharedValue<number>;
+  captionRail: React.ReactNode;
 }
 
 // Motion and audio resolve by 3.3s, then the completed orb + name get a quiet
@@ -25,9 +32,9 @@ interface Props {
 const ARRIVAL_DURATION_MS = 5300;
 const REDUCED_MOTION_DURATION_MS = 2350;
 const MOTION_DURATION_MS = 2900;
-// The intro groups a 128px orb, 12px gap, and 64px caption rail around
-// vertical center. Its orb center therefore sits 38px above that center.
-const ORB_CENTER_OFFSET_Y = -38;
+// The intro groups a 128px orb, 32px gap, and 64px caption rail around
+// vertical center. Its orb center therefore sits 48px above that center.
+const ORB_CENTER_OFFSET_Y = -48;
 
 // Authored visual milestones. Warm Bloom is continuous rather than scoring
 // every orbit; its A5 reveal starts at the lock milestone (2.05s). The animation
@@ -47,7 +54,14 @@ const AUDIO_HIT = {
  * useOnboardingBeats on the same mount and finishes just before this component
  * hands playback to the spoken intro.
  */
-export function EuraArrival({ onStart, onComplete }: Props) {
+export function EuraArrival({
+  onStart,
+  onComplete,
+  isIntroActive,
+  isSpeaking,
+  audioLevel,
+  captionRail,
+}: Props) {
   const { colors } = useTheme();
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const completedRef = useRef(false);
@@ -217,7 +231,7 @@ export function EuraArrival({ onStart, onComplete }: Props) {
     <View
       className="flex-1 overflow-hidden"
       style={{ backgroundColor: "#0B0910" }}
-      accessibilityLabel="Eura is arriving"
+      accessibilityLabel={isIntroActive ? "Eura introduction" : "Eura is arriving"}
     >
       <View className="absolute inset-0" style={{ opacity: 0.5 }}>
         <ConstellationBackdrop variant="live" />
@@ -266,24 +280,45 @@ export function EuraArrival({ onStart, onComplete }: Props) {
           orbStyle,
         ]}
       >
-        <MiraOrb state="idle" size="lg" />
+        <MiraOrb
+          state={isIntroActive && isSpeaking ? "speaking" : "idle"}
+          size="lg"
+          audioLevel={isIntroActive ? audioLevel : 0}
+        />
       </Animated.View>
-      <Animated.View
-        style={[
-          {
+      {!isIntroActive && (
+        <Animated.View
+          exiting={FadeOut.duration(220)}
+          style={[
+            {
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: "64%",
+              alignItems: "center",
+            },
+            nameStyle,
+          ]}
+        >
+          <Text className="font-display text-3xl" style={{ color: colors.foreground }}>
+            Eura
+          </Text>
+        </Animated.View>
+      )}
+      {isIntroActive && (
+        <Animated.View
+          entering={FadeIn.duration(220)}
+          style={{
             position: "absolute",
             left: 0,
             right: 0,
-            top: "64%",
-            alignItems: "center",
-          },
-          nameStyle,
-        ]}
-      >
-        <Text className="font-display text-3xl" style={{ color: colors.foreground }}>
-          Eura
-        </Text>
-      </Animated.View>
+            top: "50%",
+            marginTop: 48,
+          }}
+        >
+          {captionRail}
+        </Animated.View>
+      )}
     </View>
   );
 }

@@ -101,31 +101,19 @@ export function OnboardingBeats({
     >
       <SafeAreaView className="flex-1">
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
-            purpose: the first thing that happens is a person showing up. */}
+            purpose: the first thing that happens is a person showing up. The
+            arrival and spoken intro deliberately share EuraArrival's one orb. */}
         {beat === 2 && (
-          <>
-            {!arrivalReady && (
-              <Animated.View exiting={FadeOut.duration(450)} className="absolute inset-0">
-                <EuraArrival onStart={onArrivalStart} onComplete={onArrivalComplete} />
-              </Animated.View>
-            )}
-            {arrivalReady && (
-              <Animated.View
-                entering={FadeIn.duration(450)}
-                className="absolute inset-0 items-center justify-center px-8"
-              >
-                <MiraOrb
-                  state={isSpeaking ? "speaking" : "idle"}
-                  size="lg"
-                  audioLevel={audioLevel}
-                />
-                {/* Long intro captions grow beyond the fixed rail; reserve enough
-                    space that their top edge never crowds the orb. */}
-                <View className="h-8" />
-                <CaptionRail subtitle={subtitle} />
-              </Animated.View>
-            )}
-          </>
+          <View className="absolute inset-0">
+            <EuraArrival
+              onStart={onArrivalStart}
+              onComplete={onArrivalComplete}
+              isIntroActive={arrivalReady}
+              isSpeaking={isSpeaking}
+              audioLevel={audioLevel}
+              captionRail={<CaptionRail subtitle={subtitle} />}
+            />
+          </View>
         )}
 
         {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
