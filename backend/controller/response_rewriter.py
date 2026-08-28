@@ -353,10 +353,42 @@ LAST_REWRITE_CAPTURE: dict = _blank_capture()
 _LAST_CONSUMED_CALL_SEQ: int | None = None
 
 
+def reset_rewrite_capture() -> None:
+    """Blank the capture at the START of a turn, before anything can early-return past the
+    rewriter.
+
+    D1 (2026-08-28). `begin_rewrite_capture` sets `captured=True` and NOTHING has ever set it
+    back to False — `_blank_capture()` was only ever called from inside `begin_rewrite_capture`,
+    which flips it true on the next line. So its docstring's promise, that a turn which never
+    reached the rewriter reads as `captured=False`, held for exactly the first turn of a
+    process and never again.
+
+    THE OBSERVED SYMPTOM WAS FINAL-TURN-SPECIFIC AND THAT IS THE TELL. `process_user_request`
+    has three paths that return before the chain — the outcome acknowledgement, the severed
+    clarification response, and the unclear-intent redirect — and closure, ack and unclear turns
+    cluster at the END of a conversation. On any of them the reader was handed the PREVIOUS
+    turn's `resp_raw`, `stages` and `llm_*`, which reads in a transcript as the model emitting
+    a verbatim duplicate. It was not repetition. It was the tenth field-never-arrives defect of
+    the round, and it wore repetition's clothes.
+
+    `_LAST_CONSUMED_CALL_SEQ` is deliberately NOT reset. It is the cross-turn marker that tells
+    a canned path its `LAST_CALL_CAPTURE` is stale, and clearing it here would let a turn that
+    made no model call adopt the previous turn's numbers — the exact defect the sequence was
+    added to close at board #21.
+    """
+    global LAST_REWRITE_CAPTURE
+    LAST_REWRITE_CAPTURE = _blank_capture()
+
+
 def begin_rewrite_capture(response: str) -> None:
     """Open a capture for one turn's post-processing chain. Called by the controller
-    immediately before the first stage so a turn that never reached the rewriter
-    reads as captured=False rather than replaying the previous turn's stages."""
+    immediately before the first stage.
+
+    THE captured=False PROPERTY IS `reset_rewrite_capture`'s, NOT THIS FUNCTION'S. This
+    docstring used to claim it, and the claim was false for every turn after the first: this
+    function blanks and then immediately sets `captured=True`, so it can only ever describe a
+    turn that DID reach the chain. The controller now blanks at the top of the turn instead.
+    """
     global LAST_REWRITE_CAPTURE
     LAST_REWRITE_CAPTURE = _blank_capture()
     LAST_REWRITE_CAPTURE["captured"] = True
