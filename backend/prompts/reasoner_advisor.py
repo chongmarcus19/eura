@@ -731,7 +731,30 @@ CHOOSE_RULE = (
     "the one failure this whole read exists to prevent.\n"
     "- What you may NOT do: change the level, re-grade or re-rank anything, or say a fix, a fault "
     "or a strength that is not in the read above. The thinking is done — you are choosing and "
-    "saying, not re-deciding."
+    "saying, not re-deciding.\n"
+    # F8 — LENGTH BY EXAMPLE, NOT BY DIRECTIVE.
+    #
+    # The 30-word cap is prompt text in four places and is enforced nowhere in code. Two
+    # rewriter-side levers were measured and rejected (`detect_density_overage` is
+    # detection-only by an explicit decision record), and cutting injected content 34-60 percent
+    # on 2026-06-03 did not shorten responses at all. That is what an instruction-shaped lever
+    # failing looks like, and it is why the one untried lever is generation control.
+    #
+    # These are the shape, at the length. Each names TWO garments across TWO categories, which
+    # is F6's grounding floor, and lands one judgment and one fix inside the cap — so the two
+    # items ship together rather than F6's richness arriving as length.
+    #
+    # The first is Marcus's own reference line (board #3), verbatim, 19 words. The second is
+    # run 6's scoped answer, which is the reference behaviour for a partial frame and is proof
+    # that a scoped claim is short. The third is the decisive clean-yes the directness control
+    # exists to protect.
+    "\nTHE LENGTH AND THE SHAPE, BY EXAMPLE. These are complete answers, not openings:\n"
+    "- The bomber is cropped at the waist and the chinos are wide — that is fighting. "
+    "Switch to straight leg.\n"
+    "- Didn't catch the shoes in that frame. Show me?\n"
+    "- The overcoat and the grey knit under it are doing the work together. Nothing to change.\n"
+    "Notice what each one does: names the pieces it is talking about, gives ONE judgment, stops. "
+    "None of them lists, hedges, or explains a second idea."
 )
 
 
