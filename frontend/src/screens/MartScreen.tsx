@@ -16,6 +16,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { Image } from "expo-image";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { MartSkeleton } from "../components/Skeleton";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -51,6 +52,7 @@ import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { ProductImage } from "../components/ui/ProductImage";
 import { useIsFocused } from "@react-navigation/native";
 import { useSidebar } from "../contexts/SidebarContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
 import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
@@ -92,9 +94,11 @@ function getDetailText(item: MartProduct): string {
 
 // Module scope: a stable identity, and it never needs a closure.
 const martKeyExtractor = (item: MartProduct) => `${item.origin}-${item.product_id}`;
+const martIntroSeenKey = (userId: string) => `martIntroSeen:${userId}`;
 
 export function MartScreen() {
   const { setActiveScreen, martGap, setMartGap } = useSidebar();
+  const { user } = useAuth();
   const { colors } = useTheme();
   const isFocused = useIsFocused();
 
@@ -155,6 +159,8 @@ export function MartScreen() {
   const [feedbackText, setFeedbackText] = useState("");
   const [isFeedbackFocused, setIsFeedbackFocused] = useState(false);
   const [showMartInfo, setShowMartInfo] = useState(false);
+  const [showMartIntro, setShowMartIntro] = useState(false);
+  const [hasSeenMartIntro, setHasSeenMartIntro] = useState<boolean | null>(null);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
   const [feedbackReply, setFeedbackReply] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -388,6 +394,55 @@ export function MartScreen() {
       if (buildPollRef.current) clearTimeout(buildPollRef.current); // don't poll after unmount
     };
   }, []);
+
+  // The pager mounts Mart before the user necessarily visits it, so reading the flag is
+  // separate from presenting the intro. The user-scoped key lets two accounts sharing one
+  // device each receive their own first-visit explanation without replaying it on logout/login.
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!user?.id) {
+      setHasSeenMartIntro(null);
+      return;
+    }
+
+    setHasSeenMartIntro(null);
+    AsyncStorage.getItem(martIntroSeenKey(user.id))
+      .then((seen) => {
+        if (!cancelled) setHasSeenMartIntro(seen === "true");
+      })
+      .catch(() => {
+        // Prefer showing a helpful first-use explanation over silently losing it when a read
+        // fails. It remains single-shot for the current mount once presented below.
+        if (!cancelled) setHasSeenMartIntro(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const dropIsReady = !isLoading && !isBuilding && !error && items.length > 0;
+    if (!isFocused || !user?.id || hasSeenMartIntro !== false || !dropIsReady || showSaved) return;
+
+    // Mark it seen when it is presented, not merely when Mart mounts. That makes this a true
+    // first VISIT while also preventing a force-quit during the card from replaying it later.
+    setHasSeenMartIntro(true);
+    setShowMartIntro(true);
+    AsyncStorage.setItem(martIntroSeenKey(user.id), "true").catch(() => {
+      // The in-memory guard still prevents a second presentation during this app session.
+    });
+  }, [
+    error,
+    hasSeenMartIntro,
+    isBuilding,
+    isFocused,
+    isLoading,
+    items.length,
+    showSaved,
+    user?.id,
+  ]);
 
   // Impression dedup — persists for entire mount lifetime (never cleared on refresh)
   const impressedIds = useRef<Set<string>>(new Set());
@@ -1345,32 +1400,80 @@ export function MartScreen() {
           )}
 
         <Dialog
+          visible={showMartIntro}
+          onClose={() => setShowMartIntro(false)}
+          title="Meet your Mart"
+        >
+          <View className="gap-4">
+            <Text style={{ color: colors.popoverForeground }} className="text-base leading-6">
+              Every day, Eura brings you eight pieces chosen for your taste. Like or pass on items,
+              and tell her what you want next. She&apos;ll use your feedback to shape future drops.
+            </Text>
+            <TouchableOpacity
+              onPress={() => setShowMartIntro(false)}
+              style={{ backgroundColor: colors.primary }}
+              className="items-center rounded-full px-5 py-3 mt-1"
+              accessibilityRole="button"
+              accessibilityLabel="Explore my Mart drop"
+            >
+              <Text style={{ color: colors.primaryForeground }} className="font-semibold">
+                Explore my drop
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </Dialog>
+
+        <Dialog
           visible={showMartInfo}
           onClose={() => setShowMartInfo(false)}
-          title="Shape your Mart"
+          title="How Mart works"
           showCloseButton
         >
           <View className="gap-4">
             <Text style={{ color: colors.popoverForeground }} className="text-base leading-6">
-              Talk to Eura like you would a stylist. Tell her what you&apos;re getting into, what
-              you want more of, or what you&apos;d like to see less of.
+              Mart is your daily edit from Eura, not an endless shopping feed.
             </Text>
-            <View style={{ backgroundColor: colors.secondary }} className="p-4 rounded-xl gap-2">
-              <Text style={{ color: colors.foreground }} className="text-sm">
-                “I&apos;m getting more into running, can you find me running shoes under $200?”
+            <View className="gap-1">
+              <Text style={{ color: colors.popoverForeground }} className="font-semibold">
+                Eight pieces, chosen for you
               </Text>
-              <Text style={{ color: colors.foreground }} className="text-sm">
-                “I&apos;m trying to expand my jewelry collection. Show me more jewelry.”
-              </Text>
-              <Text style={{ color: colors.foreground }} className="text-sm">
-                “[Brand] doesn&apos;t fit my body type. Stop showing me items from them.”
+              <Text style={{ color: colors.mutedForeground }} className="text-sm leading-5">
+                Eura considers your taste, preferences, and past feedback when building each drop.
               </Text>
             </View>
-            <Text style={{ color: colors.mutedForeground }} className="text-sm leading-5">
-              Eura uses your feedback to regularly update your Mart with items that better match
-              what you want. She&apos;s like a personal stylist who keeps shopping for you over
-              time.
-            </Text>
+            <View className="gap-1">
+              <Text style={{ color: colors.popoverForeground }} className="font-semibold">
+                React to what she finds
+              </Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-sm leading-5">
+                Like or pass on an item to refine your taste. Save anything you want to revisit.
+              </Text>
+            </View>
+            <View className="gap-2">
+              <Text style={{ color: colors.popoverForeground }} className="font-semibold">
+                Tell Eura what&apos;s changing
+              </Text>
+              <View style={{ backgroundColor: colors.secondary }} className="p-4 rounded-xl gap-2">
+                <Text style={{ color: colors.foreground }} className="text-sm">
+                  “I&apos;m getting into running.”
+                </Text>
+                <Text style={{ color: colors.foreground }} className="text-sm">
+                  “Show me more from [brand].”
+                </Text>
+                <Text style={{ color: colors.foreground }} className="text-sm">
+                  “My next drop needs something for a wedding.”
+                </Text>
+              </View>
+            </View>
+            <View className="gap-1">
+              <Text style={{ color: colors.popoverForeground }} className="font-semibold">
+                Your next drops get sharper
+              </Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-sm leading-5">
+                Eura applies what you tell her to future drops, adjusting what she finds as your
+                taste and needs evolve.
+              </Text>
+            </View>
           </View>
         </Dialog>
 
