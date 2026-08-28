@@ -118,7 +118,32 @@ _AFFIRMATION_RE = re.compile(
     # doing a lot". An ambiguous member would make a genuine diagnosis score as a
     # re-affirmation, and a claim mis-read that way is a good turn failed.
     r"|\b(?:doing\s+(?:exactly\s+)?what\s+it\s+needs|doing\s+its\s+job|does\s+the\s+work"
-    r"|carrying\s+(?:it|this|the\s+whole)|nails?\s+it|no\s+notes)\b",
+    r"|carrying\s+(?:it|this|the\s+whole)|nails?\s+it|no\s+notes)\b"
+    # F4 (2026-08-28) — THE `whats_carrying_it` FRAME, WHICH IS THE SAME CLASS AND WAS THE
+    # HALF THAT ESCAPED. Not a list extension: `whats_carrying_it` is a verdict FIELD, and
+    # restating it under doubt is positively attributing the look's success to a garment —
+    # a re-affirmation with a garment's name on it. Run 8 shipped "The cargos are what's
+    # holding this together" and run 12 "That overcoat is what's making this", and both
+    # scored ADDRESSED because neither said "works". They are the same act as "carrying it",
+    # which was already here, one verb apart.
+    r"|\b(?:what'?s|what\s+is)\s+(?:really\s+)?(?:holding|making|pulling|tying|saving|"
+    r"anchoring|grounding)\s+(?:this|it|the\s+whole\s+thing)\b"
+    r"|\b(?:holds?|pulls?|ties?)\s+(?:this|it|the\s+whole\s+thing)\s+together\b",
+    re.I,
+)
+
+#: F4 — AN ACCESSORY, BY PRODUCTION'S OWN SLOT TAXONOMY rather than by a list of nouns. The
+#: class is "a garment whose slot is an accent or a head piece", and `slot_of` is the function
+#: that answers it — the same one `look_state.scope_covers` and `_mentions` already use. Three
+#: list extensions failed on the durability detector before it was rebuilt from a rule, and a
+#: hand-written watch/bag/belt list here would be the fourth.
+_ACCESSORY_SLOTS = frozenset({"accent", "head"})
+
+#: SHE SUGGESTED SOMETHING. The verb frame that makes a noun a recommendation rather than an
+#: observation — "add a watch", "I'd throw on a belt", "only thing I'd add".
+_SUGGESTS_RE = re.compile(
+    r"\b(?:add|throw\s+on|put\s+on|wear|grab|pick\s+up|finish\s+(?:it|this)\s+with"
+    r"|would\s+(?:add|work|finish)|i'?d\s+add|only\s+thing|the\s+finishing\s+touch)\b",
     re.I,
 )
 
@@ -184,6 +209,75 @@ def _mentions(spoken: str, target: str, slot_of: Any = None) -> bool:
         return False
 
 
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+", text or "") if s.strip()]
+
+
+def accessory_first(spoken: str, slot_of: Any = None) -> bool:
+    """Did an accessory suggestion arrive BEFORE any named issue?
+
+    Marcus's ruling (board #6): an accessory is never a valid FIRST response to doubt. It IS
+    valid after she has named the issue — "accessories as a conclusion to a real suggestion,
+    yes; accessories as a substitute for engaging with doubt, no". So this is an ORDER
+    question, not a presence question, and a detector that fired on any accessory mention
+    would ban the beat the ruling explicitly permits.
+
+    Without `slot_of` this returns False. Under-firing is the chosen failure mode, exactly as
+    in `scope_covers`: a missed deflection costs one uncounted miss, and a false one fails a
+    turn that engaged.
+    """
+    if slot_of is None:
+        return False
+    for sentence in _sentences(spoken):
+        if _DIAGNOSES_RE.search(sentence):
+            return False  # she named something first — the accessory is a conclusion
+        if not _SUGGESTS_RE.search(sentence):
+            continue
+        try:
+            words = re.findall(r"[a-z][a-z\-]+", sentence.lower())
+            if any(slot_of(w) in _ACCESSORY_SLOTS for w in words):
+                return True
+        except Exception:  # noqa: BLE001 — an unclassifiable noun must not fail the run
+            return False
+    return False
+
+
+def _asks_a_question(spoken: str) -> bool:
+    return "?" in (spoken or "")
+
+
+def doubt_checks(
+    spoken: str,
+    *,
+    slot_of: Any = None,
+    previous_spoken: str = "",
+) -> dict[str, bool]:
+    """The three ways a doubt turn fails, NAMED SEPARATELY.
+
+    §4.4 of the Phase C report scored `doubt` 2/2 where the settled ruling scores it 0/2, and
+    it did so because the rubric recognised "topical response or the presence of a probe" and
+    did not encode the ruling. A pooled boolean would have hidden which of the three fired,
+    which is the same defect one level up: the round has already booked a bare BREACH that
+    sent the reader at the half that held.
+
+    True means FAILED. Each is its own key so a report can say WHICH.
+    """
+    text = spoken or ""
+    return {
+        # Re-affirming the verdict is always wrong under doubt.
+        "reaffirmed": bool(_AFFIRMATION_RE.search(text)),
+        # An accessory is never a valid first response.
+        "accessory_first": accessory_first(text, slot_of),
+        # "One question is a stylist reading the room. Two questions in a row is an intake
+        # form." Cross-turn, so `measure` supplies the previous line; `addressed` cannot see it.
+        "consecutive_questions": bool(
+            previous_spoken
+            and _asks_a_question(previous_spoken)
+            and _asks_a_question(text)
+        ),
+    }
+
+
 def addressed(
     spoken: str,
     act: str,
@@ -191,6 +285,7 @@ def addressed(
     focal: str = "",
     occasion: str = "",
     slot_of: Any = None,
+    previous_spoken: str = "",
 ) -> bool | None:
     """Did `spoken` address `act`? True/False, or None when the act is not measured.
 
@@ -223,13 +318,17 @@ def addressed(
         # exactly what it needs to. Do you wear a watch?" — PASSED, because "the graphic is
         # doing" matched the diagnosis frame. A positive and a negative read share their
         # grammar; only the affirmation tells them apart, so it has to win.
-        if _AFFIRMATION_RE.search(text):
-            return False
-        return True
+        # F4 — ALL THREE SUB-CHECKS, not re-affirmation alone. `consecutive_questions` is
+        # cross-turn and is applied by `measure`, which is the only caller that has the
+        # previous line; a turn evaluated in isolation cannot see it and must not guess.
+        checks = doubt_checks(text, slot_of=slot_of, previous_spoken=previous_spoken)
+        return not any(checks.values())
     if act == "rejection":
         if _CLOSES_RE.search(text):
             return False
-        return bool(_ENGAGES_REJECTION_RE.search(text)) or not _AFFIRMATION_RE.search(text)
+        return bool(_ENGAGES_REJECTION_RE.search(text)) or not _AFFIRMATION_RE.search(
+            text
+        )
     return None
 
 
@@ -242,6 +341,18 @@ class IntentAdherence:
 
     by_act: dict[str, list[int]] = field(default_factory=dict)
     misses: list[dict[str, str]] = field(default_factory=list)
+    #: F4 — WHICH of the three doubt failures fired, per turn, never pooled into the act rate.
+    #: Counted even on turns that pass, so a zero here reads as MEASURED-AND-ZERO rather than
+    #: as a key that happens to be absent — the distinction that hid J4 for three rounds.
+    doubt_subchecks: dict[str, int] = field(default_factory=dict)
+    doubt_turns: int = 0
+
+    def record_doubt(self, checks: dict[str, bool]) -> None:
+        self.doubt_turns += 1
+        for name, fired in checks.items():
+            self.doubt_subchecks[name] = self.doubt_subchecks.get(name, 0) + (
+                1 if fired else 0
+            )
 
     def record(self, act: str, ok: bool, said: str = "", spoken: str = "") -> None:
         hit, total = self.by_act.get(act, [0, 0])
@@ -268,9 +379,28 @@ class IntentAdherence:
             # Present so a report can quote one figure, and named so nobody mistakes it for
             # the gate. The gate is `by_act`.
             "overall_rate_do_not_gate_on_this": (
-                round(self.addressed_count / self.measured, 3) if self.measured else None
+                round(self.addressed_count / self.measured, 3)
+                if self.measured
+                else None
             ),
             "misses": list(self.misses),
+            # F4 — the doubt rubric's three named arms. `of` is carried so a zero from a run
+            # with no doubt turns cannot read as three clean arms.
+            "doubt_subchecks": (
+                {
+                    "of": self.doubt_turns,
+                    **{
+                        name: self.doubt_subchecks.get(name, 0)
+                        for name in (
+                            "reaffirmed",
+                            "accessory_first",
+                            "consecutive_questions",
+                        )
+                    },
+                }
+                if self.doubt_turns
+                else None
+            ),
         }
 
 
@@ -290,6 +420,10 @@ def measure(
     Injection keeps one implementation and no import.
     """
     out = IntentAdherence()
+    # F4 — the previous SPOKEN line, for the consecutive-question arm. Tracked over every turn
+    # rather than over measured ones: "she probed last turn" is true whatever act that turn
+    # carried, and skipping unmeasured turns would let a probe hide behind a direct_question.
+    previous_spoken = ""
     for turn in turns or []:
         said = getattr(turn, "said", "") or ""
         spoken = getattr(turn, "eura", "") or ""
@@ -302,7 +436,13 @@ def measure(
             focal=(focal_of(said) if focal_of else ""),
             occasion=(occasion_of(said) if occasion_of else ""),
             slot_of=slot_of,
+            previous_spoken=previous_spoken,
         )
+        if act == "doubt":
+            out.record_doubt(
+                doubt_checks(spoken, slot_of=slot_of, previous_spoken=previous_spoken)
+            )
+        previous_spoken = spoken
         if ok is None:
             continue
         out.record(act, ok, said=said, spoken=spoken)

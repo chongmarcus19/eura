@@ -95,30 +95,69 @@ def _intent_addressed(run: dict) -> dict[str, Any]:
         )
         from services.mart.reference_card import slot_of
 
-        from harness.intent_adherence import addressed
+        from harness.intent_adherence import addressed, doubt_checks
     except Exception as e:  # noqa: BLE001
         return {"unavailable": f"{type(e).__name__}: {e}", "per_turn": [], "by_act": {}}
 
     per_turn, by_act = [], {}
+    doubt_sub: dict[str, int] = {}
+    doubt_turns = 0
+    # F4 — the consecutive-question arm is CROSS-TURN, so the previous spoken line is carried
+    # here. Over every turn, not only measured ones: "she probed last turn" is true whatever
+    # act that turn carried, and skipping the others would let a probe hide behind a
+    # direct_question.
+    previous_spoken = ""
     for t in run.get("turns") or []:
         said = t.get("said") or ""
         if not said:
             continue
+        spoken = t.get("eura") or ""
         act = classify_act(said)
         ok = addressed(
-            t.get("eura") or "",
+            spoken,
             act,
             focal=focal_surface(said),
             occasion=occasion_scope(said),
             slot_of=slot_of,
+            previous_spoken=previous_spoken,
         )
-        per_turn.append({"n": t.get("n"), "said": said, "act": act, "addressed": ok})
+        row = {"n": t.get("n"), "said": said, "act": act, "addressed": ok}
+        if act == "doubt":
+            checks = doubt_checks(
+                spoken, slot_of=slot_of, previous_spoken=previous_spoken
+            )
+            # PER TURN AS WELL AS TOTALLED. R2 is read transcripts, not scorecards — a reader
+            # checking a doubt turn against its transcript needs to see WHICH arm fired on THAT
+            # turn, not a run-level count they then have to reconstruct.
+            row["doubt_checks"] = checks
+            doubt_turns += 1
+            for name, fired in checks.items():
+                doubt_sub[name] = doubt_sub.get(name, 0) + (1 if fired else 0)
+        per_turn.append(row)
+        previous_spoken = spoken
         if ok is None:
             continue
         hit, tot = by_act.get(act, (0, 0))
         by_act[act] = (hit + (1 if ok else 0), tot + 1)
     return {
         "per_turn": per_turn,
+        # F4 — WHICH of the three doubt failures fired. Section 4.4 of the Phase C report
+        # scored doubt 2 of 2 where the settled ruling scores the same two turns 0 of 2,
+        # because the rubric recognised a topical response or the presence of a probe and did
+        # not encode the ruling. A bare rate cannot say which arm broke.
+        # `of` is carried so a zero from a run with no doubt turns cannot read as three clean
+        # arms — a zero from a dark gate is not a measurement.
+        "doubt_subchecks": (
+            {
+                "of": doubt_turns,
+                **{
+                    k: doubt_sub.get(k, 0)
+                    for k in ("reaffirmed", "accessory_first", "consecutive_questions")
+                },
+            }
+            if doubt_turns
+            else None
+        ),
         # PER ACT, NEVER POOLED. A pooled 40 percent that is really 5/70/40 sends the work at
         # the wrong act — that is why A4's baseline was reported this way and why this is.
         "by_act": {
