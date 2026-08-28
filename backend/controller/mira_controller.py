@@ -45,6 +45,7 @@ from controller.coaching_keywords import (
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     begin_rewrite_capture,
+    reset_rewrite_capture,
     defuse_premature_closure,
     detect_density_overage,
     detect_invented_third_party,
@@ -946,6 +947,18 @@ class MiraController(
         """
 
         logger.info(f"Processing request: {user_input[:100]}")
+
+        # D1 — BLANK THE REWRITE CAPTURE HERE, not at `begin_rewrite_capture` below.
+        #
+        # Three paths return from this function BEFORE the rewrite chain: the outcome
+        # acknowledgement, the severed clarification response, and the unclear-intent redirect.
+        # `begin_rewrite_capture` cannot cover them — it runs at the end of the turn, and it
+        # sets captured=True on its second line, so it can only ever describe a turn that DID
+        # reach the chain. Nothing set the flag back, so those three turns reported the PREVIOUS
+        # turn's resp_raw and stages, which reads in a transcript as the model emitting a
+        # verbatim duplicate. It was not repetition; it was a stale read, and the symptom was
+        # final-turn-specific because ack, closure and unclear turns cluster at the end.
+        reset_rewrite_capture()
 
         # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
         # turn's invocation can't re-open the camera on a turn she said nothing about it.
