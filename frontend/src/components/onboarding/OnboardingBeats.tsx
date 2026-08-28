@@ -21,6 +21,7 @@ import { PinterestStep } from "./PinterestStep";
 import { useTheme } from "../../theme/ThemeContext";
 import type { Beat } from "../../hooks/useOnboardingBeats";
 import { EuraArrival } from "./EuraArrival";
+import { MAIN_TAB_BAR_HEIGHT } from "../../navigation/layout";
 
 interface OnboardingBeatsProps {
   beat: Beat;
@@ -98,7 +99,9 @@ export function OnboardingBeats({
       className="absolute inset-0 z-50"
       style={{ backgroundColor: colors.background }}
     >
-      <SafeAreaView className="flex-1">
+      {/* LiveScreen already owns the top safe area. Applying it again here moved
+          every onboarding orb down relative to its live-page counterpart. */}
+      <SafeAreaView edges={["bottom"]} className="flex-1">
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
             purpose: the first thing that happens is a person showing up. */}
         {beat === 2 && (
@@ -181,11 +184,29 @@ export function OnboardingBeats({
         {beat === 5 && (
           <Animated.View
             entering={FadeIn.duration(350)}
-            className="absolute inset-0 items-center justify-center px-8"
+            className="absolute inset-0 items-center justify-center"
+            style={{
+              // Match LiveScreen's idle-stage geometry exactly. The tab bar is
+              // hidden during onboarding, so reserve its height here; when it
+              // returns under the fading overlay, the underlying orb occupies
+              // this same screen coordinate.
+              paddingTop: 24,
+              paddingBottom: MAIN_TAB_BAR_HEIGHT + 28,
+            }}
           >
             <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            <View className="h-8" />
-            <CaptionRail subtitle={subtitle} />
+            <View
+              style={{
+                width: "100%",
+                minHeight: 88,
+                alignItems: "center",
+                justifyContent: "center",
+                paddingHorizontal: 28,
+                marginTop: 22,
+              }}
+            >
+              <CaptionRail subtitle={subtitle} />
+            </View>
           </Animated.View>
         )}
       </SafeAreaView>

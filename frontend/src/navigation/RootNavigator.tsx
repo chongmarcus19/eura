@@ -20,6 +20,7 @@ import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { prefetchFeed } from "../services/api/mart.service";
+import { MAIN_TAB_BAR_HEIGHT } from "./layout";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { resolveRootAuthRoute } from "./rootAuthRoute";
 import { HangerLoader } from "../components/ui/HangerLoader";
@@ -187,7 +188,7 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-around",
-        height: 56 + insets.bottom,
+        height: MAIN_TAB_BAR_HEIGHT + insets.bottom,
         paddingTop: 6,
         paddingBottom: Math.max(insets.bottom - 8, 12),
         backgroundColor: colors.background,

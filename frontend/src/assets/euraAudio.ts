@@ -56,7 +56,7 @@ export const ONBOARDING_TIMELINES = {
       0,
     ],
     captions: [
-      { startMs: 0, endMs: 2200, text: "Hey — I’m Eura, your stylist." },
+      { startMs: 0, endMs: 2200, text: "Hey, I’m Eura, your stylist." },
       {
         startMs: 2440,
         endMs: 7550,
