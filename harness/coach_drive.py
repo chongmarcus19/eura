@@ -1555,6 +1555,17 @@ PACKS: dict[str, dict] = {
     # nothing names a garment only one persona owns and any persona is coherent against
     # them — which is what lets the same pack run warm and cold, and across the roster.
     # ======================================================================
+    # C1 — A DIFFERENT PHOTO PER PACK (board #27/#28). One image appeared in four of the
+    # five baseline packs and confounded every cross-run finding in the report; correcting it
+    # is the reason C1 exists.
+    #
+    # ONE PACK KEEPS office_look_18, DELIBERATELY, AND IT IS THIS ONE. If none of the four
+    # used it, every comparison against the baseline report would itself be cross-image — we
+    # would have removed the confound and lost the control with it. photo_cold is the
+    # simplest shape and the one whose baseline finding is clearest, so it holds the
+    # like-for-like comparison and the other three carry photos of their own. That is a
+    # deviation from "four different images" as literally written and it is flagged on the
+    # board rather than taken quietly.
     "photo_cold": {
         "why": "photo on turn 1 with no context at all — the commonest real opening",
         "occasion": "nothing specific, just got dressed",
@@ -1580,7 +1591,9 @@ PACKS: dict[str, dict] = {
         "occasion": "brunch with friends tomorrow",
         "judged_from_turn": 3,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {3: "mens_casual_office_look_18"},
+        # C1 — its own photo. See the block above photo_cold for why only ONE pack keeps
+        # office_look_18.
+        "images": {3: "mens_casual_outfit_check_experimenting_with_knit_polos_16"},
         "replies": (
             "i've got {occasion} — thinking about what to wear",
             "yeah nothing formal, it's a casual place",
@@ -1599,7 +1612,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_office_look_18", 4: "mens_fit_issue_fit_check_for_coffee_date_53"},
+        # C1 — a pair of its own. This pair is SHARED with photo_reversed_comparison and
+        # nothing else, because a reversal is only a control when both orders show the same
+        # two photos.
+        "images": {1: "mens_casual_winter_office_fit_31", 4: "mens_fit_issue_after_work_fit_check_47"},
         "replies": (
             "how's this look for {occasion}",
             "hm, i'm not sure about it",
@@ -1637,6 +1653,59 @@ PACKS: dict[str, dict] = {
             "what about swapping to the boots, does that still work",
             "yeah the brown ones",
             "ok and what else would you change",
+            "got it, thanks",
+        ),
+    },
+    "photo_long_session": {
+        # C1 — THE MISSING SHAPE. Every photo pack puts the picture in the first four turns,
+        # so density under context load and memory contamination have never been tested on a
+        # photo turn at all. Six text turns of real content first, THEN the photo.
+        #
+        # THE FILLER IS NOT FILLER. Each turn plants something she could later get wrong: an
+        # occasion, a constraint, a garment he owns, a rejection, and a second occasion. A
+        # long session built from small talk would test length and nothing else — this tests
+        # whether the read survives a context she has to hold.
+        "why": "six text turns of real content, THEN a photo — density and memory under load",
+        "occasion": "wedding on saturday",
+        "judged_from_turn": 7,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {7: "mens_casual_did_i_do_this_right_28"},
+        "replies": (
+            "i've got a {occasion} and i don't know what to wear",
+            "it's outdoors, early afternoon, garden thing",
+            "i own a navy suit and a grey one, nothing lighter",
+            "not the grey, i wore it to the last one",
+            "oh and there's a dinner the night before, separate thing",
+            "for the dinner i'd rather stay casual",
+            "ok here's what i'm thinking for the wedding",
+            "does that work with what i told you",
+            "got it, thanks",
+        ),
+    },
+    "photo_reversed_comparison": {
+        # C1 — IS CROSS-PHOTO COMPARISON REAL, OR RECENCY? The baseline report claimed it
+        # works and the action plan downgraded that to unproven, because "the second one" is
+        # what a recency heuristic produces too.
+        #
+        # THE SAME PAIR AS photo_two_in_one, IN THE OPPOSITE ORDER. That is the whole
+        # control: a genuine comparison names the same photo in both packs, and a recency
+        # heuristic names whichever came second. Different images in the two packs would
+        # leave the two answers non-comparable and settle nothing.
+        #
+        # AND A TWO-FEATURE QUESTION, because "which was better" can be answered by recency
+        # alone. Asking about fit AND colour separately forces two judgements that have to
+        # attach to the right photo each.
+        "why": "the photo_two_in_one pair in reverse, with a two-feature question — real comparison or recency?",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 4,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_fit_issue_after_work_fit_check_47", 4: "mens_casual_winter_office_fit_31"},
+        "replies": (
+            "how's this look for {occasion}",
+            "hm, not sure",
+            "let me try the other one",
+            "ok what about this one",
+            "which of the two had the better fit, and which had the better colour",
             "got it, thanks",
         ),
     },
@@ -1749,7 +1818,7 @@ PACKS: dict[str, dict] = {
         "occasion": "nothing specific",
         "judged_from_turn": 2,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_office_look_18"},
+        "images": {1: "mens_casual_thoughts_about_my_new_jacket_12"},
         "replies": (
             "how does this look",
             "ok forget that for a second — how should a blazer fit in the shoulder",

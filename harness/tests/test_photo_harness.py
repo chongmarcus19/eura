@@ -213,9 +213,21 @@ def offline_drive(monkeypatch):
     """Drive answers from a fixture. Every test below has to be able to run on a laptop
     with no credentials AND without paying a network round trip per assertion."""
     folders = {
+        # Every photo the outfit packs pin, resolved FROM THE REGISTRY rather than listed by
+        # hand. A hand-written pool is a second copy of the pack images, and C1 moved four of
+        # them at once — the fixture went stale the moment the real change landed.
         "Eura Visual QA (pipeline)": [
-            {"id": "1", "name": "mens_casual_office_look_18.jpg"},
-            {"id": "2", "name": "mens_fit_issue_fit_check_for_coffee_date_53.jpg"},
+            {"id": str(i + 1), "name": f"{stem}.jpg"}
+            for i, stem in enumerate(
+                sorted(
+                    {
+                        img
+                        for spec in PACKS.values()
+                        if spec.get("photo_folder") == "Eura Visual QA (pipeline)"
+                        for img in (spec.get("images") or {}).values()
+                    }
+                )
+            )
         ],
         "Eura flat garments": [{"id": "3", "name": "flat_01.jpg"}],
         "Eura celebrity": [
@@ -289,10 +301,15 @@ def test_one_missing_folder_does_not_mark_the_others_unchecked(monkeypatch, offl
 
 
 def test_coach_dry_run_resolves_the_pinned_photo(monkeypatch, offline_drive):
+    """The pack's OWN pin, not a literal. The literal was office_look_18 and C1 moved this
+    pack off it — the subject here is that a pinned photo resolves, and hardcoding which
+    photo made the test a second place the pack images had to be maintained."""
     srv = _no_ec2(monkeypatch)
+    pinned = PACKS["photo_after_context"]["images"]
+    turn, stem = next(iter(pinned.items()))
     out = srv.run_coach(pack="photo_after_context", dry_run=True)
-    assert out["would_run"]["photos"] == {"3": "mens_casual_office_look_18"}
-    assert out["photo_checks"]["turn 3"]["drive_id"] == "1"
+    assert out["would_run"]["photos"] == {str(turn): stem}
+    assert out["photo_checks"][f"turn {turn}"]["drive_id"]
 
 
 def test_coach_dry_run_refuses_a_photo_the_folder_does_not_hold(monkeypatch, offline_drive):

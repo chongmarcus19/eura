@@ -285,3 +285,93 @@ class TestRemoteTriggerCarriesPacks:
         src = inspect.getsource(ssh_runner.trigger_coach)
         assert "if occasion and not pack" in src
         assert '"" if pack else' in src
+
+
+# ---------------------------------------------------------------------------
+# C1 — THE PHOTO PACKS (board #27/#28)
+# ---------------------------------------------------------------------------
+
+
+class TestTheOutfitPacksAreNoLongerConfounded:
+    """One image appeared in FOUR of the five baseline packs and confounded every cross-run
+    finding in the report. Correcting it is the reason C1 exists."""
+
+    OUTFIT = ("photo_cold", "photo_after_context", "photo_two_in_one", "photo_then_topic_change")
+
+    def test_no_two_outfit_packs_share_a_photo(self):
+        seen: dict[str, str] = {}
+        for name in self.OUTFIT:
+            for img in PACKS[name]["images"].values():
+                assert img not in seen, f"{name} and {seen[img]} both pin {img}"
+                seen[img] = name
+
+    def test_photo_then_followup_keeps_its_image(self):
+        """Board #28, explicitly: do NOT vary this one. It returns full_body_visible false
+        with footwear occluded on 60 of 60 readings where the alternative splits 36/34. The
+        determinism IS the instrument and it is the entire point of the pack."""
+        assert PACKS["photo_then_followup"]["images"] == {
+            1: "mens_casual_military_surplus_casual_outfit_11"
+        }
+
+    def test_exactly_one_pack_keeps_the_baseline_photo(self):
+        """The deviation, pinned so it is a decision rather than a leftover. If NO pack used
+        office_look_18, every comparison against the baseline report would itself be
+        cross-image — the confound would be gone and the control with it."""
+        holders = [n for n in self.OUTFIT if "mens_casual_office_look_18" in PACKS[n]["images"].values()]
+        assert holders == ["photo_cold"]
+
+
+class TestTheTwoMissingShapesExist:
+    def test_the_long_session_puts_the_photo_after_six_text_turns(self):
+        """Density under context load and memory contamination have never been tested on a
+        photo turn — every other photo pack puts the picture in the first four."""
+        pack = PACKS["photo_long_session"]
+        first_photo_turn = min(pack["images"])
+        assert first_photo_turn >= 7, f"photo lands at turn {first_photo_turn}"
+
+    def test_the_long_session_filler_carries_real_content(self):
+        """A long session built from small talk tests length and nothing else. Each turn
+        plants something she can later get wrong."""
+        replies = PACKS["photo_long_session"]["replies"]
+        assert all(len(r.split()) >= 5 for r in replies[:6]), "the filler is small talk"
+
+    def test_the_reversed_pack_shows_the_same_pair_in_the_opposite_order(self):
+        """THE WHOLE CONTROL. A genuine comparison names the same photo in both packs; a
+        recency heuristic names whichever came second. Different images in the two packs
+        would leave the answers non-comparable and settle nothing."""
+        fwd = list(PACKS["photo_two_in_one"]["images"].values())
+        rev = list(PACKS["photo_reversed_comparison"]["images"].values())
+        assert sorted(fwd) == sorted(rev), "not the same pair"
+        assert fwd == list(reversed(rev)), "not reversed"
+
+    def test_the_reversed_pack_asks_about_two_features(self):
+        """"Which was better" can be answered by recency alone. Two features force two
+        judgements that each have to attach to the right photo."""
+        asks = [r for r in PACKS["photo_reversed_comparison"]["replies"] if "which of the two" in r]
+        assert asks and " and " in asks[0], asks
+
+
+class TestEveryPinnedPhotoExists:
+    """A4 run trial-crossed-653bf0ee died 24 minutes in because two of its five images were
+    not in the pool. The same question is answerable offline, and this is its general form:
+    no pack may pin a photo that is not there."""
+
+    def test_no_pack_pins_a_photo_that_is_not_in_its_folder(self):
+        import pytest as _pytest
+
+        from harness.remote_mcp import drive_client
+
+        wanted: dict[str, set[str]] = {}
+        for spec in PACKS.values():
+            if spec.get("images") and spec.get("photo_folder"):
+                wanted.setdefault(spec["photo_folder"], set()).update(spec["images"].values())
+        assert wanted, "no pack pins a photo — the registry or this test moved"
+
+        missing = []
+        for folder, stems in wanted.items():
+            try:
+                pool = {i["name"] for i in drive_client.list_folder_images(folder)}
+            except Exception as e:  # noqa: BLE001
+                _pytest.skip(f"no Drive credentials on this machine: {type(e).__name__}: {e}")
+            missing += [f"{folder}/{s}" for s in sorted(stems) if not any(n.startswith(s) for n in pool)]
+        assert not missing, f"packs pin photos that do not exist: {missing}"
