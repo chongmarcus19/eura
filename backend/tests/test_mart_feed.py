@@ -1062,3 +1062,84 @@ def test_b7_reaches_only_the_standalone_mix():
     src = inspect.getsource(feed_blend.assemble_blend)
     assert "EURA_MART_MAX_PER_BRAND_ONE" in src
     assert "max_per_brand is None" in src, "an explicit caller value must still win over the flag"
+
+
+# ---------------------------------------------------------------------------
+# G1 — the admission bar reaches the PRIMARY pick, not just the reserve
+# ---------------------------------------------------------------------------
+
+
+def test_hard_gate_failure_is_dropped_from_the_primary_pick(_dual_on):
+    """The hole G1 closes: the bar that rejected Valmont had never looked at ranked[0], the card
+    the user sees first. An unbuyable product must not win a primary slot."""
+    from services.mart.harness.feed import _gate_offgraph_pool
+
+    eu = _row("Somebrand", "somebrand.nl", price=124.0, title="Somebrand Loafers", engine="serpapi")
+    good = _row("Filson", "filson.com", title="Filson Loafers")
+    out, trace = _gate_offgraph_pool([eu, good], category="boots_dress_shoes")
+    assert out == [good]
+    assert trace["dropped"][0]["rejected"] == "geography"
+
+
+def test_a_low_score_candidate_is_sunk_not_dropped(_dual_on):
+    """The standalone floor convention: a filled slot beats an empty one. `_apply_source_quality`
+    runs allow_backfill=True here for that reason, so the score must DEMOTE, never drop —
+    otherwise a need whose only candidate is unproven ships nothing."""
+    from services.mart.harness.feed import _gate_offgraph_pool
+
+    weak = _row("Dressmezee", "dressmezee.com", price=90.0, title="Dressmezee Trousers", image=False)
+    good = _good_offgraph()
+    good["title"] = "Bareline Trousers"
+    out, trace = _gate_offgraph_pool([weak, good], category="trousers")
+    assert out == [good, weak], "the weak candidate must sink below, not vanish"
+    assert trace["sunk"] == 1 and not trace["dropped"]
+
+
+def test_a_sole_weak_candidate_still_ships(_dual_on):
+    """The floor, stated as a case. Dropping on score would trade feed size for brand quality on
+    the one surface that has already ruled the other way."""
+    from services.mart.harness.feed import _gate_offgraph_pool
+
+    weak = _row("Dressmezee", "dressmezee.com", price=90.0, title="Dressmezee Trousers", image=False)
+    out, _ = _gate_offgraph_pool([weak], category="trousers")
+    assert out == [weak]
+
+
+def test_graph_brands_are_not_subjected_to_the_bar(_dual_on):
+    """A human vouched for them. The bar exists to judge what nobody has vouched for."""
+    from services.mart.harness.feed import _gate_offgraph_pool
+
+    # no image, no reviews, no first-party domain — would fail the score if it were off-graph
+    curated = _row("Filson", "somerandomretailer.com", title="Filson Trousers", image=False)
+    out, trace = _gate_offgraph_pool([curated], category="trousers")
+    assert out == [curated] and trace is None
+
+
+def test_the_primary_gate_is_inert_without_the_dual_call_flag(monkeypatch):
+    from services.mart.harness.feed import _gate_offgraph_pool
+
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", False, raising=False)
+    eu = _row("Somebrand", "somebrand.nl", price=124.0, title="Somebrand Loafers", engine="serpapi")
+    out, trace = _gate_offgraph_pool([eu], category="boots_dress_shoes")
+    assert out == [eu] and trace is None
+
+
+def test_the_primary_gate_is_wired_into_build_feed(monkeypatch):
+    """The rendered artefact, not the helper. An unbuyable off-graph row leading the pool must not
+    become the need's pick."""
+    monkeypatch.setattr("utils.config.EURA_CATALOG_DUAL_CALL", True, raising=False)
+    eu = _raw("o1", "Somebrand Alpine Overshirt", source="somebrand.nl")
+    eu["engine"] = "serpapi"
+    by_query = {"overshirt": [eu, _raw("g1", "Filson Mackinaw Overshirt", source="filson.com")]}
+    res = asyncio.run(
+        build_feed(
+            [_need("overshirt", "overshirt")],
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            per_need=1,
+            max_size=10,
+        )
+    )
+    assert res["feed"][0]["brand"] == "Filson"
+    assert res["primary_gate"][0]["dropped"][0]["rejected"] == "geography"

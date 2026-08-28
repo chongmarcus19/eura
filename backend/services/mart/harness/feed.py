@@ -145,6 +145,64 @@ def _rotate_picks(
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
+def _gate_offgraph_pool(
+    pool: list[dict],
+    *,
+    category: str | None,
+    gender: str = "",
+    breadth: dict[str, set[str]] | None = None,
+) -> tuple[list[dict], dict[str, Any] | None]:
+    """Apply the admission bar to a need's WHOLE pool, so it reaches the PRIMARY pick (G1).
+
+    THE HOLE THIS CLOSES. `_reserve_offgraph_slot` only ever rewrites the last RESERVE, which was
+    deliberate — it must never displace a need's best candidate. The consequence is that the bar
+    that rejected Dressmezee and Valmont has never looked at `ranked[0]`, the card the user
+    actually sees first. Every off-graph product that wins a primary slot today does so having
+    passed `source_quality`, `legitimacy` and the scam filter, and NOT merchant breadth, geography
+    or the score.
+
+    TWO SEVERITIES, and the split is the same one the rest of this workstream uses:
+
+      HARD GATES DROP. Wrong garment, cannot be bought, implausible price. These are
+      impossibilities — a need is better off short than shipping one, and dropping them cannot
+      cost a slot that was ever legitimately fillable.
+
+      THE SCORE DEMOTES, it does not drop. A stable sink below everything that passes. This is
+      the standalone feed's floor convention (`_apply_source_quality` runs `allow_backfill=True`
+      here precisely because a filled slot beats an empty one) and it is the opposite of the look
+      path's. So a need whose ONLY candidate is an unproven off-graph brand still ships it — it
+      just loses to anything better. Dropping on score would trade feed size for brand quality
+      on a surface that has already ruled the other way.
+
+    GRAPH BRANDS ARE UNTOUCHED. A human vouched for them; this bar exists to judge what nobody
+    has vouched for.
+    """
+    import utils.config as cfg
+
+    if not getattr(cfg, "EURA_CATALOG_DUAL_CALL", False) or not pool:
+        return pool, None
+
+    from services.mart.harness.admission import admit_offgraph, hard_gates
+    from services.mart.harness.engine import _score_slug
+
+    passed: list[dict] = []
+    sunk: list[dict] = []
+    dropped: list[dict[str, Any]] = []
+    for p in pool:
+        if _score_slug(p):  # curated — vouched by a human, not this bar's business
+            passed.append(p)
+            continue
+        ok, trace = hard_gates(p, category=category, gender=gender)
+        if not ok:
+            dropped.append({"brand": p.get("brand"), **trace})
+            continue
+        admitted, _ = admit_offgraph(p, category=category, gender=gender, breadth=breadth)
+        (passed if admitted else sunk).append(p)
+    return [*passed, *sunk], (
+        {"dropped": dropped[:5], "sunk": len(sunk), "kept": len(passed)} if (dropped or sunk) else None
+    )
+
+
 def _reserve_offgraph_slot(
     pool: list[dict],
     ranked: list[dict],
@@ -654,7 +712,17 @@ async def build_feed(
     breadth = merchant_breadth([r["products"] for r in results])
     offgraph_reserve: list[dict[str, Any]] = []
 
+    primary_gate: list[dict[str, Any]] = []
     for need, res in zip(needs, results):
+        # G1 — THE BAR REACHES THE PRIMARY PICK. Applied to the pool BEFORE rotation, so the
+        # rotation, the picks and the reserves all see one gated set rather than three different
+        # opinions about what is admissible. Off-graph only; hard gates drop, the score sinks.
+        _need_gender = str((getattr(need, "user_context", None) or {}).get("gender") or "")
+        res["products"], _pg = _gate_offgraph_pool(
+            res["products"], category=need.category, gender=_need_gender, breadth=breadth
+        )
+        if _pg:
+            primary_gate.append({"need": need.spec_id, "category": need.category, **_pg})
         # One ranked slice, split: the first `per_need` are the feed's picks, the rest are
         # reserves. Ranking already applied the no-repeat window + brand soft-demote, so a
         # reserve inherits both for free.
@@ -1094,6 +1162,9 @@ async def build_feed(
         # opposite things about whether the bar is calibrated. Same discipline as `coverage`
         # below — a computed zero has to be present.
         **({"offgraph_reserve": offgraph_reserve} if offgraph_reserve else {}),
+        # G1's own read: what the bar removed or sank before the pick was taken. Sparse, same
+        # discipline as `offgraph_reserve` — absent when the bar had no opinion.
+        **({"primary_gate": primary_gate} if primary_gate else {}),
         "coverage": {
             "pool_empty": pool_empty,
             "rejection_short": rejection_short,
