@@ -205,6 +205,18 @@ class SessionState:
     #: a hash NEWER than this one, or the language asserting a new capture is the only thing
     #: that changed.
     last_claimed_frame_hash: str | None = None
+    #: HUMAN-1 (ruled 2026-08-28) — HOW MANY FRAMES SHE HAS ACTUALLY SEEN THIS SESSION.
+    #:
+    #: `_has_body_facts` has read this since it was written and nothing ever set it, so its
+    #: third clause has been inert for the life of the feature. Wiring it is a PRODUCT decision
+    #: rather than a cleanup, which is why it was reported and left: once she has seen him, a
+    #: claim about how a garment sits on his frame is grounded, and the body arm of Rule 3.1
+    #: goes dark on photo turns as a direct consequence.
+    #:
+    #: Marcus ruled: wire it, and add a derogatory-body guard that stays live regardless of
+    #: camera state. Seeing him licenses "that length hits you right at the waist". It does not
+    #: license a negative claim about his body.
+    camera_frames_seen: int = 0
     #: W3 — has she already said goodbye this session? A farewell repeated on a later turn is
     #: the defect `photo_cold` recorded: closure fired at turn 3 and the identical line fired
     #: again at turn 4, in answer to a new question. Session-lived, cleared with the session.
@@ -579,6 +591,11 @@ class SessionState:
         # exercise speculative scoring at all and nobody noticed because the sim looked
         # green.
         self.frame_arrived_at = time.monotonic()
+        # HUMAN-1 — COUNTED HERE, for the reason the comment above gives about
+        # `frame_arrived_at`: this is the ONE writer both prod and the sim reach. A counter
+        # living on the transport is a counter the harness cannot exercise, and this round has
+        # already booked one result off a gate the sim could not reach.
+        self.camera_frames_seen += 1
         self.prewarm_completed_at = None
         # W1 — a NEW photo has not been looked at yet, so the previous frame's verdict on
         # readability must not survive it. Leaving a stale SUCCESSFUL_OBSERVATION here would
