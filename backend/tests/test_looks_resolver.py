@@ -943,10 +943,16 @@ def test_resolve_look_drops_resale_pick():
 
 def test_resolve_look_floor_keeps_resale_when_only_source():
     # Every candidate is resale -> the floor keeps the slot filled rather than empty.
+    #
+    # TITLES MATCH THE ROLE (a `feet`/`boots` role) DELIBERATELY. They used to be coats, which
+    # this test got away with only because nothing on the look path checked the garment. The
+    # hard-gate pass added 2026-08-28 flags them `guard:flag_silhouette` and empties the role — a
+    # correct drop for a reason this test is not about. Testing the SOURCE floor with a
+    # wrong-garment fixture makes the assertion depend on the absence of a garment check.
     fake = _fake_search(
         [
-            _raw("Kapital Ring Coat", brand="Kapital", source="grailed.com"),
-            _raw("Kapital Boro", brand="Kapital", source="poshmark.com"),
+            _raw("Kapital Moc Toe Boot", brand="Kapital", source="grailed.com"),
+            _raw("Kapital Work Boot", brand="Kapital", source="poshmark.com"),
         ]
     )
     res = asyncio.run(
@@ -1511,3 +1517,95 @@ def test_look_path_does_not_overwrite_a_brand_that_was_already_right():
         resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
     )
     assert res["roles"][0]["product"]["brand"] == "Timberland"
+
+
+# ---------------------------------------------------------------------------
+# Hard gates on look roles (CD ruling, option b)
+# ---------------------------------------------------------------------------
+
+
+def _boot_pool(*rows):
+    return _fake_search(list(rows))
+
+
+def test_geography_gate_drops_an_eu_only_merchant_from_a_look_role():
+    """The Valmont class. It reached a US persona as the footwear in a look, cleared first-party,
+    price band and silhouette, and shipped — because the standalone admission bar never runs on
+    this path. A `.nl` seller on the SerpAPI path is now dropped."""
+    good = _raw("Drew's Moc Toe Boot", brand="Drew's Boots", source="drewsboots.com")
+    eu = _raw("Valmont Moc Toe Boot", brand="Valmont Wear", source="valmontwear.nl")
+    eu["engine"] = "serpapi"
+    good["engine"] = "serpapi"
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_boot_pool(eu, good),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    role = res["roles"][0]
+    assert role["product"] is not None, "the gate must not empty a role that had a good candidate"
+    assert "Valmont" not in str(role["product"]["brand"])
+    assert "geography" in role["pool_trace"].get("hard_gate_reasons", "")
+
+
+def test_a_good_off_graph_bootmaker_still_ships():
+    """Drew's Boots clears all three hard gates and must survive — the ruling is that hard gates
+    remove impossibilities, not brands we have not curated."""
+    good = _raw("Drew's Moc Toe Boot", brand="Drew's Boots", source="drewsboots.com")
+    good["engine"] = "serpapi"
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_boot_pool(good),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    assert res["roles"][0]["product"]["brand"] == "Drew's Boots"
+    assert "hard_gate_reasons" not in res["roles"][0]["pool_trace"]
+
+
+def test_the_gate_can_empty_a_role_and_says_so():
+    """The completeness risk, made visible rather than silent. `allow_backfill=False` is this
+    path's convention, so an emptied REQUIRED role can drop the whole look — a reader has to be
+    able to see that a gate did it, which is what `pool_trace` is for."""
+    eu = _raw("Valmont Moc Toe Boot", brand="Valmont Wear", source="valmontwear.nl")
+    eu["engine"] = "serpapi"
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_boot_pool(eu),
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    role = res["roles"][0]
+    assert role["product"] is None
+    assert role["pool_trace"]["after_hard_gates"] == 0
+    assert "geography" in role["pool_trace"]["hard_gate_reasons"]
+
+
+def test_a_curated_brand_is_not_subjected_to_the_gate():
+    """Scoped to off-graph, matching the standalone bar rather than quietly widening past it. A
+    human vouched for a graph brand; a heuristic geography check must not second-guess that."""
+    from services.mart.harness.admission import hard_gates
+    from services.mart.harness.engine import _score_slug
+
+    row = {"title": "Filson Boot", "brand": "Filson", "source": "filson.nl", "engine": "serpapi"}
+    assert _score_slug(row), "Filson must resolve on the graph, or this asserts nothing"
+    ok, _ = hard_gates(row, category="boots")
+    assert ok is False, "the gate itself would drop it — the look path is what exempts graph brands"

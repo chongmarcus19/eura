@@ -600,6 +600,52 @@ async def resolve_look(
                 _resolved = resolve_brand(_p)
                 if _resolved and _resolved != _existing:
                     _p["brand"] = _resolved
+
+        # HARD GATES ON OFF-GRAPH LOOK CANDIDATES (CD ruling, option b).
+        #
+        # MEASURED 2026-08-28: of 21 off-graph cards in the diversity arm, 10 shipped inside looks
+        # — and every repeat offender was on this side (Drew's Boots x4, andorwith x3). The
+        # standalone admission bar lives in `feed.build_feed`, which never touches this path, so
+        # the bar designed against the Valmont labelling was running on half the problem and the
+        # half it could not reach is the half that produced Valmont.
+        #
+        # HARD GATES ONLY, and that is the whole ruling. A scoring bar here would trade complete
+        # outfits for brand quality: this path runs `allow_backfill=False` ("no pick beats a junk
+        # pick"), so an emptied REQUIRED role fails the completeness gate and drops the entire
+        # look. A hard gate cannot make that trade — it removes only what was never legitimately
+        # fillable. Valmont Wear was EU-only against a US shopper and is caught; Drew's Boots
+        # clears all three gates and still ships, which is the intended outcome.
+        #
+        # SCOPED TO OFF-GRAPH, matching the standalone bar rather than quietly widening past it.
+        # A curated brand has been vouched for by a human; subjecting it to a heuristic geography
+        # check here would be a new behaviour on a population this workstream never measured.
+        # Runs AFTER the brand resolution above, because `_score_slug` needs the real brand to
+        # tell off-graph from retailer-as-brand.
+        if products:
+            from services.mart.harness.admission import hard_gates
+            from services.mart.harness.engine import _score_slug
+
+            _cat = getattr(role, "canonical_category", None) or spec.category
+            _kept: list[dict[str, Any]] = []
+            _gate_reasons: list[str] = []
+            for _p in products:
+                if _score_slug(_p):  # on the curated graph — vouched, not this gate's business
+                    _kept.append(_p)
+                    continue
+                _ok, _trace = hard_gates(_p, category=_cat, gender=gender)
+                if _ok:
+                    _kept.append(_p)
+                else:
+                    _gate_reasons.append(str(_trace.get("rejected") or "?"))
+            # RECORDED ON `pool_trace`, not logged. Pass D 31a established that a role must be
+            # able to name every stage that narrowed it, and a gate that can empty a required role
+            # and drop a whole look is exactly the stage a reader will come looking for. Sparse:
+            # the keys are absent when the gate took nothing, so a clean role stays clean in the
+            # report rather than rendering a zero.
+            if _gate_reasons:
+                pool_trace["after_hard_gates"] = len(_kept)
+                pool_trace["hard_gate_reasons"] = ",".join(sorted(set(_gate_reasons)))
+            products = _kept
         # R4 Pass B (B6 validation): the look path had NO gender pass. It applies source-quality and
         # taste-sourcing to these candidate dicts and nothing that asks whether the garment is for
         # this user's gender at all — so a wrong-gender piece could fill a role and only the grader

@@ -172,27 +172,31 @@ def _price_plausible(p: Any, category: str | None) -> bool:
     return (band * 0.10) <= float(amount) <= (band * 1.5)
 
 
-def admit_offgraph(
+def hard_gates(
     p: Any,
     *,
     category: str | None,
     gender: str = "",
-    breadth: dict[str, set[str]] | None = None,
     country: str = "US",
 ) -> tuple[bool, dict[str, Any]]:
-    """(admitted, trace) for one off-graph candidate.
+    """The IMPOSSIBILITY half of the bar: wrong garment, cannot be bought, implausible price.
 
-    The trace is returned rather than logged so the caller can report WHY a slot went unfilled.
-    A reserved slot that silently stays empty is indistinguishable from one that had no candidate,
-    which is the reporting failure `feed.py`'s coverage block exists to prevent.
+    SEPARATED FROM THE SCORE so the look path can run these ALONE (CD's ruling, option b). The
+    two halves answer different questions and a look role cannot afford the second one. A look
+    ships as a set: the look path's convention is `allow_backfill=False` — "no pick beats a junk
+    pick" — and an uncovered REQUIRED role fails the completeness gate and drops the whole look.
+    So a scoring bar on look roles would trade complete outfits for brand quality, which is a
+    product call nobody made.
+
+    A hard gate cannot make that trade. It only ever removes a candidate that was never
+    legitimately fillable — a EU-only merchant against a US shopper, a belt returned for a jacket
+    role, a $4 wool coat. Valmont Wear was a geography failure and this catches it; Drew's Boots
+    clears all three and still ships, which is the intended outcome.
     """
-    from services.mart.harness.engine import _retailer_rank
     from services.mart.retrieval.guard import classify as guard_classify
 
     engine = str(_get(p, "engine") or "").strip().lower()
     trace: dict[str, Any] = {"seller": _seller_key(p), "engine": engine}
-
-    # --- hard gates: impossibilities, not judgments -----------------------------------------
     verdict, _evidence = guard_classify(str(_get(p, "title") or ""), category, gender)
     if verdict.startswith("flag"):
         trace["rejected"] = f"guard:{verdict}"
@@ -202,6 +206,29 @@ def admit_offgraph(
         return False, trace
     if not _price_plausible(p, category):
         trace["rejected"] = "price_band"
+        return False, trace
+    return True, trace
+
+
+def admit_offgraph(
+    p: Any,
+    *,
+    category: str | None,
+    gender: str = "",
+    breadth: dict[str, set[str]] | None = None,
+    country: str = "US",
+) -> tuple[bool, dict[str, Any]]:
+    """(admitted, trace) for one off-graph candidate on the STANDALONE path — hard gates plus the
+    score.
+
+    The trace is returned rather than logged so the caller can report WHY a slot went unfilled.
+    A reserved slot that silently stays empty is indistinguishable from one that had no candidate,
+    which is the reporting failure `feed.py`'s coverage block exists to prevent.
+    """
+    from services.mart.harness.engine import _retailer_rank
+
+    ok, trace = hard_gates(p, category=category, gender=gender, country=country)
+    if not ok:
         return False, trace
     if _retailer_rank(p) != 0:
         trace["rejected"] = "retailer_rank"
