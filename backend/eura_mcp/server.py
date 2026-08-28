@@ -468,6 +468,7 @@ async def send_message(
         # since the seam landed, and this call site bound and discarded them, so the number
         # Wahab asked for existed and reached only a log line and a jsonl.
         _reasoner_ms: int | None = None
+        _reasoner_error: str | None = None
         _a_ms: int | None = None
         _b_ms: int | None = None
         if camera_result is not None and fsm is not None:
@@ -526,13 +527,41 @@ async def send_message(
             # Resolve ONCE and reuse: the reasoner reads these bytes and the frame-hash is
             # stamped from them, so two resolutions could disagree and read as verdict_active=False.
             _photo_path = _resolve_photo(verdict_photo, photo_folder)
-            _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
-                _photo_path,
-                user_uuid,
-                occasion=scenario.get("occasion"),
-                utterance=text,
-                session_id=str(getattr(controller, "session_id", "seam")),
-            )
+            # THE REASONER MAY RAISE, AND PROD DOES NOT DIE WHEN IT DOES (F2, 2026-08-28).
+            #
+            # This call was unguarded, so a `ReasonerError` — non-JSON, an empty response, a
+            # verdict_block missing its keys — propagated out of `send_message` and killed the
+            # whole turn. Three of thirteen Phase C runs ended that way and were read as Eura
+            # going SILENT on a failed photo. She did not: the harness door fell over before
+            # the controller was ever asked.
+            #
+            # Production takes the same failure through `_fire_background_reasoner`, which
+            # swallows it, stamps `look_state` with `reasoner_failed=True`, and lets the turn
+            # reach `_look_repair` — which is how the W1 repair line gets spoken at all. A door
+            # that raises where prod swallows cannot observe that behaviour, so W1's exit
+            # criterion (100% of failed looks produce a spoken repair) was unmeasurable through
+            # this seam whatever the controller did.
+            #
+            # So: catch, stamp the state the way prod stamps it, and CARRY ON into the turn.
+            try:
+                _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
+                    _photo_path,
+                    user_uuid,
+                    occasion=scenario.get("occasion"),
+                    utterance=text,
+                    session_id=str(getattr(controller, "session_id", "seam")),
+                )
+            except Exception as _re:  # noqa: BLE001 — the turn must still be answered
+                # VERBATIM AND NEVER COUNTED. `phase_c_data` reports error signatures whole
+                # because the audit and the crossed replay were only ever shown to share a
+                # failure by carrying the string. A rate here would have hidden that.
+                _reasoner_error = f"{type(_re).__name__}: {_re}"
+                _verdict_d, _a_ms, _b_ms = None, None, None
+                import logging as _logging
+
+                _logging.getLogger(__name__).warning(
+                    "verdict_photo: the reasoner failed; no claim may be made: %s", _reasoner_error
+                )
             # LAND THE PHOTO, NOT JUST THE READ (board #3). Prod gets here via
             # receive_invocation_frame, which calls set_frame FIRST and then stamps the verdict with
             # that frame's hash — so the held read always knows which photo it describes. This seam
@@ -555,6 +584,20 @@ async def send_message(
             controller.state.set_verdict(_verdict_d, frame_hash=controller._frame_hash() if _frame_bytes else None)
             _verdict_artifact = _verdict_d
             _reasoner_ms = round((time.monotonic() - _t_reasoner) * 1000)
+
+            # STAMP look_state THE WAY PROD STAMPS IT. `_record_look_state` is the one writer,
+            # and on a failure prod reaches it through `_fire_background_reasoner`'s except
+            # arm. Without this the state stays None, `_look_repair` fails open, and a failed
+            # look is indistinguishable from a look still in flight — which is exactly the
+            # distinction W1 was built to make.
+            try:
+                controller._record_look_state(
+                    controller.state,
+                    artifact=_verdict_d,
+                    reasoner_failed=_reasoner_error is not None,
+                )
+            except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
+                pass
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
@@ -640,6 +683,10 @@ async def send_message(
         # ABSENT on a turn that ran no reasoner, the same contract `verdict` uses: an absent key
         # means "she did not look this turn", where a 0 would mean "looking was free".
         **({"reasoner_ms": _reasoner_ms, "a_ms": _a_ms, "b_ms": _b_ms} if _reasoner_ms is not None else {}),
+        # ABSENT unless the reasoner actually failed, the same contract as the timings above.
+        # The turn is still answered — this says the LOOK failed, not that the turn did, and a
+        # reader that saw only a spoken line would otherwise book a repair as a normal read.
+        **({"reasoner_error": _reasoner_error} if _reasoner_error else {}),
         # A2 — the frame-vs-utterance ordering for this turn, when there was a frame.
         # ABSENT rather than null on a turn with no photo, the same contract the timings
         # above use. Read off the turn record, which is where the rating handler wrote it.
