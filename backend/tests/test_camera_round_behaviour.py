@@ -146,9 +146,16 @@ class TestTheNarratorGateActuallyGates:
         from controller.handlers.rating_handlers import RatingHandlersMixin
 
         src = inspect.getsource(RatingHandlersMixin._narrate_rating_coaching)
-        gate = src.index("_repair = _look_repair(")
+        # F7 (2026-08-28) — the gate is now a THREE-WAY chain: the look repair, then the
+        # phantom-recapture check, then the scope repair. The assertion moved from the exact
+        # assignment text to the chain's opening, because pinning one arm's spelling made this
+        # test fail when a second arm was added beside it — and the property it exists for,
+        # that the gate runs BEFORE the verdict message is built, was never in question.
+        gate = src.index("_repair = (")
         build = src.index("_fork_msg = _build_fork_rating_user_msg(")
         assert gate < build, "the W1 gate runs after the verdict message is built"
+        assert "_look_repair(" in src[gate:build]
+        assert "_phantom_recapture_repair(" in src[gate:build]
 
 
 class TestScopeIsPerQuestionNotPerFrame:
