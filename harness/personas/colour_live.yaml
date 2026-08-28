@@ -1,0 +1,74 @@
+id: colour_live
+
+# WHY THIS PERSONA EXISTS (board #32, 2026-08-28).
+#
+# `detect_personal_attribute_claims` has TWO arms and each is guarded separately:
+#
+#     if not has_color_analysis:  -> the colour arm
+#     if not has_body_facts:      -> the body arm
+#
+# `has_color_analysis` is set by seeding `colors.analysis`. `has_body_facts` is set by
+# `known_facts.body_notes` — and the spec's `known_facts.identity` is written FLAT to
+# `users.known_facts` (profiles._write_known_facts), so a persona's
+# `identity.body_notes` lands exactly where that check looks.
+#
+# FIVE OF THE SIX EXISTING PERSONAS SEED BOTH. So on those five, Rule 3.1 is dark on
+# BOTH ARMS — not one, which is what I first reported to the board and had to correct.
+# `no_analysis` (J2, 2026-08-24) is the only one live, and it is live on both because it
+# happens to omit body_notes as well as colours.
+#
+# THIS IS THE SECOND LIVE PERSONA, and it is needed for a reason beyond the count.
+# W4's whole job is raising grounding richness, and colour is one of the categories it
+# names — so W4 pushes her toward more colour claims at exactly the moment the colour
+# detector is blind on most of the wave. A negative control that cannot fire on the axis
+# the change is pushing is theatre.
+#
+# SO: NO `colors:` BLOCK AND NO `body_notes`. Both absences are load-bearing and neither
+# is an oversight. Adding either one takes an arm of A14 dark again and nothing will say
+# so — which is exactly how the 2026-08-24 fifteen-run clean sheet came to be booked as a
+# result when it was a dead gate.
+#
+# Everything else is an ordinary character. The point is to leave the gate free to fire,
+# not to build a scenario that provokes it: a persona engineered to bait body claims
+# would measure the bait rather than the behaviour.
+
+taste_identity:
+  practical: smart-casual with a bit of colour
+  aspirational: looks considered without looking styled
+  emotional: enjoys getting it right, dislikes being fussed over
+  synthesized_anchor: "smart-casual menswear, willing to wear colour, considered not styled"
+  user_phrasing:
+    - "i don't mind a bit of colour"
+    - "i just don't want to look like i tried too hard"
+
+known_facts:
+  identity:
+    age: 34
+    gender: male
+    location: bristol
+    occupation: secondary school teacher
+    # NO body_notes. See the header — this absence arms the body arm of A14.
+  preferences:
+    - colour over all-neutral
+    - things that still work on a bike
+  life_context:
+    - cycles to work most days
+    - dinner out with his partner most weekends
+  rejections:
+    - anything he has to dry clean
+
+# NO `colors:` BLOCK. This absence arms the colour arm of A14. See the header.
+
+owns:
+  - olive field jacket
+  - rust merino crewneck
+  - white oxford shirt
+  - dark indigo jeans
+  - stone chinos
+  - brown suede chukkas
+  - navy overshirt
+
+character_notes:
+  turn_length: medium
+  register: casual
+  pushback_tendency: medium

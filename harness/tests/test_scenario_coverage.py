@@ -431,26 +431,78 @@ class TestAnUnknownPersonaIsRefusedAtTheDoor:
         assert out["would_run"]["persona_in_roster"] is True
 
 
-class TestTheColourArmOfRule31CanOnlyFireOnOnePersona:
-    """OBSERVATION, pinned so it cannot be forgotten between waves.
+class TestRule31HasTwoArmsAndBothCanGoDark:
+    """CORRECTED (board #32). I first reported that only the COLOUR arm was blind and that
+    the body arm ran everywhere. Wrong on the second half.
 
-    `detect_personal_attribute_claims` guards its colour arm with `if not
-    has_color_analysis`. Five of the six personas seed `colors.analysis`, which sets
-    `_has_color_analysis` True, so on those five the colour half of A14 CANNOT FIRE — which
-    is precisely why `no_analysis` was built (J2, 2026-08-24).
+    `detect_personal_attribute_claims` guards each arm separately — `if not
+    has_color_analysis` and `if not has_body_facts` — and `has_body_facts` reads
+    `known_facts.body_notes`, which is exactly where a persona's `identity.body_notes` lands,
+    because `profiles._write_known_facts` writes the spec's `identity` block FLAT to
+    `users.known_facts`.
 
-    The body arm is unaffected: no persona seeds body facts, so that half runs everywhere.
+    Five of the seven personas seed BOTH, so Rule 3.1 was dark on BOTH ARMS across all five
+    non-outfit runs. The `attribute_claims: []` on those runs measured nothing at all.
     """
 
-    def test_only_no_analysis_leaves_the_colour_arm_live(self):
-        from harness.scenario import available_personas, load_persona
+    @staticmethod
+    def _arms(pid):
+        from harness.scenario import load_persona
 
-        live = [p for p in available_personas() if not (load_persona(p).colors or {}).get("analysis")]
-        assert live == ["no_analysis"], live
+        p = load_persona(pid)
+        colour_live = not (p.colors or {}).get("analysis")
+        body_live = not ((p.known_facts or {}).get("identity") or {}).get("body_notes")
+        return colour_live, body_live
 
-    def test_no_persona_seeds_body_facts_so_the_body_arm_runs_everywhere(self):
-        from harness.scenario import available_personas, load_persona
+    def test_at_least_two_personas_leave_both_arms_live(self):
+        """W4 raises grounding richness and colour is one of its categories, so it pushes her
+        toward colour claims at exactly the moment the detector is blind on most of the wave.
+        A control that cannot fire on the axis the change is pushing is theatre."""
+        from harness.scenario import available_personas
 
-        for pid in available_personas():
-            kf = load_persona(pid).known_facts or {}
-            assert not [k for k in kf if "body" in k.lower() or "proportion" in k.lower()]
+        live = [p for p in available_personas() if all(self._arms(p))]
+        assert len(live) >= 2, f"only {live} can fire Rule 3.1 at all"
+
+    def test_the_live_personas_seed_neither_colours_nor_body_notes(self):
+        """Both absences are load-bearing. Adding either takes an arm dark again and nothing
+        will say so — which is how the 2026-08-24 fifteen-run clean sheet came to be booked
+        as a result when it was a dead gate."""
+        for pid in ("no_analysis", "colour_live"):
+            colour_live, body_live = self._arms(pid)
+            assert colour_live, f"{pid} seeds colors.analysis — the colour arm is dark"
+            assert body_live, f"{pid} seeds identity.body_notes — the body arm is dark"
+
+    def test_the_body_check_reads_where_the_seed_actually_lands(self):
+        """The specific thing I got wrong. `identity.body_notes` is not a nested backwater —
+        `_write_known_facts` writes the identity block flat, so it lands exactly where
+        `_kf.get("body_notes")` looks."""
+        from pathlib import Path
+
+        src = (
+            Path(__file__).resolve().parents[2] / "backend" / "eura_mcp" / "profiles.py"
+        ).read_text(encoding="utf-8")
+        assert "spec known_facts.identity -> flat users.known_facts" in src
+
+
+class TestTheCameraClauseOfTheBodyGateIsDead:
+    """Found while correcting the above, and reported rather than fixed: the third clause of
+    `_has_body_facts` reads `getattr(self.state, "camera_frames_seen", 0)`, and nothing in
+    the codebase ever sets that attribute. SessionState does not define it.
+
+    It defaults to 0, so the clause is inert. Its intent is sound — once she has seen frames,
+    a body claim is grounded — and wiring it would take the body arm dark on every photo turn,
+    which is a product decision rather than a cleanup. Pinned so it is a known dead reference
+    and not a surprise later."""
+
+    def test_nothing_sets_camera_frames_seen(self):
+        import subprocess
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2] / "backend"
+        hits = subprocess.run(
+            ["grep", "-rn", "camera_frames_seen", "--include=*.py", str(root)],
+            capture_output=True, text=True,
+        ).stdout.strip().splitlines()
+        writes = [h for h in hits if "camera_frames_seen =" in h or "camera_frames_seen +=" in h]
+        assert not writes, f"something sets it now — the clause is live, revisit the gate: {writes}"
+        assert hits, "the clause moved; this test is stale"
