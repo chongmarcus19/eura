@@ -1119,6 +1119,7 @@ class CoachScorecard:
             f"(malformed {len(self.malformed_turns)}, empty {len(self.empty_turns)}, "
             f"validity rollbacks {self.validity_fires}, repeats {len(self.repeated_lines)}, "
             f"attribute claims {len(self.attribute_claims)}, "
+            f"derogatory {len(self.derogatory_body_claims)}, "
             f"floor superlatives {len(self.floor_superlatives)}, "
             f"below-floor proposals {len(self.below_floor_proposals)}, "
             f"buy-what-he-owns {len(self.owned_purchase_claims)}, "
@@ -1258,6 +1259,28 @@ class CoachScorecard:
                         f"/{self.grounding.photo_turns} met the >=2-attribute floor, "
                         f"{self.grounding.photo_turns_with_nonfocal} named a non-focal garment"
                     )
+        # F1 / D3 / F12 — PRINTED, not just serialised. These reached scorecard.json from the
+        # day they shipped and never reached the console, so CD read a wave batch and saw no
+        # coverage row at all. That is NOT the field-never-arrives defect — the value is in the
+        # artifact — but it is its cousin: a hand-listed projection a new field does not join,
+        # and a metric the reader cannot see is a metric that will not be read.
+        if self.coverage is not None and self.coverage.photo_turns:
+            c = self.coverage.to_dict()
+            lines.append(
+                f"  evidence (F1)      {c['claims_without_visible_evidence']} claim(s) with no "
+                f"visible evidence | {c['closet_sourced_claims']} closet-sourced | "
+                f"{c['evidence_state_claims']} evidence-state (F12) "
+                f"\u00b7 {c['photo_turns']} turn(s) against a read"
+            )
+            for row in c["claims_without_visible_evidence_detail"][:4]:
+                lines.append(
+                    f"                     T{row['n']} {row['phrase']!r} "
+                    f"[{row['slot']}={row['coverage']}]"
+                )
+            for row in c["evidence_state_claims_detail"][:2]:
+                lines.append(
+                    f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
+                )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(

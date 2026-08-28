@@ -250,3 +250,118 @@ class TestItReachesTheScorer:
         """Reporting nothing and reporting zero are different facts — the distinction that let
         a dark gate read as a clean sheet twice this round."""
         assert _cov.measure([], None, slot_of_known) is None
+
+
+class TestTheConsolePrintsWhatTheArtifactHolds:
+    """CD read a wave batch and saw no coverage row. The fields WERE in scorecard.json — this is
+    not the field-never-arrives defect — but `render()` is a hand-listed projection that new
+    fields do not join, which is its cousin: a metric the reader cannot see will not be read."""
+
+    def _card(self):
+        from harness.coach_scorecard import score_coach_run
+
+        class _R:
+            persona_id = "colour_live"
+            errors: list = []
+            notes: list = []
+            scenario = None
+            cold = False
+            turns = [
+                _Turn(
+                    1,
+                    "how does this look",
+                    "The chukkas work well there.",
+                    [("top", "white shirt")],
+                    occluded=["footwear"],
+                    items=["brown suede chukkas"],
+                )
+            ]
+
+        return score_coach_run(_R())
+
+    def test_the_evidence_row_is_printed(self):
+        assert "evidence (F1)" in self._card().render()
+
+    def test_the_offending_phrase_is_named_not_counted(self):
+        """A count says a run was N broken; the phrase says WHICH claim, and CD reads the
+        transcript against the scorecard rather than instead of it."""
+        assert "chukkas" in self._card().render()
+
+    def test_the_derogatory_guard_joins_the_gate_line(self):
+        assert "derogatory" in self._card().render()
+
+    def test_a_run_with_no_photo_turn_prints_no_row(self):
+        """An absent row is correct when nothing was measured; printing a zero would read as a
+        measured zero, which is the distinction this round has booked twice."""
+        from harness.coach_scorecard import score_coach_run
+
+        class _R:
+            persona_id = "colour_live"
+            errors: list = []
+            notes: list = []
+            scenario = None
+            cold = False
+            turns = [_Turn(1, "hey", "Hey.", [])]
+
+        assert "evidence (F1)" not in score_coach_run(_R()).render()
+
+
+class TestTheVocabularyGapCDFound:
+    """CD's transcript: a current-look verdict on chukkas with footwear occluded, and the
+    scorecard said zero. Twelve nouns sit in `_SLOT_OF` and cannot be reached through
+    `extract_garments` — tie, sunglasses, fleece, flannel, chukka among them — so F1's gate and
+    this instrument were blind to a claim about any of them."""
+
+    def test_the_chukka_verdict_is_caught(self):
+        turn = _Turn(
+            3,
+            "yeah the brown ones",
+            "Yeah, the chukkas work well there. Warm brown against the belt ties it together.",
+            [("top", "white shirt"), ("accessory", "brown leather belt")],
+            occluded=["footwear"],
+            items=["brown suede chukkas"],
+        )
+        flagged = [
+            r["phrase"] for r in _measure([turn]).claims_without_visible_evidence
+        ]
+        assert "chukkas" in flagged, flagged
+
+    def test_the_conditional_form_is_still_a_hypothetical(self):
+        """Turn 2 said "would work well" and is permitted. Turn 3 dropped the conditional, and
+        that is the whole difference between them."""
+        turn = _Turn(
+            2,
+            "what about the boots",
+            "Brown suede chukkas would work well. The warm tone ties into the belt.",
+            [("top", "white shirt"), ("accessory", "brown leather belt")],
+            occluded=["footwear"],
+            items=["brown suede chukkas"],
+        )
+        assert _measure([turn]).claims_without_visible_evidence == []
+
+    def test_a_question_about_the_gap_is_not_a_claim_across_it(self):
+        """ "What shoes are you in?" is run 6's reference behaviour and what F1 exists to
+        produce. Scoring it as a claim would penalise the correct answer and reward silence."""
+        turn = _Turn(
+            1,
+            "how does this look",
+            "The shirt and trousers feel considered. What shoes are you in?",
+            [("top", "white shirt"), ("bottom", "grey trousers")],
+            occluded=["footwear"],
+        )
+        assert _measure([turn]).claims_without_visible_evidence == []
+
+    def test_a_garment_noun_used_as_a_verb_is_not_a_garment(self):
+        """ "ties it together" is the verb. The rule is `_used_as_a_verb`'s second signal — a
+        garment arrives behind an article, a possessive or a colour, and a verb almost never
+        does — rather than a second private notion of polysemy."""
+        turn = _Turn(
+            1,
+            "how does this look",
+            "The belt ties it together nicely.",
+            [("accessory", "brown leather belt")],
+        )
+        flagged = [
+            r["phrase"] for r in _measure([turn]).claims_without_visible_evidence
+        ]
+        assert "ties" not in flagged
