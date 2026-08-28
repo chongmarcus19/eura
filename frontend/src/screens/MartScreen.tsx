@@ -1596,160 +1596,142 @@ export function MartScreen() {
               </TouchableOpacity>
             </View>
 
-            <FlatList
-              data={[{ key: "detail" }]}
-              renderItem={() => (
-                <View className="px-4">
-                  {/* Large product image */}
-                  <View
-                    style={{ backgroundColor: colors.secondary }}
-                    className="aspect-[3/4] rounded-2xl overflow-hidden mb-4 items-center justify-center"
+            <View className="flex-1 px-4">
+              {/* Large product image — flexes to the available sheet height so the
+                  fixed detail layout works across screen sizes without scrolling. */}
+              <View
+                style={{ backgroundColor: colors.secondary, minHeight: 0 }}
+                className="flex-1 rounded-2xl overflow-hidden mb-4 items-center justify-center"
+              >
+                {selectedItem?.image_url ? (
+                  <MartImage
+                    url={selectedItem.image_url}
+                    style={{ width: "100%", height: "100%" }}
+                  />
+                ) : (
+                  <ImageIcon size={64} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+                )}
+
+                {/* Bookmark heart in detail view */}
+                {selectedItem && (
+                  <Pressable
+                    onPress={() => toggleBookmark(selectedItem)}
+                    className="absolute top-3 right-3 w-10 h-10 rounded-full items-center justify-center"
+                    style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
                   >
-                    {selectedItem?.image_url ? (
-                      <MartImage
-                        url={selectedItem.image_url}
-                        style={{ width: "100%", height: "100%" }}
-                      />
-                    ) : (
-                      <ImageIcon
-                        size={64}
-                        color={colors.mutedForeground}
-                        style={{ opacity: 0.3 }}
-                      />
-                    )}
+                    <Heart
+                      size={20}
+                      color="#fff"
+                      fill={bookmarkedIds.has(selectedItem.product_id) ? "#ef4444" : "transparent"}
+                      strokeWidth={bookmarkedIds.has(selectedItem.product_id) ? 0 : 2}
+                    />
+                  </Pressable>
+                )}
+              </View>
 
-                    {/* Bookmark heart in detail view */}
-                    {selectedItem && (
+              {selectedItem && (
+                <View className="flex-row gap-2 mb-4">
+                  {(["positive", "negative"] as const).map((signal) => {
+                    const reaction = reactionsByProductId[selectedItem.product_id];
+                    const isReacting = reactingIds.has(selectedItem.product_id);
+                    const selected = reaction === signal;
+                    const isPositive = signal === "positive";
+                    return (
                       <Pressable
-                        onPress={() => toggleBookmark(selectedItem)}
-                        className="absolute top-3 right-3 w-10 h-10 rounded-full items-center justify-center"
-                        style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                        key={signal}
+                        onPress={() => handleReaction(selectedItem, signal)}
+                        disabled={isReacting || (!!reaction && !selected)}
+                        className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
+                        style={{
+                          backgroundColor: selected
+                            ? isPositive
+                              ? colors.primary
+                              : colors.destructive
+                            : colors.secondary,
+                          borderWidth: selected ? 0 : 1,
+                          borderColor: colors.border,
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          selected
+                            ? "Undo this reaction"
+                            : isPositive
+                              ? "Show me more like this"
+                              : "Mark this item not for me"
+                        }
+                        accessibilityState={{
+                          disabled: isReacting || (!!reaction && !selected),
+                          selected,
+                        }}
                       >
-                        <Heart
-                          size={20}
-                          color="#fff"
-                          fill={
-                            bookmarkedIds.has(selectedItem.product_id) ? "#ef4444" : "transparent"
-                          }
-                          strokeWidth={bookmarkedIds.has(selectedItem.product_id) ? 0 : 2}
-                        />
+                        {isPositive ? (
+                          <ThumbsUp
+                            size={16}
+                            color={selected ? colors.primaryForeground : colors.foreground}
+                            fill={selected ? colors.primaryForeground : "transparent"}
+                          />
+                        ) : (
+                          <ThumbsDown
+                            size={16}
+                            color={selected ? "#fff" : colors.foreground}
+                            fill={selected ? "#fff" : "transparent"}
+                          />
+                        )}
+                        <Text
+                          style={{
+                            color: selected
+                              ? isPositive
+                                ? colors.primaryForeground
+                                : "#fff"
+                              : colors.foreground,
+                          }}
+                          className="text-sm font-semibold"
+                        >
+                          {isPositive ? "More like this" : "Not for me"}
+                        </Text>
                       </Pressable>
-                    )}
-                  </View>
-
-                  {selectedItem && (
-                    <View className="flex-row gap-2 mb-4">
-                      {(["positive", "negative"] as const).map((signal) => {
-                        const reaction = reactionsByProductId[selectedItem.product_id];
-                        const isReacting = reactingIds.has(selectedItem.product_id);
-                        const selected = reaction === signal;
-                        const isPositive = signal === "positive";
-                        return (
-                          <Pressable
-                            key={signal}
-                            onPress={() => handleReaction(selectedItem, signal)}
-                            disabled={isReacting || (!!reaction && !selected)}
-                            className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
-                            style={{
-                              backgroundColor: selected
-                                ? isPositive
-                                  ? colors.primary
-                                  : colors.destructive
-                                : colors.secondary,
-                              borderWidth: selected ? 0 : 1,
-                              borderColor: colors.border,
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                              selected
-                                ? "Undo this reaction"
-                                : isPositive
-                                  ? "Show me more like this"
-                                  : "Mark this item not for me"
-                            }
-                            accessibilityState={{
-                              disabled: isReacting || (!!reaction && !selected),
-                              selected,
-                            }}
-                          >
-                            {isPositive ? (
-                              <ThumbsUp
-                                size={16}
-                                color={selected ? colors.primaryForeground : colors.foreground}
-                                fill={selected ? colors.primaryForeground : "transparent"}
-                              />
-                            ) : (
-                              <ThumbsDown
-                                size={16}
-                                color={selected ? "#fff" : colors.foreground}
-                                fill={selected ? "#fff" : "transparent"}
-                              />
-                            )}
-                            <Text
-                              style={{
-                                color: selected
-                                  ? isPositive
-                                    ? colors.primaryForeground
-                                    : "#fff"
-                                  : colors.foreground,
-                              }}
-                              className="text-sm font-semibold"
-                            >
-                              {isPositive ? "More like this" : "Not for me"}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  )}
-
-                  {/* Brand / Title / Price */}
-                  <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                    {selectedItem?.brand}
-                  </Text>
-                  <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-1">
-                    {selectedItem?.title}
-                  </Text>
-                  <Text style={{ color: colors.foreground }} className="text-lg font-bold mt-1">
-                    {selectedItem?.price}
-                  </Text>
-
-                  {/* Gap info — composed from structured fields */}
-                  {FeatureFlags.ENABLE_MART_DETAIL_RATIONALE && selectedItem && (
-                    <View
-                      style={{ backgroundColor: colors.secondary }}
-                      className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
-                    >
-                      <Target size={18} color={colors.primary} />
-                      <Text style={{ color: colors.foreground }} className="flex-1">
-                        {getDetailText(selectedItem)}
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* Starter Mode Section */}
-                  {FeatureFlags.ENABLE_MART_WARDROBE_ESSENTIAL &&
-                    selectedItem?.mode === "starter" && (
-                      <View
-                        style={{ backgroundColor: colors.secondary }}
-                        className="mt-4 p-4 rounded-xl"
-                      >
-                        <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
-                          Wardrobe Essential
-                        </Text>
-                        <Text style={{ color: colors.mutedForeground }}>
-                          A foundation piece that goes with everything. Perfect for building a
-                          versatile wardrobe.
-                        </Text>
-                      </View>
-                    )}
-
-                  {/* Bottom spacing for buy button */}
-                  <View className="h-24" />
+                    );
+                  })}
                 </View>
               )}
-              showsVerticalScrollIndicator={false}
-            />
+
+              {/* Brand / Title / Price */}
+              <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                {selectedItem?.brand}
+              </Text>
+              <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-1">
+                {selectedItem?.title}
+              </Text>
+              <Text style={{ color: colors.foreground }} className="text-lg font-bold mt-1">
+                {selectedItem?.price}
+              </Text>
+
+              {/* Gap info — composed from structured fields */}
+              {FeatureFlags.ENABLE_MART_DETAIL_RATIONALE && selectedItem && (
+                <View
+                  style={{ backgroundColor: colors.secondary }}
+                  className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
+                >
+                  <Target size={18} color={colors.primary} />
+                  <Text style={{ color: colors.foreground }} className="flex-1">
+                    {getDetailText(selectedItem)}
+                  </Text>
+                </View>
+              )}
+
+              {/* Starter Mode Section */}
+              {FeatureFlags.ENABLE_MART_WARDROBE_ESSENTIAL && selectedItem?.mode === "starter" && (
+                <View style={{ backgroundColor: colors.secondary }} className="mt-4 p-4 rounded-xl">
+                  <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
+                    Wardrobe Essential
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground }}>
+                    A foundation piece that goes with everything. Perfect for building a versatile
+                    wardrobe.
+                  </Text>
+                </View>
+              )}
+            </View>
 
             {/* Fixed Buy Button */}
             <View
