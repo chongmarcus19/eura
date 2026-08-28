@@ -1853,3 +1853,50 @@ def test_scam_override_derives_from_the_rank_scale_not_a_literal():
     src = (Path(__file__).parent.parent / "services" / "mart" / "search_service.py").read_text()
     assert "_RANK_SCAM = _MAX_RETAILER_RANK + 1" in src
     assert "rank = 9" not in src
+
+
+# ---------------------------------------------------------------------------
+# S1a — the tier-1 Catalog exemption must not cover a multi-brand retailer
+# ---------------------------------------------------------------------------
+
+
+def _gated_row(title, shop="Kith"):
+    """A row served by the GID-gated tier-1 Catalog call from `shop`'s own Shopify store."""
+    return {"title": title, "brand": shop, "source": shop, "engine": "catalog", "catalog_tier": 1}
+
+
+def test_gated_retailer_shop_does_not_claim_other_brands_products():
+    """Kith is a curated graph row WITH a shopify_gid, so the router gates to its shop and stamps
+    tier 1 — and Kith's shop legitimately sells Nike, Vans and Arc'teryx. Measured on a dev drop:
+    a Nike Dunk shipped branded `Kith`, counting against Kith's max_per_brand and keying a Nike
+    gesture onto Kith in the score ledger."""
+    from services.mart.harness.brands import resolve_brand
+
+    assert resolve_brand(_gated_row("Nike Dunk Low Retro SE - Phantom / Phantom")) == "Nike"
+    assert resolve_brand(_gated_row("VANS LX Old Skool 36")) == "Vans"
+    assert resolve_brand(_gated_row("Arc'teryx Gamma Lightweight Jacket")) == "Arc'teryx"
+
+
+def test_a_retailer_shops_own_products_still_resolve_to_it():
+    """Narrowing the exemption must not stop Kith being a brand. Its own products carry the name
+    in the title, so the graph match returns it before any retailer logic runs."""
+    from services.mart.harness.brands import resolve_brand
+
+    assert resolve_brand(_gated_row("Kith Adrian Tee - Sandrift")) == "Kith"
+    assert resolve_brand(_gated_row("Kith Washed Canvas Ariel Blouson Jacket")) == "Kith"
+
+
+def test_single_brand_gated_shop_keeps_the_exemption():
+    """The Jordan-Brand regression the exemption exists for: an Alex Mill sweater whose STYLE NAME
+    is 'Jordan' must not resolve to Jordan Brand. That hazard is real for every single-brand maker,
+    so the narrowing is keyed on KNOWN_RETAILERS rather than applied to all gated rows."""
+    from services.mart.harness.brands import resolve_brand
+
+    assert resolve_brand(_gated_row("Jordan Sweater in Merino", shop="Alex Mill")) == "Alex Mill"
+    assert resolve_brand(_gated_row("The Democratic Jean", shop="Taylor Stitch")) == "Taylor Stitch"
+
+
+def test_kith_is_on_the_retailer_list_that_drives_both_paths():
+    from services.mart.harness.brands import KNOWN_RETAILERS
+
+    assert "kith" in KNOWN_RETAILERS

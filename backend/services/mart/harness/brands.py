@@ -121,6 +121,17 @@ KNOWN_RETAILERS: frozenset[str] = frozenset(
         "end. clothing",
         "end clothing",
         "farfetch",
+        # KITH IS BOTH A CURATED BRAND AND A MULTI-BRAND RETAILER, and it is the only routable one
+        # today. Unlike every other name in this set, Kith is a `brand_graph` row with its own
+        # `shopify_gid` — so it reaches the tier-1 Catalog exemption above, which the other
+        # retailers here never do. It belongs on this list for the ordinary reason as well: a Nike
+        # Dunk sold by Kith must not count against Kith's `max_per_brand`.
+        #
+        # NOT a statement that Kith is not a brand. Its OWN products still resolve to Kith — the
+        # title carries the name, so the graph match returns it before any retailer logic runs
+        # (verified: "Kith Adrian Tee" -> Kith). This only changes what happens when the title
+        # names somebody else.
+        "kith",
     }
 )
 
@@ -362,8 +373,37 @@ def resolve_brand(p: Any) -> str:
     from services.mart.retrieval.base import ENGINE_CATALOG
 
     _tier = _brand_field(p, "catalog_tier")
-    if _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG and _tier != 2:
+    _gated_catalog = _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG and _tier != 2
+    # A MULTI-BRAND RETAILER BREAKS THE EXEMPTION'S PREMISE (2026-08-28). Evaluated as part of the
+    # exemption CONDITION, not inside its body: a shop that sells other people's brands must fall
+    # through to the title heuristic below, and returning the seller from inside the block — which
+    # is what the body does on every path — would land on the same wrong answer by a longer route.
+    _retailer_shop = _is_known_retailer(_brand_field(p, "brand").strip()) or _is_known_retailer(
+        _brand_field(p, "source").strip()
+    )
+    if _gated_catalog and not _retailer_shop:
         existing = _brand_field(p, "brand").strip()
+        # THE PREMISE, AND WHY IT FAILS FOR A RETAILER.
+        #
+        # The exemption above rests on "the router only gates to vouched shop GIDs, so the
+        # merchant is structurally known" — which silently reads "known to be the MAKER". Kith is
+        # a curated graph row with its own `shopify_gid` and `seller_class=first_party`, so the
+        # router gates to Kith's shop and stamps tier 1, and the exemption fires. Kith's shop
+        # legitimately sells Nike, Vans, Arc'teryx and by Parra.
+        #
+        # MEASURED on a dev drop: a "Nike Dunk Low Retro SE" served from Kith's gated shop shipped
+        # branded `Kith`. Every downstream reader took it at face value — graph share counted it,
+        # `max_per_brand` counted it against Kith, and the score ledger keyed a Nike gesture onto
+        # Kith. The card was wrong in four places at once and nothing could see it, because a
+        # gated row is the one case this function does not examine.
+        #
+        # NARROWED, NOT REMOVED. The exemption exists to stop `detect_brands_in_text` matching a
+        # STYLE NAME — an Alex Mill sweater called "Jordan" resolving to Jordan Brand — and that
+        # hazard is real for every single-brand maker, which is nearly all of them. Only a shop
+        # whose business IS selling other people's brands needs the title heuristic, and
+        # `KNOWN_RETAILERS` is already the list of those. Today `kith` is the only routable one;
+        # ssense, end. and mr porter are on the list and would break identically the day any of
+        # them gets a GID, so this is keyed on the list rather than special-cased on Kith.
         if existing:
             return canonical_brand_name(existing)
         # No brand on a Catalog row should be impossible (the mapper sets it from the seller),

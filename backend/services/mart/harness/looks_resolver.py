@@ -273,6 +273,18 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
         "retailer_url": p.get("retailer_url"),
+        # PROVENANCE. `engine` and `seller_domain` are stamped by the retriever
+        # (`retrieval/base.py`) and were dropped here, which made a look item's origin
+        # unknowable downstream — `feed_blend.look_to_feed_entry` forwards both and its comment
+        # says look pieces are "equally mixed-engine under Branch B", but it was reading keys this
+        # whitelist had already removed, so every look item serialized `engine: ""`.
+        #
+        # OBSERVED 2026-08-28: a EU-only merchant reached a US persona inside a look and nobody
+        # could say whether Catalog's `ships_to` filter had failed or whether the row came from
+        # the SerpAPI fallback, which carries no geography at all. Two opposite fixes, and the one
+        # field that distinguishes them was being discarded one layer above where it was read.
+        "engine": p.get("engine") or "",
+        "seller_domain": p.get("seller_domain") or "",
         "immersive_token": p.get("immersive_token") or "",  # rides along for retailer-link enrichment (#167)
         "extensions": p.get("extensions") or [],  # structured color/material chips (#163)
     }
@@ -545,6 +557,49 @@ async def resolve_look(
             products = _apply_source_quality(
                 products, min_results=max(1, per_role), allow_backfill=False, drop_low_credibility=True
             )
+
+        # RESOLVE RETAILER-AS-BRAND, AFTER SOURCE QUALITY (S1c, 2026-08-28).
+        #
+        # The standalone path has done this since R2 Pass D2 (`build_feed` passes
+        # `resolve_brands=True`); the look path never has. So every look item in every drop has
+        # carried whatever `source` happened to be — "Lord & Taylor" for a Brunello Cucinelli
+        # trouser is the case already recorded in `feed.py:85-99`.
+        #
+        # WHAT IT COST, measured 2026-08-28: looks are a third of the cards in a blended drop and
+        # carried 11 of 16 off-graph cards in the widening arm. Graph share, distinct-brand count
+        # and `max_per_brand` were all computed over a population where a third of the rows named
+        # a merchant instead of a maker — so the metric this entire workstream optimises was wrong
+        # on the surface where the problem actually lives.
+        #
+        # HERE AND NOT VIA `resolve_brands=True`, which is the option `feed.py:97-99` considered
+        # and rejected, correctly: `run_spec` resolves BEFORE the engine returns, and
+        # `classify_source` falls back to display-name matching over (source, brand, title)
+        # because live SerpAPI hands back a Google-redirect URL. Rewriting `brand` ahead of
+        # `_apply_source_quality` deletes the merchant-name signal the source tier is derived
+        # from. Running it immediately AFTER keeps that signal intact for the pass that needs it
+        # and gives every later reader the real brand. `source` is never touched, so the taste
+        # re-rank and the gender pass below see exactly what they saw before.
+        # ONLY WHERE THE BRAND FIELD IS ACTUALLY A RETAILER, which the first cut got wrong and the
+        # suite caught. `resolve_brand`'s last resort (branch c) returns the RAW SOURCE — "at least
+        # a real entity name" — and that is the right answer when the incoming brand is a retailer
+        # and the wrong one when it is already correct. Applied unconditionally it took a row
+        # carrying `brand="Timberland"`, `source="huckberry.com"` and a title with no brand token
+        # in it, and overwrote a good maker with the merchant's domain. Strictly worse than doing
+        # nothing, on the path this exists to improve.
+        #
+        # So the rewrite is gated on the condition it is named for: the brand field is empty, or is
+        # itself a known retailer, or is domain-shaped. That is exactly the "Lord & Taylor for a
+        # Brunello Cucinelli trouser" case and nothing else.
+        if products:
+            from services.mart.harness.brands import _is_known_retailer, _looks_like_domain, resolve_brand
+
+            for _p in products:
+                _existing = str(_p.get("brand") or "").strip()
+                if _existing and not _is_known_retailer(_existing) and not _looks_like_domain(_existing):
+                    continue
+                _resolved = resolve_brand(_p)
+                if _resolved and _resolved != _existing:
+                    _p["brand"] = _resolved
         # R4 Pass B (B6 validation): the look path had NO gender pass. It applies source-quality and
         # taste-sourcing to these candidate dicts and nothing that asks whether the garment is for
         # this user's gender at all — so a wrong-gender piece could fill a role and only the grader

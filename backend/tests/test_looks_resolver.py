@@ -1443,3 +1443,71 @@ def test_role_diag_omits_the_rotation_key_when_rotation_was_not_what_took_the_ro
     junk_only = _fake_search([_raw("secondhand boots", source="ebay.com")])
     entry = look_to_feed_entry(_resolve(lk, junk_only), None)
     assert entry["role_diag"] == [{"slot": "feet", "pool": {"arrived": 1, "after_taste": 0, "after_rotation": 0}}]
+
+
+# ---------------------------------------------------------------------------
+# S1b/S1c — look items carry provenance, and a retailer-as-brand gets resolved
+# ---------------------------------------------------------------------------
+
+
+def test_summary_forwards_provenance_fields():
+    """`engine` and `seller_domain` are stamped by the retriever and were dropped here, so every
+    look item serialized `engine: ""` and a look piece's origin was unknowable. That is the field
+    that separates 'Catalog's ships_to filter failed' from 'the SerpAPI fallback has no geography
+    gate' — two opposite fixes."""
+    from services.mart.harness.looks_resolver import _summary
+
+    out = _summary({"title": "x", "brand": "b", "engine": "serpapi", "seller_domain": "valmontwear.com"})
+    assert out["engine"] == "serpapi"
+    assert out["seller_domain"] == "valmontwear.com"
+
+
+def test_look_feed_entry_forwards_the_review_signal():
+    """The two whitelists were near-exact complements — `_summary` kept rating/reviews/price_amount
+    and dropped engine/seller_domain, `look_to_feed_entry` did the reverse — so nothing survived
+    both and every look item reached the caller missing all five."""
+    from services.mart.harness.feed_blend import look_to_feed_entry
+
+    resolved = {
+        "look_id": "lk",
+        "roles": [
+            {
+                "slot": "feet",
+                "category": "boots",
+                "product": {
+                    "title": "Moc Toe",
+                    "brand": "Drew's Boots",
+                    "rating": 4.9,
+                    "reviews": 27,
+                    "price_amount": 189.0,
+                    "engine": "serpapi",
+                },
+            }
+        ],
+    }
+    item = look_to_feed_entry(resolved)["items"][0]
+    assert item["rating"] == 4.9 and item["reviews"] == 27
+    assert item["price_amount"] == 189.0
+    assert item["engine"] == "serpapi"
+
+
+def test_look_path_resolves_a_retailer_as_brand():
+    """The standalone path has resolved retailer-as-brand since R2 Pass D2; the look path never
+    has, so a third of every drop's cards named a merchant instead of a maker."""
+    from services.mart.harness.brands import resolve_brand
+
+    row = {"title": "Brunello Cucinelli Wool Trouser", "brand": "Lord & Taylor", "source": "Lord & Taylor"}
+    assert resolve_brand(row) == "Brunello Cucinelli"
+
+
+def test_look_path_does_not_overwrite_a_brand_that_was_already_right():
+    """The bug the suite caught on the first cut. `resolve_brand`'s last resort returns the RAW
+    SOURCE, which is correct when the incoming brand is a retailer and strictly worse when it is
+    already a real maker — it turned brand='Timberland' into 'huckberry.com' on a title carrying
+    no brand token. The rewrite is gated on the condition it is named for."""
+    lk = _look(roles=_BOOT_ROLE)
+    fake = _fake_search([_raw("6-inch premium boot", brand="Timberland")])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    assert res["roles"][0]["product"]["brand"] == "Timberland"

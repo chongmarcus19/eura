@@ -134,7 +134,20 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
                 "title": p.get("title"),
                 "brand": p.get("brand"),
                 "price": p.get("price"),
+                "price_amount": p.get("price_amount"),
                 "price_currency": p.get("price_currency"),
+                # rating/reviews come through `looks_resolver._summary`, whose comment calls that
+                # whitelist "a true mirror of feed._flat" — and it is. THIS whitelist was the one
+                # that broke the mirror, and the two were near-exact complements: `_summary` kept
+                # rating/reviews/price_amount and dropped engine/seller_domain, this one kept
+                # engine/seller_domain and dropped rating/reviews/price_amount. Each layer
+                # forwarded what the other discarded, so nothing survived both and every look item
+                # reached the caller missing all five.
+                #
+                # `price_amount` had no consumer yet, which is why nobody noticed; the review
+                # signal is the first thing to ask for it.
+                "rating": p.get("rating"),
+                "reviews": p.get("reviews"),
                 "source": p.get("source"),
                 "url": p.get("retailer_url") or p.get("url"),
                 "image_url": p.get("image_url"),
