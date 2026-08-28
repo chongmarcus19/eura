@@ -26,6 +26,74 @@ interface MiraOrbProps {
   audioLevel?: number | SharedValue<number>;
 }
 
+interface EuraOrbMarkProps {
+  size?: number;
+}
+
+/**
+ * A quiet, non-interactive signature for places that are authored by Eura.
+ * This deliberately borrows the production orb's rings and gradient without
+ * its pulse, glow, or button semantics, so it reads as identity rather than a
+ * control that starts voice mode.
+ */
+export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
+  const { colors } = useTheme();
+  const middleInset = Math.max(2, Math.round(size * 0.1));
+  const coreInset = Math.max(4, Math.round(size * 0.2));
+
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel="Eura"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: colors.primary,
+        opacity: 0.9,
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          top: middleInset,
+          right: middleInset,
+          bottom: middleInset,
+          left: middleInset,
+          borderRadius: size / 2,
+          backgroundColor: colors.background,
+          opacity: 0.32,
+        }}
+      />
+      <LinearGradient
+        colors={[colors.primary, colors.cosmicPlum]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{
+          position: "absolute",
+          top: coreInset,
+          right: coreInset,
+          bottom: coreInset,
+          left: coreInset,
+          borderRadius: size / 2,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          width: Math.max(3, Math.round(size * 0.18)),
+          height: Math.max(3, Math.round(size * 0.18)),
+          top: Math.round(size * 0.3),
+          left: Math.round(size * 0.34),
+          borderRadius: size / 2,
+          backgroundColor: "rgba(255, 255, 255, 0.52)",
+        }}
+      />
+    </View>
+  );
+}
+
 export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
   const { colors } = useTheme();
   // The orb's loops are infinite (withRepeat(-1)), and nothing ever stopped them.

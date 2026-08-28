@@ -30,17 +30,14 @@ import {
   ThumbsDown,
   Send,
   Check,
-  Sparkles,
   Info,
 } from "lucide-react-native";
 import Animated, {
   Easing,
-  cancelAnimation,
   FadeInDown,
   FadeOut,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSequence,
   withTiming,
 } from "react-native-reanimated";
@@ -61,6 +58,7 @@ import { withAlpha } from "../utils/withAlpha";
 import { FeatureFlags } from "../config/featureFlags";
 import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 import { MartProductCard } from "../components/mart/MartProductCard";
+import { EuraOrbMark } from "../components/MiraOrb";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -177,28 +175,15 @@ export function MartScreen() {
   const reactionsRef = useRef<Record<string, "positive" | "negative">>(reactionsByProductId);
   reactionsRef.current = reactionsByProductId;
 
-  const feedbackGlow = useSharedValue(0.35);
+  const feedbackFocus = useSharedValue(0);
   useEffect(() => {
-    // Infinite loop on a screen the pager never unmounts — see MiraOrb for the
-    // same fix. Off-screen it was driving opacity, scale and shadowOpacity forever.
-    if (!isFocused) {
-      cancelAnimation(feedbackGlow);
-      return;
-    }
-    feedbackGlow.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
-        withTiming(0.35, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
-      ),
-      -1,
-      false,
-    );
-  }, [feedbackGlow, isFocused]);
-  const feedbackGlowStyle = useAnimatedStyle(() => ({
-    opacity: 0.38 + feedbackGlow.value * 0.42,
-    transform: [{ scale: 1 + feedbackGlow.value * 0.01 }],
-    shadowOpacity: 0.32 + feedbackGlow.value * 0.4,
-    shadowRadius: 10 + feedbackGlow.value * 11,
+    feedbackFocus.value = withTiming(isFeedbackFocused && feedbackStatus !== "error" ? 1 : 0, {
+      duration: 180,
+      easing: Easing.out(Easing.quad),
+    });
+  }, [feedbackFocus, feedbackStatus, isFeedbackFocused]);
+  const feedbackFocusStyle = useAnimatedStyle(() => ({
+    opacity: feedbackFocus.value,
   }));
 
   const feedbackShake = useSharedValue(0);
@@ -984,11 +969,12 @@ export function MartScreen() {
           </View>
         ) : null}
 
-        {/* A clear, conversational composer with a restrained full-field glow. */}
+        {/* Eura's compact signature and an editorial composer: quiet at rest,
+            with color reserved for focus and meaningful submission states. */}
         <Animated.View className="mb-5">
           <View className="flex-row items-center mb-2">
             <View className="flex-row items-center gap-2 flex-1">
-              <Sparkles size={18} color={colors.primary} />
+              <EuraOrbMark size={26} />
               <Text style={{ color: colors.foreground }} className="text-lg font-semibold">
                 Shape your Mart with Eura
               </Text>
@@ -1000,6 +986,7 @@ export function MartScreen() {
               {
                 borderWidth: 1,
                 borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
+                backgroundColor: colors.secondary,
                 borderRadius: 16,
                 paddingLeft: 12,
                 paddingRight: 6,
@@ -1011,20 +998,17 @@ export function MartScreen() {
             <Animated.View
               pointerEvents="none"
               style={[
-                feedbackGlowStyle,
+                feedbackFocusStyle,
                 {
-                  backgroundColor: colors.background,
-                  borderWidth: 2,
-                  borderColor: feedbackStatus === "error" ? colors.destructive : colors.primary,
-                  borderRadius: 18,
-                  shadowColor: feedbackStatus === "error" ? colors.destructive : colors.primary,
-                  shadowOffset: { width: 0, height: 0 },
-                  elevation: 10,
+                  backgroundColor: withAlpha(colors.primary, 0.045),
+                  borderWidth: 1.5,
+                  borderColor: colors.primary,
+                  borderRadius: 16,
                   position: "absolute",
-                  top: -2,
-                  right: -2,
-                  bottom: -2,
-                  left: -2,
+                  top: -1,
+                  right: -1,
+                  bottom: -1,
+                  left: -1,
                 },
               ]}
             />
@@ -1033,19 +1017,14 @@ export function MartScreen() {
               style={[
                 feedbackSuccessGlowStyle,
                 {
-                  borderWidth: 3,
+                  borderWidth: 2,
                   borderColor: colors.southernGold,
-                  borderRadius: 18,
-                  shadowColor: colors.southernGold,
-                  shadowOffset: { width: 0, height: 0 },
-                  shadowOpacity: 0.7,
-                  shadowRadius: 12,
-                  elevation: 12,
+                  borderRadius: 16,
                   position: "absolute",
-                  top: -3,
-                  right: -3,
-                  bottom: -3,
-                  left: -3,
+                  top: -1,
+                  right: -1,
+                  bottom: -1,
+                  left: -1,
                 },
               ]}
             />
@@ -1119,7 +1098,6 @@ export function MartScreen() {
               <Text style={{ color: colors.foreground }} className="text-sm font-medium flex-1">
                 {feedbackReply}
               </Text>
-              <Sparkles size={16} color={colors.southernGold} />
             </Animated.View>
           ) : null}
           {feedbackStatus === "error" && feedbackError ? (
@@ -1171,7 +1149,7 @@ export function MartScreen() {
       feedbackStatus,
       handleFeedbackSubmit,
       handleFeedbackTextChange,
-      feedbackGlowStyle,
+      feedbackFocusStyle,
       feedbackInteractionStyle,
       feedbackSuccessGlowStyle,
       isPullingToRefresh,
