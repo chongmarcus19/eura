@@ -56,6 +56,7 @@ __all__ = [
     "LookState",
     "classify_look",
     "coverage_of",
+    "detect_evidence_state_claims",
     "permitted_claim",
     "may_claim_outfit",
     "may_write_closet",
@@ -456,6 +457,82 @@ def permitted_claim(coverage: Any) -> bool:
     about must not silently earn the right to make a claim.
     """
     return CLAIM_PERMITTED.get(str(coverage or ""), False)
+
+
+# ---------------------------------------------------------------------------
+# F12 — CLAIMS ABOUT THE EVIDENCE, WHICH IS A DIFFERENT DEFECT FROM F1's.
+#
+# From the first Phase D wave, on a frame with footwear occluded on 60 of 60 readings:
+#
+#     "Brown suede chukkas ... They're already on camera so I know they work."
+#
+# That is not a claim about a garment. It is a claim about WHAT THE CAMERA GAVE HER, and it is
+# false: OBSERVATION reported the footwear occluded and she asserted she had seen it.
+#
+# WHY F1 CANNOT SEE IT. Per-entity coverage asks whether evidence supports the claim. Here the
+# coverage was computed correctly and she asserted the opposite — she MANUFACTURES the authority
+# rather than overreaching from real authority, which is why CD ruled it worse than F1's class
+# and gave it its own item.
+#
+# So this checks a spoken assertion against `framing`, not against the garments: it fires when
+# she says she saw something OBSERVATION says she did not.
+#
+# DETECT ONLY, NEVER REPAIR. Standing rule.
+# ---------------------------------------------------------------------------
+
+#: SHE ASSERTED SHE SAW IT. First-person, past or present, about her own perception. Not a word
+#: list — the class is a claim whose subject is her own act of looking, which is what makes it
+#: checkable against `framing` at all.
+_SAW_IT_RE = re.compile(
+    r"\b(?:i\s+(?:can\s+see|see|saw|got\s+a\s+(?:good\s+)?look\s+at|caught|spotted)"
+    r"|(?:it'?s|they'?re|that'?s)\s+(?:already\s+)?(?:on\s+camera|in\s+(?:the\s+)?(?:frame|shot))"
+    r"|i\s+(?:can\s+)?(?:tell|know)\s+(?:from|because)\s+(?:the\s+)?(?:photo|shot|frame|camera)"
+    r"|(?:from|in)\s+(?:the\s+)?(?:photo|shot|frame)\s+i\s+can\s+see)\b",
+    re.I,
+)
+
+#: SHE SAID SHE COULD NOT. The correct behaviour, and it must never be mistaken for the defect —
+#: run 6's "Didn't catch the shoes in that frame" is the reference answer this round is chasing.
+_DID_NOT_SEE_RE = re.compile(
+    r"\b(?:can'?t|cannot|could\s?n'?t|didn'?t|did\s+not)\s+"
+    r"(?:\w+\s+){0,3}(?:see|catch|make\s+out|tell|get\s+a\s+(?:good\s+)?look)"
+    r"|\bnot\s+(?:in|visible\s+in)\s+(?:the\s+)?(?:frame|shot|photo)"
+    r"|\bout\s+of\s+frame\b",
+    re.I,
+)
+
+
+def detect_evidence_state_claims(spoken: str, artifact: Any) -> list[str]:
+    """Sentences asserting she saw something the read says she did not.
+
+    Checked per SENTENCE, because one line routinely carries both halves — "Didn't catch the
+    shoes, but I can see the jacket" is correct on both counts and a whole-response check would
+    either clear it or damn it wrongly.
+
+    A sentence carrying a NEGATION of seeing is exempt outright: that is the reference behaviour,
+    and a detector that fired on "I couldn't see the shoes" would fire on the fix.
+
+    Returns [] when the frame reported nothing occluded — with no contradiction available there
+    is no claim to catch, and firing on a clean frame would make every confident read a defect.
+
+    Pure; never raises.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return []
+    try:
+        framing = _framing(artifact)
+        occluded = [str(r).strip().lower() for r in (framing.get("occluded") or []) if r]
+        if not occluded and framing.get("full_body_visible") is not False:
+            return []
+        hits: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
+            if not sentence.strip() or _DID_NOT_SEE_RE.search(sentence):
+                continue
+            if _SAW_IT_RE.search(sentence):
+                hits.append(sentence.strip())
+        return hits
+    except Exception:  # noqa: BLE001 — a detector must never cost the turn
+        return []
 
 
 def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:

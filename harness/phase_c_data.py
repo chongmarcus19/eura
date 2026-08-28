@@ -187,6 +187,7 @@ def _coverage_rows(run: dict) -> dict[str, Any]:
     the backend is not importable: reporting nothing and reporting zero are different facts."""
     try:
         from controller.look_state import coverage_of
+        from controller.look_state import detect_evidence_state_claims
         from services.mart.reference_card import extract_garments, slot_of_known
     except Exception as e:  # noqa: BLE001
         return {"unavailable": f"{type(e).__name__}: {e}"}

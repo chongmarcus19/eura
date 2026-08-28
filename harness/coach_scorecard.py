@@ -1713,11 +1713,16 @@ def score_coach_run(
     # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.
     try:
         from controller.look_state import coverage_of as _coverage_of
+        from controller.look_state import detect_evidence_state_claims
         from services.mart.reference_card import extract_garments as _extract
         from services.mart.reference_card import slot_of_known as _slot_known
 
         card.coverage = _coverage.measure(
-            getattr(run, "turns", []) or [], _coverage_of, _slot_known, _extract
+            getattr(run, "turns", []) or [],
+            _coverage_of,
+            _slot_known,
+            _extract,
+            detect_evidence_state_claims,
         )
     except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         card.coverage = None

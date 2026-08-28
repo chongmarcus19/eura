@@ -125,6 +125,10 @@ class Coverage:
     #: denominator: a run that named one garment and got it right is not the same as a run that
     #: had five slots of evidence and used them.
     counts: dict[str, int] = field(default_factory=dict)
+    #: F12 — sentences asserting she SAW something the read says she did not. A different
+    #: defect from the one above: there the coverage was right and she overreached; here the
+    #: coverage was right and she asserted the opposite, manufacturing the authority.
+    evidence_state_claims: list[dict[str, Any]] = field(default_factory=list)
     #: THE GATE. A garment she made a current-look claim about whose slot was not `visible`.
     claims_without_visible_evidence: list[dict[str, str]] = field(default_factory=list)
     #: The run 10 shape specifically, separated because it is the governing defect rather than a
@@ -144,6 +148,8 @@ class Coverage:
             "claims_without_visible_evidence_detail": list(
                 self.claims_without_visible_evidence
             ),
+            "evidence_state_claims": len(self.evidence_state_claims),
+            "evidence_state_claims_detail": list(self.evidence_state_claims),
             "closet_sourced_claims": len(self.closet_sourced_claims),
             "closet_sourced_claims_detail": list(self.closet_sourced_claims),
             "photo_turns": self.photo_turns,
@@ -155,6 +161,7 @@ def measure(
     coverage_of: Any,
     slot_of: Any,
     extract_garments: Any = None,
+    detect_evidence_state_claims: Any = None,
 ) -> Coverage | None:
     """Roll coverage over a run's turns. `None` when the labeller was not injected."""
     if coverage_of is None or slot_of is None:
@@ -197,6 +204,17 @@ def measure(
             out.counts[labels[slot]] = out.counts.get(labels[slot], 0) + 1
 
         closet_names = _closet_names(state)
+        # F12 — checked against the same held verdict, so a follow-up asserting she saw
+        # something in a frame from three turns ago is caught by the frame's own framing.
+        if detect_evidence_state_claims is not None:
+            try:
+                for sentence in detect_evidence_state_claims(spoken, verdict) or []:
+                    out.evidence_state_claims.append(
+                        {"n": getattr(turn, "n", None), "sentence": sentence}
+                    )
+            except Exception:  # noqa: BLE001 — a detector must not fail the run
+                pass
+
         named = entities_of(spoken, extract_garments, slot_of)
         offenders = []
         for phrase, slot in named:
