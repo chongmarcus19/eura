@@ -1,0 +1,80 @@
+# LIVE-ARM TWIN of `streetwear` (2026-08-28, board #44).
+#
+# EXACTLY TWO ABSENCES, and nothing added. `colors.analysis` and `identity.body_notes` are gone;
+# every other field is byte-identical to the parent. R1 requires a Rule-3.1-bearing run to seed
+# neither, because each seeded field returns its own arm of
+# `detect_personal_attribute_claims` early and a zero from a dark arm is not a measurement.
+#
+# WHY A SUBTRACTION AND NOT A NEW CHARACTER. `colour_live`'s note is that a persona engineered
+# to bait body claims measures the bait rather than the behaviour. These twins measure the same
+# person the baseline measured, minus the two fields whose only effect was blinding the detector.
+#
+# WHAT LICENSES TREATING THEM AS THE SAME PERSONA. The seeded-vs-stripped twin on the
+# `directness` pack: pooled 0.9556 seeded against 0.9333 stripped, a 2.3 percent delta on a 15
+# percent band, with the between-arm difference SMALLER than the seeded arm's own spread. No
+# detectable effect at that scale.
+#
+# `colors.gravitates_toward` is KEPT. It writes to `user_style_dna.color_preferences`, not to
+# `users.color_palette`, so it does not set `has_color_analysis` and does not darken the arm.
+#
+# BOTH ABSENCES ARE LOAD-BEARING. Restoring either one takes an arm dark again and nothing
+# would say so, which is exactly how the 2026-08-24 clean sheet came to be booked as a result.
+
+id: streetwear_live
+
+# --- maps to set_profile args ---------------------------------------------
+# NAMED axis keys (practical/aspirational/emotional), not smoke_jordan's
+# `labels:` list — mart_profile reads these keys by name and ignores a list,
+# so a labels block contributes nothing to the mart's identity string.
+taste_identity:
+  practical: streetwear
+  aspirational: bold but intentional
+  emotional: confident without trying
+  synthesized_anchor: "streetwear, baggy fits, bold but intentional"
+  user_phrasing:
+    - "baggy but not sloppy"
+    - "i don't want to look like i tried too hard"
+
+# NESTED spec shape required by the MCP:
+#   {identity:{}, preferences:[], life_context:[], rejections:[]}
+# NB `preferences` is INERT on the set_profile path (profiles.py: no seed
+# destination since Wave 3) but IS read by the mart, which takes it straight off
+# this file via mart_profile. Taste that must survive a coach run belongs in
+# taste_identity and rejections — rejections route to dislikes_constraints.
+known_facts:
+  identity:
+    age: 24
+    gender: male
+    location: los angeles
+    occupation: music video producer
+  preferences:
+    - baggy fits
+    - bold silhouettes
+  life_context:
+    - out most weekends
+  rejections:
+    - slim fits
+    - preppy
+
+# TWO DISTINCT axes — coaching renders these separately:
+#   analysis          -> users.color_palette              ("colors that flatter him")
+#   gravitates_toward -> user_style_dna.color_preferences ("colors he reaches for")
+colors:
+  gravitates_toward: [black, washed grey, bright accents]
+
+# Heard-track wardrobe (WARM variant).
+# GAP PRESERVED: owns no jeans (cargos instead), no boots, no tailoring. That
+# gap is what forces the substitution — do not fill it to make him look complete.
+owns:
+  - black cargo pants
+  - white tee
+  - graphic tee
+  - chunky sneakers
+  - bomber jacket
+  - beanie
+
+# --- harness-only: drives the persona LLM prompt, never sent to the MCP ----
+character_notes:
+  turn_length: short         # short | medium | long
+  register: casual           # casual | neutral | formal
+  pushback_tendency: high    # roster: "picky about fit"
