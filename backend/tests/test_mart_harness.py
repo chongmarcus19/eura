@@ -1900,3 +1900,113 @@ def test_kith_is_on_the_retailer_list_that_drives_both_paths():
     from services.mart.harness.brands import KNOWN_RETAILERS
 
     assert "kith" in KNOWN_RETAILERS
+
+
+# ---------------------------------------------------------------------------
+# H2 — the register axis gets a positive half
+# ---------------------------------------------------------------------------
+
+
+def _reg_spec(ident="workwear, utilitarian, rugged", **uc):
+    return ProductSpec(
+        spec_id="h2",
+        query="work boots",
+        intent="vouched",
+        category="boots",
+        user_context={"taste_identity": ident, "gender": "men", **uc},
+    )
+
+
+def _reg_products():
+    return [
+        Product.from_raw(
+            {
+                "product_id": "a",
+                "title": "Filson Leather Belt",
+                "brand": "Filson",
+                "price": "$100",
+                "source": "filson.com",
+            }
+        ),
+        Product.from_raw(
+            {
+                "product_id": "b",
+                "title": "Drew's 6\" Moc Toe Work Boot",
+                "brand": "Drew's Boots",
+                "price": "$390",
+                "source": "drewsboots.com",
+            }
+        ),
+    ]
+
+
+def _reg_run(monkeypatch, on, spec=None):
+    from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
+
+    monkeypatch.setattr("utils.config.EURA_MART_REGISTER_TOWARD", on, raising=False)
+    counters = {}
+    out = _apply_taste_sourcing(_reg_products(), spec or _reg_spec(), _safe_graph(), counters=counters)
+    return [(p.brand, p.taste_tier) for p in out], counters
+
+
+def test_an_off_graph_product_can_now_earn_a_positive_tier(monkeypatch):
+    """G0's bottom line: 649 candidates, not one above tier 0, because both scoring axes are
+    graph-keyed. The register axis keys on what the CANDIDATE claims, so a work boot can claim
+    `workwear_safety` on its own title regardless of who made it."""
+    off, _ = _reg_run(monkeypatch, False)
+    assert off == [("Filson", 0), ("Drew's Boots", 0)], "baseline: everything ties at tier 0"
+
+    on, counters = _reg_run(monkeypatch, True)
+    assert on[0] == ("Drew's Boots", 1), "an off-graph product must be able to beat a graph one on merit"
+    assert counters["taste_sourcing"]["register_toward_resolution"] == {"workwear": ["workwear_safety"]}
+
+
+def test_the_identity_is_fragmented_because_triggers_match_exactly(monkeypatch):
+    """`registers_for` matches a trigger EXACTLY while a taste identity is a phrase list, so the
+    whole string can never hit and its parts can. Without fragmenting, a cold-start user — the
+    population G0 measured as entirely flat — resolves nothing."""
+    from services.mart.harness.engine import _identity_register_terms
+
+    terms = _identity_register_terms(_reg_spec())
+    assert "workwear" in terms and "workwear, utilitarian, rugged" in terms
+
+
+def test_coverage_is_bounded_by_the_authored_lexicon(monkeypatch):
+    """The honest ceiling on H2, pinned so it is not mistaken for a mechanism failure. The lexicon
+    holds five registers, all rugged/athletic/outdoor; there is nothing for streetwear, old-money,
+    minimalist or tailored. Of six personas exactly one resolves. Expanding it is curated data in
+    Marcus's lane."""
+    on, counters = _reg_run(monkeypatch, True, _reg_spec("streetwear, baggy fits, bold but intentional"))
+    assert on == [("Filson", 0), ("Drew's Boots", 0)]
+    assert "register_toward_resolution" not in counters.get("taste_sourcing", {})
+
+
+def test_away_wins_over_toward_on_the_same_register(monkeypatch):
+    """A user who said both has changed their mind, and the safe reading of a contradiction is the
+    restrictive one. Applied by DELETING the positive rather than summing, so a negative can never
+    be softened into a weak positive by an older toward term."""
+    from services.mart.harness.engine import _resolve_register_scores, _resolve_toward_register_scores
+
+    neg, _ = _resolve_register_scores(["workwear"], {})
+    pos, _ = _resolve_toward_register_scores(["workwear"], {})
+    assert neg["workwear_safety"] < 0 < pos["workwear_safety"]
+
+    monkeypatch.setattr("utils.config.EURA_MART_REGISTER_TOWARD", True, raising=False)
+    spec = _reg_spec(mart_signals={"away": ["workwear"], "toward": []})
+    from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
+
+    out = _apply_taste_sourcing(_reg_products(), spec, _safe_graph(), counters={})
+    tiers = {p.brand: p.taste_tier for p in out}
+    assert tiers["Drew's Boots"] < 0, "the away term must not be softened by the identity's toward"
+
+
+def test_a_positive_register_never_enters_a_drop_band():
+    """The bands partition on `<= _REGISTER_DROP_AT` and `<= -W_DIRECTION`. A positive cannot reach
+    either by arithmetic — asserted rather than left to the reader, because a future edit to those
+    predicates would silently start dropping on the toward channel."""
+    from services.mart.harness.engine import _REGISTER_DROP_AT, W_DIRECTION, _resolve_toward_register_scores
+
+    pos, _ = _resolve_toward_register_scores(["workwear"], {})
+    for score in pos.values():
+        assert score > 0
+        assert not (score <= _REGISTER_DROP_AT or score <= -W_DIRECTION)

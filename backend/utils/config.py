@@ -453,6 +453,19 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 
 
+# EURA_MART_REGISTER_TOWARD (brand-diversity H2): give the register axis a POSITIVE half, so a
+# candidate whose own title claims a style register the user is moving toward can earn taste
+# tier +1 regardless of whether its brand is curated.
+#
+# MEASURED 2026-08-28 (G0), 649 candidates over 102 real pools: not one reached tier +1. Both
+# shipped scoring axes are graph-keyed — the brand axis via `_score_slug` (empty off-graph), the
+# lane axis via `_graph_brand_index` (curated rows only) — so an off-graph candidate scores 0.0 by
+# construction. With everything tied at tier 0 and 92% also tied at retailer_rank 0, the sort had
+# no discriminating information and the winner was whoever held `i = 0`. Membership was not
+# outranking merit; there was no merit to outrank.
+#
+# The register axis keys on what the CANDIDATE claims rather than on who sells it, which is why it
+# is the one term that behaves identically on a vouched brand and an unknown merchant.
 # EURA_MART_MAX_PER_BRAND_ONE (brand-diversity B7): cap the STANDALONE mix at one card per
 # brand instead of two.
 #
@@ -479,6 +492,13 @@ EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 # axis that is load-bearing for scam and P2P handling. Different question, different mechanism.
 # It also has to live in the RANK rather than the blend, because look items never pass through
 # `feed_blend._admit` (they carry no brand cap at all) but do go through the engine's sort.
+EURA_MART_REGISTER_TOWARD = os.getenv("EURA_MART_REGISTER_TOWARD", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 EURA_MART_MAX_PER_BRAND_ONE = os.getenv("EURA_MART_MAX_PER_BRAND_ONE", "").strip().lower() in (
     "1",
     "true",

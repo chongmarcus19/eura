@@ -1442,6 +1442,78 @@ def _candidate_score(
     return total
 
 
+def _resolve_toward_register_scores(
+    terms: list[str], tag_scores: dict[str, float]
+) -> tuple[dict[str, float], dict[str, list[str]]]:
+    """Toward terms -> ({register: POSITIVE score}, {term: [registers]}). The mirror of
+    `_resolve_register_scores`, and the reason it is a separate function rather than a sign flag.
+
+    WHY THIS EXISTS (H2). G0 measured 649 candidates across 102 real pools and found that NOT ONE
+    reached taste tier +1. Both shipped scoring axes are graph-keyed — the brand axis looks up
+    `_score_slug` (empty off-graph) and the lane axis reads `dirs`, which `_graph_brand_index` only
+    populates for curated rows — so an off-graph candidate scores exactly 0.0 by construction.
+    With every candidate tied at tier 0 and 92% also tied at retailer_rank 0, the sort had no
+    discriminating information left and the winner was whoever held `i = 0`. Membership was not
+    outranking merit; there was no merit signal to outrank.
+
+    The register axis is the only term that keys on what the CANDIDATE claims rather than on who
+    sells it, which is exactly what `_candidate_score`'s docstring says makes it behave identically
+    on a vouched brand and on an unknown merchant. It was demote-only: registers resolved from the
+    away list, scores emitted negative. This gives it the positive half, so a product whose own
+    title claims a register the user is moving TOWARD can earn tier +1 on its own attributes.
+
+    A SEPARATE FUNCTION, NOT A SIGN PARAMETER. `_resolve_register_scores` says: "inventing an
+    upward register push from an away list would be a sign error with a very quiet failure mode."
+    That warning is exactly right and it is about the AWAY list. A shared function with a sign flag
+    would put one wrong argument between the two behaviours; two functions cannot be confused.
+
+    MAGNITUDE IS READ OFF THE TAGS, same discipline as the negative side: whatever strength the
+    classifier gave the term is already sitting on the tags it deposited on, so the positive
+    channel inherits the ratified ladder instead of carrying a parallel one. A term whose tags
+    carry no positive score falls back to the SOFT tier.
+    """
+    if not terms:
+        return {}, {}
+    try:
+        from services.fashion.register_lexicon import resolve_registers
+    except Exception:  # lexicon optional, same discipline as the graph
+        return {}, {}
+    from services.mart.harness.brand_gate import _parse_taste
+
+    resolution = {t: regs for t, regs in resolve_registers(terms).items() if regs}
+    out: dict[str, float] = {}
+    for term, registers in resolution.items():
+        deposited = [tag_scores[t] for t in _parse_taste(term) if tag_scores.get(t, 0.0) > 0]
+        magnitude = max(deposited) if deposited else W_SOFT
+        for r in registers:
+            # Most-positive wins, mirroring the negative side's most-negative rule.
+            out[r] = max(out.get(r, 0.0), magnitude)
+    return out, resolution
+
+
+def _identity_register_terms(spec: Any) -> list[str]:
+    """The user's standing taste statement, as terms the register lexicon can resolve.
+
+    A cold-start user has no `mart_signals` at all — which is why G0 found nothing scoring — but
+    they DO have a taste identity from onboarding, and that is a standing "toward" statement. It is
+    fragmented on commas because `registers_for` matches a trigger EXACTLY while a taste identity
+    is a phrase list ("workwear, utilitarian, rugged"), so the whole string can never hit a trigger
+    and its parts can.
+
+    MEASURED COVERAGE, 2026-08-28, and it is the honest bound on this whole change: of six
+    personas exactly ONE ("workwear, utilitarian, rugged") resolves to a register. The lexicon
+    holds five registers — tactical, western, workwear_safety, athleisure_gym, outdoor_technical —
+    all in the rugged/athletic/outdoor space, and there is nothing for old-money, minimalist,
+    streetwear or tailored. The mechanism is not the ceiling; the authored data is, and that data
+    is Marcus's lane.
+    """
+    ident = str((getattr(spec, "user_context", None) or {}).get("taste_identity") or "")
+    if not ident:
+        return []
+    parts = [f.strip() for f in ident.replace(";", ",").replace(" - ", ",").split(",") if f.strip()]
+    return [ident, *parts]
+
+
 def _register_hits(p: Any, register_scores: dict[str, float]) -> list[str]:
     """Which of the scored registers this candidate's own words claim.
 
@@ -1644,6 +1716,8 @@ def _apply_taste_sourcing(
             )
         products = kept
 
+    import utils.config as cfg_mod
+
     idx = _graph_brand_index(graph) if graph is not None else []
     toward_tags, toward_raw = _resolve_taste_tags(toward)
     # Posture rejections join the demote channel (CD board #7, option 2) — a declared "no trendy"
@@ -1660,6 +1734,34 @@ def _apply_taste_sourcing(
     # R5 Pass C — THE REGISTER AXIS. The away terms the user spoke, resolved to the style registers
     # they dial down, at the magnitude those same terms already deposited on their tags.
     register_scores, register_resolution = _resolve_register_scores([*away, *demote_terms], tag_scores)
+
+    # H2 — THE POSITIVE HALF OF THE REGISTER AXIS. See `_resolve_toward_register_scores` for the
+    # measurement that motivated it: nothing in 649 real candidates reached tier +1, because both
+    # other scoring axes are graph-keyed.
+    #
+    # SOURCES: the user's spoken `toward` terms AND their standing taste identity. The identity is
+    # included because a cold-start user has no signals at all, which is exactly the population
+    # G0 measured and found flat.
+    #
+    # AWAY WINS ON CONFLICT, and it is not close. A user who has said both "more workwear" and
+    # "less workwear" has changed their mind, and the safe reading of a contradiction is the
+    # restrictive one — the ratified direction of every ambiguity in this file. Applied by
+    # DELETING the positive entry rather than summing, so a negative can never be softened into a
+    # weak positive by an older toward term.
+    #
+    # POSITIVES NEVER ENTER THE DROP BANDS. `hard`/`soft` below partition on `<= _REGISTER_DROP_AT`
+    # and `<= -W_DIRECTION`, so a positive score cannot reach either by arithmetic — but the bands
+    # are built from `register_scores` by comprehension, and a future edit that changed those
+    # predicates would silently start dropping on the toward channel. The separation is asserted in
+    # `test_a_positive_register_never_enters_a_drop_band` rather than left to the reader.
+    toward_register_resolution: dict[str, list[str]] = {}
+    if getattr(cfg_mod, "EURA_MART_REGISTER_TOWARD", False):
+        _pos, toward_register_resolution = _resolve_toward_register_scores(
+            [*toward, *_identity_register_terms(spec)], tag_scores
+        )
+        for _r, _v in _pos.items():
+            if _r not in register_scores:
+                register_scores[_r] = _v
     # MEMOISED PER CANDIDATE. `_register_hits` runs `matches_attribute` over every token of every
     # scored register — measured at 0.31 ms per candidate against the five authored rows — and it
     # is asked for the same answer four times per candidate: the demote count, the two band
@@ -1675,6 +1777,8 @@ def _apply_taste_sourcing(
             _hits_cache[key] = _register_hits(p, register_scores)
         return _hits_cache[key]
 
+    if counters is not None and toward_register_resolution:
+        counters.setdefault("taste_sourcing", {})["register_toward_resolution"] = toward_register_resolution
     if counters is not None and register_resolution:
         ts_reg = counters.setdefault("taste_sourcing", {})
         ts_reg["register_resolution"] = register_resolution
