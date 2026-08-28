@@ -102,7 +102,7 @@ export const ONBOARDING_TIMELINES = {
       0.33, 0.41, 0, 0.09, 0.09, 0.08, 0.35, 0.28, 0.19, 0.15, 0.11, 0, 0, 0, 0, 0, 0, 0,
     ],
     captions: [
-      { startMs: 50, endMs: 1200, text: "That’s it — you’re all set." },
+      { startMs: 50, endMs: 1200, text: "That’s it. You’re all set." },
       { startMs: 1700, endMs: 3250, text: "Tap me when you’re ready to talk style." },
     ],
   },
