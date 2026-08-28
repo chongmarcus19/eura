@@ -28,13 +28,19 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
 from harness import intent_adherence as _intent
 
 #: The coaching density cap. Mirrored from the prompt discipline rather than imported — the
 #: harness takes no backend imports — and it is the number `over_cap_turns` counts against.
-COACHING_WORD_CAP = 30
+#:
+#: F8: THIS IS ONE OF THREE CAPS AND IT IS NOT THE POPULATION-WIDE ONE. `over_cap_turns` below
+#: still counts against it because `regression_vs_baseline` compares to a baseline that was
+#: itself computed pooled against 30, and re-basing that row would make the comparison
+#: meaningless. The HARD CAP is per class and lives in `harness/density.py`.
+COACHING_WORD_CAP = _density.CAPS["coaching"]
 
 __all__ = ["CoachScorecard", "score_coach_run"]
 
@@ -542,6 +548,13 @@ class CoachScorecard:
     over_cap_turns: int = 0
     spoken_turns_measured: int = 0
     word_count_p90: Any = None
+    #: F8 — THE HARD CAP, PER RESPONSE CLASS. The three fields above are the pooled
+    #: regression-vs-baseline statistic and stay pooled, because the 0.176 / p90 33 baseline
+    #: was itself computed that way. This is the separate, absolute gate: coaching 30,
+    #: knowledge 40, greeting 20, each with its own p90 and its own verdict. A pooled p90
+    #: against 30 breaches on a legitimate 38-word knowledge answer, which makes the gate
+    #: unreachable for a reason that is not a defect. See `harness/density.py`.
+    hard_cap: dict[str, Any] = field(default_factory=dict)
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -968,6 +981,7 @@ class CoachScorecard:
                 else None
             ),
             "word_count_p90": self.word_count_p90,
+            "hard_cap": self.hard_cap or None,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1670,6 +1684,10 @@ def score_coach_run(
         # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
         # word count is not a thing and the reader is comparing against an integer baseline.
         card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
+
+    # F8 — the per-class hard cap, over the RUN's turns rather than `said_all`. A flat list of
+    # strings has thrown the intent away, and the intent is what decides which cap applies.
+    card.hard_cap = _density.hard_cap_rows(getattr(run, "turns", []) or [])
 
     card.directness = _directness.measure(said_all)
     # A1 — over the RUN's turns, not over `said_all`. Grounding needs the artifact, the

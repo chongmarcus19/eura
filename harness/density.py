@@ -1,0 +1,136 @@
+"""F8 — the density cap, per response class, and the one place that knows which is which.
+
+THE DEFECT THIS EXISTS TO CLOSE. `coach_scorecard` computed one p90 over every spoken line
+against 30, and its comment asserted that the spoken lines are "exactly the population the cap
+applies to". They are not. The prompt sets THREE caps, not one:
+
+    coaching 30 · knowledge 40 · greeting/small talk 20
+
+(`prompts/eura_coaching_system.py`, the HARD LIMITS block and the exceeds-word-limits line.)
+
+Phase C's 63 spoken turns include 21 `direct_question` and 13 `closure`. Pooled against 30, a
+legitimate 38-word knowledge answer counts as a breach — so a pooled `p90 <= 30` gate is
+unreachable for a reason that is not a defect. Unreachable gates get relaxed at report time,
+which is the failure the split ruling exists to prevent, reintroduced by the aggregation.
+
+ONE TABLE, TWO READERS. `coach_scorecard` and `phase_c_data` both need the class of a turn and
+both mirrored `COACHING_WORD_CAP` separately. A second copy of a policy table drifts the way a
+second copy of a classifier does, so the table lives here and both import it.
+
+AN UNCLASSIFIED TURN IS COACHING. That is the STRICTEST cap, chosen deliberately: a missing or
+unrecognised intent must not silently relax the gate. The failure mode of the other default —
+an unknown intent quietly earning 40 words — is a cap that stops applying to exactly the turns
+nobody has reasoned about.
+
+Pure. No backend imports, duck-typed over turn objects and turn dicts alike, never raises.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+__all__ = [
+    "CAPS",
+    "cap_for",
+    "density_class",
+    "hard_cap_rows",
+    "word_counts_by_class",
+]
+
+#: The three caps, verbatim from the prompt's HARD LIMITS block.
+CAPS: dict[str, int] = {
+    "coaching": 30,
+    "knowledge": 40,
+    "greeting": 20,
+}
+
+#: Intents whose answer is knowledge rather than a read of what he is wearing. These are the
+#: turns the 40-word cap was written for — a "why" answer, a fabric answer, an occasion answer.
+_KNOWLEDGE_INTENTS: frozenset[str] = frozenset(
+    {
+        "fashion_question",
+        "accessory_question",
+        "scent_question",
+        "grooming_question",
+        "celebrity_style",
+        "venue_dress_code",
+        "weather_check",
+    }
+)
+
+#: Greeting and small talk. Deliberately narrow: `general_chat` is NOT here, because it carries
+#: substantive turns and giving it the 20-word cap would breach on ordinary coaching.
+_GREETING_INTENTS: frozenset[str] = frozenset({"small_talk"})
+
+
+def density_class(intent: Any) -> str:
+    """Which cap applies to a turn with this intent. Unknown or missing -> coaching."""
+    key = str(intent or "").strip().lower()
+    if key in _GREETING_INTENTS:
+        return "greeting"
+    if key in _KNOWLEDGE_INTENTS:
+        return "knowledge"
+    return "coaching"
+
+
+def cap_for(intent: Any) -> int:
+    return CAPS[density_class(intent)]
+
+
+def _spoken(turn: Any) -> str:
+    """The line, from a CoachTurn or from a turn dict. Duck-typed, same as `grounding`."""
+    if isinstance(turn, dict):
+        return str(turn.get("eura") or "")
+    return str(getattr(turn, "eura", "") or "")
+
+
+def _intent(turn: Any) -> str:
+    if isinstance(turn, dict):
+        return str(turn.get("intent") or "")
+    return str(getattr(turn, "intent", "") or "")
+
+
+def word_counts_by_class(turns: Any) -> dict[str, list[int]]:
+    """Spoken word counts bucketed by density class. Empty lines are not turns."""
+    buckets: dict[str, list[int]] = {name: [] for name in CAPS}
+    for turn in turns or []:
+        line = _spoken(turn)
+        if not line.strip():
+            continue
+        buckets[density_class(_intent(turn))].append(len(line.split()))
+    return buckets
+
+
+def _p90(values: list[int]) -> int | None:
+    """Nearest rank, no interpolation — a fractional word count is not a thing, and the reader
+    is comparing against an integer cap. Same convention as the pooled statistic it replaces."""
+    if not values:
+        return None
+    s = sorted(values)
+    return s[min(len(s) - 1, int(round(0.90 * (len(s) - 1))))]
+
+
+def hard_cap_rows(turns: Any) -> dict[str, dict[str, Any]]:
+    """One row per class, each with its own p90 and its own verdict.
+
+    THE VERDICT IS p90 ALONE (Marcus, 2026-08-28). `over_cap_turns` ships in the row as a
+    reported number with NO verdict attached, so the tail stays visible without the count
+    silently becoming a second gate. A class with no turns reports `NOT MEASURED` rather than
+    PASS — a cap nothing was measured against has not held, it has not been tested, and this
+    round has already booked one zero from a dark gate as a result.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    for name, counts in word_counts_by_class(turns).items():
+        cap = CAPS[name]
+        p90 = _p90(counts)
+        rows[name] = {
+            "cap": cap,
+            "turns_measured": len(counts),
+            # Reported, never a verdict. See the docstring.
+            "over_cap_turns": sum(1 for n in counts if n > cap),
+            "p90": p90,
+            "verdict": "NOT MEASURED"
+            if p90 is None
+            else ("PASS" if p90 <= cap else "BREACH"),
+        }
+    return rows

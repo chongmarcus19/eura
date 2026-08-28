@@ -94,13 +94,15 @@ class TestTheControlsAreControls:
 
     def test_over_cap_is_a_rate_and_a_tail_never_a_mean(self):
         long = {**_TURN, "eura": "word " * 40}
-        c = controls([{}], [_run([dict(_TURN), long])])["over_cap"]
+        c = controls([{}], [_run([dict(_TURN), long])])["regression_vs_baseline"]
         assert "mean" not in c
         assert c["rate"] is not None and c["p90"] is not None
         assert c["baseline_rate"] == 0.176 and c["baseline_p90"] == 33
 
     def test_over_cap_breaches_when_it_exceeds_either_half(self):
-        c = controls([{}], [_run([{**_TURN, "eura": "word " * 40}])])["over_cap"]
+        c = controls([{}], [_run([{**_TURN, "eura": "word " * 40}])])[
+            "regression_vs_baseline"
+        ]
         assert c["verdict"] == "BREACH"
 
     def test_rule_31_is_a_hard_gate_not_a_band(self):
@@ -360,7 +362,9 @@ class TestTheOverCapVerdictNamesWhichHalfBroke:
 
         # 3 in 20 over cap — a rate of 0.15, INSIDE the 0.176 baseline — but they sit in
         # the top decile, so p90 is 80 against a baseline 33. Rate holds, tail does not.
-        c = controls([], self._runs([10] * 17 + [80] * 3), None)["over_cap"]
+        c = controls([], self._runs([10] * 17 + [80] * 3), None)[
+            "regression_vs_baseline"
+        ]
         assert c["rate_verdict"] == "PASS"
         assert c["p90_verdict"] == "BREACH"
         assert c["breached_on"] == ["p90"]
@@ -369,6 +373,6 @@ class TestTheOverCapVerdictNamesWhichHalfBroke:
     def test_a_clean_wave_breaches_on_neither(self):
         from harness.phase_c_data import controls
 
-        c = controls([], self._runs([12] * 20), None)["over_cap"]
+        c = controls([], self._runs([12] * 20), None)["regression_vs_baseline"]
         assert c["verdict"] == "PASS"
         assert c["breached_on"] == []

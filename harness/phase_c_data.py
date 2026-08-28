@@ -23,10 +23,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
 
-#: The coaching density cap, and the pre-existing over-cap baseline measured on the
+#: The pooled coaching cap and the pre-existing over-cap baseline measured on the
 #: 2026-08-27 audit (n=102: mean 24.0, median 24, p75 28, p90 33, p95 36, max 38).
 #: Board #8 ruling 3: gate on the RATE and the TAIL, never the mean.
 COACHING_WORD_CAP = 30
@@ -388,7 +389,12 @@ def controls(
                 "Those artifacts are non-renewable; do not let a cleanup touch backend/evals."
             ),
         },
-        "over_cap": {
+        # F8 — RENAMED FROM over_cap. This row is the REGRESSION statistic and only that: a
+        # pooled rate and tail against a baseline that was itself computed pooled against 30.
+        # It answers "did this wave get worse than before the merge". It does NOT answer
+        # "did the cap hold" — that is `hard_cap` below, and conflating them is what let a
+        # baseline-relative PASS stand in for a hard constraint in the Phase C report.
+        "regression_vs_baseline": {
             "cap_words": COACHING_WORD_CAP,
             "baseline_rate": OVER_CAP_BASELINE,
             "baseline_p90": BASELINE_P90,
@@ -423,8 +429,26 @@ def controls(
                     + ([] if (p90 or 0) <= BASELINE_P90 else ["p90"])
                 )
             ),
-            "note": "Rate and tail, never the mean — the mean sits inside the cap while one line in six breaks it.",
+            "note": (
+                "Rate and tail, never the mean — the mean sits inside the cap while one line "
+                "in six breaks it. Pooled against 30 ON PURPOSE, because the baseline is: this "
+                "row is a before-and-after, not the cap. See hard_cap for the cap."
+            ),
         },
+        # F8 — THE HARD CAP, PER RESPONSE CLASS, INDEPENDENT OF ANY BASELINE.
+        #
+        # A baseline-relative pass cannot override a hard constraint. The Phase C report
+        # returned PASS on an over-cap rate of 0.175 because the baseline was already 0.176 —
+        # "word count stayed flat" and "the cap held" are different claims and it supported
+        # only the first. This row makes the second claim answerable on its own terms.
+        #
+        # PER CLASS, because the prompt sets three caps and pooling them against 30 breaches on
+        # a legitimate 38-word knowledge answer — an unreachable gate for a reason that is not
+        # a defect. Verdict is p90 alone (Marcus, 2026-08-28); over_cap_turns is reported in
+        # each row with no verdict attached, so the tail is visible without gating twice.
+        "hard_cap": _density.hard_cap_rows(
+            [t for r in runs for t in (r.get("turns") or [])]
+        ),
         "personal_attribute_claims": {
             "threshold": 0,
             "found": len(claims),
