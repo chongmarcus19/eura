@@ -8,23 +8,14 @@
  * `ShopProductCard` rather than a `variant` prop on it. A shared component with a flag would
  * drift back toward the storefront one field at a time.
  *
- * IT IS INERT, DELIBERATELY (2026-08-26). It used to be tappable, and the tap opened the
- * product page — which is what made a picture an offer. The backend no longer sends
- * `product_url` or `brand` at all, so there is nothing left to open and nothing left to
- * mismatch. The `openProductUrl` / `isOpenableWebUrl` import went with it: relying on the
- * component degrading quietly when the URL is empty would leave an affordance that does
- * nothing, and would leave the door open for the field to come back. A card that is not a
- * TouchableOpacity cannot be tapped by accident.
- *
- * (The rule that made the tap dangerous is worth keeping on the record even though the tap is
- * gone: handing a URL to the OS foregrounds Safari, which backgrounds this app, and
- * useHumeEVI's AppState handler treats `background` as a full hang-up. Tapping a card ENDED
- * THE CALL. `ShopProductCard` still owns that rule, and is still the only place it lives.)
+ * Tapping enlarges the image in an in-app modal. It never opens a product page: handing a URL
+ * to the OS backgrounds Eura and useHumeEVI treats that as a full hang-up. The preview keeps
+ * the user inside the live session and gives the image room without turning it into an offer.
  */
 
-import React from "react";
-import { View } from "react-native";
-import { ImageIcon } from "lucide-react-native";
+import React, { useState } from "react";
+import { Modal, Pressable, View, useWindowDimensions } from "react-native";
+import { ImageIcon, X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 import { ProductImage } from "./ProductImage";
 import type { ReferenceCard as ReferenceCardData } from "../../services/api/types";
@@ -55,36 +46,109 @@ export interface ReferenceCardProps {
 
 export function ReferenceCard({ card, width = REFERENCE_CARD_WIDTH }: ReferenceCardProps) {
   const { colors } = useTheme();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const previewWidth = Math.min(screenWidth - 32, 520);
+  const previewHeight = Math.min(screenHeight * 0.72, 680);
 
   return (
-    <View
-      style={{ width }}
-      accessibilityRole="image"
-      // Named as an example rather than as a product, so a screen reader hears what the card
-      // MEANS. It is the same distinction the visual treatment makes.
-      accessibilityLabel={`Example: ${card.item_name}`}
-    >
-      <View
-        style={{
-          backgroundColor: colors.secondary,
-          width,
-          height: width,
-          borderRadius: 12,
-          overflow: "hidden",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
+    <>
+      <Pressable
+        style={{ width }}
+        onPress={() => setIsPreviewOpen(true)}
+        disabled={!card.image_url}
+        accessibilityRole={card.image_url ? "button" : "image"}
+        accessibilityLabel={
+          card.image_url ? `Enlarge example: ${card.item_name}` : `Example: ${card.item_name}`
+        }
+        accessibilityHint={card.image_url ? "Opens a larger image preview" : undefined}
       >
-        {card.image_url ? (
-          <ProductImage
-            url={card.image_url}
-            style={{ width: "100%", height: "100%" }}
-            contentFit="contain"
-          />
-        ) : (
-          <ImageIcon size={28} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-        )}
-      </View>
-    </View>
+        <View
+          style={{
+            backgroundColor: colors.secondary,
+            width,
+            height: width,
+            borderRadius: 12,
+            overflow: "hidden",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {card.image_url ? (
+            <ProductImage
+              url={card.image_url}
+              style={{ width: "100%", height: "100%" }}
+              contentFit="contain"
+            />
+          ) : (
+            <ImageIcon size={28} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+          )}
+        </View>
+      </Pressable>
+
+      <Modal
+        visible={isPreviewOpen}
+        transparent
+        animationType="fade"
+        presentationStyle="overFullScreen"
+        statusBarTranslucent
+        onRequestClose={() => setIsPreviewOpen(false)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+            backgroundColor: "rgba(0,0,0,0.72)",
+          }}
+          onPress={() => setIsPreviewOpen(false)}
+          accessibilityLabel="Close image preview"
+        >
+          <Pressable
+            style={{
+              width: previewWidth,
+              height: previewHeight,
+              borderRadius: 22,
+              overflow: "hidden",
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.border,
+            }}
+            onPress={(event) => event.stopPropagation()}
+            accessibilityViewIsModal
+          >
+            {card.image_url && (
+              <ProductImage
+                url={card.image_url}
+                style={{ width: "100%", height: "100%" }}
+                contentFit="contain"
+              />
+            )}
+            <Pressable
+              onPress={() => setIsPreviewOpen(false)}
+              style={{
+                position: "absolute",
+                top: 12,
+                right: 12,
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close image preview"
+            >
+              <X size={20} color={colors.foreground} />
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
   );
 }
