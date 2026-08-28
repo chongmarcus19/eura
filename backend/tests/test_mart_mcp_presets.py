@@ -21,12 +21,12 @@ import pytest
 import mart_mcp.server as server
 import utils.config as cfg
 
-FLAGS = (
-    "EURA_CATALOG_TIER2_UNGATED",
-    "EURA_CATALOG_BRAND_THINNESS",
-    "EURA_CATALOG_DUAL_CALL",
-    "EURA_MART_STOREFRONT_DEPTH",
-)
+# Derived from the presets rather than restated, so a flag added to the workstream cannot be
+# silently missing from an arm while this list still looks complete. Two were added after the
+# presets were first written (B7's brand cap, H2's register axis) and both were absent until
+# 2026-08-28 — the `diversity` preset was handing back an arm that was not the arm its name
+# promised.
+FLAGS = tuple(sorted(server.RETRIEVAL_PRESETS["diversity"]))
 
 
 def _snapshot():
@@ -107,3 +107,15 @@ def test_both_feed_tools_expose_the_parameter():
     for tool in (server.feed, server.blended_feed):
         fn = getattr(tool, "fn", tool)
         assert "retrieval_preset" in inspect.signature(fn).parameters, f"{fn.__name__} missing it"
+
+
+def test_every_config_flag_named_by_the_workstream_is_in_both_presets():
+    """The gap this closes: a preset that omits a flag hands back an arm nobody described, and a
+    labelling round run against it would be measuring an unknown config."""
+    import utils.config as cfg
+
+    for name in FLAGS:
+        assert hasattr(cfg, name), f"{name} is in a preset but not defined in utils.config"
+    for preset, overrides in server.RETRIEVAL_PRESETS.items():
+        assert set(overrides) == set(FLAGS), f"preset {preset!r} does not name every flag"
+    assert len(FLAGS) >= 6, "B7 and H2 flags must be present"

@@ -83,14 +83,25 @@ RETRIEVAL_PRESETS: dict[str, dict[str, Any]] = {
         "EURA_CATALOG_BRAND_THINNESS": False,
         "EURA_CATALOG_DUAL_CALL": False,
         "EURA_MART_STOREFRONT_DEPTH": False,
+        "EURA_MART_MAX_PER_BRAND_ONE": False,
+        "EURA_MART_REGISTER_TOWARD": False,
     },
     "diversity": {
         "EURA_CATALOG_TIER2_UNGATED": True,
         "EURA_CATALOG_BRAND_THINNESS": True,
         "EURA_CATALOG_DUAL_CALL": True,
         "EURA_MART_STOREFRONT_DEPTH": True,
+        "EURA_MART_MAX_PER_BRAND_ONE": True,
+        "EURA_MART_REGISTER_TOWARD": True,
     },
 }
+
+# EVERY diversity flag must appear in EVERY preset. Two flags (B7's brand cap and H2's register
+# axis) were added AFTER the presets were written, and a preset that silently omits a flag hands
+# back an arm that is not the arm its name promises — the labelling round would be run against a
+# config nobody described. Pinned by `test_presets_cover_every_diversity_flag`, which derives this
+# list from the presets themselves rather than restating it.
+DIVERSITY_FLAGS: tuple[str, ...] = tuple(sorted(RETRIEVAL_PRESETS["diversity"]))
 
 
 @contextlib.contextmanager
