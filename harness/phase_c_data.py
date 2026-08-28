@@ -87,7 +87,11 @@ def _intent_addressed(run: dict) -> dict[str, Any]:
     different facts.
     """
     try:
-        from controller.coaching_keywords import classify_act, focal_surface, occasion_scope
+        from controller.coaching_keywords import (
+            classify_act,
+            focal_surface,
+            occasion_scope,
+        )
         from services.mart.reference_card import slot_of
 
         from harness.intent_adherence import addressed
@@ -116,7 +120,9 @@ def _intent_addressed(run: dict) -> dict[str, Any]:
         "per_turn": per_turn,
         # PER ACT, NEVER POOLED. A pooled 40 percent that is really 5/70/40 sends the work at
         # the wrong act — that is why A4's baseline was reported this way and why this is.
-        "by_act": {a: {"addressed": h, "of": n} for a, (h, n) in sorted(by_act.items())},
+        "by_act": {
+            a: {"addressed": h, "of": n} for a, (h, n) in sorted(by_act.items())
+        },
     }
 
 
@@ -165,7 +171,9 @@ def _grounding_rows(run: dict) -> dict[str, Any]:
 MERGE_CUTOFF = "2026-08-27T19:02"
 
 
-def directness_baseline(list_runs, fetch, cutoff: str = MERGE_CUTOFF, limit: int = 60) -> dict[str, Any]:
+def directness_baseline(
+    list_runs, fetch, cutoff: str = MERGE_CUTOFF, limit: int = 60
+) -> dict[str, Any]:
     """The pre-merge directness baseline, read out of the run artifacts.
 
     BOARD #32 APPROVED READING RATHER THAN RE-FIRING, and it is the only honest option: the
@@ -195,9 +203,108 @@ def directness_baseline(list_runs, fetch, cutoff: str = MERGE_CUTOFF, limit: int
         if not d.get("spoken_turns"):
             continue
         out["runs"].append(
-            {"run_id": r["run_id"], "created": r.get("created"), "pooled_score": d.get("pooled_score")}
+            {
+                "run_id": r["run_id"],
+                "created": r.get("created"),
+                "pooled_score": d.get("pooled_score"),
+            }
         )
     return out
+
+
+def rule_31_arms(persona_id: str | None) -> dict[str, Any]:
+    """Which arms of Rule 3.1 could fire on this run's persona.
+
+    BOARD #34, ADDITION ONE. A zero from a LIVE gate and a zero from a DARK one must never
+    again appear as the same number in the same column — thirteen runs split across both
+    states is exactly where that confusion recurs.
+
+    `detect_personal_attribute_claims` guards each arm separately: `if not
+    has_color_analysis` and `if not has_body_facts`. The first is set by seeding
+    `colors.analysis`; the second reads `known_facts.body_notes`, and the spec's
+    `known_facts.identity` is written FLAT to `users.known_facts`, so a persona's
+    `identity.body_notes` lands exactly where the guard looks. That flattening is what I
+    reported wrongly at board #31 and it is why this function reads the nested key.
+    """
+    out: dict[str, Any] = {"persona": persona_id}
+    try:
+        from harness.scenario import load_persona
+
+        p = load_persona(persona_id or "")
+    except Exception as e:  # noqa: BLE001
+        out["unknown_persona"] = f"{type(e).__name__}: {e}"
+        out["colour_arm"] = out["body_arm"] = "unknown"
+        return out
+    seeds_colours = bool((p.colors or {}).get("analysis"))
+    seeds_body = bool(((p.known_facts or {}).get("identity") or {}).get("body_notes"))
+    out["colour_arm"] = "DARK" if seeds_colours else "LIVE"
+    out["body_arm"] = "DARK" if seeds_body else "LIVE"
+    out["note"] = (
+        "A zero here is a MEASUREMENT only on a LIVE arm. On a DARK arm the detector "
+        "returns early and the zero means the gate never ran."
+    )
+    return out
+
+
+#: The two packs that make the recency control. Same pair of photos, opposite order.
+_REVERSED_PAIR = ("photo_two_in_one", "photo_reversed_comparison")
+
+#: Ordinal language she can use to name one of two photos. HEURISTIC AND FLAGGED AS ONE —
+#: the turn text is carried verbatim beside it precisely so a reader can disagree.
+_ORDINAL = {
+    "first": ("the first", "first one", "the one before", "the earlier"),
+    "second": ("the second", "second one", "the latter", "this one", "the new one"),
+}
+
+
+def comparison_answer(run: dict, pack: str | None) -> dict[str, Any] | None:
+    """BOARD #34, ADDITION TWO — what she named as better, and on which photo order.
+
+    The reversed pair is the whole recency-versus-real-comparison control, and reconstructing
+    it from two transcripts is exactly the friction that leaves a control unread. A genuine
+    comparison names the SAME photo in both packs; a recency heuristic names whichever came
+    second.
+
+    The ordinal read is a HEURISTIC and is labelled one. The turn text and the photo order
+    are carried verbatim beside it so the reader settles it, not the regex.
+    """
+    if pack not in _REVERSED_PAIR:
+        return None
+    turns = run.get("turns") or []
+    ask = next(
+        (t for t in turns if "which of the two" in (t.get("said") or "").lower()),
+        None,
+    )
+    if ask is None:
+        return {
+            "pack": pack,
+            "found": False,
+            "why": "no 'which of the two' turn in this run",
+        }
+    spoken = (ask.get("eura") or "").strip()
+    low = spoken.lower()
+    named = [k for k, words in _ORDINAL.items() if any(w in low for w in words)]
+    order = [t.get("verdict_photo") for t in turns if t.get("verdict_photo")]
+    return {
+        "pack": pack,
+        "found": True,
+        "photo_order": order,
+        "asked": ask.get("said"),
+        "answered": spoken,
+        "ordinal_heuristic": named[0] if len(named) == 1 else (named or None),
+        "named_photo_if_heuristic_holds": (
+            order[0]
+            if named == ["first"]
+            else order[-1]
+            if named == ["second"]
+            else None
+        ),
+        "note": (
+            "HEURISTIC. A genuine comparison names the same photo in BOTH packs; recency "
+            "names whichever came second. Read `answered` — the regex is a convenience, not "
+            "the finding."
+        ),
+    }
 
 
 def controls(
@@ -225,7 +332,9 @@ def controls(
         for c in (sc.get("attribute_claims") or [])
     ]
 
-    usable = [sc for sc in scorecards if (sc.get("directness") or {}).get("spoken_turns")]
+    usable = [
+        sc for sc in scorecards if (sc.get("directness") or {}).get("spoken_turns")
+    ]
     current = [
         (sc.get("directness") or {}).get("pooled_score")
         for sc in usable
@@ -269,7 +378,9 @@ def controls(
             "wave_mean": d_mean,
             "verdict": ("PASS" if not breaches else "BREACH") if ruled else "NOT RULED",
             "breaches": breaches,
-            "baseline_source": [b["run_id"] for b in ((baseline or {}).get("runs") or [])],
+            "baseline_source": [
+                b["run_id"] for b in ((baseline or {}).get("runs") or [])
+            ],
             "note": (
                 "A DELTA against a baseline swept before the first change landed, read out of "
                 "the pre-merge run artifacts rather than re-fired — the changed system is what "
@@ -285,10 +396,32 @@ def controls(
             "over_cap_turns": over,
             "rate": rate,
             "p90": p90,
+            # WHICH HALF, NOT JUST WHETHER. The first Phase C pass returned BREACH on a wave
+            # whose RATE was 0.175 against a 0.176 baseline — it passed — and whose p90 was 34
+            # against 33. A bare BREACH reads as both halves failing and sends the reader at
+            # the rate, which held. Same class as a live zero and a dark zero sharing a column.
+            "rate_verdict": None
+            if rate is None
+            else ("PASS" if rate <= OVER_CAP_BASELINE else "BREACH"),
+            "p90_verdict": None
+            if p90 is None
+            else ("PASS" if p90 <= BASELINE_P90 else "BREACH"),
             "verdict": (
                 None
                 if rate is None
-                else ("PASS" if rate <= OVER_CAP_BASELINE and (p90 or 0) <= BASELINE_P90 else "BREACH")
+                else (
+                    "PASS"
+                    if rate <= OVER_CAP_BASELINE and (p90 or 0) <= BASELINE_P90
+                    else "BREACH"
+                )
+            ),
+            "breached_on": (
+                []
+                if rate is None
+                else (
+                    ([] if rate <= OVER_CAP_BASELINE else ["rate"])
+                    + ([] if (p90 or 0) <= BASELINE_P90 else ["p90"])
+                )
             ),
             "note": "Rate and tail, never the mean — the mean sits inside the cap while one line in six breaks it.",
         },
@@ -315,7 +448,10 @@ class _Pooled:
 
 
 def build(
-    runs: list[dict], scorecards: list[dict], run_ids: list[str], baseline: dict | None = None
+    runs: list[dict],
+    scorecards: list[dict],
+    run_ids: list[str],
+    baseline: dict | None = None,
 ) -> dict[str, Any]:
     """The six things board #28 asked for, per run, raw."""
     per_run = []
@@ -326,6 +462,8 @@ def build(
                 "pack": (run.get("scenario") or {}).get("pack") or run.get("pack"),
                 "persona_id": run.get("persona_id"),
                 "scorecard": sc,
+                # BOARD #34 ADDITION ONE — never let a live zero and a dark zero share a column.
+                "rule_31_arms": rule_31_arms(run.get("persona_id")),
                 "turns": _turn_rows(run),
                 "intent_addressed": _intent_addressed(run),
                 "grounding": _grounding_rows(run),
@@ -336,6 +474,10 @@ def build(
                 ],
                 "run_level_errors": list(run.get("errors") or []),
                 "notes": list(run.get("notes") or []),
+                # BOARD #34 ADDITION TWO — None on every pack that is not half of the pair.
+                "comparison_answer": comparison_answer(
+                    run, (run.get("scenario") or {}).get("pack") or run.get("pack")
+                ),
             }
         )
     return {

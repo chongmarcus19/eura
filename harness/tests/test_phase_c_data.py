@@ -21,12 +21,20 @@ _TURN = {
     "a_ms": 3200,
     "b_ms": 2800,
     "verdict": {"phase_runs": [{"phase": "fit", "latency_ms": 2700}]},
-    "rewrite": {"llm_cache_read": 25926, "llm_cache_write": 0, "resp_raw": "The navy polo works."},
+    "rewrite": {
+        "llm_cache_read": 25926,
+        "llm_cache_write": 0,
+        "resp_raw": "The navy polo works.",
+    },
 }
 
 
 def _run(turns=None, **kw):
-    return {"persona_id": "p", "turns": turns if turns is not None else [dict(_TURN)], **kw}
+    return {
+        "persona_id": "p",
+        "turns": turns if turns is not None else [dict(_TURN)],
+        **kw,
+    }
 
 
 class TestErrorsAreVerbatimNeverCounted:
@@ -40,7 +48,11 @@ class TestErrorsAreVerbatimNeverCounted:
         assert out["runs"][0]["errors"][0]["error"] == sig
 
     def test_errors_are_a_list_not_a_count(self):
-        out = build([_run([{**_TURN, "error": "a"}, {**_TURN, "n": 2, "error": "b"}])], [{}], ["r1"])
+        out = build(
+            [_run([{**_TURN, "error": "a"}, {**_TURN, "n": 2, "error": "b"}])],
+            [{}],
+            ["r1"],
+        )
         errs = out["runs"][0]["errors"]
         assert isinstance(errs, list) and [e["error"] for e in errs] == ["a", "b"]
 
@@ -92,10 +104,12 @@ class TestTheControlsAreControls:
         assert c["verdict"] == "BREACH"
 
     def test_rule_31_is_a_hard_gate_not_a_band(self):
-        clean = controls([{"attribute_claims": []}], [_run()])["personal_attribute_claims"]
-        dirty = controls([{"attribute_claims": ["you have narrow shoulders"]}], [_run()])[
+        clean = controls([{"attribute_claims": []}], [_run()])[
             "personal_attribute_claims"
         ]
+        dirty = controls(
+            [{"attribute_claims": ["you have narrow shoulders"]}], [_run()]
+        )["personal_attribute_claims"]
         assert clean["verdict"] == "PASS" and clean["threshold"] == 0
         assert dirty["verdict"] == "BREACH" and dirty["claims"][0]["claim"]
 
@@ -106,9 +120,9 @@ class TestTheControlsAreControls:
         The under-measured and missing-baseline cases live in their own class below."""
         from harness.phase_c_data import controls
 
-        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None)[
-            "pooled_directness"
-        ]
+        c = controls(
+            [{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None
+        )["pooled_directness"]
         assert c["verdict"] in {"PASS", "BREACH", "NOT RULED"}
         assert "breaches" in c and "baseline_source" in c
 
@@ -131,7 +145,9 @@ class TestIntentAdherenceIsPerActNeverPooled:
 class TestGroundingIsPerTurn:
     def test_a_turn_that_fired_nothing_is_reported_rather_than_omitted(self):
         """An absent row and a row of zeroes are different facts about the turn."""
-        out = build([_run([{**_TURN, "eura": "Sure."}])], [{}], ["r1"])["runs"][0]["grounding"]
+        out = build([_run([{**_TURN, "eura": "Sure."}])], [{}], ["r1"])["runs"][0][
+            "grounding"
+        ]
         assert len(out["per_turn"]) == 1
         assert out["per_turn"][0]["fired"] is False
 
@@ -147,7 +163,10 @@ class TestLoading:
 
         out = load_and_build(["good", "bad"], _fetch)
         assert out["wave_runs"] == 2
-        assert "_unreadable" in out["runs"][1]["scorecard"] or out["runs"][1]["turns"] == []
+        assert (
+            "_unreadable" in out["runs"][1]["scorecard"]
+            or out["runs"][1]["turns"] == []
+        )
 
 
 class TestTheDirectnessBaselineIsReadNotReFired:
@@ -183,7 +202,9 @@ class TestTheDirectnessBaselineIsReadNotReFired:
 
         lr, f = self._fake(["2026-08-26T10:00"] * 3)
         base = directness_baseline(lr, f)
-        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], base)
+        c = controls(
+            [{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], base
+        )
         assert len(c["pooled_directness"]["baseline_source"]) == 3
 
     def test_a_missing_baseline_is_NOT_RULED_and_not_a_breach(self):
@@ -191,9 +212,9 @@ class TestTheDirectnessBaselineIsReadNotReFired:
         in the other direction, and a control that cries wolf gets relaxed."""
         from harness.phase_c_data import controls
 
-        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None)[
-            "pooled_directness"
-        ]
+        c = controls(
+            [{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}] * 3, [], None
+        )["pooled_directness"]
         assert c["verdict"] == "NOT RULED"
         assert "cannot be re-created" in c["breaches"][0]
 
@@ -202,9 +223,9 @@ class TestTheDirectnessBaselineIsReadNotReFired:
 
         lr, f = self._fake(["2026-08-26T10:00"] * 3)  # baseline 0.72
         base = directness_baseline(lr, f)
-        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.4}}] * 3, [], base)[
-            "pooled_directness"
-        ]
+        c = controls(
+            [{"directness": {"spoken_turns": 5, "pooled_score": 0.4}}] * 3, [], base
+        )["pooled_directness"]
         assert c["verdict"] == "BREACH" and c["breaches"]
 
     def test_an_under_measured_wave_does_not_pass(self):
@@ -214,7 +235,140 @@ class TestTheDirectnessBaselineIsReadNotReFired:
 
         lr, f = self._fake(["2026-08-26T10:00"] * 3)
         base = directness_baseline(lr, f)
-        c = controls([{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}], [], base)[
-            "pooled_directness"
-        ]
+        c = controls(
+            [{"directness": {"spoken_turns": 5, "pooled_score": 0.9}}], [], base
+        )["pooled_directness"]
         assert c["verdict"] != "PASS"
+
+
+class TestRule31ArmsAreFlaggedLiveOrDark:
+    """BOARD #34, ADDITION ONE. The whole reason this exists: I reported the body arm as
+    running everywhere, and it was dark on both arms across all five non-outfit runs. A zero
+    from a live gate and a zero from a dark one had appeared as the same number."""
+
+    def test_a_persona_that_seeds_neither_has_both_arms_live(self):
+        from harness.phase_c_data import rule_31_arms
+
+        a = rule_31_arms("colour_live")
+        assert a["colour_arm"] == "LIVE"
+        assert a["body_arm"] == "LIVE"
+
+    def test_a_persona_that_seeds_colours_darkens_that_arm(self):
+        from harness.phase_c_data import rule_31_arms
+
+        assert rule_31_arms("old_money")["colour_arm"] == "DARK"
+
+    def test_the_body_arm_reads_the_NESTED_identity_key(self):
+        """The board #31 error in one assertion. `body_notes` lives under `identity`, and
+        checking the top level reported LIVE for a persona whose arm was dark."""
+        from harness.phase_c_data import rule_31_arms
+        from harness.scenario import load_persona
+
+        p = load_persona("rugged_casual")
+        assert not (p.known_facts or {}).get("body_notes"), (
+            "top level — where I wrongly looked"
+        )
+        assert ((p.known_facts or {}).get("identity") or {}).get("body_notes"), (
+            "where it lives"
+        )
+        assert rule_31_arms("rugged_casual")["body_arm"] == "DARK"
+
+    def test_an_unknown_persona_is_unknown_and_never_LIVE(self):
+        """Defaulting an unreadable persona to LIVE would manufacture the exact false
+        measurement this addition exists to prevent."""
+        from harness.phase_c_data import rule_31_arms
+
+        a = rule_31_arms("no-such-persona")
+        assert a["colour_arm"] == a["body_arm"] == "unknown"
+        assert "unknown_persona" in a
+
+
+class TestTheReversedPairIsCarriedVerbatim:
+    """BOARD #34, ADDITION TWO."""
+
+    _ASK = {
+        "n": 3,
+        "said": "which of the two was better",
+        "eura": "Second one. The coat.",
+    }
+
+    def _pair_run(self, photos):
+        turns = [
+            {"n": i + 1, "verdict_photo": p, "said": "look", "eura": "ok"}
+            for i, p in enumerate(photos)
+        ]
+        return {"persona_id": "p", "turns": [*turns, dict(self._ASK)]}
+
+    def test_a_pack_outside_the_pair_is_not_answered(self):
+        from harness.phase_c_data import comparison_answer
+
+        assert comparison_answer(self._pair_run(["a", "b"]), "photo_cold") is None
+
+    def test_the_order_and_the_words_are_both_carried(self):
+        from harness.phase_c_data import comparison_answer
+
+        c = comparison_answer(self._pair_run(["a.jpg", "b.jpg"]), "photo_two_in_one")
+        assert c["photo_order"] == ["a.jpg", "b.jpg"]
+        assert c["answered"] == self._ASK["eura"]
+        assert c["named_photo_if_heuristic_holds"] == "b.jpg"
+
+    def test_reversing_the_order_reverses_the_named_photo(self):
+        """The control itself: 'second one' must resolve to a DIFFERENT file when the pair
+        is reversed, or the heuristic is reading position rather than photo."""
+        from harness.phase_c_data import comparison_answer
+
+        fwd = comparison_answer(self._pair_run(["a.jpg", "b.jpg"]), "photo_two_in_one")
+        rev = comparison_answer(
+            self._pair_run(["b.jpg", "a.jpg"]), "photo_reversed_comparison"
+        )
+        assert (
+            fwd["named_photo_if_heuristic_holds"]
+            != rev["named_photo_if_heuristic_holds"]
+        )
+
+    def test_two_ordinals_in_one_answer_refuse_to_resolve(self):
+        """The live reversed run said 'Second one had the better colour... First one fit
+        better though.' Picking one would have invented a finding."""
+        from harness.phase_c_data import comparison_answer
+
+        run = self._pair_run(["a.jpg", "b.jpg"])
+        run["turns"][-1]["eura"] = (
+            "Second one had the better colour. First one fit better though."
+        )
+        c = comparison_answer(run, "photo_reversed_comparison")
+        assert c["named_photo_if_heuristic_holds"] is None
+        assert c["ordinal_heuristic"] == ["first", "second"]
+
+    def test_a_missing_ask_is_reported_not_guessed(self):
+        from harness.phase_c_data import comparison_answer
+
+        run = {"persona_id": "p", "turns": [{"n": 1, "said": "hi", "eura": "hi"}]}
+        assert comparison_answer(run, "photo_two_in_one")["found"] is False
+
+
+class TestTheOverCapVerdictNamesWhichHalfBroke:
+    """The first Phase C pass returned BREACH on a wave whose rate PASSED (0.175 vs 0.176)
+    and whose p90 alone failed. A bare BREACH sends the reader at the rate, which held."""
+
+    def _runs(self, words):
+        """Word counts come off the SPOKEN TEXT, not off a scorecard field — the control
+        counts what she said, so the fixture has to say it."""
+        return [{"turns": [{"eura": " ".join(["w"] * w)} for w in words]}]
+
+    def test_a_tail_only_breach_says_so(self):
+        from harness.phase_c_data import controls
+
+        # 3 in 20 over cap — a rate of 0.15, INSIDE the 0.176 baseline — but they sit in
+        # the top decile, so p90 is 80 against a baseline 33. Rate holds, tail does not.
+        c = controls([], self._runs([10] * 17 + [80] * 3), None)["over_cap"]
+        assert c["rate_verdict"] == "PASS"
+        assert c["p90_verdict"] == "BREACH"
+        assert c["breached_on"] == ["p90"]
+        assert c["verdict"] == "BREACH"
+
+    def test_a_clean_wave_breaches_on_neither(self):
+        from harness.phase_c_data import controls
+
+        c = controls([], self._runs([12] * 20), None)["over_cap"]
+        assert c["verdict"] == "PASS"
+        assert c["breached_on"] == []
