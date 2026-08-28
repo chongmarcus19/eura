@@ -91,6 +91,21 @@ export const ONBOARDING_TIMELINES = {
     ],
     captions: [{ startMs: 50, endMs: 700, text: "Where are you based?" }],
   },
+  // session_handoff.mp3 — 3.6s. Selected playful take with a clean,
+  // confident landing on “style”.
+  sessionHandoff: {
+    envelopeStepMs: 50,
+    envelope: [
+      0, 0.15, 0.53, 0.18, 0.13, 0.13, 0.53, 0.63, 0.43, 0, 0.31, 0.55, 0.59, 0.67, 0.59, 0.28,
+      0.19, 0.19, 0.5, 0.41, 0.29, 0.08, 0, 0.13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.13, 0.32, 0.75,
+      0.09, 0.32, 0.61, 0.54, 0.54, 0.6, 0.55, 0.61, 0.45, 0.45, 0.51, 0.28, 0.32, 0, 0.11, 0, 0.08,
+      0.33, 0.41, 0, 0.09, 0.09, 0.08, 0.35, 0.28, 0.19, 0.15, 0.11, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    captions: [
+      { startMs: 50, endMs: 1200, text: "That’s it — you’re all set." },
+      { startMs: 1700, endMs: 3250, text: "Tap me when you’re ready to talk style." },
+    ],
+  },
   sessionOpener: {
     envelopeStepMs: 50,
     envelope: [
@@ -124,6 +139,7 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   reaction: require("../../assets/audio/eura/onboarding/reaction.mp3"),
   pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
   locationAsk: require("../../assets/audio/eura/onboarding/location_ask.mp3"),
+  sessionHandoff: require("../../assets/audio/eura/onboarding/session_handoff.mp3"),
   sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
   // Signed-off EVI 4-mini opener. The live audio module consumes its 48 kHz
   // mono PCM directly, avoiding AVPlayer's physical-device stalls.
@@ -152,6 +168,8 @@ export const EURA_AUDIO = {
     pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
     // Beat 3.5 — the city ask, between the aesthetic picker and Pinterest.
     locationAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.locationAsk ?? null,
+    // Final authored beat. Plays with voice disconnected, then reveals idle Live.
+    sessionHandoff: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionHandoff ?? null,
     sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
     sessionOpenerPcm: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpenerPcm ?? null,
     precisionLock: (): EuraAudioAsset | null => ONBOARDING_SINGLES.precisionLock ?? null,

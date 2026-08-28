@@ -3,7 +3,7 @@
  * for why the location beat is numbered fractionally).
  *
  * Renders full-bleed above LiveScreen while the beats run, then unmounts and
- * leaves the user on a Live screen whose Hume socket is already connected.
+ * leaves the user on an idle Live screen. Voice starts only after an orb tap.
  * Deliberately has NO progress indicator: the spec treats a progress bar as
  * framing onboarding as a gate before the product rather than the product.
  */
@@ -176,16 +176,17 @@ export function OnboardingBeats({
             here is identical, which is what lets Skip be offered honestly. */}
         {beat === 4 && <PinterestStep onComplete={onLeavePinterest} onSkip={onLeavePinterest} />}
 
-        {/* Beat 5 — a brief visual handoff while bundled playback releases.
-            Voice remains off until the user taps the orb on the live stage. */}
+        {/* Beat 5 — the authored handoff gets the same clear stage as the intro:
+            Eura alone, speaking through the orb. Voice remains disconnected. */}
         {beat === 5 && (
-          <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state="thinking" size="lg" audioLevel={audioLevel} />
+          <Animated.View
+            entering={FadeIn.duration(350)}
+            className="absolute inset-0 items-center justify-center px-8"
+          >
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
             <View className="h-8" />
-            <Text className="text-sm" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
-              You’re all set.
-            </Text>
-          </View>
+            <CaptionRail subtitle={subtitle} />
+          </Animated.View>
         )}
       </SafeAreaView>
     </Animated.View>

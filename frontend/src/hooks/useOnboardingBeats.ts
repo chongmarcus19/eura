@@ -206,25 +206,28 @@ export function useOnboardingBeats({ active, setMicPaused }: Params) {
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 5: hand off to the idle live stage. ---
+  // --- Beat 5: recorded handoff to the idle live stage. ---
   //
   // No personalized readback anymore (board first-session-coaching #6: none of
   // the seven lines landed, and the call was to cut the beat rather than find
-  // replacement copy). The pending marker survives this handoff so LiveScreen
-  // can use first-session opener logic after the user explicitly taps the orb.
+  // replacement copy). Eura closes onboarding on a clean orb-only stage and
+  // explicitly tells the user to tap her. No Hume session or mic starts here.
+  // The pending marker survives so LiveScreen can use first-session logic after
+  // that explicit tap.
   useEffect(() => {
     if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
     enteredRef.current.add(5);
 
     setMicPaused(true);
     (async () => {
-      // Release the final bundled clip before revealing Live. Do not connect
-      // here: opening a voice session is exclusively an orb-tap action.
-      await stop();
+      await playOrDwell(
+        EURA_AUDIO.onboarding.sessionHandoff(),
+        ONBOARDING_TIMELINES.sessionHandoff,
+      );
       if (cancelledRef.current) return;
       await finish();
     })();
-  }, [active, isDone, beat, setMicPaused, stop, finish]);
+  }, [active, isDone, beat, setMicPaused, playOrDwell, finish]);
 
   useEffect(() => {
     return () => {
