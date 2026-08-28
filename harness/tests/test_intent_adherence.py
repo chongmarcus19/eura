@@ -423,3 +423,40 @@ class TestKnownGapsNamedRatherThanPapered:
         assert _ia.accessory_first("I'd add a crossbody.", _slot_of) is False
         # The two-word form does land, via "bag".
         assert _ia.accessory_first("I'd add a crossbody bag.", _slot_of) is True
+
+
+class TestAnAbsentMeasurementIsNotAMiss:
+    """The defect that cost the A4 rescore its denominator.
+
+    Six change cells in trial-crossed-33fa5855 produced no spoken line — they are the
+    `verdict_block missing keys` failures — and `addressed` returned False on every one, turning
+    a reliability failure into a 0-of-15 adherence figure where the honest number is 0 of 9.
+    Board #24 excluded them by hand; nothing stopped the next reader including them, and the
+    next reader was me.
+    """
+
+    def test_an_empty_line_is_not_measured(self):
+        assert addressed("", "doubt") is None
+        assert addressed("   ", "change_request") is None
+        assert addressed(None, "rejection") is None
+
+    def test_it_does_not_reach_the_tally(self):
+        """None already means no opinion and `measure` already skips it — the fix is that an
+        errored turn now takes that path instead of the miss path."""
+
+        class _T:
+            def __init__(self, said, eura):
+                self.said = said
+                self.eura = eura
+
+        turns = [
+            _T("hm, i'm not sure about it", ""),
+            _T("hm, i'm not sure about it", "What's off?"),
+        ]
+        out = measure(turns, lambda t: "doubt", slot_of=_slot_of)
+        assert out.by_act["doubt"] == [1, 1], "the errored turn was counted"
+
+    def test_a_real_non_answer_is_still_a_miss(self):
+        """The control. Suppressing empty lines must not suppress a turn that SAID something
+        and failed to address the act — that is the behaviour the instrument exists for."""
+        assert addressed("Anyway, where are you headed?", "change_request") is False

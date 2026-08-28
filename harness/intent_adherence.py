@@ -305,7 +305,17 @@ def addressed(
         return None
     text = spoken or ""
     if not text.strip():
-        return False
+        # AN ABSENT MEASUREMENT IS NOT A BEHAVIOURAL MISS, and scoring it as one cost the A4
+        # rescore its denominator. Six change cells in trial-crossed-33fa5855 produced no
+        # spoken line at all — they are the verdict_block missing keys failures — and this
+        # returned False on every one of them, turning a reliability failure into a
+        # 0-of-15 adherence figure where the honest number is 0 of 9.
+        #
+        # Board #24 excluded them by hand and was right to. Mixing the two makes the rate a
+        # blend of behaviour and reliability, and F3 measures reliability separately with the
+        # error signatures kept verbatim. None is what this function already returns for
+        # "no opinion", and its own docstring says None is not a pass.
+        return None
 
     # THE OCCASION MODIFIER is checked alongside, not instead. "Would you change anything
     # for brunch specifically" needs BOTH a change and the occasion; passing on the change
