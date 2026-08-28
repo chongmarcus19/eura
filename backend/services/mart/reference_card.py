@@ -1267,6 +1267,40 @@ def slot_of(phrase: str) -> str:
     return _SLOT_OF.get(canonical_garment(phrase) or "", _SLOT_OF.get(noun, _SLOT_FALLBACK))
 
 
+def reconcile_cards(cards: list | None, shipped_text: str) -> list:
+    """Drop cards whose garment did not survive the rewrite chain.
+
+    F5 — THE GATES READ PRE-REWRITE TEXT, AND THE USER HEARS THE POST-REWRITE LINE. Cards are
+    resolved inside the handler, on the model's raw output; `trim_incomplete_tail`,
+    `scrub_phrase_tics` and `reduce_em_dash_density` run afterwards in the controller and can
+    delete or re-punctuate the sentence a gate keyed on. Run 3's puffer card is the case: the
+    event was classified `interrogative` because of a trailing question that existed only in
+    raw, and the shipped sentence was declarative.
+
+    This is the SMALL half of the fix, deliberately. Moving card resolution after the chain
+    would change a handler return contract; re-checking the shipped text does not, and it
+    answers the same question — is the thing she carded still something she said.
+
+    Matching is on the head noun, because the chain rewords: "the navy polo" can ship as "that
+    polo" and it is the same garment. A card whose garment is gone entirely is dropped.
+    """
+    if not cards:
+        return []
+    text = (shipped_text or "").lower()
+    if not text.strip():
+        return []
+    kept = []
+    for card in cards:
+        phrase = card.get("phrase") if isinstance(card, dict) else str(card)
+        head = _head_noun(str(phrase or ""))
+        if not head:
+            kept.append(card)  # nothing to check — do not drop on a parse miss
+            continue
+        if head in text or head.rstrip("s") in text or f"{head}s" in text:
+            kept.append(card)
+    return kept
+
+
 def slot_of_known(phrase: str) -> str | None:
     """`slot_of`, but `None` instead of the catch-all when nothing was recognised.
 

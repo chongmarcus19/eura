@@ -1694,11 +1694,52 @@ class MiraController(
                 # generic acknowledgment only when there is nothing settled to recap.
                 if not (final_response or "").strip():
                     recap = _items.render_recap(self._item_states(), self.fsm.occasion if self.fsm else None)
-                    final_response = recap or "You're good."
+                    # F2 — A FLOOR THAT MUST SPEAK SHOULD ASK, NOT APPROVE.
+                    #
+                    # The generic half of this floor was "You're good." — an unconditional
+                    # endorsement, shipped on a turn that emptied. On a turn whose look FAILED
+                    # that is the governing defect wearing the error boundary's clothes: a
+                    # verdict about an outfit nothing read, produced by the one code path that
+                    # exists because everything else has already gone wrong.
+                    #
+                    # The recap stays first and unchanged: it is made of things HE told us, so
+                    # it cannot invent a garment. Only the generic fallback changes, and it
+                    # changes to a question, which is the one thing that is true on every turn
+                    # that reaches here — we do not know what to say.
+                    if recap:
+                        final_response = recap
+                    else:
+                        from controller.look_state import may_claim_outfit as _may_claim
+                        from controller.look_state import repair_line as _repair_line
+
+                        _ls = getattr(self.state, "look_state", None)
+                        # On a failed look the repair line is the RIGHT floor: it says what
+                        # went wrong and carries [LOOK], so the ask is actionable rather than
+                        # a generic "say it again" she cannot act on either.
+                        final_response = (
+                            _repair_line(_ls) if _ls is not None and not _may_claim(_ls) else ""
+                        ) or "I didn't catch that — say it again?"
                     logger.warning(
                         f"[PIPELINE] stage=empty_after_rewrite | session={self.state.session_id} | "
-                        f"floor={'recap' if recap else 'generic'}"
+                        f"floor={'recap' if recap else 'ask'}"
                     )
+
+                from services.mart.reference_card import reconcile_cards
+
+                # F5 — RE-CHECK THE CARDS AGAINST WHAT SHIPPED. The gates that chose them ran
+                # inside the handler, on the model's raw output; every stage above this line
+                # could have deleted or re-punctuated the sentence they keyed on. A card for a
+                # garment the user never hears named is run 3's puffer card.
+                for _resp in responses or []:
+                    _d = _resp.get("data")
+                    if isinstance(_d, dict) and _d.get("reference_cards"):
+                        _kept = reconcile_cards(_d["reference_cards"], final_response)
+                        if len(_kept) != len(_d["reference_cards"]):
+                            logger.info(
+                                "[CARD] dropped %d card(s) whose garment did not survive the rewrite",
+                                len(_d["reference_cards"]) - len(_kept),
+                            )
+                        _d["reference_cards"] = _kept
 
                 detect_density_overage(final_response, _primary_intent)
 
