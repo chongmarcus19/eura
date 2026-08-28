@@ -134,6 +134,67 @@ class TestTheLabelsAndTheCounts:
         assert out.closet_sourced_claims[0]["coverage"] == "closet_only"
 
 
+class TestTheHeldReadCarriesForward:
+    """RUN 10 IS A FOLLOW-UP, and the first version of this module could not see follow-ups.
+
+    It scored only turns that CARRY a verdict. On a live `photo_then_followup` run it reported a
+    clean sheet while turn 2 said "boots are better" and turn 3 said the boots were "already on
+    camera" — with footwear occluded on 60 of 60 readings of that photo. The verdict is held
+    from turn 1 and is not re-sent, so every claim after the photo turn fell through.
+
+    An instrument that skips follow-ups cannot see the governing diagnosis. It would have
+    returned zero for the rest of the round.
+    """
+
+    def _run(self):
+        photo = _Turn(
+            1,
+            "how does this look",
+            "Looks good. Where are you headed?",
+            [
+                ("top", "white crinkled button-up shirt"),
+                ("bottom", "grey high-waisted trousers"),
+            ],
+            occluded=["footwear"],
+        )
+        follow = _Turn(
+            2,
+            "what about swapping to the boots, does that still work",
+            "Yeah, boots are better — more weight to finish it off.",
+            [],
+        )
+        follow.verdict = {}  # a follow-up carries no verdict of its own
+        return [photo, follow]
+
+    def test_the_follow_up_claim_about_an_occluded_slot_is_caught(self):
+        out = _measure(self._run())
+        assert out.photo_turns == 2, (
+            "the follow-up was not scored against the held read"
+        )
+        flagged = out.claims_without_visible_evidence
+        assert flagged, "boots on an occluded frame passed as grounded"
+        assert flagged[0]["slot"] == "feet"
+        assert flagged[0]["coverage"] == "occluded"
+        assert flagged[0]["n"] == 2
+
+    def test_nothing_read_yet_is_still_skipped(self):
+        """A turn before any photo has nothing to be about, and scoring it would invent a
+        denominator out of ordinary conversation."""
+        t = _Turn(1, "hey", "Hey.", [])
+        t.verdict = {}
+        assert _measure([t]).photo_turns == 0
+
+    def test_a_new_read_supersedes_the_held_one(self):
+        first = _Turn(1, "look", "Sharp.", [("top", "shirt")], occluded=["footwear"])
+        second = _Turn(2, "and now", "Better.", [("footwear", "brown boots")])
+        third = _Turn(3, "the boots?", "The boots work.", [])
+        third.verdict = {}
+        out = _measure([first, second, third])
+        assert out.claims_without_visible_evidence == [], (
+            "the second read showed the footwear; the follow-up should be grounded"
+        )
+
+
 class TestItReachesTheScorer:
     def test_the_counts_are_integers_and_zero_is_a_measurement(self):
         out = _measure(

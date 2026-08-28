@@ -160,11 +160,27 @@ def measure(
     if coverage_of is None or slot_of is None:
         return None
     out = Coverage()
+    # THE HELD READ CARRIES FORWARD, AND NOT DOING THIS MADE THE INSTRUMENT BLIND TO THE DEFECT
+    # IT WAS BUILT FOR.
+    #
+    # The first version scored only turns that CARRY a verdict, and reported a clean sheet on a
+    # live `photo_then_followup` run where turn 2 said "boots are better" and turn 3 said the
+    # boots were "already on camera" — with footwear occluded on 60 of 60 readings of that
+    # photo. Those are follow-up turns. The verdict is HELD from turn 1 and is not re-sent, so
+    # every claim after the photo turn fell straight through the `continue` below.
+    #
+    # Run 10 is a follow-up too. An instrument that skips follow-ups cannot see the governing
+    # diagnosis, and it would have returned zero for the rest of the round.
+    held: dict | None = None
     for turn in turns or []:
         verdict = getattr(turn, "verdict", None) or {}
         perception = verdict.get("perception") if isinstance(verdict, dict) else None
-        if not isinstance(perception, dict) or not perception.get("garments"):
-            continue  # not a turn with a read to be about
+        if isinstance(perception, dict) and perception.get("garments"):
+            held = verdict  # a new read supersedes
+        elif held is not None:
+            verdict = held  # a follow-up is still ABOUT the last read
+        else:
+            continue  # nothing has been read yet in this run
         out.photo_turns += 1
         said = getattr(turn, "said", "") or ""
         spoken = getattr(turn, "eura", "") or ""

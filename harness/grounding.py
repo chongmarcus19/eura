@@ -347,7 +347,13 @@ _PRESCRIPTIVE_RE = re.compile(
     # and a gate counting them fires on every legitimate recommendation. A modal is not a
     # word list — it is the grammatical marker for "not the frame in front of me", which is
     # exactly the line claim-versus-prescription is drawn on.
-    r"|\b(?:would|could|might)\b",
+    r"|\b(?:would|could|might)\b"
+    # THE CONDITIONAL CLAUSE IS IRREALIS TOO, WITH NO MODAL IN IT. Found on the Phase C
+    # transcripts after the modal arm shipped: "If you want to finish it quietly, a slim watch
+    # is all it needs." The main clause is flat present tense and the mood is carried entirely
+    # by the subordinate "if you want" — so a modal-only rule reads it as a claim about a watch
+    # he is wearing. Same class, different grammar: an antecedent makes what follows hypothetical.
+    r"|\bif\s+(?:you|it|that|this|he)\b",
     re.I,
 )
 
