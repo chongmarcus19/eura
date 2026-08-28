@@ -550,6 +550,36 @@ def _duplicate_stems(images: list[dict]) -> set[str]:
 
 
 @mcp.tool()
+def get_phase_c_data(run_ids: str) -> dict:
+    """The DATA half of the Phase C report: per run, per turn, raw and unsummarised.
+
+    Args:
+        run_ids: comma-separated coach run ids, e.g. the five non-outfit runs plus the six
+            outfit runs. Order is preserved.
+
+    Emits exactly what board #28 asked for: per-run scorecards, the three negative controls
+    RUN AS CONTROLS rather than as summary statistics, per-turn latency as recorded
+    (including the reasoner phase split and the coaching call, unaggregated), intent_addressed
+    per turn and per act, A1 grounding provenance per turn, and every turn-level error
+    VERBATIM with its full signature.
+
+    NOTHING IS ROLLED INTO A RATE except where a control's threshold is a rate. The standing
+    rule is read transcripts, not scorecards — this exists to be checked against the
+    transcripts rather than to replace them, and a summarised error loses the signature that
+    made the audit and the crossed replay turn out to share a failure.
+    """
+    try:
+        from harness import phase_c_data
+
+        ids = [r.strip() for r in (run_ids or "").split(",") if r.strip()]
+        if not ids:
+            return {"error": "run_ids is empty — pass a comma-separated list of coach run ids"}
+        return phase_c_data.load_and_build(ids, drive_client.get_file_text)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
 def get_trial_report(run_id: str | None = None, trial: str | None = None) -> dict:
     """Read an A3 or A4 result by the run_id `run_latency_trial` / `run_crossed_replay` returned.
 
