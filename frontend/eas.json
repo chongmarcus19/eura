@@ -66,7 +66,7 @@
     "production": {
       "ios": {
         "appleId": "apple-id@example.com",
-        "ascAppId": "$EXPO_ASC_APP_ID",
+        "ascAppId": "1234567890",
         "appleTeamId": "TEAMID1234"
       }
     }
