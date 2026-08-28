@@ -193,6 +193,10 @@ class SessionState:
     #: and an absent verdict falls back to the prod scorer, which never raises and returns a
     #: confident negative on error. A failed read became an opinion.
     look_state: str | None = None
+    #: W3 — has she already said goodbye this session? A farewell repeated on a later turn is
+    #: the defect `photo_cold` recorded: closure fired at turn 3 and the identical line fired
+    #: again at turn 4, in answer to a new question. Session-lived, cleared with the session.
+    sent_off_this_session: bool = False
     """Latest camera frame for outfit rating"""
 
     frame_timestamp: datetime | None = None

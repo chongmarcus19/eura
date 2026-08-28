@@ -60,6 +60,39 @@ def _grooming_line(state) -> str:
     return _GROOMING_CLOSES[sum(session_id.encode()) % len(_GROOMING_CLOSES)]
 
 
+def _may_send_off(user_input: str, state=None) -> bool:
+    """W3 (board #25) — may this turn end with a farewell?
+
+    TWO CONDITIONS, and the plan's exit criteria are exactly these: session-ending language
+    fires only on a closure signal in the user's own speech, and at most once per session.
+
+    `is_closure_signal` is the shared predicate — it already refuses to fire when a live
+    question is present, and it already carries three documented false-closure shapes, so
+    reusing it is what keeps this from becoming a fourth notion of "he is finished".
+
+    ONCE PER SESSION is tracked on the session rather than inferred from the transcript,
+    because a farewell repeated on a later turn is the defect `photo_cold` recorded: closure
+    fired at turn 3 and the identical line fired again at turn 4 in answer to a new question.
+
+    Never raises. An unreadable state loses the send-off, which is the safe direction: a
+    verdict with no farewell is a decisive turn, and a farewell with no closure is the bug.
+    """
+    try:
+        from controller.coaching_keywords import is_closure_signal
+
+        if not is_closure_signal(user_input or ""):
+            return False
+        if state is not None and getattr(state, "sent_off_this_session", False):
+            logger.info("[W3_SENDOFF] suppressed | reason=already_sent_off_this_session")
+            return False
+        if state is not None:
+            state.sent_off_this_session = True
+        return True
+    except Exception:  # noqa: BLE001 — losing a farewell must not cost the turn
+        logger.debug("send-off gate skipped", exc_info=True)
+        return False
+
+
 def _selection_lead(user_input: str, verdict: dict, state=None) -> str:
     """W2 (board #25) — the lead for a selection turn, from what he actually asked.
 
@@ -208,10 +241,20 @@ class SelectionHandlersMixin:
             # while walking out the door.
             parts.append("Take a proper wallet or a bag — something that finishes it.")
             parts.append(_grooming_line(self.state))
-        else:
+        elif _may_send_off(user_input, self.state):
             # A casual turn gets the practical send-off and nothing to buy (#776 ruling 2, now a
             # standing taste decision — see DESIGN_LOG). No occasion floor means no room with a
             # code, so there is nothing left to check and he is simply done.
+            #
+            # W3 (board #25) — BUT ONLY IF HE IS ACTUALLY DONE. This was unconditional, and the
+            # crossed replay caught it firing on every clean-yes turn: 15 of 15 rejections and
+            # 9 of 9 change requests ended with a send-off, which is approve-and-close answering
+            # a man who just said he wants to try something else.
+            #
+            # A DECISIVE VERDICT IS NOT A TERMINATED CONVERSATION. What survives when the
+            # send-off is suppressed is the verdict itself — "This works as it is, the tucked
+            # shirt is carrying it" — which is the decisive half, unchanged. That is the
+            # directness control: the line she loses is the farewell, not the call.
             parts.append("You're good — grab your wallet and keys.")
 
         logger.info("[REASONER_IMPROVEMENTS] answered a clean yes | grooming=%s", room_has_a_code)

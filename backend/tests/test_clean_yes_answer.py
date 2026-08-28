@@ -51,9 +51,11 @@ class _Handler(SelectionHandlersMixin):
         return f"NARRATED::{base}"
 
 
-async def _answer(session_id="sess-default", **kw):
+async def _answer(session_id="sess-default", said="how does this look?", **kw):
+    # `said` is a parameter now because W3 (board #25) made the send-off conditional on it.
+    # It was hardcoded when the send-off was unconditional and every turn got a farewell.
     h = _Handler(session_id)
-    out = await h._answer_a_clean_yes("how does this look?", _verdict(**kw), "RENDERED BLOCK")
+    out = await h._answer_a_clean_yes(said, _verdict(**kw), "RENDERED BLOCK")
     return h, out
 
 
@@ -148,9 +150,28 @@ async def test_an_important_room_is_sent_off_with_what_he_owns():
 
 
 @pytest.mark.asyncio
-async def test_a_casual_turn_gets_the_practical_send_off():
-    h, _out = await _answer(carrying="the jacket", floor={"resolved": None})
+async def test_a_casual_CLOSING_turn_gets_the_practical_send_off():
+    """W3 (board #25) NARROWED THIS, and the narrowing is the point. The send-off used to be
+    unconditional on a casual clean-yes, so it fired on every turn — 15 of 15 rejections and
+    9 of 9 change requests ended with a farewell in trial-crossed-33fa5855. It now needs a
+    closure signal in his own words. This test kept its subject and gained the condition."""
+    h, _out = await _answer(said="got it, thanks", carrying="the jacket", floor={"resolved": None})
     assert "wallet and keys" in h.narrated[0]
+
+
+@pytest.mark.asyncio
+async def test_a_casual_turn_that_is_NOT_a_close_gets_no_send_off():
+    """The half that was the defect. Answering a live turn with a goodbye is approve-and-close."""
+    h, _out = await _answer(said="what would you change", carrying="the jacket", floor={"resolved": None})
+    assert "wallet and keys" not in h.narrated[0]
+
+
+@pytest.mark.asyncio
+async def test_the_verdict_survives_a_suppressed_send_off():
+    """THE DIRECTNESS CONTROL. The canned line was doing double duty as a decisiveness
+    signal; removing it must not take decisiveness with it. What remains is the approval."""
+    h, _out = await _answer(said="let me try something else", carrying="the jacket", floor={"resolved": None})
+    assert "the jacket is carrying it" in h.narrated[0]
 
 
 # --- grooming and scent belong to rooms with a code ------------------------
