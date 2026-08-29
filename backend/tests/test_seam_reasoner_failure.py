@@ -126,3 +126,70 @@ class TestLookStateIsStampedTheWayProdStampsIt:
             "come back NO_IMAGE (still in flight) instead of INVALID_MODEL_OUTPUT"
         )
         assert "artifact" in kwargs
+
+
+class TestTheStampIsCalledTheWayItIsDefined:
+    """The injected-failure pack's first fire caught this, and it is why T1 said "give me
+    another second" on a read that had already failed.
+
+    `_record_look_state` is a MODULE-LEVEL function in `rating_handlers`, not a method. The seam
+    called `controller._record_look_state(...)`, which raised AttributeError into a bare
+    `except Exception: pass` — so `look_state` was never stamped, `_look_repair` failed open on
+    `st is None`, and the turn fell through to `_rating_narration_fallback`.
+
+    The swallow meant to stop a diagnostic costing the turn hid the defect instead. Third
+    BUILT-BUT-NOT-ROUTED instance of the round, and the first inside my own fix for the second.
+    """
+
+    def test_it_is_module_level_not_a_method(self):
+        from controller.handlers import rating_handlers
+        from controller.handlers.rating_handlers import RatingHandlersMixin
+
+        assert callable(rating_handlers._record_look_state)
+        assert not hasattr(RatingHandlersMixin, "_record_look_state")
+
+    def test_the_seam_imports_it_rather_than_reaching_through_the_controller(self):
+        code = "\n".join(l for l in _SRC.splitlines() if not l.lstrip().startswith("#"))
+        assert "from controller.handlers.rating_handlers import _record_look_state" in code
+        assert "controller._record_look_state" not in code
+
+    def test_the_stamp_produces_a_repair_that_carries_the_marker(self):
+        """End of the chain, asserted rather than assumed: reasoner_failed -> the state W1 was
+        built for -> a repair line -> and the marker, without which the ask goes into a void."""
+        from controller.handlers.rating_handlers import _record_look_state
+        from controller.look_state import may_claim_outfit, repair_line
+        from controller.session_state import SessionState
+
+        st = SessionState(user_id="u", session_id="s")
+        st.set_frame(b"jpeg")
+        _record_look_state(st, artifact=None, reasoner_failed=True)
+        assert st.look_state == "invalid_model_output"
+        assert may_claim_outfit(st.look_state) is False
+        assert "[LOOK]" in repair_line(st.look_state)
+
+
+class TestTheDeviceDirectedAskIsRecognised:
+    """CD's fourth check. `asked_to_look_without_marker` IS wired (mira_controller:838) — not
+    built-but-not-routed — and it stayed silent on the cleanest missing marker of the round:
+    "want to flip the camera on". `turn the camera` was already in the pattern, so the CLASS was
+    right and it carried one verb."""
+
+    def test_the_line_that_was_missed(self):
+        from controller.coaching_keywords import asked_to_look_in_words
+
+        assert asked_to_look_in_words(
+            "Not right now — want to flip the camera on so I can actually see what you've got on?"
+        )
+
+    def test_the_rest_of_the_verb_class(self):
+        from controller.coaching_keywords import asked_to_look_in_words
+
+        for verb in ("turn", "flip", "switch", "pop", "open", "get"):
+            assert asked_to_look_in_words(f"Can you {verb} the camera on?"), verb
+
+    def test_ordinary_coaching_is_untouched(self):
+        """A CAMERA_MISS on every coaching turn is a log nobody reads."""
+        from controller.coaching_keywords import asked_to_look_in_words
+
+        for line in ("The chinos are wide. Straight leg.", "Where are you headed?", "Then black."):
+            assert not asked_to_look_in_words(line), line

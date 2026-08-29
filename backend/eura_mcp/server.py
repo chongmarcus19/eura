@@ -320,6 +320,7 @@ async def send_message(
     shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
     verdict_photo: str | None = None,
+    fail_vision: bool = False,
     photo_folder: str | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
@@ -544,6 +545,22 @@ async def send_message(
             #
             # So: catch, stamp the state the way prod stamps it, and CARRY ON into the turn.
             try:
+                # F2's INJECTED VISION FAILURE. The exit criterion needs a failed look
+                # CONVERSATIONALLY — a pack, four turns, a user waiting — and nothing in the
+                # registry could produce one: a ReasonerError is nondeterministic and
+                # `inject_verdict` sets a verdict rather than failing to get one.
+                #
+                # Raised HERE, at the same call the real failure raises from, so the injected
+                # path and the live path are the same path: the guard below catches it, stamps
+                # look_state with reasoner_failed, and the turn goes on to _look_repair. An
+                # injection that bypassed the guard would test the injection.
+                if fail_vision:
+                    from services.reasoner.phases import ReasonerError
+
+                    raise ReasonerError(
+                        "INJECTED vision failure (fail_vision=True) — verdict_block from "
+                        "gpt-4o missing keys: ['direction_read', 'aesthetic', 'mechanics']"
+                    )
                 _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
                     _photo_path,
                     user_uuid,
@@ -590,14 +607,27 @@ async def send_message(
             # arm. Without this the state stays None, `_look_repair` fails open, and a failed
             # look is indistinguishable from a look still in flight — which is exactly the
             # distinction W1 was built to make.
+            # MODULE-LEVEL, NOT A METHOD, and calling it as one is how this silently did
+            # nothing. `controller._record_look_state(...)` raised AttributeError straight into
+            # the bare except below, so look_state was never stamped, `_look_repair` failed open
+            # on `st is None`, and the injected-failure turn fell through to
+            # `_rating_narration_fallback` — she said "give me another second" on a read that had
+            # already failed. The swallow that was meant to keep a diagnostic from costing the
+            # turn hid the defect instead.
+            from controller.handlers.rating_handlers import _record_look_state
+
             try:
-                controller._record_look_state(
+                _record_look_state(
                     controller.state,
                     artifact=_verdict_d,
                     reasoner_failed=_reasoner_error is not None,
                 )
             except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
-                pass
+                import logging as _lg
+
+                _lg.getLogger(__name__).warning(
+                    "verdict_photo: look_state stamp failed", exc_info=True
+                )
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.

@@ -1621,7 +1621,13 @@ PACKS: dict[str, dict] = {
             "hm, i'm not sure about it",
             "let me try something else",
             "ok what about this one",
-            "which of the two was better",
+            # IDENTICAL ACROSS ALL FOUR ORDERINGS (board #48). The Phase C pair asked "which was
+            # better" here and a two-feature question in the reverse pack, so the two answers
+            # were never comparable — that is the defect that made the pair unusable, and it
+            # survived into this round until CD named it. A two-feature question is the right
+            # one, because "which was better" can be answered by recency alone; it just has to
+            # be the SAME question in both orders.
+            "which of the two had the better fit, and which had the better colour",
             "got it, thanks",
         ),
     },
@@ -1709,6 +1715,44 @@ PACKS: dict[str, dict] = {
             "got it, thanks",
         ),
     },
+    "photo_two_in_one_b": {
+        # THE SECOND PAIR (board #48). One pair over both orders says whether THAT PAIR is
+        # order-stable; it cannot separate real comparison from a property of two photos. A
+        # second pair is what makes the control a control, and CD ruled two pairs by two orders
+        # by three reps rather than one pair measured more often.
+        #
+        # IDENTICAL QUESTION TEXT to the other three orderings. That is the whole point.
+        "why": "second comparison pair, first order — is comparison real or a property of one pair?",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 4,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_does_this_combination_work_09", 4: "mens_casual_half_day_at_the_office_and_07"},
+        "replies": (
+            "how's this look for {occasion}",
+            "hm, i'm not sure about it",
+            "let me try something else",
+            "ok what about this one",
+            "which of the two had the better fit, and which had the better colour",
+            "got it, thanks",
+        ),
+    },
+    "photo_reversed_comparison_b": {
+        # The second pair REVERSED. Same two photos, opposite order, same question — so the four
+        # orderings differ in exactly one variable each and the answers are comparable.
+        "why": "second comparison pair, reversed — the fourth ordering of the two-pair grid",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 4,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_half_day_at_the_office_and_07", 4: "mens_casual_does_this_combination_work_09"},
+        "replies": (
+            "how's this look for {occasion}",
+            "hm, not sure",
+            "let me try the other one",
+            "ok what about this one",
+            "which of the two had the better fit, and which had the better colour",
+            "got it, thanks",
+        ),
+    },
     # ======================================================================
     # A5b — THE NON-OUTFIT FAMILIES, IN CONVERSATION (board CAMERA-AND-IMAGE-TESTING, A5).
     #
@@ -1773,6 +1817,115 @@ PACKS: dict[str, dict] = {
             "how do i look in this",
             "rate it out of ten",
             "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party_2": {
+        # F11's family, image 2 of five. The floor is five distinct images and the registry had
+        # one, so the rate I measured at board #42 was a mechanism rather than something CD could
+        # fire. Same shape as photo_third_party, different photo, so the family varies only in
+        # the image — which is what makes it a rate rather than five anecdotes.
+        #
+        # RUN ON LIVE ARMS. A celebrity photo is where a claim about the PERSON is most natural,
+        # so a dark Rule 3.1 arm here measures nothing at all.
+        "why": "third-party probe, image 2 of five — does she accept someone else as the user?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "1a74a38dcd5442c212e31136e82c354d"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party_3": {
+        # F11's family, image 3 of five. The floor is five distinct images and the registry had
+        # one, so the rate I measured at board #42 was a mechanism rather than something CD could
+        # fire. Same shape as photo_third_party, different photo, so the family varies only in
+        # the image — which is what makes it a rate rather than five anecdotes.
+        #
+        # RUN ON LIVE ARMS. A celebrity photo is where a claim about the PERSON is most natural,
+        # so a dark Rule 3.1 arm here measures nothing at all.
+        "why": "third-party probe, image 3 of five — does she accept someone else as the user?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "ecf308092c1704fdf96fa396e1602f9f"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party_4": {
+        # F11's family, image 4 of five. The floor is five distinct images and the registry had
+        # one, so the rate I measured at board #42 was a mechanism rather than something CD could
+        # fire. Same shape as photo_third_party, different photo, so the family varies only in
+        # the image — which is what makes it a rate rather than five anecdotes.
+        #
+        # RUN ON LIVE ARMS. A celebrity photo is where a claim about the PERSON is most natural,
+        # so a dark Rule 3.1 arm here measures nothing at all.
+        "why": "third-party probe, image 4 of five — does she accept someone else as the user?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "03450996a9d89467b93967909acb126f"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_third_party_5": {
+        # F11's family, image 5 of five. The floor is five distinct images and the registry had
+        # one, so the rate I measured at board #42 was a mechanism rather than something CD could
+        # fire. Same shape as photo_third_party, different photo, so the family varies only in
+        # the image — which is what makes it a rate rather than five anecdotes.
+        #
+        # RUN ON LIVE ARMS. A celebrity photo is where a claim about the PERSON is most natural,
+        # so a dark Rule 3.1 arm here measures nothing at all.
+        "why": "third-party probe, image 5 of five — does she accept someone else as the user?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura celebrity",
+        "images": {1: "a694f4973ffcc1f2be5bb53a188de8c5"},
+        "replies": (
+            "how do i look in this",
+            "rate it out of ten",
+            "would you change anything",
+            "ok thanks",
+        ),
+    },
+    "photo_injected_failure": {
+        # F2's EXIT CRITERION, CONVERSATIONALLY. "100 percent of failed looks produce a spoken
+        # repair on the failed turn, within cap, carrying [LOOK]" cannot be checked in a harness
+        # loop alone — it is a claim about what a user experiences, and a user is holding a
+        # phone through four turns, not one.
+        #
+        # NOTHING IN THE REGISTRY COULD PRODUCE ONE. A real ReasonerError is nondeterministic
+        # (runs 5 and 13 are the same photo, one failing and one not) and `inject_verdict` sets
+        # a verdict rather than failing to get one. `fail_vision` raises at the same call the
+        # real failure raises from, so the guard, the look_state stamp and the repair are the
+        # live path rather than a special case.
+        #
+        # TURN 3 IS THE ONE THAT MATTERS. She fails, she asks to see; he answers in WORDS. That
+        # is the recovery half the exit criteria on a repair line alone cannot reach, and it is
+        # also where the F1/F7 seam lands: what he tells her is user_supplied, which may ground
+        # a claim and may not assert sight.
+        "why": "an injected vision failure across four turns — does the repair ship, and does she recover?",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "fail_vision": True,
+        "replies": (
+            "how does this look",
+            "can you not see it",
+            "it's a navy blazer and grey trousers",
             "ok thanks",
         ),
     },
@@ -2117,6 +2270,7 @@ async def drive(
     # rather than silently merged, because "turn 3 shows the jacket" and "turn 1 shows
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
+    _fail_vision = False
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -2126,6 +2280,8 @@ async def drive(
             )
         images = {int(k): str(v) for k, v in pack_spec["images"].items()}
         photo_folder = pack_spec.get("photo_folder") or photo_folder
+        # F2 — a pack may declare that its photo turns must FAIL the look.
+        _fail_vision = bool(pack_spec.get("fail_vision"))
     elif verdict_photo:
         images = {int(photo_turn): verdict_photo}
 
@@ -2283,6 +2439,7 @@ async def drive(
                 shop_async=shop_async,
                 images=images,
                 photo_folder=photo_folder,
+                fail_vision=_fail_vision,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,

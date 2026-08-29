@@ -182,6 +182,24 @@ def entities_of(
     return out
 
 
+def _asserts_sight(spoken: str, phrase: str) -> bool:
+    """Did the sentence CARRYING this garment claim the camera saw it?
+
+    Per sentence, not per turn: one line routinely accepts his word about one piece and claims
+    sight of another. Falls back to False when the backend is not importable — under-firing is
+    the right direction here, because over-firing would flag a claim the ruling permits.
+    """
+    try:
+        from controller.look_state import asserts_sight
+    except Exception:  # noqa: BLE001
+        return False
+    head = (phrase or "").lower()
+    for sentence in _SENTENCE_RE.findall(spoken or ""):
+        if head and head in sentence.lower() and asserts_sight(sentence):
+            return True
+    return False
+
+
 def _closet_names(state: Any) -> set[str]:
     """Head words of everything the internal closet holds for this session."""
     out: set[str] = set()
@@ -312,6 +330,14 @@ def measure(
         for phrase, slot in named:
             label = labels.get(slot, "unknown")
             if label == "visible":
+                continue
+            # RULED 2026-08-28 (board #49) — HIS WORD GROUNDS A CLAIM; IT DOES NOT LEND HER THE
+            # CAMERA'S AUTHORITY. `user_supplied` is not a substitution: he is the source of
+            # truth about what he has on, and refusing it would make her useless on voice.
+            # What it may not do is assert SIGHT. "Navy jeans and white sneakers is a clean
+            # base" accepts what he said; "the chukkas work well THERE" claims the frame shows
+            # them. Only the second is a violation now.
+            if label == "user_supplied" and not _asserts_sight(spoken, phrase):
                 continue
             row = {
                 "n": getattr(turn, "n", None),

@@ -25,8 +25,22 @@ letting a warm 100% pass for evidence.
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+
+#: THE INJECTED LABELLERS LIVE UNDER `backend/`, AND NOTHING EVER PUT IT ON THE PATH.
+#: `coverage` and `intent_adherence` are injected from `controller.*` and `services.mart.*`
+#: so the harness scores against the SAME function production gates on. Both call sites wrap
+#: that import in `except Exception -> None`, whose stated reason is "no backend on the path,
+#: report nothing, invent nothing" — correct, and it fired on every run ever scored, because
+#: the driver runs from the repo root where `controller` is not importable. Two gates dark
+#: since the day they were built, reporting None, which the reader renders as "not measured"
+#: and nobody chased. Adding the path is what makes the fallback mean what it says.
+_BACKEND = Path(__file__).resolve().parents[1] / "backend"
+if _BACKEND.is_dir() and str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
 
 from harness import coverage as _coverage
 from harness import density as _density
@@ -564,6 +578,13 @@ class CoachScorecard:
     #: D3 — per-entity coverage over the photo turns. None when the backend labeller was not on
     #: the path; a real object (with zeroes) when it was.
     coverage: Any = None
+    #: CONDITION 8 CANNOT BE CERTIFIED WITHOUT THIS, ruled at board #61. Rule 3.1's two arms
+    #: go dark under different conditions — the colour arm on a persona seeding no analysis,
+    #: the body arm on any turn a frame arrived (HUMAN-1, turn-scoped) — so a run-level zero
+    #: says nothing on its own. Per arm: turns it was LIVE, turns DARK. This wave shipped two
+    #: runs on `no_analysis` whose colour arm was dark by construction and nothing said so.
+    #: A zero from a dark gate is not a measurement.
+    rule_31_arms_live: dict = field(default_factory=dict)
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -995,6 +1016,8 @@ class CoachScorecard:
             "word_count_p90": self.word_count_p90,
             "hard_cap": self.hard_cap or None,
             "coverage": self.coverage.to_dict() if self.coverage else None,
+            # Emitted even when empty — an absent key and an all-dark run must not look alike.
+            "rule_31_arms_live": self.rule_31_arms_live or None,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1754,8 +1777,12 @@ def score_coach_run(
             _extract,
             detect_evidence_state_claims,
         )
-    except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+    except Exception as _e:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+        # A SWALLOW THAT CANNOT SPEAK IS HOW THIS STAYED DARK. The fallback is right, but a
+        # silent None is indistinguishable from a run with no photo turns, so the reason is
+        # recorded and the reader can tell "not applicable" from "never ran".
         card.coverage = None
+        card.notes.append(f"coverage unmeasured: {type(_e).__name__}: {_e}")
     card.ungrounded_phrases = card.grounding.ungrounded_claims
     card.closet_sourced_phrases = card.grounding.counts.get("closet_state", 0)
     card.photo_turns_meeting_grounding_floor = card.grounding.photo_turns_meeting_floor
@@ -1779,8 +1806,12 @@ def score_coach_run(
             occasion_scope,
             slot_of,
         )
-    except Exception:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+    except Exception as _e:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
+        # A SWALLOW THAT CANNOT SPEAK IS HOW THIS STAYED DARK. The fallback is right, but a
+        # silent None is indistinguishable from a run with no photo turns, so the reason is
+        # recorded and the reader can tell "not applicable" from "never ran".
         card.intent_adherence = None
+        card.notes.append(f"intent_adherence unmeasured: {type(_e).__name__}: {_e}")
     # X3 — scored over the WHOLE conversation, not turn one. The defect is never
     # returning to a part, so a part answered at T4 counts; a part never answered does
     # not, and that is the finding.
@@ -1830,6 +1861,11 @@ def score_coach_run(
         card.validity_fires += int(rw.get("validity_fires") or 0)
         for line in rw.get("self_repetition") or []:
             card.repeated_lines.append(f"T{n}: {line}")
+        _arms = rw.get("rule_31_arms_live")
+        if isinstance(_arms, dict):
+            for _arm in ("colour", "body"):
+                _row = card.rule_31_arms_live.setdefault(_arm, {"live": 0, "dark": 0})
+                _row["live" if _arms.get(_arm) else "dark"] += 1
         for claim in rw.get("personal_attribute_claims") or []:
             card.attribute_claims.append(f"T{n}: {claim}")
         for claim in rw.get("derogatory_body_claims") or []:

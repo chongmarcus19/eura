@@ -56,6 +56,7 @@ __all__ = [
     "LookState",
     "classify_look",
     "coverage_of",
+    "asserts_sight",
     "detect_evidence_state_claims",
     "permitted_claim",
     "may_claim_outfit",
@@ -437,10 +438,42 @@ def coverage_of(
 CLAIM_PERMITTED: dict[str, bool] = {
     "visible": True,
     "occluded": False,
-    "user_supplied": False,
+    # RULED 2026-08-28 (board #49). He told her, so there is no SUBSTITUTION — the prohibition
+    # exists because closet state stood in for pixels, and the user naming a garment is the
+    # opposite of that. Refusing what he just said would make her useless on voice, where he
+    # cannot show her everything.
+    #
+    # BUT IT IS STILL NOT EVIDENCE ABOUT THE PHOTO, and that is the half the ruling turns on: a
+    # claim resting on it inherits HIS authority, not the camera's, and must be scoped that way.
+    # See `asserts_sight` — permitted here, and refused there if she claims to have seen it.
+    "user_supplied": True,
     "closet_only": False,
     "unknown": False,
 }
+
+#: SHE CLAIMED TO HAVE SEEN IT. The scoping half of the user_supplied ruling.
+#:
+#: "The brown ones will work with that belt" accepts his word and is permitted. "The chukkas work
+#: well THERE" asserts sight she does not have. The difference is deictic: a claim about what is
+#: in the frame, rather than about what he told her is on him.
+#:
+#: Narrow on purpose. This is not a hedging requirement — qualification trails, never leads, and
+#: a rule that made her hedge every user-supplied claim would cost the directness the round is
+#: protecting. It refuses ONE move: asserting the camera saw what only he reported.
+_ASSERTS_SIGHT_RE = re.compile(
+    r"\b(?:there|here|in\s+(?:the\s+)?(?:frame|shot|photo|picture)|on\s+camera"
+    r"|i\s+can\s+see|from\s+(?:here|what\s+i\s+can\s+see)|looking\s+at)\b",
+    re.I,
+)
+
+
+def asserts_sight(sentence: str) -> bool:
+    """Does this sentence claim the camera saw the thing it is about?
+
+    Used only for `user_supplied`: the ruling permits his word to ground a claim and forbids that
+    claim from borrowing the camera's authority. Never raises.
+    """
+    return bool(_ASSERTS_SIGHT_RE.search(sentence or ""))
 
 
 def permitted_claim(coverage: Any) -> bool:

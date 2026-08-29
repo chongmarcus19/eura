@@ -910,7 +910,14 @@ def strip_camera_invocation(text: str) -> tuple[str, bool]:
 # widen it when one shows up rather than "fixing" Eura to match a regex — her judgement is hers.
 _ASKED_TO_LOOK_RE = re.compile(
     r"(let me (see|look|have a look)|show me|show it|see how|see it|see that|see them"
-    r"|seeing (it|them|this)|turn the camera|look at (it|this|that|them)|have a look"
+    r"|seeing (it|them|this)|look at (it|this|that|them)|have a look"
+    # THE DEVICE-DIRECTED ASK. `turn the camera` was already here and is the same class —
+    # asking him to OPERATE the camera rather than to show her a garment — but it carried one
+    # verb. The injected-failure pack produced "want to FLIP the camera on" and this predicate
+    # stayed silent on the cleanest missing marker of the round. It is wired (mira_controller
+    # :838); it simply did not recognise the sentence. Widening is free, as the note above says:
+    # the predicate only ever writes a log line.
+    r"|(turn|flip|switch|put|pop|get|open)\s+(the\s+)?camera"
     r"|eyes on|send it|flash me|can i see|need to see|want to show)",
     re.I,
 )
