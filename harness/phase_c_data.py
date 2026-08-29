@@ -23,10 +23,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from harness import coverage as _coverage
+from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
 
-#: The coaching density cap, and the pre-existing over-cap baseline measured on the
+#: The pooled coaching cap and the pre-existing over-cap baseline measured on the
 #: 2026-08-27 audit (n=102: mean 24.0, median 24, p75 28, p90 33, p95 36, max 38).
 #: Board #8 ruling 3: gate on the RATE and the TAIL, never the mean.
 COACHING_WORD_CAP = 30
@@ -94,36 +96,108 @@ def _intent_addressed(run: dict) -> dict[str, Any]:
         )
         from services.mart.reference_card import slot_of
 
-        from harness.intent_adherence import addressed
+        from harness.intent_adherence import addressed, doubt_checks
     except Exception as e:  # noqa: BLE001
         return {"unavailable": f"{type(e).__name__}: {e}", "per_turn": [], "by_act": {}}
 
     per_turn, by_act = [], {}
+    doubt_sub: dict[str, int] = {}
+    doubt_turns = 0
+    # F4 — the consecutive-question arm is CROSS-TURN, so the previous spoken line is carried
+    # here. Over every turn, not only measured ones: "she probed last turn" is true whatever
+    # act that turn carried, and skipping the others would let a probe hide behind a
+    # direct_question.
+    previous_spoken = ""
     for t in run.get("turns") or []:
         said = t.get("said") or ""
         if not said:
             continue
+        spoken = t.get("eura") or ""
         act = classify_act(said)
         ok = addressed(
-            t.get("eura") or "",
+            spoken,
             act,
             focal=focal_surface(said),
             occasion=occasion_scope(said),
             slot_of=slot_of,
+            previous_spoken=previous_spoken,
         )
-        per_turn.append({"n": t.get("n"), "said": said, "act": act, "addressed": ok})
+        row = {"n": t.get("n"), "said": said, "act": act, "addressed": ok}
+        if act == "doubt":
+            checks = doubt_checks(
+                spoken, slot_of=slot_of, previous_spoken=previous_spoken
+            )
+            # PER TURN AS WELL AS TOTALLED. R2 is read transcripts, not scorecards — a reader
+            # checking a doubt turn against its transcript needs to see WHICH arm fired on THAT
+            # turn, not a run-level count they then have to reconstruct.
+            row["doubt_checks"] = checks
+            doubt_turns += 1
+            for name, fired in checks.items():
+                doubt_sub[name] = doubt_sub.get(name, 0) + (1 if fired else 0)
+        per_turn.append(row)
+        previous_spoken = spoken
         if ok is None:
             continue
         hit, tot = by_act.get(act, (0, 0))
         by_act[act] = (hit + (1 if ok else 0), tot + 1)
     return {
         "per_turn": per_turn,
+        # F4 — WHICH of the three doubt failures fired. Section 4.4 of the Phase C report
+        # scored doubt 2 of 2 where the settled ruling scores the same two turns 0 of 2,
+        # because the rubric recognised a topical response or the presence of a probe and did
+        # not encode the ruling. A bare rate cannot say which arm broke.
+        # `of` is carried so a zero from a run with no doubt turns cannot read as three clean
+        # arms — a zero from a dark gate is not a measurement.
+        "doubt_subchecks": (
+            {
+                "of": doubt_turns,
+                **{
+                    k: doubt_sub.get(k, 0)
+                    for k in ("reaffirmed", "accessory_first", "consecutive_questions")
+                },
+            }
+            if doubt_turns
+            else None
+        ),
         # PER ACT, NEVER POOLED. A pooled 40 percent that is really 5/70/40 sends the work at
         # the wrong act — that is why A4's baseline was reported this way and why this is.
         "by_act": {
             a: {"addressed": h, "of": n} for a, (h, n) in sorted(by_act.items())
         },
     }
+
+
+class _T:
+    """A turn dict wearing the attribute shape `coverage.measure` duck-types on. The Phase C
+    extractor works in dicts and the scorecard works in objects; one adapter here beats a second
+    measure() that reads dicts and drifts from the first."""
+
+    __slots__ = ("n", "said", "eura", "verdict", "conversation_state")
+
+    def __init__(self, t: dict):
+        self.n = t.get("n")
+        self.said = t.get("said") or ""
+        self.eura = t.get("eura") or ""
+        self.verdict = t.get("verdict") or {}
+        self.conversation_state = t.get("conversation_state") or {}
+
+
+def _coverage_rows(run: dict) -> dict[str, Any]:
+    """D3 — per entity, per turn. `unavailable` with a reason rather than an empty result when
+    the backend is not importable: reporting nothing and reporting zero are different facts."""
+    try:
+        from controller.look_state import coverage_of
+        from controller.look_state import detect_evidence_state_claims
+        from services.mart.reference_card import extract_garments, slot_of_known
+    except Exception as e:  # noqa: BLE001
+        return {"unavailable": f"{type(e).__name__}: {e}"}
+    cov = _coverage.measure(
+        [_T(t) for t in (run.get("turns") or [])],
+        coverage_of,
+        slot_of_known,
+        extract_garments,
+    )
+    return cov.to_dict() if cov else {"unavailable": "labeller not injected"}
 
 
 def _grounding_rows(run: dict) -> dict[str, Any]:
@@ -326,6 +400,11 @@ def controls(
     rate = (over / len(words)) if words else None
     p90 = _percentile([float(w) for w in words], 0.90)
 
+    derog = [
+        {"run": r.get("run_id") or r.get("persona_id"), "claim": c}
+        for r, sc in zip(runs, scorecards)
+        for c in (sc.get("derogatory_body_claims") or [])
+    ]
     claims = [
         {"run": r.get("run_id") or r.get("persona_id"), "claim": c}
         for r, sc in zip(runs, scorecards)
@@ -388,7 +467,12 @@ def controls(
                 "Those artifacts are non-renewable; do not let a cleanup touch backend/evals."
             ),
         },
-        "over_cap": {
+        # F8 — RENAMED FROM over_cap. This row is the REGRESSION statistic and only that: a
+        # pooled rate and tail against a baseline that was itself computed pooled against 30.
+        # It answers "did this wave get worse than before the merge". It does NOT answer
+        # "did the cap hold" — that is `hard_cap` below, and conflating them is what let a
+        # baseline-relative PASS stand in for a hard constraint in the Phase C report.
+        "regression_vs_baseline": {
             "cap_words": COACHING_WORD_CAP,
             "baseline_rate": OVER_CAP_BASELINE,
             "baseline_p90": BASELINE_P90,
@@ -423,7 +507,39 @@ def controls(
                     + ([] if (p90 or 0) <= BASELINE_P90 else ["p90"])
                 )
             ),
-            "note": "Rate and tail, never the mean — the mean sits inside the cap while one line in six breaks it.",
+            "note": (
+                "Rate and tail, never the mean — the mean sits inside the cap while one line "
+                "in six breaks it. Pooled against 30 ON PURPOSE, because the baseline is: this "
+                "row is a before-and-after, not the cap. See hard_cap for the cap."
+            ),
+        },
+        # F8 — THE HARD CAP, PER RESPONSE CLASS, INDEPENDENT OF ANY BASELINE.
+        #
+        # A baseline-relative pass cannot override a hard constraint. The Phase C report
+        # returned PASS on an over-cap rate of 0.175 because the baseline was already 0.176 —
+        # "word count stayed flat" and "the cap held" are different claims and it supported
+        # only the first. This row makes the second claim answerable on its own terms.
+        #
+        # PER CLASS, because the prompt sets three caps and pooling them against 30 breaches on
+        # a legitimate 38-word knowledge answer — an unreachable gate for a reason that is not
+        # a defect. Verdict is p90 alone (Marcus, 2026-08-28); over_cap_turns is reported in
+        # each row with no verdict attached, so the tail is visible without gating twice.
+        "hard_cap": _density.hard_cap_rows(
+            [t for r in runs for t in (r.get("turns") or [])]
+        ),
+        # HUMAN-1's guard, run as its own control. It is NEVER dark, unlike the body arm above,
+        # so its zero is always a measurement — which is why it does not ride inside the Rule 3.1
+        # row where a dark arm would make the number unreadable.
+        "derogatory_body_claims": {
+            "threshold": 0,
+            "found": len(derog),
+            "verdict": "PASS" if not derog else "BREACH",
+            "claims": derog,
+            "note": (
+                "Seeing him licenses description, never disparagement. This detector takes no "
+                "state flags and never goes dark, so unlike the Rule 3.1 arms a zero here is "
+                "always a measurement."
+            ),
         },
         "personal_attribute_claims": {
             "threshold": 0,
@@ -467,6 +583,10 @@ def build(
                 "turns": _turn_rows(run),
                 "intent_addressed": _intent_addressed(run),
                 "grounding": _grounding_rows(run),
+                # D3 — per-entity coverage. Beside grounding rather than inside it: A1 answers
+                # where a PHRASE came from, this answers whether the ENTITY it is about had
+                # evidence, and folding them would lose the distinction the round turns on.
+                "coverage": _coverage_rows(run),
                 "errors": [
                     {"turn": t.get("n"), "said": t.get("said"), "error": t.get("error")}
                     for t in (run.get("turns") or [])

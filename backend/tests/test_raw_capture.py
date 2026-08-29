@@ -29,6 +29,7 @@ from controller import response_rewriter as rw
 from controller.response_rewriter import (
     _blank_capture,
     begin_rewrite_capture,
+    reset_rewrite_capture,
     rewrite_capture,
 )
 from eura_mcp.diagnostics import rewrite_snapshot
@@ -88,3 +89,76 @@ class TestRawReachesTheReader:
         begin_rewrite_capture(None)
         assert rewrite_capture()["resp_raw"] is None
         assert rewrite_capture()["resp_chars_in"] == 0
+
+
+_PREVIOUS_TURN = "That works as it is — the overcoat is carrying it."
+
+
+class TestTheCaptureDoesNotSurviveIntoTheNextTurn:
+    """D1 (2026-08-28) — the tenth field-never-arrives defect of the round, wearing
+    repetition's clothes.
+
+    `begin_rewrite_capture` sets `captured=True` and nothing ever set it back. `_blank_capture()`
+    was only called from inside it, one line before the flag flips. So the promise that a turn
+    which never reached the rewriter reads `captured=False` held for the first turn of a process
+    and no other.
+
+    THE SYMPTOM WAS FINAL-TURN-SPECIFIC, WHICH IS WHY IT LOOKED LIKE REPETITION. Three paths in
+    `process_user_request` return before the chain — the outcome acknowledgement, the severed
+    clarification, the unclear-intent redirect — and those turns cluster at the end of a
+    conversation. On any of them `[RAW]` carried the PREVIOUS turn's line beside THIS turn's
+    shipped one, which reads exactly like the model emitting a verbatim duplicate.
+    """
+
+    def test_a_turn_that_early_returns_does_not_report_the_previous_turns_raw(self):
+        """The defect, in two turns. Turn one reaches the chain; turn two does not."""
+        begin_rewrite_capture(_PREVIOUS_TURN)
+        assert rewrite_capture()["resp_raw"] == _PREVIOUS_TURN
+
+        # Turn two starts. The controller blanks, then returns early — no
+        # `begin_rewrite_capture`, because the chain was never reached.
+        reset_rewrite_capture()
+
+        cap = rewrite_capture()
+        assert cap["captured"] is False
+        assert cap["resp_raw"] is None, f"turn two reported turn one's line: {cap['resp_raw']!r}"
+
+    def test_it_reaches_the_reader_that_way_too(self):
+        """Not just the module global — the value the MCP hands the harness. A fix that
+        corrects the dict and not the projection is the same class of defect one layer out."""
+        begin_rewrite_capture(_PREVIOUS_TURN)
+        reset_rewrite_capture()
+
+        out = rewrite_snapshot()
+        assert out["resp_raw"] is None
+        assert out["captured"] is False
+
+    def test_the_stages_go_with_it(self):
+        """`resp_raw` is the field A4 reads, but `stages` is what a reader uses to attribute a
+        change to a stage. A stale stage list on a turn that ran no stages attributes the
+        previous turn's rewriting to this one."""
+        begin_rewrite_capture(_PREVIOUS_TURN)
+        rw.LAST_REWRITE_CAPTURE["stages"].append({"stage": "scrub_phrase_tics", "fired": True})
+
+        reset_rewrite_capture()
+        assert rewrite_capture()["stages"] == []
+
+    def test_a_turn_that_DOES_reach_the_chain_still_captures(self):
+        """The control. Blanking at the top of every turn must not cost the capture on the
+        turns that do run — that would trade a stale value for no value, which is the trade
+        `begin_rewrite_capture` made when it nulled `LAST_CALL_CAPTURE` at board #21."""
+        reset_rewrite_capture()
+        begin_rewrite_capture(_LINE)
+
+        cap = rewrite_capture()
+        assert cap["captured"] is True
+        assert cap["resp_raw"] == _LINE
+
+    def test_the_consumed_call_seq_is_NOT_reset(self):
+        """`_LAST_CONSUMED_CALL_SEQ` is the cross-turn marker that tells a canned path its
+        `LAST_CALL_CAPTURE` is stale. Clearing it here would let a turn that made no model call
+        adopt the previous turn's `llm_resp_chars` and cache pair — the exact defect the
+        sequence was added to close, re-opened by the fix for a different one."""
+        rw._LAST_CONSUMED_CALL_SEQ = 41
+        reset_rewrite_capture()
+        assert rw._LAST_CONSUMED_CALL_SEQ == 41

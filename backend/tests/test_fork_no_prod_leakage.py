@@ -123,6 +123,12 @@ def test_fork_improvement_answer_carries_the_held_read_and_the_no_invention_rule
     """It reuses the d2 follow-up rule: a question the read does not cover gets "show me again",
     not a confident guess."""
     src = inspect.getsource(SelectionHandlersMixin._fork_improvement_answer)
-    assert "render_advisor_block" in src and "FOLLOW_UP_RULE" in src
+    # F9 (2026-08-28) — the rule is now COMPOSED rather than passed as a bare constant, so it
+    # can carry the inherited subject on a follow-up that names an aspect and no garment.
+    # `compose_follow_up_rule` returns FOLLOW_UP_RULE unchanged when there is nothing to
+    # inherit, so the property this test pins is intact and only the spelling moved. Updated in
+    # the open rather than deleted: a test pinning behaviour we have since changed is worth
+    # keeping, with its subject.
+    assert "render_advisor_block" in src and "compose_follow_up_rule" in src
     narrator = inspect.getsource(SelectionHandlersMixin._narrate_selection_coaching)
     assert "held_read" in narrator  # the narrator actually renders what the caller hands over

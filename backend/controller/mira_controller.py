@@ -45,6 +45,7 @@ from controller.coaching_keywords import (
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     begin_rewrite_capture,
+    reset_rewrite_capture,
     defuse_premature_closure,
     detect_density_overage,
     detect_invented_third_party,
@@ -847,9 +848,41 @@ class MiraController(
         # below and is unchanged.
         _imperative = _imperative_camera_invite(cleaned)
         if _imperative:
-            cleaned = cut_camera_invite(cleaned)
-            logger.info("[CAMERA] imperative invite cut: %r", _imperative)
-            _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
+            # D4 (board #53) — J7's CUT AND MARCUS'S REPAIR COPY WERE IN DIRECT CONFLICT, and
+            # this is where the board #8 line lost its second half.
+            #
+            # J7 cuts an imperative invite because an invite that ships has to be one he can
+            # decline. Its target is an ORDER appended to an ordinary turn. But W1's ruled repair
+            # IS an imperative invite — "Can't see it yet — show me again. [LOOK]" — and cutting
+            # it leaves "Can't see it yet.", a report of failure with no way forward.
+            #
+            # THE INTERACTION IS WHY NOBODY SAW IT. The em dash protected the clause: J7 only
+            # matches a standalone sentence, and `reduce_em_dash_density` upstream turns
+            # "yet — show me again" into "yet. Show me again." — a legitimate edit that hands
+            # this cutter a target it could not otherwise reach. Two correct mechanisms, and the
+            # amputation lives in the seam between them, which is exactly why the ruling put the
+            # invariant at chain level rather than inside either one.
+            # NARROWED TO THE REPAIR TURN, because a blanket guard here KILLS J7. Every
+            # invite J7 targets is an ask by construction, so protecting all of them would
+            # mean it never cuts anything again — I wrote that version first and it silently
+            # retired a shipped rule.
+            #
+            # The distinction is what the remainder is left saying. On a repair turn the ask
+            # is the ONLY way forward: cut it and she reports an inability and stops. On an
+            # ordinary turn she has already given a read and the invite is an ORDER appended
+            # to it, which is J7's actual target and still gets cut.
+            #
+            # Keyed on W1's own state rather than on a second reading of the sentence.
+            from controller.look_state import may_claim_outfit as _may_claim
+
+            _ls = getattr(self.state, "look_state", None)
+            _is_repair = _ls is not None and not _may_claim(_ls)
+            _cut = cut_camera_invite(cleaned)
+            _kept = _rw.protect_the_ask(cleaned, _cut, "cut_camera_invite") if _is_repair else _cut
+            if _kept == _cut:
+                cleaned = _cut
+                logger.info("[CAMERA] imperative invite cut: %r", _imperative)
+                _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
 
         # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
         # acceptance criteria and neither was enforced anywhere: suppression was
@@ -946,6 +979,18 @@ class MiraController(
         """
 
         logger.info(f"Processing request: {user_input[:100]}")
+
+        # D1 — BLANK THE REWRITE CAPTURE HERE, not at `begin_rewrite_capture` below.
+        #
+        # Three paths return from this function BEFORE the rewrite chain: the outcome
+        # acknowledgement, the severed clarification response, and the unclear-intent redirect.
+        # `begin_rewrite_capture` cannot cover them — it runs at the end of the turn, and it
+        # sets captured=True on its second line, so it can only ever describe a turn that DID
+        # reach the chain. Nothing set the flag back, so those three turns reported the PREVIOUS
+        # turn's resp_raw and stages, which reads in a transcript as the model emitting a
+        # verbatim duplicate. It was not repetition; it was a stale read, and the symptom was
+        # final-turn-specific because ack, closure and unclear turns cluster at the end.
+        reset_rewrite_capture()
 
         # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
         # turn's invocation can't re-open the camera on a turn she said nothing about it.
@@ -1579,31 +1624,44 @@ class MiraController(
                 # and then shipped it, and nothing in the chain trimmed it. Deletes a
                 # severed trailing fragment back to the last complete sentence; never
                 # empties a turn. See trim_incomplete_tail.
+                _before = final_response
                 final_response = trim_incomplete_tail(final_response)
+                _rw.note_stage("trim_incomplete_tail", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
 
+                _before = final_response
                 final_response = rewrite_assertive_conversational(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
+                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
                 # don't hold on Haiku (4 A/B iterations); excise the "without trying"
                 # family / "that's the move", swap "intentional"->"put-together", and
                 # log (never cut) predicate tics. Pure function; never raises.
+                _before = final_response
                 final_response = scrub_phrase_tics(final_response)
+                _rw.note_stage("scrub_phrase_tics", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
                 # scrub so it measures the final text. Phase 2 em-dash→period replacement
                 # creates sentence boundaries — it must run BEFORE defuse_premature_closure
                 # so premature-closure detection sees the final sentence structure. Phase 1
                 # only logs, so ordering is harmless today; the position is set for Phase 2.
+                _before = final_response
                 final_response = reduce_em_dash_density(final_response)
+                _rw.note_stage("reduce_em_dash_density", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
                 # of the 5A.2-tail rule: when Eura says "you're set" before accessories
                 # or a camera look are covered, swap to "that's the base" so the
                 # 5C.1/5C.2 injections can drive the next turn. Gated inside the
                 # function on prior Eura turns + camera state. Pure; never raises.
+                _before = final_response
                 final_response = defuse_premature_closure(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
@@ -1614,37 +1672,49 @@ class MiraController(
                     # of six locked runs, manufacturing the very defect V2 names.
                     outfit_locked=_outfit_locked,
                 )
+                _rw.note_stage("defuse_premature_closure", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
                 # it hold. She closed at T4 and sent him off again at T6 and T7 in the
                 # 2026-08-22 closure run, near-identically enough that the verbatim
                 # repetition check could not see it either.
+                _before = final_response
                 final_response = suppress_repeat_farewell(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     user_closed=_user_closed,
                 )
+                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
                 # "What shoes are you working with?" on T3 and again on T4. This is
                 # the deterministic pass rating_handlers.py:290-307 concluded was the
                 # only thing that would, after three prose attempts at the same shape.
+                _before = final_response
                 final_response = suppress_repeat_question(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
+                _rw.note_stage("suppress_repeat_question", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
                 # de-duplication and is blind to a turn that asks three fresh questions; there
                 # was no per-turn counter anywhere. Runs AFTER it, so a turn whose first
                 # question is a repeat has that one cut and the second promoted, rather than
                 # keeping the repeat and cutting the fresh one.
+                _before = final_response
                 final_response = suppress_extra_questions(final_response)
+                _rw.note_stage("suppress_extra_questions", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
                 # sentence is correct on a lock-in, which is what A5 exists to produce.
+                _before = final_response
                 final_response = suppress_restatement(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
@@ -1660,6 +1730,8 @@ class MiraController(
                     # combo does it", clean on every gate.
                     occasion_changed=self._occasion_changed_this_turn,
                 )
+                _rw.note_stage("suppress_restatement", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
@@ -1681,11 +1753,52 @@ class MiraController(
                 # generic acknowledgment only when there is nothing settled to recap.
                 if not (final_response or "").strip():
                     recap = _items.render_recap(self._item_states(), self.fsm.occasion if self.fsm else None)
-                    final_response = recap or "You're good."
+                    # F2 — A FLOOR THAT MUST SPEAK SHOULD ASK, NOT APPROVE.
+                    #
+                    # The generic half of this floor was "You're good." — an unconditional
+                    # endorsement, shipped on a turn that emptied. On a turn whose look FAILED
+                    # that is the governing defect wearing the error boundary's clothes: a
+                    # verdict about an outfit nothing read, produced by the one code path that
+                    # exists because everything else has already gone wrong.
+                    #
+                    # The recap stays first and unchanged: it is made of things HE told us, so
+                    # it cannot invent a garment. Only the generic fallback changes, and it
+                    # changes to a question, which is the one thing that is true on every turn
+                    # that reaches here — we do not know what to say.
+                    if recap:
+                        final_response = recap
+                    else:
+                        from controller.look_state import may_claim_outfit as _may_claim
+                        from controller.look_state import repair_line as _repair_line
+
+                        _ls = getattr(self.state, "look_state", None)
+                        # On a failed look the repair line is the RIGHT floor: it says what
+                        # went wrong and carries [LOOK], so the ask is actionable rather than
+                        # a generic "say it again" she cannot act on either.
+                        final_response = (
+                            _repair_line(_ls) if _ls is not None and not _may_claim(_ls) else ""
+                        ) or "I didn't catch that — say it again?"
                     logger.warning(
                         f"[PIPELINE] stage=empty_after_rewrite | session={self.state.session_id} | "
-                        f"floor={'recap' if recap else 'generic'}"
+                        f"floor={'recap' if recap else 'ask'}"
                     )
+
+                from services.mart.reference_card import reconcile_cards
+
+                # F5 — RE-CHECK THE CARDS AGAINST WHAT SHIPPED. The gates that chose them ran
+                # inside the handler, on the model's raw output; every stage above this line
+                # could have deleted or re-punctuated the sentence they keyed on. A card for a
+                # garment the user never hears named is run 3's puffer card.
+                for _resp in responses or []:
+                    _d = _resp.get("data")
+                    if isinstance(_d, dict) and _d.get("reference_cards"):
+                        _kept = reconcile_cards(_d["reference_cards"], final_response)
+                        if len(_kept) != len(_d["reference_cards"]):
+                            logger.info(
+                                "[CARD] dropped %d card(s) whose garment did not survive the rewrite",
+                                len(_d["reference_cards"]) - len(_kept),
+                            )
+                        _d["reference_cards"] = _kept
 
                 detect_density_overage(final_response, _primary_intent)
 
@@ -1812,6 +1925,23 @@ class MiraController(
                     has_color_analysis=self._has_color_analysis,
                     has_body_facts=self._has_body_facts,
                 )
+                # HUMAN-1's guard, and it takes NO state flags on purpose. Wiring
+                # `camera_frames_seen` takes the body arm above dark on photo turns — seeing him
+                # grounds a claim about how a garment sits on his frame, which is the point of
+                # the ruling. The licence is one-way: no amount of evidence makes a derogatory
+                # claim about his body acceptable, so this one never goes dark beside it.
+                _rw.detect_derogatory_body_claims(final_response)
+                # HUMAN-1's counter, given the reader it needs. The GATE reads
+                # `frame_seen_this_turn` because the ruling is turn-scoped; this is the session
+                # fact — how many times she has seen him — and without a consumer it would be an
+                # incremented attribute nobody reads, which is the exact defect the ruling was
+                # fixing. The wave reads it beside the per-turn arm states.
+                try:
+                    _rw.LAST_REWRITE_CAPTURE["camera_frames_seen"] = int(
+                        getattr(self.state, "camera_frames_seen", 0) or 0
+                    )
+                except Exception:  # noqa: BLE001 — a diagnostic must never cost the turn
+                    pass
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
@@ -3110,7 +3240,11 @@ class MiraController(
         self._has_body_facts = bool(
             _kf.get("body_notes")
             or (self._tier1_memory or {}).get("recent_sessions")
-            or getattr(self.state, "camera_frames_seen", 0)
+            # HUMAN-1, TURN-SCOPED. The ruling is dark on PHOTO TURNS, not dark for the rest
+            # of the session once a photo has landed — the licence is that she can see him now.
+            # `camera_frames_seen` is a session-lifetime counter and reading it here would take
+            # the arm dark on every later text turn, which is the gap the arm exists to close.
+            or getattr(self.state, "frame_seen_this_turn", False)
         )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by

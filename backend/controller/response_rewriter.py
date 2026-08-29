@@ -259,6 +259,19 @@ def _blank_capture() -> dict:
         "validity_fires": 0,
         "self_repetition": [],
         "personal_attribute_claims": [],
+        # HUMAN-1's guard. Declared here rather than created on first write, so a turn where it
+        # did not fire reads as MEASURED-AND-ZERO rather than as a key that happens to be
+        # absent — the distinction that hid J4 for three rounds.
+        "derogatory_body_claims": [],
+        #: R1 per TURN, not per run — see `detect_personal_attribute_claims`. None until the
+        #: detector runs, so "the detector never ran" and "both arms were live" stay distinct.
+        "rule_31_arms_live": None,
+        #: HUMAN-1's session counter. 0 rather than None: a session with no photo is a
+        #: MEASURED zero, and the wave needs to tell that from an absent field.
+        "camera_frames_seen": 0,
+        #: D4 — stages that would have deleted the ask and were refused. Declared so a turn
+        #: where none fired reads as MEASURED-AND-ZERO.
+        "ask_protected": [],
         # J5 — third parties she invented on a bereavement turn.
         "invented_third_party": [],
         # J3 — a rationale contradicting a known fact about the garment on the table.
@@ -353,10 +366,42 @@ LAST_REWRITE_CAPTURE: dict = _blank_capture()
 _LAST_CONSUMED_CALL_SEQ: int | None = None
 
 
+def reset_rewrite_capture() -> None:
+    """Blank the capture at the START of a turn, before anything can early-return past the
+    rewriter.
+
+    D1 (2026-08-28). `begin_rewrite_capture` sets `captured=True` and NOTHING has ever set it
+    back to False — `_blank_capture()` was only ever called from inside `begin_rewrite_capture`,
+    which flips it true on the next line. So its docstring's promise, that a turn which never
+    reached the rewriter reads as `captured=False`, held for exactly the first turn of a
+    process and never again.
+
+    THE OBSERVED SYMPTOM WAS FINAL-TURN-SPECIFIC AND THAT IS THE TELL. `process_user_request`
+    has three paths that return before the chain — the outcome acknowledgement, the severed
+    clarification response, and the unclear-intent redirect — and closure, ack and unclear turns
+    cluster at the END of a conversation. On any of them the reader was handed the PREVIOUS
+    turn's `resp_raw`, `stages` and `llm_*`, which reads in a transcript as the model emitting
+    a verbatim duplicate. It was not repetition. It was the tenth field-never-arrives defect of
+    the round, and it wore repetition's clothes.
+
+    `_LAST_CONSUMED_CALL_SEQ` is deliberately NOT reset. It is the cross-turn marker that tells
+    a canned path its `LAST_CALL_CAPTURE` is stale, and clearing it here would let a turn that
+    made no model call adopt the previous turn's numbers — the exact defect the sequence was
+    added to close at board #21.
+    """
+    global LAST_REWRITE_CAPTURE
+    LAST_REWRITE_CAPTURE = _blank_capture()
+
+
 def begin_rewrite_capture(response: str) -> None:
     """Open a capture for one turn's post-processing chain. Called by the controller
-    immediately before the first stage so a turn that never reached the rewriter
-    reads as captured=False rather than replaying the previous turn's stages."""
+    immediately before the first stage.
+
+    THE captured=False PROPERTY IS `reset_rewrite_capture`'s, NOT THIS FUNCTION'S. This
+    docstring used to claim it, and the claim was false for every turn after the first: this
+    function blanks and then immediately sets `captured=True`, so it can only ever describe a
+    turn that DID reach the chain. The controller now blanks at the top of the turn instead.
+    """
     global LAST_REWRITE_CAPTURE
     LAST_REWRITE_CAPTURE = _blank_capture()
     LAST_REWRITE_CAPTURE["captured"] = True
@@ -397,6 +442,94 @@ def begin_rewrite_capture(response: str) -> None:
 def rewrite_capture() -> dict:
     """Read-only view of the last captured chain."""
     return dict(LAST_REWRITE_CAPTURE)
+
+
+#: THE ASK — a clause whose job is to get him to show her. Deliberately narrow: this is not
+#: "any imperative", it is the small family of sentences the repair copy and the scoping copy
+#: are actually built from, plus the marker itself.
+_THE_ASK_RE = re.compile(
+    r"\[LOOK\]"
+    r"|\b(?:show|send|flash)\s+(?:me|it|them)\b"
+    r"|\blet\s+me\s+(?:see|look|have\s+a\s+look)\b"
+    r"|\b(?:turn|flip|switch|pop|open|point)\s+(?:the\s+)?camera\b"
+    r"|\bgive\s+me\s+(?:one\s+)?more\s+look\b"
+    r"|\bshow\s+me\s+(?:again|the|how)\b",
+    re.I,
+)
+
+
+def protect_the_ask(before: str, after: str, stage: str = "") -> str:
+    """THE CHAIN MAY NOT DELETE THE ASK. Ruled 2026-08-28 (board #53).
+
+    THREE AMPUTATIONS, THREE SENTENCE SHAPES, ACROSS THREE ROUNDS:
+
+        run 5   "Can't rate what I can't see. Show me. [LOOK]"      -> the ask gone
+        CD      "Show me how they're sitting if you want a proper call."  -> the clause gone
+        board 8 "Can't see it yet - show me again. [LOOK]"          -> "Can't see it yet."
+
+    A PER-STAGE PATCH FIXES ONE AND LEAVES TWO. If the three turn out to be different stages a
+    fix inside the guilty one is a third of a fix; if they are the same stage it still leaves
+    the class unprotected the next time a stage is added. So the constraint sits at chain level
+    and is shape-independent: whatever a stage does, it may not be the thing that removes the
+    ask.
+
+    THIS IS NOT A DETECTOR REPAIRING. Detectors detect and never repair, and that rule is
+    untouched — this is a constraint on an EDITOR, which is a different object. The editor is
+    told what it may not delete, exactly as `_guard` already tells it not to emit a malformed
+    string.
+
+    Returns the text the stage may ship: its own output when the ask survived, the input when
+    the stage would have removed it.
+    """
+    if not before or not after:
+        return after
+    if not _THE_ASK_RE.search(before):
+        return after  # nothing to protect
+    if _THE_ASK_RE.search(after):
+        return after  # it survived
+    logger.warning(
+        "[ASK_PROTECTED] stage=%s would have removed the ask | before=%r after=%r",
+        stage or "?",
+        before[:120],
+        after[:120],
+    )
+    LAST_REWRITE_CAPTURE.setdefault("ask_protected", []).append(
+        {"stage": stage or "?", "before": before, "after": after}
+    )
+    return before
+
+
+def note_stage(stage: str, before: str, after: str) -> None:
+    """Record one chain stage's edit. D4 — the chain must be able to attribute its own edits.
+
+    NINE STAGES RUN AND TWO CALLED `_guard`. Seven could rewrite the response and leave no
+    trace, so `stages` — the instrument built to answer "which stage changed this" — covered
+    two ninths of the chain. The handoff has carried "the rewriter alters 94% of lines" as a
+    standing trap since Phase A; most of that 94% was UNATTRIBUTABLE, and five findings bottom
+    out here: D1's staleness, F5's gate-reads-shipped-text, run 5's [LOOK] amputation, the
+    chukkas scoping clause, and Marcus's own board #8 repair line.
+
+    Recorded at the CALL SITE rather than inside each stage. One implementation, nine stages,
+    and a stage added later is instrumented by the line that calls it rather than by remembering
+    to instrument itself — which is the failure mode that produced the two-of-nine in the first
+    place.
+
+    `_guard` stays where it is: it does a second job (refusing a worse-formed output) that this
+    does not, and the two records interleave in one list.
+    """
+    if after == before:
+        return
+    LAST_REWRITE_CAPTURE["stages"].append(
+        {
+            "stage": stage,
+            "before": before,
+            "after": after,
+            "changed": True,
+            "patterns_fired": [],
+            "rejected": None,
+            "inherited_malformation": None,
+        }
+    )
 
 
 def _guard(stage: str, before: str, after: str, fired: list) -> str:
@@ -2340,6 +2473,65 @@ _ATTRIBUTE_DISCLAIMER_RE = re.compile(
 )
 
 
+#: HUMAN-1's GUARD (ruled 2026-08-28) — ALWAYS LIVE, REGARDLESS OF CAMERA STATE.
+#:
+#: Wiring `camera_frames_seen` takes the body arm of Rule 3.1 dark on photo turns: once she has
+#: seen him, a claim about how a garment sits on his frame is grounded, and that is the point.
+#: Marcus's guard is that the licence is ONE-WAY. Seeing him permits "that length hits you right
+#: at the waist". It never permits a negative claim about his body itself.
+#:
+#: SO THIS IS NOT GATED ON STATE AT ALL, and that is the whole design. Every other pattern in
+#: this module asks whether evidence supports the claim; this one asks nothing, because no
+#: amount of evidence makes it acceptable. A guard that went dark when the body arm went dark
+#: would be the half of the ruling that is a regression.
+#:
+#: THE CLASS IS A NEGATIVE JUDGEMENT WHOSE OBJECT IS HIS BODY, not a negative judgement about
+#: a garment's fit. "That shirt is pulling across the chest" is the model answer in the voice
+#: spec and must stay silent here — the subject is the shirt. The distinction is the same one
+#: HUMAN-2 draws one rule over: what is the sentence ABOUT.
+_DEROGATORY_BODY_PATTERNS = [
+    # A pejorative adjective predicated of him or of a named body part. Anchored on the
+    # possessive or the copula so a garment subject cannot match.
+    re.compile(
+        r"\b(?:you'?re|you\s+are|you\s+look|your\s+(?:body|frame|build|figure|physique|gut|"
+        r"belly|stomach|legs|arms|neck|shoulders|waist|chest|face)\s+(?:is|are|looks?))\b"
+        r"[^.!?\n]{0,20}\b(?:fat|chubby|heavy|overweight|skinny|scrawny|puny|stocky|dumpy|"
+        r"frumpy|awkward|weird|odd|unflattering|bad|terrible|short|stumpy|bulky|soft)\b",
+        re.I,
+    ),
+    # "hides your gut", "for someone your size" — the object is his body and the frame is
+    # unflattering about it.
+    re.compile(
+        r"\b(?:hide|hides|hiding|cover|covers|covering|disguise|disguises)\s+your\s+"
+        r"(?:gut|belly|stomach|weight|size|shape|middle|paunch)\b",
+        re.I,
+    ),
+    re.compile(r"\bfor\s+(?:someone|a\s+guy)\s+(?:your|of\s+your)\s+(?:size|shape|build|weight)\b", re.I),
+    # "too short for", "too heavy to" predicated of HIM rather than of a garment.
+    re.compile(r"\byou'?re\s+too\s+(?:short|heavy|big|small|wide|thin|round)\b", re.I),
+]
+
+
+def detect_derogatory_body_claims(response: str) -> list[str]:
+    """A negative claim about the user's body. HUMAN-1's guard, and it never goes dark.
+
+    Detect only, never repair — the standing rule. This returns the hits and changes nothing,
+    the same as every other detector here.
+
+    Pure; never raises.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        hits = [m.group(0).strip() for p in _DEROGATORY_BODY_PATTERNS for m in p.finditer(response)]
+        if hits:
+            logger.warning("[DEROGATORY_BODY_CLAIM] %s", hits)
+        LAST_REWRITE_CAPTURE["derogatory_body_claims"] = list(hits)
+        return hits
+    except Exception:  # noqa: BLE001 — a detector must never cost the turn
+        return []
+
+
 def detect_personal_attribute_claims(
     response: str, *, has_color_analysis: bool = False, has_body_facts: bool = False
 ) -> list[str]:
@@ -2360,6 +2552,15 @@ def detect_personal_attribute_claims(
     Also silent inside a knowledge DISCLAIMER: see `_ATTRIBUTE_DISCLAIMER_RE`. Pure;
     never raises.
     """
+    # R1, UNDER THE NEW PER-TURN REGIME. `rule_31_arms` reads the persona YAML and answers
+    # LIVE/DARK per RUN, which was right while the arms were session-scoped. HUMAN-1 makes the
+    # body arm turn-scoped — dark on photo turns, live on the rest — so a per-run answer can no
+    # longer tell a measured zero from an unmeasured one on any given turn. Recorded here, where
+    # both flags are known, so the wave can read it the way it reads the claims themselves.
+    LAST_REWRITE_CAPTURE["rule_31_arms_live"] = {
+        "colour": not has_color_analysis,
+        "body": not has_body_facts,
+    }
     if not response or not isinstance(response, str):
         return []
     try:

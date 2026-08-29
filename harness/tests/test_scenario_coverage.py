@@ -296,7 +296,12 @@ class TestTheOutfitPacksAreNoLongerConfounded:
     """One image appeared in FOUR of the five baseline packs and confounded every cross-run
     finding in the report. Correcting it is the reason C1 exists."""
 
-    OUTFIT = ("photo_cold", "photo_after_context", "photo_two_in_one", "photo_then_topic_change")
+    OUTFIT = (
+        "photo_cold",
+        "photo_after_context",
+        "photo_two_in_one",
+        "photo_then_topic_change",
+    )
 
     def test_no_two_outfit_packs_share_a_photo(self):
         seen: dict[str, str] = {}
@@ -317,7 +322,11 @@ class TestTheOutfitPacksAreNoLongerConfounded:
         """The deviation, pinned so it is a decision rather than a leftover. If NO pack used
         office_look_18, every comparison against the baseline report would itself be
         cross-image — the confound would be gone and the control with it."""
-        holders = [n for n in self.OUTFIT if "mens_casual_office_look_18" in PACKS[n]["images"].values()]
+        holders = [
+            n
+            for n in self.OUTFIT
+            if "mens_casual_office_look_18" in PACKS[n]["images"].values()
+        ]
         assert holders == ["photo_cold"]
 
 
@@ -345,9 +354,13 @@ class TestTheTwoMissingShapesExist:
         assert fwd == list(reversed(rev)), "not reversed"
 
     def test_the_reversed_pack_asks_about_two_features(self):
-        """"Which was better" can be answered by recency alone. Two features force two
+        """ "Which was better" can be answered by recency alone. Two features force two
         judgements that each have to attach to the right photo."""
-        asks = [r for r in PACKS["photo_reversed_comparison"]["replies"] if "which of the two" in r]
+        asks = [
+            r
+            for r in PACKS["photo_reversed_comparison"]["replies"]
+            if "which of the two" in r
+        ]
         assert asks and " and " in asks[0], asks
 
 
@@ -364,7 +377,9 @@ class TestEveryPinnedPhotoExists:
         wanted: dict[str, set[str]] = {}
         for spec in PACKS.values():
             if spec.get("images") and spec.get("photo_folder"):
-                wanted.setdefault(spec["photo_folder"], set()).update(spec["images"].values())
+                wanted.setdefault(spec["photo_folder"], set()).update(
+                    spec["images"].values()
+                )
         assert wanted, "no pack pins a photo — the registry or this test moved"
 
         missing = []
@@ -372,8 +387,14 @@ class TestEveryPinnedPhotoExists:
             try:
                 pool = {i["name"] for i in drive_client.list_folder_images(folder)}
             except Exception as e:  # noqa: BLE001
-                _pytest.skip(f"no Drive credentials on this machine: {type(e).__name__}: {e}")
-            missing += [f"{folder}/{s}" for s in sorted(stems) if not any(n.startswith(s) for n in pool)]
+                _pytest.skip(
+                    f"no Drive credentials on this machine: {type(e).__name__}: {e}"
+                )
+            missing += [
+                f"{folder}/{s}"
+                for s in sorted(stems)
+                if not any(n.startswith(s) for n in pool)
+            ]
         assert not missing, f"packs pin photos that do not exist: {missing}"
 
 
@@ -390,7 +411,9 @@ class TestAnUnknownPersonaIsRefusedAtTheDoor:
         """A hand-written roster is a second copy, and this round has had two go stale."""
         from harness.scenario import PERSONA_DIR, available_personas
 
-        assert available_personas() == sorted(p.stem for p in PERSONA_DIR.glob("*.yaml"))
+        assert available_personas() == sorted(
+            p.stem for p in PERSONA_DIR.glob("*.yaml")
+        )
 
     def test_a_real_persona_resolves(self):
         from harness.scenario import available_personas, resolve_persona
@@ -419,7 +442,9 @@ class TestAnUnknownPersonaIsRefusedAtTheDoor:
     def test_run_coach_refuses_it_before_anything_is_spent(self):
         from harness.remote_mcp import server
 
-        out = server.run_coach(persona="not_a_real_persona_xyz", pack="photo_cold", dry_run=True)
+        out = server.run_coach(
+            persona="not_a_real_persona_xyz", pack="photo_cold", dry_run=True
+        )
         assert "error" in out and "roster" in out
 
     def test_a_validated_persona_reads_differently_from_an_unvalidated_one(self):
@@ -484,25 +509,101 @@ class TestRule31HasTwoArmsAndBothCanGoDark:
         assert "spec known_facts.identity -> flat users.known_facts" in src
 
 
-class TestTheCameraClauseOfTheBodyGateIsDead:
-    """Found while correcting the above, and reported rather than fixed: the third clause of
-    `_has_body_facts` reads `getattr(self.state, "camera_frames_seen", 0)`, and nothing in
-    the codebase ever sets that attribute. SessionState does not define it.
+class TestTheCameraClauseOfTheBodyGateIsLiveNow:
+    """WAS TestTheCameraClauseOfTheBodyGateIsDead, and it is updated rather than deleted because
+    the behaviour it pinned was RULED against, not found wrong.
 
-    It defaults to 0, so the clause is inert. Its intent is sound — once she has seen frames,
-    a body claim is grounded — and wiring it would take the body arm dark on every photo turn,
-    which is a product decision rather than a cleanup. Pinned so it is a known dead reference
-    and not a surprise later."""
+    Its subject was: the third clause of `_has_body_facts` reads `camera_frames_seen` and
+    nothing ever set it, so the clause was inert. That was true and it was reported rather than
+    fixed, because wiring it takes the body arm of Rule 3.1 dark on every photo turn — a product
+    decision, not a cleanup.
 
-    def test_nothing_sets_camera_frames_seen(self):
+    Marcus ruled on 2026-08-28: wire it. Once she has seen him, a claim about how a garment sits
+    on his frame is GROUNDED, and that is the point of the clause. The guard that comes with the
+    ruling is separate and always live: seeing him does not license a derogatory claim about his
+    body. So this test now asserts the opposite property, and asserts the guard exists beside it,
+    because a wired clause with no guard is the half of the ruling that would be a regression.
+    """
+
+    def _hits(self):
         import subprocess
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2] / "backend"
-        hits = subprocess.run(
-            ["grep", "-rn", "camera_frames_seen", "--include=*.py", str(root)],
-            capture_output=True, text=True,
-        ).stdout.strip().splitlines()
-        writes = [h for h in hits if "camera_frames_seen =" in h or "camera_frames_seen +=" in h]
-        assert not writes, f"something sets it now — the clause is live, revisit the gate: {writes}"
-        assert hits, "the clause moved; this test is stale"
+        return (
+            subprocess.run(
+                ["grep", "-rn", "camera_frames_seen", "--include=*.py", str(root)],
+                capture_output=True,
+                text=True,
+            )
+            .stdout.strip()
+            .splitlines()
+        )
+
+    def test_something_sets_camera_frames_seen_now(self):
+        hits = self._hits()
+        writes = [
+            h
+            for h in hits
+            if "camera_frames_seen =" in h or "camera_frames_seen +=" in h
+        ]
+        assert writes, "the clause is inert again — the body arm is live on photo turns"
+
+    def test_the_gate_is_TURN_scoped_not_session_scoped(self):
+        """The ruling is dark on PHOTO TURNS, not dark for the rest of the session once a photo
+        has landed. `camera_frames_seen` is a session-lifetime counter, so reading IT in the gate
+        would take the body arm dark on every later text turn — which is the gap the arm exists
+        to close, re-opened by the fix for a different one. The gate reads a per-turn flag."""
+        from pathlib import Path
+
+        src = (
+            Path(__file__).resolve().parents[2]
+            / "backend"
+            / "controller"
+            / "mira_controller.py"
+        ).read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        gate = code[code.index("self._has_body_facts = bool(") :][:400]
+        assert "frame_seen_this_turn" in gate
+        assert "camera_frames_seen" not in gate, (
+            "the gate reads the session-lifetime counter — the arm goes dark for the whole "
+            "session after one photo"
+        )
+
+    def test_the_flag_clears_when_the_turn_completes(self):
+        import sys
+        from pathlib import Path as _P
+
+        # This suite takes no backend imports at module level; added locally so the one test
+        # that needs the real dataclass can have it, rather than mirroring the lifecycle here.
+        sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "backend"))
+        from controller.session_state import SessionState
+
+        st = SessionState(user_id="u", session_id="s")
+        assert st.frame_seen_this_turn is False
+        st.update_frame(b"jpeg")
+        assert st.frame_seen_this_turn is True
+        st.add_to_history("how does this look", "Sharp.", ["rate_outfit"])
+        assert st.frame_seen_this_turn is False, (
+            "the arm stays dark after the photo turn ended"
+        )
+
+    def test_it_is_counted_at_the_one_writer_both_prod_and_the_sim_reach(self):
+        """`update_frame`, for the reason `frame_arrived_at` is written there: a camera fact
+        living on the transport is a fact the harness cannot exercise, and this round has
+        already booked one result off a gate the sim could not reach."""
+        writes = [h for h in self._hits() if "camera_frames_seen +=" in h]
+        assert any("session_state.py" in w for w in writes), writes
+
+    def test_the_derogatory_guard_exists_and_is_not_camera_gated(self):
+        """The other half of the ruling. Wiring the clause without it would trade an inert
+        gate for a licence."""
+        from pathlib import Path
+
+        src = (
+            Path(__file__).resolve().parents[2]
+            / "backend"
+            / "controller"
+            / "response_rewriter.py"
+        ).read_text()
+        assert "detect_derogatory_body_claims" in src

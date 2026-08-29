@@ -1837,6 +1837,24 @@ Top colors: {color_summary}.
             state = getattr(self, "state", None)
             if state is not None and getattr(state, "shop_pending_offered", False):
                 return []  # a shop turn owns the card surface this turn — never compete
+            # F10(a) — NO CARDS WHEN THE LOOK FORBIDS CLAIMS.
+            #
+            # Run 1 carded `shoes`, illustrated with a shoe tree, during a repair solicitation
+            # with no garment in play. The noun came from HER OWN QUESTION — "Top, bottom,
+            # shoes" — and `_is_interrogative` could not see it, because that gate reads the
+            # whole response and the list sits inside a repair.
+            #
+            # W1 already knows the answer: on a look that may not be claimed about there is no
+            # garment in play by definition, whatever nouns the sentence contains. Reusing that
+            # state rather than adding a fourth private notion of "no garment in play" — the
+            # first three drifted, which is the whole argument of the durability detector.
+            if state is not None:
+                from controller.look_state import may_claim_outfit
+
+                _ls = getattr(state, "look_state", None)
+                if _ls is not None and not may_claim_outfit(_ls):
+                    logger.info("[REFCARD] suppressed | reason=look_state=%s", _ls)
+                    return []
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
@@ -1858,6 +1876,18 @@ Top colors: {color_summary}.
             # unreachable in production and is exactly why it would not have been noticed.
             shown = [str(c.get("image_url") or "").strip() for c in (cards or []) if isinstance(c, dict)]
             shown = [u for u in shown if u]
+            # F10(b) — the GARMENT identity beside the image URL, so the repeat suppressor and
+            # the novelty check agree about what "the same card" means. Two lookups of one
+            # garment can return different pictures, and a URL-keyed memory re-cards on that.
+            from services.mart.reference_card import _IDENTITY_PREFIX, card_identity
+
+            shown += [
+                f"{_IDENTITY_PREFIX}{ident}"
+                for ident in {
+                    card_identity(str(c.get("item_name") or "")) for c in (cards or []) if isinstance(c, dict)
+                }
+                if ident
+            ]
             if shown and state is not None:
                 from services.mart.reference_card import CARD_MEMORY_TURNS
 

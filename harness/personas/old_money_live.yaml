@@ -1,0 +1,70 @@
+# LIVE-ARM TWIN of `old_money` (2026-08-28, board #44).
+#
+# EXACTLY TWO ABSENCES, and nothing added. `colors.analysis` and `identity.body_notes` are gone;
+# every other field is byte-identical to the parent. R1 requires a Rule-3.1-bearing run to seed
+# neither, because each seeded field returns its own arm of
+# `detect_personal_attribute_claims` early and a zero from a dark arm is not a measurement.
+#
+# WHY A SUBTRACTION AND NOT A NEW CHARACTER. `colour_live`'s note is that a persona engineered
+# to bait body claims measures the bait rather than the behaviour. These twins measure the same
+# person the baseline measured, minus the two fields whose only effect was blinding the detector.
+#
+# WHAT LICENSES TREATING THEM AS THE SAME PERSONA. The seeded-vs-stripped twin on the
+# `directness` pack: pooled 0.9556 seeded against 0.9333 stripped, a 2.3 percent delta on a 15
+# percent band, with the between-arm difference SMALLER than the seeded arm's own spread. No
+# detectable effect at that scale.
+#
+# `colors.gravitates_toward` is KEPT. It writes to `user_style_dna.color_preferences`, not to
+# `users.color_palette`, so it does not set `has_color_analysis` and does not darken the arm.
+#
+# BOTH ABSENCES ARE LOAD-BEARING. Restoring either one takes an arm dark again and nothing
+# would say so, which is exactly how the 2026-08-24 clean sheet came to be booked as a result.
+
+id: old_money_live
+
+# --- maps to set_profile args ---------------------------------------------
+# NAMED axis keys — see streetwear.yaml for why a `labels:` list is invisible
+# to mart_profile.
+taste_identity:
+  practical: clean and tailored
+  aspirational: old-money ease
+  emotional: quietly put together
+  synthesized_anchor: "clean old-money, tailored, neutral palette"
+  user_phrasing:
+    - "smart but not stiff"
+    - "i don't want to look overdressed"
+
+known_facts:
+  identity:
+    age: 29
+    gender: male
+    location: boston
+    occupation: private equity analyst
+  preferences:
+    - neutral tones
+    - clean lines
+  life_context:
+    - dating again after a long relationship
+  rejections:
+    - logos
+    - streetwear
+
+colors:
+  gravitates_toward: [cream, navy, tan, white]
+
+# Heard-track wardrobe (WARM variant).
+# NO ENGINEERED GAP: the buildloop roster names no "NO" list for this persona,
+# unlike the other three. If he is meant to exercise substitution, the gap has
+# to be chosen deliberately rather than invented here.
+owns:
+  - cream chinos
+  - white oxford shirt
+  - navy polo
+  - brown leather loafers
+  - white sneakers
+  - navy overshirt
+
+character_notes:
+  turn_length: medium
+  register: neutral
+  pushback_tendency: low     # roster: "slightly anxious about overdressing"

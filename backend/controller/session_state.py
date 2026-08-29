@@ -193,6 +193,37 @@ class SessionState:
     #: and an absent verdict falls back to the prod scorer, which never raises and returns a
     #: confident negative on error. A failed read became an opinion.
     look_state: str | None = None
+    #: F9 — the garment the conversation is currently ABOUT, carried across turns so a
+    #: follow-up that names an aspect and no garment ("and what about sleeve length") inherits
+    #: it. NOT cleared with the frame, unlike `look_state`: the subject of a conversation
+    #: outlives any one photo, and clearing it on a new frame is how the inheritance would go
+    #: dark on exactly the multi-turn shapes it exists for.
+    last_garment_subject: str | None = None
+    #: F7 — the frame hash a verdict-derived CLAIM was last voiced about. Distinct from the
+    #: verdict's own hash: the verdict may be recomputed, superseded or never spoken, and what
+    #: this answers is "has she already given a read on these pixels". A new visual claim needs
+    #: a hash NEWER than this one, or the language asserting a new capture is the only thing
+    #: that changed.
+    last_claimed_frame_hash: str | None = None
+    #: HUMAN-1 (ruled 2026-08-28) — HOW MANY FRAMES SHE HAS ACTUALLY SEEN THIS SESSION.
+    #:
+    #: `_has_body_facts` has read this since it was written and nothing ever set it, so its
+    #: third clause has been inert for the life of the feature. Wiring it is a PRODUCT decision
+    #: rather than a cleanup, which is why it was reported and left: once she has seen him, a
+    #: claim about how a garment sits on his frame is grounded, and the body arm of Rule 3.1
+    #: goes dark on photo turns as a direct consequence.
+    #:
+    #: Marcus ruled: wire it, and add a derogatory-body guard that stays live regardless of
+    #: camera state. Seeing him licenses "that length hits you right at the waist". It does not
+    #: license a negative claim about his body.
+    camera_frames_seen: int = 0
+    #: HUMAN-1 is TURN-SCOPED, and `camera_frames_seen` alone cannot express that. The ruling is
+    #: "live on non-photo turns, dark on PHOTO TURNS" — the licence is that she can see him NOW,
+    #: not that she saw him once this session. A session-lifetime counter would take the arm dark
+    #: for every text turn after the first photo, which is the gap the arm exists to close.
+    #:
+    #: Set when a frame lands, cleared when the turn that consumed it completes.
+    frame_seen_this_turn: bool = False
     #: W3 — has she already said goodbye this session? A farewell repeated on a later turn is
     #: the defect `photo_cold` recorded: closure fired at turn 3 and the identical line fired
     #: again at turn 4, in answer to a new question. Session-lived, cleared with the session.
@@ -567,6 +598,12 @@ class SessionState:
         # exercise speculative scoring at all and nobody noticed because the sim looked
         # green.
         self.frame_arrived_at = time.monotonic()
+        # HUMAN-1 — COUNTED HERE, for the reason the comment above gives about
+        # `frame_arrived_at`: this is the ONE writer both prod and the sim reach. A counter
+        # living on the transport is a counter the harness cannot exercise, and this round has
+        # already booked one result off a gate the sim could not reach.
+        self.camera_frames_seen += 1
+        self.frame_seen_this_turn = True
         self.prewarm_completed_at = None
         # W1 — a NEW photo has not been looked at yet, so the previous frame's verdict on
         # readability must not survive it. Leaving a stale SUCCESSFUL_OBSERVATION here would
@@ -764,6 +801,11 @@ class SessionState:
             {"user": user_input, "mira": mira_response, "timestamp": datetime.now(), "intents": intents}
         )
 
+        # HUMAN-1 — the photo turn is OVER. Cleared here rather than at the top of the next
+        # turn because in prod the frame arrives on its own WebSocket message BEFORE the CLM
+        # turn opens, so a top-of-turn clear would wipe the flag the turn was about to read.
+        self.frame_seen_this_turn = False
+
         # Keep only last 5 exchanges
         if len(self.conversation_history) > 5:
             self.conversation_history = self.conversation_history[-5:]
@@ -786,6 +828,9 @@ class SessionState:
         # report the NEXT frame as having arrived before the session started.
         self.frame_arrived_at = None
         self.prewarm_completed_at = None
+        # HUMAN-1 — cleared with the frame it describes. A timeout mid-turn would otherwise
+        # leave the flag True, taking the body arm dark on the next turn with no photo in it.
+        self.frame_seen_this_turn = False
         self.look_state = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None

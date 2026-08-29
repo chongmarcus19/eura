@@ -696,6 +696,7 @@ async def run_coach_loop(
     shop_async: str = "immediate",
     images: dict[int, str] | None = None,
     photo_folder: str = "",
+    fail_vision: bool = False,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -845,6 +846,11 @@ async def run_coach_loop(
                 photo_args["verdict_photo"] = images[i]
                 if photo_folder:
                     photo_args["photo_folder"] = photo_folder
+                # F2 — a pack may ask for the look to FAIL on its photo turns. The failure is
+                # raised at the same call the real one raises from, so this exercises the guard,
+                # the look_state stamp and the repair rather than a special case.
+                if fail_vision:
+                    photo_args["fail_vision"] = True
             result = await mcp.send_message(
                 user_id, turn.said, shop=shop, shop_async=shop_async, **photo_args
             )
