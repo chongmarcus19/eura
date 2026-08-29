@@ -798,3 +798,53 @@ def test_the_extractor_stops_at_function_words(reply, expected):
 )
 def test_completing_the_stop_list_did_not_cost_a_real_modifier(reply, expected):
     assert extract_garments(reply) == expected
+
+
+class _PhotoProbe(ChatHandlersMixin):
+    """A probe whose session carries a verdict and whose controller has a live frame."""
+
+    def __init__(self, *, verdict_hash=None, frame_hash=None):
+        self.state = types.SimpleNamespace(
+            shop_pending_offered=False,
+            shop_pending_item=None,
+            conversation_history=[],
+            get_verdict_frame_hash=lambda: verdict_hash,
+        )
+        self._tier1_memory = {"known_facts": {"clothing_gender": "men"}}
+        self.__frame = frame_hash
+
+    def _frame_hash(self):
+        return self.__frame
+
+
+@pytest.mark.asyncio
+async def test_no_card_while_his_own_photo_is_the_primary_visual(on):
+    """C9 (ruled by Marcus 2026-08-29) — a stock illustration competes with his actual photo."""
+    cards = await _PhotoProbe(verdict_hash="abc123", frame_hash="abc123")._maybe_reference_cards(
+        "A fitted tee and dark jeans.", "how does this look"
+    )
+    assert cards == []
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_held_from_a_different_photo_does_not_suppress(on):
+    """The turn has moved on to another frame; the old read must not gate this one's cards."""
+    cards = await _PhotoProbe(verdict_hash="abc123", frame_hash="def456")._maybe_reference_cards(
+        "A fitted tee and dark jeans.", "drinks tonight"
+    )
+    assert len(cards) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_photo_at_all_does_not_suppress(on):
+    """THE ONE THAT MATTERS, and the one the first version of this gate got wrong.
+
+    Its predicate was `rating_handlers._verdict_matches_frame`, which FAILS OPEN on purpose --
+    both hashes unknown returns True so an unstamped harness verdict does not switch that path
+    to prod. Correct there, exactly inverted here: on every text turn both hashes are None, so
+    "no fingerprint" read as "his photo is on screen" and the gate suppressed every card in the
+    product rather than the ones on photo turns. A guard that cannot decline to fire has retired
+    the rule beside it.
+    """
+    cards = await _PhotoProbe()._maybe_reference_cards("A fitted tee and dark jeans.", "drinks tonight")
+    assert len(cards) == 2

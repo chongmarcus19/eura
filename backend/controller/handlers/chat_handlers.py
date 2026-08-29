@@ -1855,6 +1855,38 @@ Top colors: {color_summary}.
                 if _ls is not None and not may_claim_outfit(_ls):
                     logger.info("[REFCARD] suppressed | reason=look_state=%s", _ls)
                     return []
+            # C9 (Phase E, ruled by Marcus 2026-08-29) — NO STOCK CARD WHILE HIS OWN PHOTO IS
+            # THE PRIMARY VISUAL.
+            #
+            # Codex's framing, and it is right: a stock illustration competes with the most
+            # relevant image already on the screen. She is talking about the fit he just showed
+            # her; a catalogue photo of a similar jacket is a worse picture of his jacket.
+            #
+            # BOTH HASHES PRESENT AND EQUAL, written out here rather than borrowed. The first
+            # version of this called `rating_handlers._verdict_matches_frame`, which FAILS OPEN
+            # -- it returns True when either side is unknown, deliberately, so an unstamped
+            # harness verdict does not silently switch that path to prod. Correct there and
+            # exactly inverted here: "no fingerprint" would have meant "his photo is on screen"
+            # on every turn of every text conversation, and this gate would have suppressed
+            # every card in the product rather than the ones on photo turns. Nine card tests
+            # failed and that is the only reason it is not in this commit.
+            #
+            # A guard that cannot decline to fire has retired the rule beside it. Same family as
+            # the J7 fix in A2, found the same way, one wave earlier.
+            #
+            # FLAGGED FOR RE-EXAMINATION AT ROUND CLOSE, not settled. "How does this look" ->
+            # she recommends a garment -> no card is the highest purchase-intent turn in the
+            # product, and this is a measurement-driven suppression. It must not become the
+            # permanent commerce policy by default.
+            if state is not None:
+                try:
+                    _vh = getattr(state, "get_verdict_frame_hash", lambda: None)()
+                    _fh = self._frame_hash() if hasattr(self, "_frame_hash") else None
+                    if _vh and _fh and _vh == _fh:
+                        logger.info("[REFCARD] suppressed | reason=user_photo_is_primary_visual")
+                        return []
+                except Exception:  # noqa: BLE001 — a card gate must never cost the answer
+                    logger.debug("[REFCARD] photo-primary check failed", exc_info=True)
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
