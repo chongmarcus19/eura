@@ -19,6 +19,7 @@ import { MartProduct } from "../../services/api/mart.types";
 interface MartProductCardProps {
   item: MartProduct;
   index: number;
+  animateEntrance: boolean;
   isBookmarked: boolean;
   reaction?: "positive" | "negative";
   isReacting: boolean;
@@ -45,6 +46,7 @@ interface MartProductCardProps {
 function MartProductCardImpl({
   item,
   index,
+  animateEntrance,
   isBookmarked,
   reaction,
   isReacting,
@@ -113,7 +115,11 @@ function MartProductCardImpl({
   return (
     <Animated.View
       entering={
-        reduceMotion ? FadeIn.duration(120) : FadeIn.duration(180).delay(Math.min(index, 6) * 35)
+        animateEntrance
+          ? reduceMotion
+            ? FadeIn.duration(120)
+            : FadeIn.duration(180).delay(Math.min(index, 6) * 35)
+          : undefined
       }
       className="w-[48%]"
       style={{ marginBottom: isInLastRow ? 0 : 16 }}

@@ -150,6 +150,10 @@ export function MartScreen() {
   const [showSaved, setShowSaved] = useState(false);
   const [savedItems, setSavedItems] = useState<MartProduct[]>([]);
   const [isSavedLoading, setIsSavedLoading] = useState(false);
+  const savedFetchPromiseRef = useRef<Promise<void> | null>(null);
+  const hasLoadedSavedItemsRef = useRef(false);
+  const previousMartFocusRef = useRef(isFocused);
+  const hasPresentedInitialCardsRef = useRef(false);
 
   // Filters
   const [showFilterDialog, setShowFilterDialog] = useState(false);
@@ -340,20 +344,35 @@ export function MartScreen() {
   // This is load-bearing now. toggleBookmark no longer strips un-hearted items from
   // savedItems optimistically (that was what broke undo), so this fetch is what
   // actually removes them from the list.
-  const fetchSavedItems = useCallback(async () => {
-    setIsSavedLoading(true);
-    try {
-      const response = await martService.getBookmarks();
-      setSavedItems(response);
-      // The list IS the bookmark set — take it as truth rather than trusting
-      // whatever local toggling has accumulated since the last sync.
-      setBookmarkedIds(new Set(response.map((product) => product.product_id)));
-    } catch (err) {
-      console.error("Error fetching saved items:", err);
-      setSavedItems([]);
-    } finally {
-      setIsSavedLoading(false);
-    }
+  const fetchSavedItems = useCallback((): Promise<void> => {
+    // Tab presses, focus restoration, and pull-to-refresh can converge on this
+    // function. Share one request so their loading updates cannot race and flash
+    // the grid between skeleton and content.
+    if (savedFetchPromiseRef.current) return savedFetchPromiseRef.current;
+
+    const showInitialLoader = !hasLoadedSavedItemsRef.current;
+    if (showInitialLoader) setIsSavedLoading(true);
+
+    const request = martService
+      .getBookmarks()
+      .then((response) => {
+        setSavedItems(response);
+        // The list IS the bookmark set — take it as truth rather than trusting
+        // whatever local toggling has accumulated since the last sync.
+        setBookmarkedIds(new Set(response.map((product) => product.product_id)));
+      })
+      .catch((err) => {
+        console.error("Error fetching saved items:", err);
+        if (!hasLoadedSavedItemsRef.current) setSavedItems([]);
+      })
+      .finally(() => {
+        hasLoadedSavedItemsRef.current = true;
+        if (showInitialLoader) setIsSavedLoading(false);
+        if (savedFetchPromiseRef.current === request) savedFetchPromiseRef.current = null;
+      });
+
+    savedFetchPromiseRef.current = request;
+    return request;
   }, []);
 
   const finishMartTabTransition = useCallback(
@@ -413,14 +432,14 @@ export function MartScreen() {
     ],
   );
 
-  // Re-pull the Saved list whenever the user comes back to this screen with it open.
-  // Without it, items un-hearted last visit sit in the list until something else
-  // triggers a fetch.
-  const savedRefetchRef = useRef(fetchSavedItems);
-  savedRefetchRef.current = fetchSavedItems;
+  // Re-pull Saved only when the user returns to Mart with that tab already open.
+  // Opening Saved is handled by the tab press above; treating showSaved itself as
+  // a focus event was the duplicate request that made the cards flash.
   useEffect(() => {
-    if (isFocused && showSaved) savedRefetchRef.current();
-  }, [isFocused, showSaved]);
+    const regainedFocus = isFocused && !previousMartFocusRef.current;
+    previousMartFocusRef.current = isFocused;
+    if (regainedFocus && showSaved) void fetchSavedItems();
+  }, [fetchSavedItems, isFocused, showSaved]);
 
   // Fetch feed (page 1 or reset)
   const fetchFeed = useCallback(async (showRefresh = false, retryBuild = false) => {
@@ -714,6 +733,14 @@ export function MartScreen() {
     return deduped;
   }, [showSaved, savedItems, items, filters]);
 
+  // The stagger gives the first Mart reveal some life, but replaying it whenever
+  // the tab dataset changes reads as a refresh. Capture the initial render value;
+  // subsequent mounts (Saved, returning to For You, pagination, filters) stay still.
+  const animateCardEntrances = !hasPresentedInitialCardsRef.current && !showSaved;
+  useEffect(() => {
+    if (!isLoading && items.length > 0) hasPresentedInitialCardsRef.current = true;
+  }, [isLoading, items.length]);
+
   // Derive filter options from feed data
   const availableCategories = [
     ...new Set(items.map((i) => i.gap_category).filter(Boolean)),
@@ -989,6 +1016,7 @@ export function MartScreen() {
         <MartProductCard
           item={item}
           index={index}
+          animateEntrance={animateCardEntrances}
           isBookmarked={bookmarkedIds.has(item.product_id)}
           reaction={reactionsByProductId[item.product_id]}
           isReacting={reactingIds.has(item.product_id)}
@@ -1001,6 +1029,7 @@ export function MartScreen() {
     },
     [
       bookmarkedIds,
+      animateCardEntrances,
       filteredItems.length,
       handleItemPress,
       handleReaction,
