@@ -962,44 +962,43 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* The summary and response affordance form one Eura-authored module.
-            Written feedback lives behind the same entry point that can later
-            expand to Mart-aware voice without moving or renaming the control. */}
-        <View
-          style={{
-            backgroundColor: colors.secondary,
-            borderColor: withAlpha(colors.primary, 0.18),
-            borderWidth: 1,
-          }}
-          className="rounded-2xl mb-5 overflow-hidden"
-        >
-          <View className="flex-row items-start gap-3 p-4">
-            <EuraOrbMark size={34} />
-            <View className="flex-1 pt-0.5">
-              <Text style={{ color: colors.primary }} className="text-xs font-semibold mb-1">
-                Eura
-              </Text>
-              <Text style={{ color: colors.foreground }} className="text-sm leading-5">
-                {feedData?.drop_summary || feedData?.message || "Your Mart is ready."}
-              </Text>
-            </View>
+        {/* Keep Eura's editorial note visually subordinate to the products. The
+            adjacent launcher is the durable entry point for written feedback now
+            and Mart-aware voice later, without making the summary a chat bubble. */}
+        <View className="mb-5">
+          <View className="flex-row items-center gap-2 mb-2">
+            <Text
+              style={{ color: colors.primary, letterSpacing: 1.2 }}
+              className="text-[11px] font-semibold"
+            >
+              EURA&apos;S EDIT
+            </Text>
+            <View style={{ height: 1, backgroundColor: colors.border }} className="flex-1" />
           </View>
-          <View style={{ height: 1, backgroundColor: colors.border, marginLeft: 16 }} />
+          <Text style={{ color: colors.foreground }} className="text-sm leading-5 mb-3">
+            {feedData?.drop_summary || feedData?.message || "Your Mart is ready."}
+          </Text>
           <Pressable
             onPress={() => setShowFeedbackComposer(true)}
             accessibilityRole="button"
-            accessibilityLabel="Tell Eura anything"
+            accessibilityLabel="Share something with Eura"
             accessibilityHint="Opens written feedback for your Mart"
             style={({ pressed }) => ({
-              minHeight: 52,
-              backgroundColor: pressed ? withAlpha(colors.primary, 0.08) : "transparent",
+              minHeight: 48,
+              backgroundColor: pressed
+                ? withAlpha(colors.primary, 0.1)
+                : withAlpha(colors.primary, 0.045),
+              borderColor: withAlpha(colors.primary, pressed ? 0.28 : 0.14),
+              borderWidth: 1,
+              borderRadius: 12,
             })}
-            className="flex-row items-center px-4"
+            className="flex-row items-center px-3 gap-3"
           >
-            <Text style={{ color: colors.foreground }} className="flex-1 font-semibold">
-              Tell Eura anything
+            <EuraOrbMark size={26} />
+            <Text style={{ color: colors.foreground }} className="flex-1 text-sm font-semibold">
+              Share something with Eura
             </Text>
-            <ChevronRight size={19} color={colors.primary} />
+            <ChevronRight size={18} color={colors.primary} />
           </Pressable>
         </View>
 
@@ -1278,36 +1277,30 @@ export function MartScreen() {
             <SafeAreaView
               edges={["bottom"]}
               style={{
-                backgroundColor: colors.background,
-                borderTopLeftRadius: 24,
-                borderTopRightRadius: 24,
+                backgroundColor: colors.card,
+                borderTopLeftRadius: 22,
+                borderTopRightRadius: 22,
                 borderColor: colors.border,
                 borderWidth: 1,
-                maxHeight: "82%",
+                maxHeight: "72%",
               }}
             >
-              <View className="items-center pt-2">
-                <View
-                  style={{ backgroundColor: withAlpha(colors.mutedForeground, 0.3) }}
-                  className="w-10 h-1 rounded-full"
-                />
-              </View>
-              <View className="px-5 pt-4 pb-5">
-                <View className="flex-row items-start">
-                  <View className="flex-1 items-center px-10">
-                    <EuraOrbMark size={48} />
+              <View className="px-5 pt-5 pb-5">
+                <View className="flex-row items-center gap-3">
+                  <EuraOrbMark size={30} />
+                  <View className="flex-1">
                     <Text
                       accessibilityRole="header"
                       style={{ color: colors.foreground }}
-                      className="text-xl font-semibold mt-3 text-center"
+                      className="text-lg font-semibold"
                     >
-                      Shape your Mart with Eura
+                      Share with Eura
                     </Text>
                     <Text
                       style={{ color: colors.mutedForeground }}
-                      className="text-sm leading-5 text-center mt-1"
+                      className="text-xs leading-4 mt-0.5"
                     >
-                      Share what you&apos;re into, what you need, or anything Eura should know.
+                      She&apos;ll use this context for future Mart picks.
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -1315,10 +1308,9 @@ export function MartScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Close"
                     hitSlop={8}
-                    className="w-9 h-9 rounded-full items-center justify-center absolute right-0 top-0"
-                    style={{ backgroundColor: colors.secondary }}
+                    className="w-9 h-9 items-center justify-center"
                   >
-                    <X size={18} color={colors.foreground} />
+                    <X size={20} color={colors.mutedForeground} />
                   </TouchableOpacity>
                 </View>
 
@@ -1328,12 +1320,12 @@ export function MartScreen() {
                     {
                       borderWidth: 1,
                       borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
-                      backgroundColor: colors.secondary,
-                      borderRadius: 16,
-                      paddingLeft: 14,
-                      paddingRight: 8,
-                      paddingVertical: 8,
-                      marginTop: 20,
+                      backgroundColor: withAlpha(colors.foreground, 0.035),
+                      borderRadius: 14,
+                      paddingLeft: 13,
+                      paddingRight: 7,
+                      paddingVertical: 6,
+                      marginTop: 16,
                     },
                   ]}
                   className="relative flex-row items-end gap-2"
@@ -1344,9 +1336,9 @@ export function MartScreen() {
                       feedbackFocusStyle,
                       {
                         backgroundColor: withAlpha(colors.primary, 0.045),
-                        borderWidth: 1.5,
+                        borderWidth: 1,
                         borderColor: colors.primary,
-                        borderRadius: 16,
+                        borderRadius: 14,
                         position: "absolute",
                         top: -1,
                         right: -1,
@@ -1362,7 +1354,7 @@ export function MartScreen() {
                       {
                         borderWidth: 2,
                         borderColor: colors.southernGold,
-                        borderRadius: 16,
+                        borderRadius: 14,
                         position: "absolute",
                         top: -1,
                         right: -1,
@@ -1372,7 +1364,6 @@ export function MartScreen() {
                     ]}
                   />
                   <TextInput
-                    autoFocus
                     value={feedbackText}
                     onChangeText={handleFeedbackTextChange}
                     onFocus={() => setIsFeedbackFocused(true)}
@@ -1386,10 +1377,10 @@ export function MartScreen() {
                       color: colors.foreground,
                       flex: 1,
                       paddingHorizontal: 0,
-                      paddingTop: 7,
-                      paddingBottom: 7,
-                      minHeight: 72,
-                      maxHeight: 140,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                      minHeight: 44,
+                      maxHeight: 112,
                       textAlignVertical: "top",
                     }}
                     accessibilityLabel="Tell Eura anything to shape your Mart"
@@ -1405,7 +1396,7 @@ export function MartScreen() {
                             ? colors.foreground
                             : colors.muted,
                     }}
-                    className="w-10 h-10 rounded-full items-center justify-center"
+                    className="w-9 h-9 rounded-full items-center justify-center"
                     accessibilityRole="button"
                     accessibilityLabel="Send feedback"
                     accessibilityState={{
@@ -1413,12 +1404,12 @@ export function MartScreen() {
                     }}
                   >
                     {isSubmittingFeedback ? (
-                      <HangerLoader size={17} color={colors.background} />
+                      <HangerLoader size={16} color={colors.background} />
                     ) : feedbackStatus === "success" ? (
                       <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
                     ) : (
                       <Send
-                        size={17}
+                        size={16}
                         color={feedbackText.trim() ? colors.background : colors.mutedForeground}
                       />
                     )}

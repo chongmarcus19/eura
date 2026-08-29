@@ -38,8 +38,7 @@ interface EuraOrbMarkProps {
  */
 export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
   const { colors } = useTheme();
-  const middleInset = Math.max(2, Math.round(size * 0.1));
-  const coreInset = Math.max(4, Math.round(size * 0.2));
+  const coreInset = Math.max(3, Math.round(size * 0.12));
 
   return (
     <View
@@ -50,22 +49,11 @@ export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: colors.primary,
-        opacity: 0.9,
+        backgroundColor: colors.background,
+        borderColor: colors.primary,
+        borderWidth: 1,
       }}
     >
-      <View
-        style={{
-          position: "absolute",
-          top: middleInset,
-          right: middleInset,
-          bottom: middleInset,
-          left: middleInset,
-          borderRadius: size / 2,
-          backgroundColor: colors.background,
-          opacity: 0.32,
-        }}
-      />
       <LinearGradient
         colors={[colors.primary, colors.cosmicPlum]}
         start={{ x: 0, y: 0 }}
@@ -82,10 +70,10 @@ export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
       <View
         style={{
           position: "absolute",
-          width: Math.max(3, Math.round(size * 0.18)),
-          height: Math.max(3, Math.round(size * 0.18)),
-          top: Math.round(size * 0.3),
-          left: Math.round(size * 0.34),
+          width: Math.max(3, Math.round(size * 0.16)),
+          height: Math.max(3, Math.round(size * 0.16)),
+          top: Math.round(size * 0.25),
+          left: Math.round(size * 0.3),
           borderRadius: size / 2,
           backgroundColor: "rgba(255, 255, 255, 0.52)",
         }}
