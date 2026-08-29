@@ -233,9 +233,7 @@ export function MartScreen() {
 
   const martTabX = useSharedValue(0);
   const martTabWidth = useSharedValue(0);
-  const martContentOpacity = useSharedValue(1);
   const martContentOffset = useSharedValue(0);
-  const martTabTransitionRef = useRef(false);
   const martTabLayoutsRef = useRef<
     Partial<Record<"forYou" | "saved", { x: number; width: number }>>
   >({});
@@ -244,7 +242,6 @@ export function MartScreen() {
     width: martTabWidth.value,
   }));
   const martContentStyle = useAnimatedStyle(() => ({
-    opacity: martContentOpacity.value,
     transform: [{ translateX: martContentOffset.value }],
   }));
 
@@ -375,70 +372,42 @@ export function MartScreen() {
     return request;
   }, []);
 
-  const finishMartTabTransition = useCallback(
-    (targetSaved: boolean, direction: number) => {
-      setShowSaved(targetSaved);
-      martContentOffset.value = direction * 6;
-      martContentOpacity.value = 0;
-      martContentOffset.value = withTiming(0, {
-        duration: 160,
-        easing: Easing.out(Easing.cubic),
-      });
-      martContentOpacity.value = withTiming(1, {
-        duration: 160,
-        easing: Easing.out(Easing.cubic),
-      });
-      martTabTransitionRef.current = false;
-    },
-    [martContentOffset, martContentOpacity],
-  );
-
   const handleMartTabChange = useCallback(
     (targetSaved: boolean) => {
-      if (targetSaved === showSaved || martTabTransitionRef.current) return;
+      if (targetSaved === showSaved) return;
 
-      // Begin fetching while the current panel leaves so Saved is more likely to
-      // be ready by the time its entrance starts.
+      // This is normally already in flight from the focus prefetch below. Keep
+      // the call here as a deduplicated fallback for an unusually quick tap.
       if (targetSaved) void fetchSavedItems();
 
+      // Swap the dataset immediately. The old two-stage fade waited for a
+      // UI-thread completion callback before updating React state; network and
+      // list work could delay that callback and leave the page flashing or blank.
+      setShowSaved(targetSaved);
+
       if (reduceMotion) {
-        setShowSaved(targetSaved);
         martContentOffset.value = 0;
-        martContentOpacity.value = 1;
         return;
       }
 
-      martTabTransitionRef.current = true;
       const direction = targetSaved ? 1 : -1;
-      martContentOffset.value = withTiming(-direction * 6, {
-        duration: 110,
-        easing: Easing.in(Easing.cubic),
+      martContentOffset.value = direction * 7;
+      martContentOffset.value = withTiming(0, {
+        duration: 170,
+        easing: Easing.out(Easing.cubic),
       });
-      martContentOpacity.value = withTiming(
-        0,
-        { duration: 110, easing: Easing.in(Easing.cubic) },
-        (finished) => {
-          if (finished) runOnJS(finishMartTabTransition)(targetSaved, direction);
-        },
-      );
     },
-    [
-      fetchSavedItems,
-      finishMartTabTransition,
-      martContentOffset,
-      martContentOpacity,
-      reduceMotion,
-      showSaved,
-    ],
+    [fetchSavedItems, martContentOffset, reduceMotion, showSaved],
   );
 
-  // Re-pull Saved only when the user returns to Mart with that tab already open.
-  // Opening Saved is handled by the tab press above; treating showSaved itself as
-  // a focus event was the duplicate request that made the cards flash.
+  // Prefetch Saved the first time Mart becomes visible, then silently refresh it
+  // when the user returns with Saved already open. This keeps the ordinary tab
+  // switch local and immediate without adding duplicate requests.
   useEffect(() => {
     const regainedFocus = isFocused && !previousMartFocusRef.current;
     previousMartFocusRef.current = isFocused;
-    if (regainedFocus && showSaved) void fetchSavedItems();
+    const needsFirstPrefetch = isFocused && !hasLoadedSavedItemsRef.current;
+    if (needsFirstPrefetch || (regainedFocus && showSaved)) void fetchSavedItems();
   }, [fetchSavedItems, isFocused, showSaved]);
 
   // Fetch feed (page 1 or reset)
