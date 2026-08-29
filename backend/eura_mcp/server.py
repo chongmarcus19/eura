@@ -607,14 +607,27 @@ async def send_message(
             # arm. Without this the state stays None, `_look_repair` fails open, and a failed
             # look is indistinguishable from a look still in flight — which is exactly the
             # distinction W1 was built to make.
+            # MODULE-LEVEL, NOT A METHOD, and calling it as one is how this silently did
+            # nothing. `controller._record_look_state(...)` raised AttributeError straight into
+            # the bare except below, so look_state was never stamped, `_look_repair` failed open
+            # on `st is None`, and the injected-failure turn fell through to
+            # `_rating_narration_fallback` — she said "give me another second" on a read that had
+            # already failed. The swallow that was meant to keep a diagnostic from costing the
+            # turn hid the defect instead.
+            from controller.handlers.rating_handlers import _record_look_state
+
             try:
-                controller._record_look_state(
+                _record_look_state(
                     controller.state,
                     artifact=_verdict_d,
                     reasoner_failed=_reasoner_error is not None,
                 )
             except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
-                pass
+                import logging as _lg
+
+                _lg.getLogger(__name__).warning(
+                    "verdict_photo: look_state stamp failed", exc_info=True
+                )
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
