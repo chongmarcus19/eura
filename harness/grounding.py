@@ -353,7 +353,20 @@ _PRESCRIPTIVE_RE = re.compile(
     # is all it needs." The main clause is flat present tense and the mood is carried entirely
     # by the subordinate "if you want" — so a modal-only rule reads it as a claim about a watch
     # he is wearing. Same class, different grammar: an antecedent makes what follows hypothetical.
-    r"|\bif\s+(?:you|it|that|this|he)\b",
+    r"|\bif\s+(?:you|it|that|this|he)\b"
+    # THE DEONTIC FRAME — a recommendation asserted FLATLY, with no modal and no antecedent.
+    # The fourth stance shape, and the wave found both halves of it:
+    #
+    #     "You NEED the navy suit and dress shoes for that."
+    #     "A simple watch is ALL IT NEEDS."
+    #
+    # Both name something he is not wearing, which is the definition this function draws the
+    # line on, and both scored as CLAIMS because necessity reads grammatically like assertion.
+    # A gate counting them fires on a legitimate recommendation — the same failure as the modal
+    # and conditional arms, in the one register neither covers.
+    r"|\byou\s+(?:need|want|could\s+use|should\s+have)\b"
+    r"|\b(?:all|what)\s+(?:it|this|that)\s+needs\b"
+    r"|\bneeds?\s+(?:a|an|some|the)\b",
     re.I,
 )
 

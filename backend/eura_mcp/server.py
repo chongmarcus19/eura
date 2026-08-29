@@ -320,6 +320,7 @@ async def send_message(
     shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
     verdict_photo: str | None = None,
+    fail_vision: bool = False,
     photo_folder: str | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
@@ -544,6 +545,22 @@ async def send_message(
             #
             # So: catch, stamp the state the way prod stamps it, and CARRY ON into the turn.
             try:
+                # F2's INJECTED VISION FAILURE. The exit criterion needs a failed look
+                # CONVERSATIONALLY — a pack, four turns, a user waiting — and nothing in the
+                # registry could produce one: a ReasonerError is nondeterministic and
+                # `inject_verdict` sets a verdict rather than failing to get one.
+                #
+                # Raised HERE, at the same call the real failure raises from, so the injected
+                # path and the live path are the same path: the guard below catches it, stamps
+                # look_state with reasoner_failed, and the turn goes on to _look_repair. An
+                # injection that bypassed the guard would test the injection.
+                if fail_vision:
+                    from services.reasoner.phases import ReasonerError
+
+                    raise ReasonerError(
+                        "INJECTED vision failure (fail_vision=True) — verdict_block from "
+                        "gpt-4o missing keys: ['direction_read', 'aesthetic', 'mechanics']"
+                    )
                 _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
                     _photo_path,
                     user_uuid,

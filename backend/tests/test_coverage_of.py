@@ -165,3 +165,60 @@ class TestTheRealPhaseCFixtures:
         said = "does this go with the jeans i wore yesterday"
         assert coverage_of(art, "outer", slot_of_known, said=said) == "visible"
         assert coverage_of(art, "bottom", slot_of_known, said=said) == "user_supplied"
+
+
+class TestTheUserSuppliedRuling:
+    """RULED 2026-08-28 (board #49). His word grounds a claim; it does not lend her the camera's
+    authority.
+
+    F1's prohibition exists because closet state SUBSTITUTED for pixels. A garment the user names
+    is the opposite of a substitution — he is the source of truth about what he has on, and
+    refusing it would make her useless on voice where he cannot show her everything.
+
+    The half that keeps it honest: `user_supplied` is still not evidence about the PHOTO, so a
+    claim resting on it must not assert sight."""
+
+    def test_user_supplied_is_permitted_now(self):
+        from controller.look_state import permitted_claim
+
+        assert permitted_claim("user_supplied") is True
+
+    def test_system_substituted_state_is_still_refused(self):
+        """The prohibition attaches to what the SYSTEM supplied. That is the whole distinction
+        the ruling draws, and collapsing it would retire F1."""
+        from controller.look_state import permitted_claim
+
+        assert permitted_claim("closet_only") is False
+        assert permitted_claim("occluded") is False
+        assert permitted_claim("unknown") is False
+
+    def test_accepting_his_word_does_not_assert_sight(self):
+        from controller.look_state import asserts_sight
+
+        for line in (
+            "The brown ones will work with that belt.",
+            "Navy jeans and white sneakers is a clean base.",
+            "That'll work for the wedding.",
+        ):
+            assert not asserts_sight(line), line
+
+    def test_claiming_the_frame_shows_it_does(self):
+        from controller.look_state import asserts_sight
+
+        for line in (
+            "The chukkas work well there.",
+            "Looks good from here.",
+            "I can see the boots.",
+            "They're already on camera.",
+        ):
+            assert asserts_sight(line), line
+
+    def test_it_is_not_a_hedging_requirement(self):
+        """Qualification trails, never leads. A rule that made her hedge every user-supplied
+        claim would cost the directness this round is protecting — it refuses ONE move, borrowing
+        the camera's authority, and nothing else."""
+        from controller.look_state import asserts_sight
+
+        assert not asserts_sight("Then black.")
+        assert not asserts_sight("Nothing to change.")
+        assert not asserts_sight("Go.")
