@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChevronRight, MapPin, X } from "lucide-react-native";
+import Animated, { FadeIn, FadeOut, useReducedMotion } from "react-native-reanimated";
 
 import { AppText as Text } from "../ui/AppText";
 import type { CitySearchResult } from "../../services/api/user.service";
@@ -40,6 +41,7 @@ import { useTheme } from "../../theme/ThemeContext";
 
 export function WeatherLocationRow() {
   const { colors } = useTheme();
+  const reduceMotion = useReducedMotion();
 
   const [isOpen, setIsOpen] = useState(false);
 
@@ -93,17 +95,24 @@ export function WeatherLocationRow() {
           </Text>
         </View>
         <View className="flex-row items-center gap-1 flex-shrink ml-3">
-          {isLoading ? (
-            <ActivityIndicator size="small" color={colors.mutedForeground} />
-          ) : (
-            <Text
-              style={{ color: colors.mutedForeground }}
-              numberOfLines={1}
-              className="flex-shrink text-right"
-            >
-              {label || "Not set"}
-            </Text>
-          )}
+          <Animated.View
+            key={isLoading ? "loading" : label || "not-set"}
+            entering={FadeIn.duration(reduceMotion ? 1 : 170)}
+            exiting={FadeOut.duration(reduceMotion ? 1 : 110)}
+            className="flex-shrink"
+          >
+            {isLoading ? (
+              <ActivityIndicator size="small" color={colors.mutedForeground} />
+            ) : (
+              <Text
+                style={{ color: colors.mutedForeground }}
+                numberOfLines={1}
+                className="flex-shrink text-right"
+              >
+                {label || "Not set"}
+              </Text>
+            )}
+          </Animated.View>
           <ChevronRight size={18} color={colors.mutedForeground} />
         </View>
       </TouchableOpacity>

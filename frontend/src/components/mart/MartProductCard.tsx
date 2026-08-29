@@ -1,7 +1,16 @@
 import { AppText as Text } from "../ui/AppText";
-import React from "react";
-import { Pressable, TouchableOpacity, View } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
+import React, { useEffect, useRef } from "react";
+import { Pressable, StyleSheet, TouchableOpacity, View } from "react-native";
+import Animated, {
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { Heart, Image as ImageIcon, ThumbsDown, ThumbsUp } from "lucide-react-native";
 import { ProductImage } from "../ui/ProductImage";
 import { useTheme } from "../../theme/ThemeContext";
@@ -45,10 +54,67 @@ function MartProductCardImpl({
   onReact,
 }: MartProductCardProps) {
   const { colors } = useTheme();
+  const reduceMotion = useReducedMotion();
+  const bookmarkPop = useSharedValue(1);
+  const positivePop = useSharedValue(1);
+  const negativePop = useSharedValue(1);
+  const positiveSelection = useSharedValue(reaction === "positive" ? 1 : 0);
+  const negativeSelection = useSharedValue(reaction === "negative" ? 1 : 0);
+  const previousBookmark = useRef(isBookmarked);
+  const previousReaction = useRef(reaction);
+
+  useEffect(() => {
+    if (previousBookmark.current !== isBookmarked && !reduceMotion) {
+      bookmarkPop.value = withSequence(
+        withTiming(0.9, { duration: 70, easing: Easing.out(Easing.cubic) }),
+        withSpring(1.08, { damping: 13, stiffness: 240 }),
+        withTiming(1, { duration: 90, easing: Easing.out(Easing.cubic) }),
+      );
+    }
+    previousBookmark.current = isBookmarked;
+  }, [bookmarkPop, isBookmarked, reduceMotion]);
+
+  useEffect(() => {
+    positiveSelection.value = withTiming(reaction === "positive" ? 1 : 0, {
+      duration: reduceMotion ? 1 : 160,
+      easing: Easing.out(Easing.cubic),
+    });
+    negativeSelection.value = withTiming(reaction === "negative" ? 1 : 0, {
+      duration: reduceMotion ? 1 : 160,
+      easing: Easing.out(Easing.cubic),
+    });
+    if (previousReaction.current !== reaction && reaction && !reduceMotion) {
+      const target = reaction === "positive" ? positivePop : negativePop;
+      target.value = withSequence(
+        withTiming(0.92, { duration: 65, easing: Easing.out(Easing.cubic) }),
+        withSpring(1.07, { damping: 14, stiffness: 250 }),
+        withTiming(1, { duration: 85, easing: Easing.out(Easing.cubic) }),
+      );
+    }
+    previousReaction.current = reaction;
+  }, [negativePop, negativeSelection, positivePop, positiveSelection, reaction, reduceMotion]);
+
+  const bookmarkStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: bookmarkPop.value }],
+  }));
+  const positivePopStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: positivePop.value }],
+  }));
+  const negativePopStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: negativePop.value }],
+  }));
+  const positiveSelectionStyle = useAnimatedStyle(() => ({
+    opacity: positiveSelection.value,
+  }));
+  const negativeSelectionStyle = useAnimatedStyle(() => ({
+    opacity: negativeSelection.value,
+  }));
 
   return (
     <Animated.View
-      entering={FadeIn.delay(Math.min(index, 10) * 50)}
+      entering={
+        reduceMotion ? FadeIn.duration(120) : FadeIn.duration(180).delay(Math.min(index, 6) * 35)
+      }
       className="w-[48%]"
       style={{ marginBottom: isInLastRow ? 0 : 16 }}
     >
@@ -84,12 +150,14 @@ function MartProductCardImpl({
               isBookmarked ? `Remove ${item.title} from saved` : `Save ${item.title}`
             }
           >
-            <Heart
-              size={16}
-              color="#fff"
-              fill={isBookmarked ? "#ef4444" : "transparent"}
-              strokeWidth={isBookmarked ? 0 : 2}
-            />
+            <Animated.View style={bookmarkStyle}>
+              <Heart
+                size={16}
+                color="#fff"
+                fill={isBookmarked ? "#ef4444" : "transparent"}
+                strokeWidth={isBookmarked ? 0 : 2}
+              />
+            </Animated.View>
           </Pressable>
         </View>
 
@@ -108,13 +176,9 @@ function MartProductCardImpl({
                 disabled={isReacting || (!!reaction && !selected)}
                 className="w-8 h-8 rounded-full items-center justify-center"
                 style={{
-                  backgroundColor: selected
-                    ? isPositive
-                      ? colors.primary
-                      : colors.destructive
-                    : colors.secondary,
-                  borderWidth: selected ? 0 : 1,
-                  borderColor: colors.border,
+                  backgroundColor: colors.secondary,
+                  borderWidth: 1,
+                  borderColor: selected ? "transparent" : colors.border,
                 }}
                 hitSlop={8}
                 accessibilityRole="button"
@@ -130,19 +194,32 @@ function MartProductCardImpl({
                   selected,
                 }}
               >
-                {isPositive ? (
-                  <ThumbsUp
-                    size={15}
-                    color={selected ? colors.primaryForeground : colors.foreground}
-                    fill={selected ? colors.primaryForeground : "transparent"}
-                  />
-                ) : (
-                  <ThumbsDown
-                    size={15}
-                    color={selected ? "#fff" : colors.foreground}
-                    fill={selected ? "#fff" : "transparent"}
-                  />
-                )}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFillObject,
+                    {
+                      borderRadius: 999,
+                      backgroundColor: isPositive ? colors.primary : colors.destructive,
+                    },
+                    isPositive ? positiveSelectionStyle : negativeSelectionStyle,
+                  ]}
+                />
+                <Animated.View style={isPositive ? positivePopStyle : negativePopStyle}>
+                  {isPositive ? (
+                    <ThumbsUp
+                      size={15}
+                      color={selected ? colors.primaryForeground : colors.foreground}
+                      fill={selected ? colors.primaryForeground : "transparent"}
+                    />
+                  ) : (
+                    <ThumbsDown
+                      size={15}
+                      color={selected ? "#fff" : colors.foreground}
+                      fill={selected ? "#fff" : "transparent"}
+                    />
+                  )}
+                </Animated.View>
               </Pressable>
             );
           })}

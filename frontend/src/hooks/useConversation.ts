@@ -109,7 +109,11 @@ export function useConversation(): UseConversationReturn {
       // Replace temp user message with real one, add assistant message(s)
       setMessages((prev) => {
         const withoutTemp = prev.filter((m) => m.id !== tempId);
-        const msgs = [result.userMessage, result.assistantMessage];
+        // Keep the optimistic user's key stable when server truth replaces its
+        // fields. Remounting the same bubble under the server ID made it replay
+        // its entrance motion before Eura's reply appeared.
+        const stableUserMessage = { ...result.userMessage, id: tempId };
+        const msgs = [stableUserMessage, result.assistantMessage];
         if (result.extraMessages) {
           msgs.push(...result.extraMessages);
         }

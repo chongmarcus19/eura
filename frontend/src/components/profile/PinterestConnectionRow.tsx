@@ -3,6 +3,12 @@ import { Alert, Linking, Modal, ScrollView, TouchableOpacity, View } from "react
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import { ChevronRight } from "lucide-react-native";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  useReducedMotion,
+} from "react-native-reanimated";
 
 import { AppText as Text } from "../ui/AppText";
 import { HangerLoader } from "../ui/HangerLoader";
@@ -28,6 +34,7 @@ const MAX_BOARDS = 5;
  */
 export function PinterestConnectionRow() {
   const { colors } = useTheme();
+  const reduceMotion = useReducedMotion();
   const [isConnected, setIsConnected] = useState<boolean | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
 
@@ -154,61 +161,74 @@ export function PinterestConnectionRow() {
 
   return (
     <>
-      {isConnected ? (
-        <View
-          style={{ backgroundColor: colors.secondary }}
-          className="flex-row items-center justify-between p-4 rounded-xl"
-        >
-          <View className="flex-1">
-            <Text style={{ color: colors.foreground }} className="font-medium">
-              Pinterest
-            </Text>
-            <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
-              Connected
-            </Text>
-          </View>
-          <TouchableOpacity
-            onPress={handleDisconnect}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Disconnect Pinterest"
+      <Animated.View
+        key={isConnected ? "connected" : "disconnected"}
+        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
+        exiting={FadeOut.duration(reduceMotion ? 1 : 120)}
+        layout={LinearTransition.duration(reduceMotion ? 1 : 180)}
+      >
+        {isConnected ? (
+          <View
+            style={{ backgroundColor: colors.secondary }}
+            className="flex-row items-center justify-between p-4 rounded-xl"
           >
-            <Text style={{ color: colors.destructive }} className="font-medium text-sm">
-              Disconnect
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <TouchableOpacity
-          onPress={handleConnect}
-          disabled={isConnecting}
-          style={{
-            backgroundColor: withAlpha(colors.primary, 0.08),
-            borderWidth: 1,
-            borderColor: withAlpha(colors.primary, 0.19),
-            opacity: isConnecting ? 0.6 : 1,
-          }}
-          className="flex-row items-center p-4 rounded-xl"
-          accessibilityRole="button"
-          accessibilityLabel="Connect Pinterest"
-          accessibilityHint="Jumpstart your style profile from your pins"
-          accessibilityState={{ disabled: isConnecting }}
-        >
-          <View className="flex-1">
-            <Text style={{ color: colors.foreground }} className="font-medium">
-              Connect Pinterest
-            </Text>
-            <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
-              Jumpstart your style profile from your pins
-            </Text>
+            <View className="flex-1">
+              <Text style={{ color: colors.foreground }} className="font-medium">
+                Pinterest
+              </Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
+                Connected
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={handleDisconnect}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Disconnect Pinterest"
+            >
+              <Text style={{ color: colors.destructive }} className="font-medium text-sm">
+                Disconnect
+              </Text>
+            </TouchableOpacity>
           </View>
-          {isConnecting ? (
-            <HangerLoader size={20} color={colors.primary} />
-          ) : (
-            <ChevronRight size={20} color={colors.primary} />
-          )}
-        </TouchableOpacity>
-      )}
+        ) : (
+          <TouchableOpacity
+            onPress={handleConnect}
+            disabled={isConnecting}
+            style={{
+              backgroundColor: withAlpha(colors.primary, 0.08),
+              borderWidth: 1,
+              borderColor: withAlpha(colors.primary, 0.19),
+              opacity: isConnecting ? 0.6 : 1,
+            }}
+            className="flex-row items-center p-4 rounded-xl"
+            accessibilityRole="button"
+            accessibilityLabel="Connect Pinterest"
+            accessibilityHint="Jumpstart your style profile from your pins"
+            accessibilityState={{ disabled: isConnecting }}
+          >
+            <View className="flex-1">
+              <Text style={{ color: colors.foreground }} className="font-medium">
+                Connect Pinterest
+              </Text>
+              <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
+                Jumpstart your style profile from your pins
+              </Text>
+            </View>
+            <Animated.View
+              key={isConnecting ? "connecting" : "ready"}
+              entering={FadeIn.duration(reduceMotion ? 1 : 150)}
+              exiting={FadeOut.duration(reduceMotion ? 1 : 100)}
+            >
+              {isConnecting ? (
+                <HangerLoader size={20} color={colors.primary} />
+              ) : (
+                <ChevronRight size={20} color={colors.primary} />
+              )}
+            </Animated.View>
+          </TouchableOpacity>
+        )}
+      </Animated.View>
 
       <Modal
         visible={showBoardPicker}

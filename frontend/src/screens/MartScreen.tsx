@@ -15,13 +15,14 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
 import { Image } from "expo-image";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { MartSkeleton } from "../components/Skeleton";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ExternalLink,
   AlertCircle,
@@ -41,7 +42,10 @@ import Animated, {
   FadeInDown,
   FadeOut,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  runOnJS,
+  withDelay,
   withSequence,
   withTiming,
 } from "react-native-reanimated";
@@ -103,6 +107,8 @@ export function MartScreen() {
   const { user } = useAuth();
   const { colors } = useTheme();
   const isFocused = useIsFocused();
+  const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
 
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
@@ -211,6 +217,100 @@ export function MartScreen() {
     opacity: 1 - feedbackLauncherPress.value * 0.12,
     transform: [{ scale: 1 - feedbackLauncherPress.value * 0.06 }],
   }));
+
+  const feedbackSheetProgress = useSharedValue(0);
+  const feedbackBackdropStyle = useAnimatedStyle(() => ({
+    opacity: feedbackSheetProgress.value,
+  }));
+  const feedbackSheetStyle = useAnimatedStyle(() => ({
+    opacity: 0.96 + feedbackSheetProgress.value * 0.04,
+    transform: [{ translateY: (1 - feedbackSheetProgress.value) * 20 }],
+  }));
+
+  const martTabX = useSharedValue(0);
+  const martTabWidth = useSharedValue(0);
+  const martContentProgress = useSharedValue(1);
+  const martTabLayoutsRef = useRef<
+    Partial<Record<"forYou" | "saved", { x: number; width: number }>>
+  >({});
+  const martTabIndicatorStyle = useAnimatedStyle(() => ({
+    left: martTabX.value,
+    width: martTabWidth.value,
+  }));
+  const martContentStyle = useAnimatedStyle(() => ({
+    opacity: 0.68 + martContentProgress.value * 0.32,
+  }));
+
+  const detailImageProgress = useSharedValue(0);
+  const detailMetadataProgress = useSharedValue(0);
+  const detailImageStyle = useAnimatedStyle(() => ({
+    opacity: 0.92 + detailImageProgress.value * 0.08,
+    transform: [{ scale: 0.985 + detailImageProgress.value * 0.015 }],
+  }));
+  const detailMetadataStyle = useAnimatedStyle(() => ({
+    opacity: detailMetadataProgress.value,
+    transform: [{ translateY: (1 - detailMetadataProgress.value) * 6 }],
+  }));
+
+  useEffect(() => {
+    const layout = martTabLayoutsRef.current[showSaved ? "saved" : "forYou"];
+    if (layout) {
+      martTabX.value = withTiming(layout.x, {
+        duration: reduceMotion ? 1 : 190,
+        easing: Easing.out(Easing.cubic),
+      });
+      martTabWidth.value = withTiming(layout.width, {
+        duration: reduceMotion ? 1 : 190,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+    if (!showSaved || !isSavedLoading) {
+      martContentProgress.value = 0;
+      martContentProgress.value = withTiming(1, {
+        duration: reduceMotion ? 1 : 160,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+  }, [isSavedLoading, martContentProgress, martTabWidth, martTabX, reduceMotion, showSaved]);
+
+  useEffect(() => {
+    if (!showFeedbackComposer) return;
+    feedbackSheetProgress.value = 0;
+    feedbackSheetProgress.value = withTiming(1, {
+      duration: reduceMotion ? 1 : 240,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [feedbackSheetProgress, reduceMotion, showFeedbackComposer]);
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    detailImageProgress.value = 0;
+    detailMetadataProgress.value = 0;
+    detailImageProgress.value = withTiming(1, {
+      duration: reduceMotion ? 1 : 220,
+      easing: Easing.out(Easing.cubic),
+    });
+    detailMetadataProgress.value = withDelay(
+      reduceMotion ? 0 : 45,
+      withTiming(1, {
+        duration: reduceMotion ? 1 : 190,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [detailImageProgress, detailMetadataProgress, reduceMotion, selectedItem]);
+
+  const handleMartTabLayout = useCallback(
+    (tab: "forYou" | "saved", event: LayoutChangeEvent) => {
+      const { x, width } = event.nativeEvent.layout;
+      martTabLayoutsRef.current[tab] = { x, width };
+      const isSelected = tab === (showSaved ? "saved" : "forYou");
+      if (isSelected && martTabWidth.value === 0) {
+        martTabX.value = x;
+        martTabWidth.value = width;
+      }
+    },
+    [martTabWidth, martTabX, showSaved],
+  );
 
   useEffect(
     () => () => {
@@ -753,11 +853,24 @@ export function MartScreen() {
     [feedbackStatus],
   );
 
+  const finishFeedbackComposerClose = useCallback(() => {
+    setShowFeedbackComposer(false);
+  }, []);
+
   const closeFeedbackComposer = useCallback(() => {
     Keyboard.dismiss();
     setIsFeedbackFocused(false);
-    setShowFeedbackComposer(false);
-  }, []);
+    feedbackSheetProgress.value = withTiming(
+      0,
+      {
+        duration: reduceMotion ? 1 : 180,
+        easing: Easing.in(Easing.cubic),
+      },
+      (finished) => {
+        if (finished) runOnJS(finishFeedbackComposerClose)();
+      },
+    );
+  }, [feedbackSheetProgress, finishFeedbackComposerClose, reduceMotion]);
 
   const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const isPulling = event.nativeEvent.contentOffset.y < -8;
@@ -786,10 +899,28 @@ export function MartScreen() {
     }
   }, []);
 
-  // Modal close
-  const handleModalClose = useCallback(() => {
+  const finishModalClose = useCallback(() => {
     setSelectedItem(null);
   }, []);
+
+  // Let the detail contents settle back before the native sheet leaves. The
+  // distance is deliberately tiny so the gesture still feels owned by iOS.
+  const handleModalClose = useCallback(() => {
+    detailImageProgress.value = withTiming(0, {
+      duration: reduceMotion ? 1 : 140,
+      easing: Easing.in(Easing.cubic),
+    });
+    detailMetadataProgress.value = withTiming(
+      0,
+      {
+        duration: reduceMotion ? 1 : 120,
+        easing: Easing.in(Easing.cubic),
+      },
+      (finished) => {
+        if (finished) runOnJS(finishModalClose)();
+      },
+    );
+  }, [detailImageProgress, detailMetadataProgress, finishModalClose, reduceMotion]);
 
   // Render a single product card
   //
@@ -1081,11 +1212,11 @@ export function MartScreen() {
 
           {/* Feed / Saved toggle */}
           <View className="flex-row items-center justify-between mt-2">
-            <View className="flex-row gap-3">
+            <View className="flex-row gap-3 relative">
               <TouchableOpacity
                 onPress={() => setShowSaved(false)}
                 className="pb-2"
-                style={{ borderBottomWidth: showSaved ? 0 : 2, borderBottomColor: colors.primary }}
+                onLayout={(event) => handleMartTabLayout("forYou", event)}
                 accessibilityRole="tab"
                 accessibilityLabel="For You"
                 accessibilityState={{ selected: !showSaved }}
@@ -1103,10 +1234,7 @@ export function MartScreen() {
                   fetchSavedItems();
                 }}
                 className="pb-2"
-                style={{
-                  borderBottomWidth: showSaved ? 2 : 0,
-                  borderBottomColor: colors.cosmicPlum,
-                }}
+                onLayout={(event) => handleMartTabLayout("saved", event)}
                 accessibilityRole="tab"
                 accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
                 accessibilityState={{ selected: showSaved }}
@@ -1118,6 +1246,19 @@ export function MartScreen() {
                   Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ""}
                 </Text>
               </TouchableOpacity>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  {
+                    position: "absolute",
+                    bottom: 0,
+                    height: 2,
+                    borderRadius: 1,
+                    backgroundColor: showSaved ? colors.cosmicPlum : colors.primary,
+                  },
+                  martTabIndicatorStyle,
+                ]}
+              />
             </View>
             <TouchableOpacity
               onPress={() => setShowMartInfo(true)}
@@ -1233,41 +1374,48 @@ export function MartScreen() {
           !(showSaved && isSavedLoading) &&
           !error &&
           filteredItems.length > 0 && (
-            <FlatList
-              data={filteredItems}
-              renderItem={renderItem}
-              // No index. Including it re-keyed every card after a removal, forcing a
-              // remount of the rest of the grid — which is precisely what un-hearting in
-              // the Saved view did. filteredItems dedupes so this stays unique.
-              keyExtractor={martKeyExtractor}
-              numColumns={2}
-              columnWrapperStyle={{ justifyContent: "space-between" }}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}
-              showsVerticalScrollIndicator={false}
-              ListHeaderComponent={showSaved ? null : renderHeader()}
-              ListFooterComponent={footerElement}
-              onEndReached={showSaved ? undefined : loadNextPage}
-              onEndReachedThreshold={0.5}
-              // Batch tuning only. Deliberately NOT removeClippedSubviews: on iOS it
-              // blanks cells when combined with a Reanimated Animated.View wrapping an
-              // expo-image, which is exactly what MartProductCard is. initialNumToRender
-              // is 10 rather than 6 because numColumns={2} makes 6 only three rows.
-              initialNumToRender={10}
-              maxToRenderPerBatch={6}
-              windowSize={7}
-              viewabilityConfig={viewabilityConfig}
-              onViewableItemsChanged={onViewableItemsChanged}
-              onScroll={handleFeedScroll}
-              scrollEventThrottle={16}
-              refreshControl={
-                <RefreshControl
-                  refreshing={isRefreshing}
-                  onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true, true))}
-                  tintColor="transparent"
-                  colors={["transparent"]}
-                />
-              }
-            />
+            <Animated.View style={[{ flex: 1 }, martContentStyle]}>
+              <FlatList
+                style={{ flex: 1 }}
+                data={filteredItems}
+                renderItem={renderItem}
+                // No index. Including it re-keyed every card after a removal, forcing a
+                // remount of the rest of the grid — which is precisely what un-hearting in
+                // the Saved view did. filteredItems dedupes so this stays unique.
+                keyExtractor={martKeyExtractor}
+                numColumns={2}
+                columnWrapperStyle={{ justifyContent: "space-between" }}
+                contentContainerStyle={{
+                  paddingHorizontal: 16,
+                  paddingTop: 16,
+                  paddingBottom: 0,
+                }}
+                showsVerticalScrollIndicator={false}
+                ListHeaderComponent={showSaved ? null : renderHeader()}
+                ListFooterComponent={footerElement}
+                onEndReached={showSaved ? undefined : loadNextPage}
+                onEndReachedThreshold={0.5}
+                // Batch tuning only. Deliberately NOT removeClippedSubviews: on iOS it
+                // blanks cells when combined with a Reanimated Animated.View wrapping an
+                // expo-image, which is exactly what MartProductCard is. initialNumToRender
+                // is 10 rather than 6 because numColumns={2} makes 6 only three rows.
+                initialNumToRender={10}
+                maxToRenderPerBatch={6}
+                windowSize={7}
+                viewabilityConfig={viewabilityConfig}
+                onViewableItemsChanged={onViewableItemsChanged}
+                onScroll={handleFeedScroll}
+                scrollEventThrottle={16}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={isRefreshing}
+                    onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true, true))}
+                    tintColor="transparent"
+                    colors={["transparent"]}
+                  />
+                }
+              />
+            </Animated.View>
           )}
 
         {/* Written Eura entry point. This sheet intentionally owns the ordinary
@@ -1276,7 +1424,7 @@ export function MartScreen() {
         <Modal
           visible={showFeedbackComposer}
           transparent
-          animationType="slide"
+          animationType="none"
           presentationStyle="overFullScreen"
           statusBarTranslucent
           onRequestClose={closeFeedbackComposer}
@@ -1285,208 +1433,218 @@ export function MartScreen() {
             behavior={Platform.OS === "ios" ? "padding" : undefined}
             style={{ flex: 1, justifyContent: "flex-end" }}
           >
-            <Pressable
-              onPress={closeFeedbackComposer}
-              accessibilityRole="button"
-              accessibilityLabel="Close written feedback"
-              style={{
-                position: "absolute",
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0,
-                backgroundColor: "rgba(20, 18, 14, 0.38)",
-              }}
-            />
-            <SafeAreaView
-              edges={["bottom"]}
-              style={{
-                backgroundColor: colors.card,
-                borderTopLeftRadius: 22,
-                borderTopRightRadius: 22,
-                borderColor: colors.border,
-                borderWidth: 1,
-                maxHeight: "72%",
-              }}
+            <Animated.View
+              pointerEvents="box-none"
+              style={[
+                {
+                  position: "absolute",
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: 0,
+                  backgroundColor: "rgba(20, 18, 14, 0.38)",
+                },
+                feedbackBackdropStyle,
+              ]}
             >
-              <View className="px-5 pt-5 pb-5">
-                <View className="flex-row items-center gap-3">
-                  <EuraOrbMark size={30} />
-                  <View className="flex-1">
-                    <Text
-                      accessibilityRole="header"
-                      style={{ color: colors.foreground }}
-                      className="text-lg font-semibold"
-                    >
-                      Tell Eura anything
-                    </Text>
-                    <Text
-                      style={{ color: colors.mutedForeground }}
-                      className="text-xs leading-4 mt-0.5"
-                    >
-                      She&apos;ll use it to shape future Mart picks.
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={closeFeedbackComposer}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close"
-                    hitSlop={8}
-                    className="w-9 h-9 items-center justify-center"
-                  >
-                    <X size={20} color={colors.mutedForeground} />
-                  </TouchableOpacity>
-                </View>
-
-                <Animated.View
-                  style={[
-                    feedbackInteractionStyle,
-                    {
-                      borderWidth: 1,
-                      borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
-                      backgroundColor: withAlpha(colors.foreground, 0.035),
-                      borderRadius: 14,
-                      paddingLeft: 13,
-                      paddingRight: 7,
-                      paddingVertical: 6,
-                      marginTop: 16,
-                    },
-                  ]}
-                  className="relative flex-row items-end gap-2"
-                >
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      feedbackFocusStyle,
-                      {
-                        backgroundColor: withAlpha(colors.primary, 0.045),
-                        borderWidth: 1,
-                        borderColor: colors.primary,
-                        borderRadius: 14,
-                        position: "absolute",
-                        top: -1,
-                        right: -1,
-                        bottom: -1,
-                        left: -1,
-                      },
-                    ]}
-                  />
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      feedbackSuccessGlowStyle,
-                      {
-                        borderWidth: 2,
-                        borderColor: colors.southernGold,
-                        borderRadius: 14,
-                        position: "absolute",
-                        top: -1,
-                        right: -1,
-                        bottom: -1,
-                        left: -1,
-                      },
-                    ]}
-                  />
-                  <TextInput
-                    value={feedbackText}
-                    onChangeText={handleFeedbackTextChange}
-                    onFocus={() => setIsFeedbackFocused(true)}
-                    onBlur={() => setIsFeedbackFocused(false)}
-                    placeholder="Tell Eura anything…"
-                    placeholderTextColor={colors.mutedForeground}
-                    multiline
-                    maxLength={500}
-                    editable={!isSubmittingFeedback}
-                    style={{
-                      color: colors.foreground,
-                      flex: 1,
-                      paddingHorizontal: 0,
-                      paddingTop: 8,
-                      paddingBottom: 8,
-                      minHeight: 44,
-                      maxHeight: 112,
-                      textAlignVertical: "top",
-                    }}
-                    accessibilityLabel="Tell Eura anything to shape your Mart"
-                  />
-                  <TouchableOpacity
-                    onPress={handleFeedbackSubmit}
-                    disabled={!feedbackText.trim() || isSubmittingFeedback}
-                    style={{
-                      backgroundColor:
-                        feedbackStatus === "success"
-                          ? colors.southernGold
-                          : feedbackText.trim() && !isSubmittingFeedback
-                            ? colors.foreground
-                            : colors.muted,
-                    }}
-                    className="w-9 h-9 rounded-full items-center justify-center"
-                    accessibilityRole="button"
-                    accessibilityLabel="Send feedback"
-                    accessibilityState={{
-                      disabled: !feedbackText.trim() || isSubmittingFeedback,
-                    }}
-                  >
-                    {isSubmittingFeedback ? (
-                      <HangerLoader size={16} color={colors.background} />
-                    ) : feedbackStatus === "success" ? (
-                      <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
-                    ) : (
-                      <Send
-                        size={16}
-                        color={feedbackText.trim() ? colors.background : colors.mutedForeground}
-                      />
-                    )}
-                  </TouchableOpacity>
-                </Animated.View>
-
-                {feedbackStatus === "success" && feedbackReply ? (
-                  <Animated.View
-                    entering={FadeInDown.duration(280)}
-                    exiting={FadeOut.duration(180)}
-                    accessibilityRole="alert"
-                    accessibilityLiveRegion="polite"
-                    style={{
-                      backgroundColor: withAlpha(colors.primary, 0.12),
-                      borderColor: withAlpha(colors.primary, 0.32),
-                      borderWidth: 1,
-                    }}
-                    className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
-                  >
-                    <View
-                      style={{ backgroundColor: colors.southernGold }}
-                      className="w-6 h-6 rounded-full items-center justify-center"
-                    >
-                      <Check size={15} color={colors.southernGoldForeground} strokeWidth={3} />
+              <Pressable
+                onPress={closeFeedbackComposer}
+                accessibilityRole="button"
+                accessibilityLabel="Close written feedback"
+                style={{ flex: 1 }}
+              />
+            </Animated.View>
+            <Animated.View style={feedbackSheetStyle}>
+              <SafeAreaView
+                edges={[]}
+                style={{
+                  backgroundColor: colors.card,
+                  borderTopLeftRadius: 22,
+                  borderTopRightRadius: 22,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                }}
+              >
+                <View style={{ paddingBottom: Math.max(insets.bottom, 20) }} className="px-5 pt-5">
+                  <View className="flex-row items-center gap-3">
+                    <EuraOrbMark size={30} />
+                    <View className="flex-1">
+                      <Text
+                        accessibilityRole="header"
+                        style={{ color: colors.foreground }}
+                        className="text-lg font-semibold"
+                      >
+                        Tell Eura anything
+                      </Text>
+                      <Text
+                        style={{ color: colors.mutedForeground }}
+                        className="text-xs leading-4 mt-0.5"
+                      >
+                        She&apos;ll use it to shape future Mart picks.
+                      </Text>
                     </View>
-                    <Text
-                      style={{ color: colors.foreground }}
-                      className="text-sm font-medium flex-1"
+                    <TouchableOpacity
+                      onPress={closeFeedbackComposer}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close"
+                      hitSlop={8}
+                      className="w-9 h-9 items-center justify-center"
                     >
-                      {feedbackReply}
-                    </Text>
-                  </Animated.View>
-                ) : null}
-                {feedbackStatus === "error" && feedbackError ? (
+                      <X size={20} color={colors.mutedForeground} />
+                    </TouchableOpacity>
+                  </View>
+
                   <Animated.View
-                    entering={FadeInDown.duration(220)}
-                    accessibilityRole="alert"
-                    accessibilityLiveRegion="assertive"
-                    style={{
-                      backgroundColor: withAlpha(colors.destructive, 0.1),
-                      borderColor: withAlpha(colors.destructive, 0.32),
-                      borderWidth: 1,
-                    }}
-                    className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+                    style={[
+                      feedbackInteractionStyle,
+                      {
+                        borderWidth: 1,
+                        borderColor:
+                          feedbackStatus === "error" ? colors.destructive : colors.border,
+                        backgroundColor: withAlpha(colors.foreground, 0.035),
+                        borderRadius: 14,
+                        paddingLeft: 13,
+                        paddingRight: 7,
+                        paddingVertical: 6,
+                        marginTop: 16,
+                      },
+                    ]}
+                    className="relative flex-row items-end gap-2"
                   >
-                    <AlertCircle size={17} color={colors.destructive} />
-                    <Text style={{ color: colors.destructive }} className="text-sm flex-1">
-                      {feedbackError}
-                    </Text>
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        feedbackFocusStyle,
+                        {
+                          backgroundColor: withAlpha(colors.primary, 0.045),
+                          borderWidth: 1,
+                          borderColor: colors.primary,
+                          borderRadius: 14,
+                          position: "absolute",
+                          top: -1,
+                          right: -1,
+                          bottom: -1,
+                          left: -1,
+                        },
+                      ]}
+                    />
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        feedbackSuccessGlowStyle,
+                        {
+                          borderWidth: 2,
+                          borderColor: colors.southernGold,
+                          borderRadius: 14,
+                          position: "absolute",
+                          top: -1,
+                          right: -1,
+                          bottom: -1,
+                          left: -1,
+                        },
+                      ]}
+                    />
+                    <TextInput
+                      value={feedbackText}
+                      onChangeText={handleFeedbackTextChange}
+                      onFocus={() => setIsFeedbackFocused(true)}
+                      onBlur={() => setIsFeedbackFocused(false)}
+                      placeholder="Tell Eura anything…"
+                      placeholderTextColor={colors.mutedForeground}
+                      multiline
+                      maxLength={500}
+                      editable={!isSubmittingFeedback}
+                      style={{
+                        color: colors.foreground,
+                        flex: 1,
+                        paddingHorizontal: 0,
+                        paddingTop: 8,
+                        paddingBottom: 8,
+                        minHeight: 44,
+                        maxHeight: 112,
+                        textAlignVertical: "top",
+                      }}
+                      accessibilityLabel="Tell Eura anything to shape your Mart"
+                    />
+                    <TouchableOpacity
+                      onPress={handleFeedbackSubmit}
+                      disabled={!feedbackText.trim() || isSubmittingFeedback}
+                      style={{
+                        backgroundColor:
+                          feedbackStatus === "success"
+                            ? colors.southernGold
+                            : feedbackText.trim() && !isSubmittingFeedback
+                              ? colors.foreground
+                              : colors.muted,
+                      }}
+                      className="w-9 h-9 rounded-full items-center justify-center"
+                      accessibilityRole="button"
+                      accessibilityLabel="Send feedback"
+                      accessibilityState={{
+                        disabled: !feedbackText.trim() || isSubmittingFeedback,
+                      }}
+                    >
+                      {isSubmittingFeedback ? (
+                        <HangerLoader size={16} color={colors.background} />
+                      ) : feedbackStatus === "success" ? (
+                        <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
+                      ) : (
+                        <Send
+                          size={16}
+                          color={feedbackText.trim() ? colors.background : colors.mutedForeground}
+                        />
+                      )}
+                    </TouchableOpacity>
                   </Animated.View>
-                ) : null}
-              </View>
-            </SafeAreaView>
+
+                  {feedbackStatus === "success" && feedbackReply ? (
+                    <Animated.View
+                      entering={FadeInDown.duration(280)}
+                      exiting={FadeOut.duration(180)}
+                      accessibilityRole="alert"
+                      accessibilityLiveRegion="polite"
+                      style={{
+                        backgroundColor: withAlpha(colors.primary, 0.12),
+                        borderColor: withAlpha(colors.primary, 0.32),
+                        borderWidth: 1,
+                      }}
+                      className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+                    >
+                      <View
+                        style={{ backgroundColor: colors.southernGold }}
+                        className="w-6 h-6 rounded-full items-center justify-center"
+                      >
+                        <Check size={15} color={colors.southernGoldForeground} strokeWidth={3} />
+                      </View>
+                      <Text
+                        style={{ color: colors.foreground }}
+                        className="text-sm font-medium flex-1"
+                      >
+                        {feedbackReply}
+                      </Text>
+                    </Animated.View>
+                  ) : null}
+                  {feedbackStatus === "error" && feedbackError ? (
+                    <Animated.View
+                      entering={FadeInDown.duration(220)}
+                      accessibilityRole="alert"
+                      accessibilityLiveRegion="assertive"
+                      style={{
+                        backgroundColor: withAlpha(colors.destructive, 0.1),
+                        borderColor: withAlpha(colors.destructive, 0.32),
+                        borderWidth: 1,
+                      }}
+                      className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+                    >
+                      <AlertCircle size={17} color={colors.destructive} />
+                      <Text style={{ color: colors.destructive }} className="text-sm flex-1">
+                        {feedbackError}
+                      </Text>
+                    </Animated.View>
+                  ) : null}
+                </View>
+              </SafeAreaView>
+            </Animated.View>
           </KeyboardAvoidingView>
         </Modal>
 
@@ -1690,8 +1848,8 @@ export function MartScreen() {
             <View className="flex-1 px-4">
               {/* Large product image — flexes to the available sheet height so the
                   fixed detail layout works across screen sizes without scrolling. */}
-              <View
-                style={{ backgroundColor: colors.secondary, minHeight: 0 }}
+              <Animated.View
+                style={[{ backgroundColor: colors.secondary, minHeight: 0 }, detailImageStyle]}
                 className="flex-1 rounded-2xl overflow-hidden mb-4 items-center justify-center"
               >
                 {selectedItem?.image_url ? (
@@ -1718,110 +1876,116 @@ export function MartScreen() {
                     />
                   </Pressable>
                 )}
-              </View>
+              </Animated.View>
 
-              {selectedItem && (
-                <View className="flex-row gap-2 mb-4">
-                  {(["positive", "negative"] as const).map((signal) => {
-                    const reaction = reactionsByProductId[selectedItem.product_id];
-                    const isReacting = reactingIds.has(selectedItem.product_id);
-                    const selected = reaction === signal;
-                    const isPositive = signal === "positive";
-                    return (
-                      <Pressable
-                        key={signal}
-                        onPress={() => handleReaction(selectedItem, signal)}
-                        disabled={isReacting || (!!reaction && !selected)}
-                        className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
-                        style={{
-                          backgroundColor: selected
-                            ? isPositive
-                              ? colors.primary
-                              : colors.destructive
-                            : colors.secondary,
-                          borderWidth: selected ? 0 : 1,
-                          borderColor: colors.border,
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          selected
-                            ? "Undo this reaction"
-                            : isPositive
-                              ? "Show me more like this"
-                              : "Mark this item not for me"
-                        }
-                        accessibilityState={{
-                          disabled: isReacting || (!!reaction && !selected),
-                          selected,
-                        }}
-                      >
-                        {isPositive ? (
-                          <ThumbsUp
-                            size={16}
-                            color={selected ? colors.primaryForeground : colors.foreground}
-                            fill={selected ? colors.primaryForeground : "transparent"}
-                          />
-                        ) : (
-                          <ThumbsDown
-                            size={16}
-                            color={selected ? "#fff" : colors.foreground}
-                            fill={selected ? "#fff" : "transparent"}
-                          />
-                        )}
-                        <Text
+              <Animated.View style={detailMetadataStyle}>
+                {selectedItem && (
+                  <View className="flex-row gap-2 mb-4">
+                    {(["positive", "negative"] as const).map((signal) => {
+                      const reaction = reactionsByProductId[selectedItem.product_id];
+                      const isReacting = reactingIds.has(selectedItem.product_id);
+                      const selected = reaction === signal;
+                      const isPositive = signal === "positive";
+                      return (
+                        <Pressable
+                          key={signal}
+                          onPress={() => handleReaction(selectedItem, signal)}
+                          disabled={isReacting || (!!reaction && !selected)}
+                          className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
                           style={{
-                            color: selected
+                            backgroundColor: selected
                               ? isPositive
-                                ? colors.primaryForeground
-                                : "#fff"
-                              : colors.foreground,
+                                ? colors.primary
+                                : colors.destructive
+                              : colors.secondary,
+                            borderWidth: selected ? 0 : 1,
+                            borderColor: colors.border,
                           }}
-                          className="text-sm font-semibold"
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            selected
+                              ? "Undo this reaction"
+                              : isPositive
+                                ? "Show me more like this"
+                                : "Mark this item not for me"
+                          }
+                          accessibilityState={{
+                            disabled: isReacting || (!!reaction && !selected),
+                            selected,
+                          }}
                         >
-                          {isPositive ? "More like this" : "Not for me"}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
+                          {isPositive ? (
+                            <ThumbsUp
+                              size={16}
+                              color={selected ? colors.primaryForeground : colors.foreground}
+                              fill={selected ? colors.primaryForeground : "transparent"}
+                            />
+                          ) : (
+                            <ThumbsDown
+                              size={16}
+                              color={selected ? "#fff" : colors.foreground}
+                              fill={selected ? "#fff" : "transparent"}
+                            />
+                          )}
+                          <Text
+                            style={{
+                              color: selected
+                                ? isPositive
+                                  ? colors.primaryForeground
+                                  : "#fff"
+                                : colors.foreground,
+                            }}
+                            className="text-sm font-semibold"
+                          >
+                            {isPositive ? "More like this" : "Not for me"}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
 
-              {/* Brand / Title / Price */}
-              <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                {selectedItem?.brand}
-              </Text>
-              <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-1">
-                {selectedItem?.title}
-              </Text>
-              <Text style={{ color: colors.foreground }} className="text-lg font-bold mt-1">
-                {selectedItem?.price}
-              </Text>
+                {/* Brand / Title / Price */}
+                <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                  {selectedItem?.brand}
+                </Text>
+                <Text style={{ color: colors.foreground }} className="text-xl font-semibold mt-1">
+                  {selectedItem?.title}
+                </Text>
+                <Text style={{ color: colors.foreground }} className="text-lg font-bold mt-1">
+                  {selectedItem?.price}
+                </Text>
 
-              {/* Gap info — composed from structured fields */}
-              {FeatureFlags.ENABLE_MART_DETAIL_RATIONALE && selectedItem && (
-                <View
-                  style={{ backgroundColor: colors.secondary }}
-                  className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
-                >
-                  <Target size={18} color={colors.primary} />
-                  <Text style={{ color: colors.foreground }} className="flex-1">
-                    {getDetailText(selectedItem)}
-                  </Text>
-                </View>
-              )}
+                {/* Gap info — composed from structured fields */}
+                {FeatureFlags.ENABLE_MART_DETAIL_RATIONALE && selectedItem && (
+                  <View
+                    style={{ backgroundColor: colors.secondary }}
+                    className="mt-4 p-4 rounded-xl flex-row items-center gap-2"
+                  >
+                    <Target size={18} color={colors.primary} />
+                    <Text style={{ color: colors.foreground }} className="flex-1">
+                      {getDetailText(selectedItem)}
+                    </Text>
+                  </View>
+                )}
 
-              {/* Starter Mode Section */}
-              {FeatureFlags.ENABLE_MART_WARDROBE_ESSENTIAL && selectedItem?.mode === "starter" && (
-                <View style={{ backgroundColor: colors.secondary }} className="mt-4 p-4 rounded-xl">
-                  <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
-                    Wardrobe Essential
-                  </Text>
-                  <Text style={{ color: colors.mutedForeground }}>
-                    A foundation piece that goes with everything. Perfect for building a versatile
-                    wardrobe.
-                  </Text>
-                </View>
-              )}
+                {/* Starter Mode Section */}
+                {FeatureFlags.ENABLE_MART_WARDROBE_ESSENTIAL &&
+                  selectedItem?.mode === "starter" && (
+                    <View
+                      style={{ backgroundColor: colors.secondary }}
+                      className="mt-4 p-4 rounded-xl"
+                    >
+                      <Text style={{ color: colors.foreground }} className="font-semibold mb-1">
+                        Wardrobe Essential
+                      </Text>
+                      <Text style={{ color: colors.mutedForeground }}>
+                        A foundation piece that goes with everything. Perfect for building a
+                        versatile wardrobe.
+                      </Text>
+                    </View>
+                  )}
+              </Animated.View>
             </View>
 
             {/* Fixed Buy Button */}

@@ -21,7 +21,17 @@ import {
   MessageCircle,
   Camera as CameraIcon,
 } from "lucide-react-native";
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  SlideInDown,
+  SlideOutDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
 import * as ImagePicker from "expo-image-picker";
@@ -68,6 +78,17 @@ export function LiveScreen() {
   const liveParams = (route.params as LiveScreenParams | undefined) ?? {};
   // Interaction mode: voice (camera + Hume EVI) or text (chat)
   const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
+  const reduceMotion = useReducedMotion();
+  const modeProgress = useSharedValue(0);
+  useEffect(() => {
+    modeProgress.value = withTiming(interactionMode === "text" ? 1 : 0, {
+      duration: reduceMotion ? 1 : 190,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [interactionMode, modeProgress, reduceMotion]);
+  const modeIndicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: modeProgress.value * 44 }],
+  }));
 
   // Text mode state
   const {
@@ -87,6 +108,9 @@ export function LiveScreen() {
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
   const prevMessageCount = useRef(0);
+  // History should render settled. Once the first payload has been observed,
+  // only IDs appended afterward receive conversational entrance motion.
+  const messageEntranceRef = useRef({ initialized: false, seen: new Set<string>() });
   const scrollChatToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
       chatListRef.current?.scrollToEnd({ animated });
@@ -731,11 +755,15 @@ export function LiveScreen() {
 
   const renderChatMessage = useCallback(
     ({ item }: { item: ChatMessage }) => {
+      const entrance = messageEntranceRef.current;
+      const animateEntrance = entrance.initialized && !entrance.seen.has(item.id);
+      entrance.seen.add(item.id);
       return (
         <MessageBubble
           message={item}
           onSuggestionPress={handleSuggestionPress}
           onActionPress={handleActionPress}
+          animateEntrance={animateEntrance}
         />
       );
     },
@@ -743,6 +771,17 @@ export function LiveScreen() {
   );
 
   const chatKeyExtractor = useCallback((item: ChatMessage) => item.id, []);
+
+  useEffect(() => {
+    if (isChatLoading) {
+      messageEntranceRef.current.initialized = false;
+      messageEntranceRef.current.seen.clear();
+      return;
+    }
+    if (messageEntranceRef.current.initialized) return;
+    for (const message of chatMessages) messageEntranceRef.current.seen.add(message.id);
+    messageEntranceRef.current.initialized = true;
+  }, [chatMessages, isChatLoading]);
 
   // Chat scroll effects
   useEffect(() => {
@@ -884,18 +923,32 @@ export function LiveScreen() {
                     backgroundColor: colors.secondary,
                     borderRadius: 20,
                     padding: 2,
+                    width: 92,
+                    height: 40,
                   }}
                 >
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      {
+                        position: "absolute",
+                        top: 2,
+                        left: 2,
+                        width: 44,
+                        height: 36,
+                        borderRadius: 18,
+                        backgroundColor: withAlpha(colors.primary, 0.3),
+                      },
+                      modeIndicatorStyle,
+                    ]}
+                  />
                   <TouchableOpacity
                     onPress={switchToVoiceMode}
                     style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: 18,
-                      backgroundColor:
-                        interactionMode === "voice"
-                          ? withAlpha(colors.primary, 0.3)
-                          : "transparent",
+                      width: 44,
+                      height: 36,
+                      alignItems: "center",
+                      justifyContent: "center",
                     }}
                     accessibilityRole="tab"
                     accessibilityLabel="Voice mode"
@@ -906,11 +959,10 @@ export function LiveScreen() {
                   <TouchableOpacity
                     onPress={switchToTextMode}
                     style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: 18,
-                      backgroundColor:
-                        interactionMode === "text" ? withAlpha(colors.primary, 0.3) : "transparent",
+                      width: 44,
+                      height: 36,
+                      alignItems: "center",
+                      justifyContent: "center",
                     }}
                     accessibilityRole="tab"
                     accessibilityLabel="Text mode"
@@ -924,7 +976,18 @@ export function LiveScreen() {
 
             {/* ===== TEXT MODE UI ===== */}
             {interactionMode === "text" && (
-              <View style={{ flex: 1, backgroundColor: colors.background }}>
+              <Animated.View
+                entering={
+                  reduceMotion
+                    ? FadeIn.duration(120)
+                    : FadeIn.duration(190).withInitialValues({
+                        opacity: 0,
+                        transform: [{ translateX: 8 }],
+                      })
+                }
+                exiting={FadeOut.duration(reduceMotion ? 1 : 120)}
+                style={{ flex: 1, backgroundColor: colors.background }}
+              >
                 <ConstellationBackdrop variant="textChat" />
                 <View style={{ height: 62, backgroundColor: colors.background }} />
                 {conversationError && (
@@ -989,7 +1052,7 @@ export function LiveScreen() {
                     onFocusInput={() => scrollChatToBottom(false)}
                   />
                 </View>
-              </View>
+              </Animated.View>
             )}
 
             {/* ===== VOICE MODE UI ===== */}
@@ -1089,7 +1152,17 @@ export function LiveScreen() {
                 covering her and the call controls with a bottom sheet. */}
             {interactionMode === "voice" && (!areBeatsActive || isHandoffBeatActive) && (
               <Animated.View
-                entering={isHandoffBeatActive ? FadeIn.duration(350) : undefined}
+                entering={
+                  isHandoffBeatActive
+                    ? FadeIn.duration(350)
+                    : reduceMotion
+                      ? FadeIn.duration(120)
+                      : FadeIn.duration(190).withInitialValues({
+                          opacity: 0,
+                          transform: [{ translateX: -8 }],
+                        })
+                }
+                exiting={FadeOut.duration(reduceMotion ? 1 : 120)}
                 style={{
                   flex: 1,
                   alignItems: "center",

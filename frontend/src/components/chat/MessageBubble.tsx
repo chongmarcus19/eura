@@ -2,7 +2,7 @@ import { AppText as Text } from "../ui/AppText";
 import React, { useMemo, useState } from "react";
 import { View, TouchableOpacity, ScrollView } from "react-native";
 import { Image } from "expo-image";
-import { Sparkles } from "lucide-react-native";
+import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
 import { ShopProductCard, shopCardHeight } from "../ui/ShopProductCard";
 import { ReferenceCard, REFERENCE_CARD_WIDTH, referenceCardHeight } from "../ui/ReferenceCard";
@@ -45,11 +45,18 @@ interface MessageBubbleProps {
   message: Message;
   onSuggestionPress?: (label: string) => void;
   onActionPress?: (action: { type: string; label: string; payload: any }) => void;
+  animateEntrance?: boolean;
 }
 
-export function MessageBubble({ message, onSuggestionPress, onActionPress }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  onSuggestionPress,
+  onActionPress,
+  animateEntrance = false,
+}: MessageBubbleProps) {
   const { colors } = useTheme();
   const isUser = message.role === "user";
+  const reduceMotion = useReducedMotion();
 
   // Parse outfit attachment for inline display (single or multi-outfit)
   const { outfitItems, outfitGroups } = useMemo(() => {
@@ -129,7 +136,17 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
   const [activeTab, setActiveTab] = useState(0);
 
   return (
-    <View
+    <Animated.View
+      entering={
+        animateEntrance
+          ? reduceMotion
+            ? FadeIn.duration(120)
+            : FadeIn.duration(180).withInitialValues({
+                opacity: 0,
+                transform: [{ translateX: isUser ? 8 : -8 }],
+              })
+          : undefined
+      }
       style={{
         alignItems: isUser ? "flex-end" : "flex-start",
         marginVertical: 4,
@@ -419,6 +436,6 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
               ))}
           </View>
         )}
-    </View>
+    </Animated.View>
   );
 }
