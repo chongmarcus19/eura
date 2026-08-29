@@ -1304,6 +1304,34 @@ class CoachScorecard:
                 lines.append(
                     f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
                 )
+        # R4c (2026-08-29) — CONDITION 13 AND CONDITION 12 HAD NO CONSOLE LINE.
+        # `hard_cap` is the instrument for the density condition Phase D failed, and
+        # `rule_31_arms_live` is what says whether either Rule 3.1 arm was awake when its gate
+        # read zero. Both reached `scorecard.json` and neither reached a reader. render() is a
+        # hand-listed projection, so a field joins it by hand or not at all, and the two most
+        # recently added instruments did not. A number nobody sees is not much better than a
+        # number nobody took.
+        if self.hard_cap:
+            for _cls in sorted(self.hard_cap):
+                _row = self.hard_cap[_cls]
+                _p90 = _row.get("p90")
+                lines.append(
+                    f"  density {_cls:<10} p90 {('--' if _p90 is None else _p90)} "
+                    f"vs cap {_row.get('cap')}  {_row.get('verdict')} "
+                    f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
+                    f"measured; the count is REPORTED, the verdict is p90 alone)"
+                )
+        if self.rule_31_arms_live:
+            _arms = " | ".join(
+                f"{_a} live {self.rule_31_arms_live.get(_a, {}).get('live', 0)}"
+                f"/dark {self.rule_31_arms_live.get(_a, {}).get('dark', 0)}"
+                for _a in sorted(self.rule_31_arms_live)
+            )
+            lines.append(f"  rule 3.1 arms      {_arms}")
+            lines.append(
+                "                       (a zero on the gate beside this means nothing unless "
+                "the arm was live)"
+            )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(

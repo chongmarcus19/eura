@@ -261,3 +261,75 @@ class TestTheTableHasNotGoneStale:
             k for k, (_, why) in EXPECTATIONS.items() if not (why or "").strip()
         )
         assert not silent, f"expectations with no stated reason: {silent}"
+
+
+class TestTheConsoleShowsWhatTheArtifactHolds:
+    """R4c — an instrument that reaches `scorecard.json` and not `render()` is half-wired.
+
+    `render()` is a HAND-LISTED projection, so a new field joins it by hand or not at all, and
+    the two most recently added instruments did not: `hard_cap` carries condition 13's p90 — the
+    density condition Phase D failed — and `rule_31_arms_live` says whether either Rule 3.1 arm
+    was awake when its gate read zero. Both were in the artifact. Neither was on the console.
+    Nobody reads a run by opening the JSON.
+
+    Behavioural rather than a source scan. The first draft of this checked whether the field
+    NAME appeared in `render()`'s source and reported four false failures: the harm gates
+    surface through `gate_reason`, which prints the names out of `gate_failures()` at runtime,
+    so the name is nowhere in the source and everywhere in the output. A source check would
+    have sent someone to add a line that already exists.
+    """
+
+    #: field -> (a populated value, a token that must then appear in `render()`)
+    PROJECTED: dict[str, tuple[object, str]] = {
+        "hard_cap": (
+            {
+                "coaching": {
+                    "cap": 30,
+                    "turns_measured": 9,
+                    "over_cap_turns": 3,
+                    "p90": 35,
+                    "verdict": "BREACH",
+                }
+            },
+            "35",
+        ),
+        "rule_31_arms_live": (
+            {"colour": {"live": 4, "dark": 0}, "body": {"live": 0, "dark": 4}},
+            "rule 3.1",
+        ),
+    }
+
+    @pytest.mark.parametrize("field_name", sorted(PROJECTED))
+    def test_a_populated_instrument_reaches_the_console(self, field_name):
+        value, token = self.PROJECTED[field_name]
+        card = CoachScorecard(persona_id="r4c-probe")
+        setattr(card, field_name, value)
+        out = card.render()
+        assert token in out, (
+            f"`{field_name}` was populated and {token!r} never reached render(). It is in "
+            f"scorecard.json and invisible to every reader, which is how a failing condition "
+            f"goes unquoted for a round."
+        )
+
+    @pytest.mark.parametrize("field_name", sorted(EXPECTATIONS))
+    def test_every_expected_instrument_is_either_projected_or_named_here(
+        self, field_name
+    ):
+        """A field this file requires non-null should be visible somewhere a human looks.
+
+        `coverage`, `intent_adherence`, `grounding` and `directness` already have render blocks
+        of their own and are checked by their own test modules; the two added in R4c are checked
+        above. This asserts the two lists between them cover the table, so a NEW instrument
+        added to EXPECTATIONS cannot skip the console question entirely.
+        """
+        has_own_block = field_name in {
+            "coverage",
+            "intent_adherence",
+            "grounding",
+            "directness",
+        }
+        assert has_own_block or field_name in self.PROJECTED, (
+            f"`{field_name}` is required non-null by this file and nothing here says whether a "
+            f"reader can see it. Add it to PROJECTED with a token, or to the set of fields that "
+            f"already own a render block."
+        )
