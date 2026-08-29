@@ -98,6 +98,56 @@ class TestTheChainCanAttributeItsOwnEdits:
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
         assert code.count("_rw.protect_the_ask(") == 9 + outside
 
+    def test_the_guard_runs_before_the_stage_is_recorded(self):
+        """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.
+
+        Every site ran `note_stage` FIRST and `protect_the_ask` second, so when the guard
+        reverted an amputating edit the trail still carried the amputated string as that
+        stage's `after`, and the reverted text appeared only in `ask_protected`.
+
+        That is not only a tidiness problem. `eura_mcp/diagnostics.py:431` takes `final` from
+        the LAST stage's `after` and computes `malformed_out` from it -- one of the two fields
+        the A1/A2 hard gates read straight off the artifact. With the old order, a turn whose
+        last chain stage was reverted had `malformed_out` computed against text that was never
+        spoken. Every A2 and A3 diagnosis this round is read off this trail; if the trail can
+        disagree with the shipped string the diagnoses are unfalsifiable.
+
+        Order is asserted per stage rather than by a global count, because a count passes
+        happily while one site is backwards.
+        """
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        lines = [line for line in src.splitlines() if not line.lstrip().startswith("#")]
+        backwards = []
+        for i, line in enumerate(lines):
+            if "_rw.note_stage(" not in line:
+                continue
+            stage = line.split('"')[1]
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            prev = lines[i - 1] if i else ""
+            if f'_rw.protect_the_ask(_before, final_response, "{stage}")' in nxt:
+                backwards.append(stage)
+            elif f'_rw.protect_the_ask(_before, final_response, "{stage}")' not in prev:
+                backwards.append(f"{stage} (no adjacent guard)")
+        assert not backwards, (
+            f"these stages record before the guard runs, so `stages` can carry a string that "
+            f"was never shipped: {backwards}"
+        )
+
+    def test_a_reverted_stage_leaves_the_trail_agreeing_with_the_shipped_text(self):
+        """The behavioural half. Run the two calls in the shipped order over an amputation."""
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        before = "Can't see it yet - show me again. [LOOK]"
+        amputated = "Can't see it yet."
+        kept = protect_the_ask(before, amputated, "guilty")
+        note_stage("guilty", before, kept)
+        assert kept == before
+        assert _rw.rewrite_capture()["stages"] == [], (
+            "a stage whose edit was discarded changed nothing, so it must not appear in the trail as though it had"
+        )
+        assert len(_rw.rewrite_capture()["ask_protected"]) == 1, (
+            "the refusal itself must still be recorded -- detection is preserved, only the misattributed edit is gone"
+        )
+
     def test_a_changed_stage_is_recorded(self):
         _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
         note_stage("scrub_phrase_tics", "before text", "after text")

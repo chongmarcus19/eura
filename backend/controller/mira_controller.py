@@ -1626,16 +1626,16 @@ class MiraController(
                 # empties a turn. See trim_incomplete_tail.
                 _before = final_response
                 final_response = trim_incomplete_tail(final_response)
-                _rw.note_stage("trim_incomplete_tail", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
+                _rw.note_stage("trim_incomplete_tail", _before, final_response)
 
                 _before = final_response
                 final_response = rewrite_assertive_conversational(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
-                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
+                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
                 # don't hold on Haiku (4 A/B iterations); excise the "without trying"
@@ -1643,8 +1643,8 @@ class MiraController(
                 # log (never cut) predicate tics. Pure function; never raises.
                 _before = final_response
                 final_response = scrub_phrase_tics(final_response)
-                _rw.note_stage("scrub_phrase_tics", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
+                _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
                 # scrub so it measures the final text. Phase 2 em-dash→period replacement
@@ -1653,8 +1653,8 @@ class MiraController(
                 # only logs, so ordering is harmless today; the position is set for Phase 2.
                 _before = final_response
                 final_response = reduce_em_dash_density(final_response)
-                _rw.note_stage("reduce_em_dash_density", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
+                _rw.note_stage("reduce_em_dash_density", _before, final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
                 # of the 5A.2-tail rule: when Eura says "you're set" before accessories
@@ -1672,8 +1672,8 @@ class MiraController(
                     # of six locked runs, manufacturing the very defect V2 names.
                     outfit_locked=_outfit_locked,
                 )
-                _rw.note_stage("defuse_premature_closure", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
+                _rw.note_stage("defuse_premature_closure", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
                 # it hold. She closed at T4 and sent him off again at T6 and T7 in the
@@ -1685,8 +1685,8 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     user_closed=_user_closed,
                 )
-                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
+                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
@@ -1698,8 +1698,8 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
-                _rw.note_stage("suppress_repeat_question", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
+                _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
                 # de-duplication and is blind to a turn that asks three fresh questions; there
@@ -1708,8 +1708,8 @@ class MiraController(
                 # keeping the repeat and cutting the fresh one.
                 _before = final_response
                 final_response = suppress_extra_questions(final_response)
-                _rw.note_stage("suppress_extra_questions", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
+                _rw.note_stage("suppress_extra_questions", _before, final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
@@ -1730,8 +1730,8 @@ class MiraController(
                     # combo does it", clean on every gate.
                     occasion_changed=self._occasion_changed_this_turn,
                 )
-                _rw.note_stage("suppress_restatement", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
+                _rw.note_stage("suppress_restatement", _before, final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
