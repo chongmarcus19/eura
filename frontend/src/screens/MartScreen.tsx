@@ -12,6 +12,9 @@ import {
   ScrollView,
   TextInput,
   AccessibilityInfo,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -31,6 +34,7 @@ import {
   Send,
   Check,
   Info,
+  ChevronRight,
 } from "lucide-react-native";
 import Animated, {
   Easing,
@@ -156,6 +160,7 @@ export function MartScreen() {
   // duplicate messages as independent taste magnitudes.
   const [feedbackText, setFeedbackText] = useState("");
   const [isFeedbackFocused, setIsFeedbackFocused] = useState(false);
+  const [showFeedbackComposer, setShowFeedbackComposer] = useState(false);
   const [showMartInfo, setShowMartInfo] = useState(false);
   const [showMartIntro, setShowMartIntro] = useState(false);
   const [hasSeenMartIntro, setHasSeenMartIntro] = useState<boolean | null>(null);
@@ -740,6 +745,12 @@ export function MartScreen() {
     [feedbackStatus],
   );
 
+  const closeFeedbackComposer = useCallback(() => {
+    Keyboard.dismiss();
+    setIsFeedbackFocused(false);
+    setShowFeedbackComposer(false);
+  }, []);
+
   const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const isPulling = event.nativeEvent.contentOffset.y < -8;
     setIsPullingToRefresh((previous) => (previous === isPulling ? previous : isPulling));
@@ -951,174 +962,46 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Eura's line for this drop.
-         *
-         * `drop_summary` is what she actually says — "grabbed you some fall layers and a couple
-         * boots, keeping it under $150". It WINS over `message`, which is only a count ("Your
-         * drop — 2 looks and 8 pieces"), because showing both stacks a sentence on top of a
-         * restatement of the same drop. `message` stays as the fallback for a drop built before
-         * summaries existed, and for the building / build-failed states that have no drop yet.
-         *
-         * It sits directly above the feedback box on purpose: the summary is what gives the user
-         * something concrete to push back on, and the place to push back is the next element. */}
-        {feedData?.drop_summary || feedData?.message ? (
-          <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
-            <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-              {feedData?.drop_summary || feedData?.message}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* Eura's compact signature and an editorial composer: quiet at rest,
-            with color reserved for focus and meaningful submission states. */}
-        <Animated.View className="mb-5">
-          <View className="flex-row items-center mb-2">
-            <View className="flex-row items-center gap-2 flex-1">
-              <EuraOrbMark size={26} />
-              <Text style={{ color: colors.foreground }} className="text-lg font-semibold">
-                Shape your Mart with Eura
+        {/* The summary and response affordance form one Eura-authored module.
+            Written feedback lives behind the same entry point that can later
+            expand to Mart-aware voice without moving or renaming the control. */}
+        <View
+          style={{
+            backgroundColor: colors.secondary,
+            borderColor: withAlpha(colors.primary, 0.18),
+            borderWidth: 1,
+          }}
+          className="rounded-2xl mb-5 overflow-hidden"
+        >
+          <View className="flex-row items-start gap-3 p-4">
+            <EuraOrbMark size={34} />
+            <View className="flex-1 pt-0.5">
+              <Text style={{ color: colors.primary }} className="text-xs font-semibold mb-1">
+                Eura
+              </Text>
+              <Text style={{ color: colors.foreground }} className="text-sm leading-5">
+                {feedData?.drop_summary || feedData?.message || "Your Mart is ready."}
               </Text>
             </View>
           </View>
-          <Animated.View
-            style={[
-              feedbackInteractionStyle,
-              {
-                borderWidth: 1,
-                borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
-                backgroundColor: colors.secondary,
-                borderRadius: 16,
-                paddingLeft: 12,
-                paddingRight: 6,
-                paddingVertical: 5,
-              },
-            ]}
-            className="relative flex-row items-center gap-2"
+          <View style={{ height: 1, backgroundColor: colors.border, marginLeft: 16 }} />
+          <Pressable
+            onPress={() => setShowFeedbackComposer(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Tell Eura anything"
+            accessibilityHint="Opens written feedback for your Mart"
+            style={({ pressed }) => ({
+              minHeight: 52,
+              backgroundColor: pressed ? withAlpha(colors.primary, 0.08) : "transparent",
+            })}
+            className="flex-row items-center px-4"
           >
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                feedbackFocusStyle,
-                {
-                  backgroundColor: withAlpha(colors.primary, 0.045),
-                  borderWidth: 1.5,
-                  borderColor: colors.primary,
-                  borderRadius: 16,
-                  position: "absolute",
-                  top: -1,
-                  right: -1,
-                  bottom: -1,
-                  left: -1,
-                },
-              ]}
-            />
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                feedbackSuccessGlowStyle,
-                {
-                  borderWidth: 2,
-                  borderColor: colors.southernGold,
-                  borderRadius: 16,
-                  position: "absolute",
-                  top: -1,
-                  right: -1,
-                  bottom: -1,
-                  left: -1,
-                },
-              ]}
-            />
-            <TextInput
-              value={feedbackText}
-              onChangeText={handleFeedbackTextChange}
-              onFocus={() => setIsFeedbackFocused(true)}
-              onBlur={() => setIsFeedbackFocused(false)}
-              placeholder="Tell Eura anything…"
-              placeholderTextColor={colors.mutedForeground}
-              multiline
-              maxLength={500}
-              editable={!isSubmittingFeedback}
-              style={{
-                color: colors.foreground,
-                flex: 1,
-                paddingHorizontal: 0,
-                paddingVertical: 7,
-                minHeight: 40,
-                maxHeight: isFeedbackFocused || feedbackText.trim() ? 86 : 40,
-              }}
-              accessibilityLabel="Tell Eura anything to shape your Mart"
-            />
-            <TouchableOpacity
-              onPress={handleFeedbackSubmit}
-              disabled={!feedbackText.trim() || isSubmittingFeedback}
-              style={{
-                backgroundColor:
-                  feedbackStatus === "success"
-                    ? colors.southernGold
-                    : feedbackText.trim() && !isSubmittingFeedback
-                      ? colors.foreground
-                      : colors.muted,
-              }}
-              className="w-9 h-9 rounded-full items-center justify-center"
-              accessibilityRole="button"
-              accessibilityLabel="Send feedback"
-              accessibilityState={{ disabled: !feedbackText.trim() || isSubmittingFeedback }}
-            >
-              {isSubmittingFeedback ? (
-                <HangerLoader size={16} color={colors.background} />
-              ) : feedbackStatus === "success" ? (
-                <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
-              ) : (
-                <Send
-                  size={16}
-                  color={feedbackText.trim() ? colors.background : colors.mutedForeground}
-                />
-              )}
-            </TouchableOpacity>
-          </Animated.View>
-          {feedbackStatus === "success" && feedbackReply ? (
-            <Animated.View
-              entering={FadeInDown.duration(280)}
-              exiting={FadeOut.duration(180)}
-              accessibilityRole="alert"
-              accessibilityLiveRegion="polite"
-              style={{
-                backgroundColor: withAlpha(colors.primary, 0.12),
-                borderColor: withAlpha(colors.primary, 0.32),
-                borderWidth: 1,
-              }}
-              className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
-            >
-              <View
-                style={{ backgroundColor: colors.southernGold }}
-                className="w-6 h-6 rounded-full items-center justify-center"
-              >
-                <Check size={15} color={colors.southernGoldForeground} strokeWidth={3} />
-              </View>
-              <Text style={{ color: colors.foreground }} className="text-sm font-medium flex-1">
-                {feedbackReply}
-              </Text>
-            </Animated.View>
-          ) : null}
-          {feedbackStatus === "error" && feedbackError ? (
-            <Animated.View
-              entering={FadeInDown.duration(220)}
-              accessibilityRole="alert"
-              accessibilityLiveRegion="assertive"
-              style={{
-                backgroundColor: withAlpha(colors.destructive, 0.1),
-                borderColor: withAlpha(colors.destructive, 0.32),
-                borderWidth: 1,
-              }}
-              className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
-            >
-              <AlertCircle size={17} color={colors.destructive} />
-              <Text style={{ color: colors.destructive }} className="text-sm flex-1">
-                {feedbackError}
-              </Text>
-            </Animated.View>
-          ) : null}
-        </Animated.View>
+            <Text style={{ color: colors.foreground }} className="flex-1 font-semibold">
+              Tell Eura anything
+            </Text>
+            <ChevronRight size={19} color={colors.primary} />
+          </Pressable>
+        </View>
 
         {/* Active filter count */}
         {(filters.categories.length > 0 || filters.brands.length > 0) && (
@@ -1141,17 +1024,6 @@ export function MartScreen() {
       filters,
       filteredItems.length,
       items.length,
-      feedbackText,
-      isFeedbackFocused,
-      isSubmittingFeedback,
-      feedbackReply,
-      feedbackError,
-      feedbackStatus,
-      handleFeedbackSubmit,
-      handleFeedbackTextChange,
-      feedbackFocusStyle,
-      feedbackInteractionStyle,
-      feedbackSuccessGlowStyle,
       isPullingToRefresh,
       isRefreshing,
     ],
@@ -1331,10 +1203,8 @@ export function MartScreen() {
             </View>
           )}
 
-        {/* Product Grid — FlatList with infinite scroll */}
-        {/* `renderHeader()` is intentionally passed as an element. The callback depends on
-            feedbackText, and passing its changing function identity as the component type would
-            remount the TextInput on every keystroke and drop focus. */}
+        {/* Product Grid — FlatList with infinite scroll. The header is passed as an
+            element so React never interprets a changing callback as a new component type. */}
         {!isLoading &&
           !isBuilding &&
           !(showSaved && isSavedLoading) &&
@@ -1376,6 +1246,234 @@ export function MartScreen() {
               }
             />
           )}
+
+        {/* Written Eura entry point. This sheet intentionally owns the ordinary
+            text control so the Mart feed itself can stay editorial. Voice can
+            later join this surface without changing the launcher above. */}
+        <Modal
+          visible={showFeedbackComposer}
+          transparent
+          animationType="slide"
+          presentationStyle="overFullScreen"
+          statusBarTranslucent
+          onRequestClose={closeFeedbackComposer}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={{ flex: 1, justifyContent: "flex-end" }}
+          >
+            <Pressable
+              onPress={closeFeedbackComposer}
+              accessibilityRole="button"
+              accessibilityLabel="Close written feedback"
+              style={{
+                position: "absolute",
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                backgroundColor: "rgba(20, 18, 14, 0.38)",
+              }}
+            />
+            <SafeAreaView
+              edges={["bottom"]}
+              style={{
+                backgroundColor: colors.background,
+                borderTopLeftRadius: 24,
+                borderTopRightRadius: 24,
+                borderColor: colors.border,
+                borderWidth: 1,
+                maxHeight: "82%",
+              }}
+            >
+              <View className="items-center pt-2">
+                <View
+                  style={{ backgroundColor: withAlpha(colors.mutedForeground, 0.3) }}
+                  className="w-10 h-1 rounded-full"
+                />
+              </View>
+              <View className="px-5 pt-4 pb-5">
+                <View className="flex-row items-start">
+                  <View className="flex-1 items-center px-10">
+                    <EuraOrbMark size={48} />
+                    <Text
+                      accessibilityRole="header"
+                      style={{ color: colors.foreground }}
+                      className="text-xl font-semibold mt-3 text-center"
+                    >
+                      Shape your Mart with Eura
+                    </Text>
+                    <Text
+                      style={{ color: colors.mutedForeground }}
+                      className="text-sm leading-5 text-center mt-1"
+                    >
+                      Share what you&apos;re into, what you need, or anything Eura should know.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={closeFeedbackComposer}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                    hitSlop={8}
+                    className="w-9 h-9 rounded-full items-center justify-center absolute right-0 top-0"
+                    style={{ backgroundColor: colors.secondary }}
+                  >
+                    <X size={18} color={colors.foreground} />
+                  </TouchableOpacity>
+                </View>
+
+                <Animated.View
+                  style={[
+                    feedbackInteractionStyle,
+                    {
+                      borderWidth: 1,
+                      borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
+                      backgroundColor: colors.secondary,
+                      borderRadius: 16,
+                      paddingLeft: 14,
+                      paddingRight: 8,
+                      paddingVertical: 8,
+                      marginTop: 20,
+                    },
+                  ]}
+                  className="relative flex-row items-end gap-2"
+                >
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      feedbackFocusStyle,
+                      {
+                        backgroundColor: withAlpha(colors.primary, 0.045),
+                        borderWidth: 1.5,
+                        borderColor: colors.primary,
+                        borderRadius: 16,
+                        position: "absolute",
+                        top: -1,
+                        right: -1,
+                        bottom: -1,
+                        left: -1,
+                      },
+                    ]}
+                  />
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      feedbackSuccessGlowStyle,
+                      {
+                        borderWidth: 2,
+                        borderColor: colors.southernGold,
+                        borderRadius: 16,
+                        position: "absolute",
+                        top: -1,
+                        right: -1,
+                        bottom: -1,
+                        left: -1,
+                      },
+                    ]}
+                  />
+                  <TextInput
+                    autoFocus
+                    value={feedbackText}
+                    onChangeText={handleFeedbackTextChange}
+                    onFocus={() => setIsFeedbackFocused(true)}
+                    onBlur={() => setIsFeedbackFocused(false)}
+                    placeholder="Tell Eura anything…"
+                    placeholderTextColor={colors.mutedForeground}
+                    multiline
+                    maxLength={500}
+                    editable={!isSubmittingFeedback}
+                    style={{
+                      color: colors.foreground,
+                      flex: 1,
+                      paddingHorizontal: 0,
+                      paddingTop: 7,
+                      paddingBottom: 7,
+                      minHeight: 72,
+                      maxHeight: 140,
+                      textAlignVertical: "top",
+                    }}
+                    accessibilityLabel="Tell Eura anything to shape your Mart"
+                  />
+                  <TouchableOpacity
+                    onPress={handleFeedbackSubmit}
+                    disabled={!feedbackText.trim() || isSubmittingFeedback}
+                    style={{
+                      backgroundColor:
+                        feedbackStatus === "success"
+                          ? colors.southernGold
+                          : feedbackText.trim() && !isSubmittingFeedback
+                            ? colors.foreground
+                            : colors.muted,
+                    }}
+                    className="w-10 h-10 rounded-full items-center justify-center"
+                    accessibilityRole="button"
+                    accessibilityLabel="Send feedback"
+                    accessibilityState={{
+                      disabled: !feedbackText.trim() || isSubmittingFeedback,
+                    }}
+                  >
+                    {isSubmittingFeedback ? (
+                      <HangerLoader size={17} color={colors.background} />
+                    ) : feedbackStatus === "success" ? (
+                      <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
+                    ) : (
+                      <Send
+                        size={17}
+                        color={feedbackText.trim() ? colors.background : colors.mutedForeground}
+                      />
+                    )}
+                  </TouchableOpacity>
+                </Animated.View>
+
+                {feedbackStatus === "success" && feedbackReply ? (
+                  <Animated.View
+                    entering={FadeInDown.duration(280)}
+                    exiting={FadeOut.duration(180)}
+                    accessibilityRole="alert"
+                    accessibilityLiveRegion="polite"
+                    style={{
+                      backgroundColor: withAlpha(colors.primary, 0.12),
+                      borderColor: withAlpha(colors.primary, 0.32),
+                      borderWidth: 1,
+                    }}
+                    className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+                  >
+                    <View
+                      style={{ backgroundColor: colors.southernGold }}
+                      className="w-6 h-6 rounded-full items-center justify-center"
+                    >
+                      <Check size={15} color={colors.southernGoldForeground} strokeWidth={3} />
+                    </View>
+                    <Text
+                      style={{ color: colors.foreground }}
+                      className="text-sm font-medium flex-1"
+                    >
+                      {feedbackReply}
+                    </Text>
+                  </Animated.View>
+                ) : null}
+                {feedbackStatus === "error" && feedbackError ? (
+                  <Animated.View
+                    entering={FadeInDown.duration(220)}
+                    accessibilityRole="alert"
+                    accessibilityLiveRegion="assertive"
+                    style={{
+                      backgroundColor: withAlpha(colors.destructive, 0.1),
+                      borderColor: withAlpha(colors.destructive, 0.32),
+                      borderWidth: 1,
+                    }}
+                    className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+                  >
+                    <AlertCircle size={17} color={colors.destructive} />
+                    <Text style={{ color: colors.destructive }} className="text-sm flex-1">
+                      {feedbackError}
+                    </Text>
+                  </Animated.View>
+                ) : null}
+              </View>
+            </SafeAreaView>
+          </KeyboardAvoidingView>
+        </Modal>
 
         <Dialog
           visible={showMartIntro}
