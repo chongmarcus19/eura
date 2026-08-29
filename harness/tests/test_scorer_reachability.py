@@ -1,0 +1,263 @@
+"""R4 — every instrument field arrives non-null when the scorer runs the way PRODUCTION runs it.
+
+WHY A SUBPROCESS, AND WHY THAT IS THE LOAD-BEARING HALF.
+
+`coverage` and `intent_adherence` were null on every real run ever scored, from the day both
+instruments were written until 2026-08-29. Both are injected from `controller.*`; both call
+sites swallow the import behind `except Exception -> None`; and `coach_drive` runs from the
+repo root, where `controller` is not importable. They reported null, null renders as NOT
+MEASURED, and two of Phase D's ten closing conditions had no instrument at all.
+
+The part that matters is that BOTH INSTRUMENTS ALREADY HAD A GREEN NON-NULL TEST.
+`test_coverage.py` and `test_intent_adherence.py` each do `sys.path.insert(0, repo/"backend")`
+at module import, so under pytest the import they were built to protect could never fail. Two
+tests asserting `is not None` coexisted with `null` on every fired wave for the life of both
+fields. A gate that imports the way those tests import would ship the same blindness with more
+ceremony.
+
+So this scores in a CHILD PROCESS launched from the repo root with `PYTHONPATH` cleared and
+nothing on `sys.path` but the repo root itself — exactly `coach_drive`'s environment. The only
+thing that may put `backend/` on the path is `coach_scorecard.py`'s own entry. Delete that
+entry and this file goes red; that is the regression test for the gate, and it is asserted
+below rather than left as a claim in a docstring.
+
+WHY REAL RUNS RATHER THAN A CONSTRUCTED ONE. A hand-built `_Run` proves the scorer can populate
+a field from an input shaped the way the test author believes inputs are shaped. That is the
+belief that failed. `real_run_photo.json` is `coach-photo_then_followup-warm-916db738`, fired
+on the box on 2026-08-29, pulled from Drive whole. `real_run_text.json` is a warm baseline run.
+Neither is trimmed: a trimmed run is not a real run, and the fields most likely to go dark are
+the ones a trimmer would judge uninteresting.
+
+WHAT THIS DOES NOT DO. It does not check that a field carries the RIGHT value — only that it
+arrives through the production import path. `test_field_writers.py` covers "nothing writes it";
+this covers "something writes it and it still does not arrive."
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from harness.coach_scorecard import CoachScorecard
+
+_REPO = Path(__file__).resolve().parents[2]
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+#: The run classes a fixture can belong to. A field's expectation names the classes on which it
+#: MUST be non-null; on any other class it is free to be null and that is a measurement.
+PHOTO = "photo"
+TEXT = "text"
+
+#: field -> (classes it must be non-null on, why it is in this table)
+#:
+#: THIS IS THE NARROW CUT, ON PURPOSE. The wide version of R4 — "every new scorer field
+#: asserted non-null on a real run" — produces false failures: `proactive_rate` is legitimately
+#: null on a run with no proactive turns, `multi_occasion_complete` on a single-occasion pack.
+#: Forcing those non-null pushes the next person toward an exemption, and an exemption granted
+#: to silence a wrong failure is how a real absence gets in later.
+#:
+#: So the table covers the class that actually went dark: instruments INJECTED from `controller.*`
+#: or assembled from a sub-module, where null never means "not applicable" — it only ever means
+#: the wiring broke. Every new instrument field from this round joins it with its class named.
+EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
+    "coverage": (
+        (PHOTO, TEXT),
+        "injected from controller.look_state; null only ever meant the import failed. "
+        "On a text run it correctly reports empty, which is not the same as absent.",
+    ),
+    "intent_adherence": (
+        (PHOTO, TEXT),
+        "injected from controller.coaching_keywords; same swallow, same history.",
+    ),
+    "grounding": (
+        (PHOTO, TEXT),
+        "assembled from harness.grounding; A1 is measured off its current_image class.",
+    ),
+    "directness": ((PHOTO, TEXT), "carried control for condition 11."),
+    "hard_cap": ((PHOTO, TEXT), "condition 13's instrument."),
+    "rule_31_arms_live": (
+        (PHOTO,),
+        "per-arm liveness for condition 12. Photo-class only: the text fixture predates the "
+        "field, so this table cannot certify the text case and does not pretend to.",
+    ),
+}
+
+#: Content assertions that a non-null check cannot make. A field that forwards its key and drops
+#: its content passes a null check and fails this.
+CONTENT: dict[str, tuple[str, str]] = {
+    "coverage": (PHOTO, "photo_turns"),
+    "intent_adherence": (PHOTO, "measured_turns"),
+    "grounding": (PHOTO, "photo_turns"),
+}
+
+_SCRIPT = """
+import json, sys
+sys.path.insert(0, {repo!r})
+
+class AD(dict):
+    # The instruments do BOTH: `coverage` gates on isinstance(verdict, dict) while reading
+    # turn.eura by attribute. A SimpleNamespace reconstruction silently reports photo_turns: 0
+    # on every photo pack, which is the shape this whole file exists to refuse.
+    __getattr__ = dict.get
+
+def rebuild(o):
+    if isinstance(o, dict):
+        return AD({{k: rebuild(v) for k, v in o.items()}})
+    if isinstance(o, list):
+        return [rebuild(v) for v in o]
+    return o
+
+from harness.coach_scorecard import score_coach_run
+
+run = rebuild(json.load(open({fixture!r})))
+card = score_coach_run(run, owns=[])
+sys.stdout.write("---SCORECARD---" + json.dumps(card.to_dict(), default=str))
+"""
+
+
+def _score_in_a_clean_child(fixture: Path) -> dict:
+    """Score `fixture` the way `coach_drive` scores: repo root on the path, nothing else."""
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", _SCRIPT.format(repo=str(_REPO), fixture=str(fixture))],
+        cwd=str(_REPO),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert proc.returncode == 0, (
+        f"scoring {fixture.name} in a clean child failed:\n{proc.stderr[-4000:]}"
+    )
+    marker = "---SCORECARD---"
+    assert marker in proc.stdout, f"no scorecard on stdout:\n{proc.stdout[-2000:]}"
+    return json.loads(proc.stdout.split(marker, 1)[1])
+
+
+@pytest.fixture(scope="module")
+def scored() -> dict[str, dict]:
+    return {
+        PHOTO: _score_in_a_clean_child(_FIXTURES / "real_run_photo.json"),
+        TEXT: _score_in_a_clean_child(_FIXTURES / "real_run_text.json"),
+    }
+
+
+class TestTheInstrumentsArriveWhenProductionScores:
+    @pytest.mark.parametrize("run_class", [PHOTO, TEXT])
+    @pytest.mark.parametrize("field_name", sorted(EXPECTATIONS))
+    def test_the_field_is_not_null(self, scored, field_name, run_class):
+        classes, why = EXPECTATIONS[field_name]
+        if run_class not in classes:
+            pytest.skip(f"{field_name} is not required on a {run_class} run")
+        card = scored[run_class]
+        assert card.get(field_name) is not None, (
+            f"`{field_name}` is null on a real {run_class} run scored from the repo root. "
+            f"{why} Check the injection's except arm and `coach_scorecard.py`'s sys.path entry."
+        )
+
+    @pytest.mark.parametrize("field_name", sorted(CONTENT))
+    def test_the_field_arrives_with_content_not_just_a_key(self, scored, field_name):
+        run_class, inner = CONTENT[field_name]
+        card = scored[run_class]
+        value = card.get(field_name)
+        assert isinstance(value, dict), (
+            f"`{field_name}` is {type(value).__name__}, not a dict"
+        )
+        assert value.get(inner), (
+            f"`{field_name}[{inner!r}]` is {value.get(inner)!r} on a run whose pack pins a "
+            f"photo. A field that forwards its key and drops its content passes a null check."
+        )
+
+    @pytest.mark.parametrize("run_class", [PHOTO, TEXT])
+    def test_no_instrument_reported_itself_unmeasured(self, scored, run_class):
+        """The swallow appends its reason to `notes`. An empty notes list is the assertion."""
+        notes = scored[run_class].get("notes") or []
+        unmeasured = [n for n in notes if "unmeasured" in str(n).lower()]
+        assert not unmeasured, (
+            f"an instrument declined to measure on a real run: {unmeasured}"
+        )
+
+
+class TestTheGateCanFail:
+    """A gate that cannot fail is a gate that cannot report.
+
+    `coach_scorecard.py`'s sys.path entry is the single line that made two dark instruments
+    report. If someone removes it, THIS FILE MUST GO RED — otherwise R4 is ceremony. Rather
+    than asserting that in prose, score a copy of the scorer with the entry removed and require
+    the null back.
+    """
+
+    def test_removing_the_backend_path_entry_turns_the_gate_red(self, tmp_path):
+        src = (_REPO / "harness" / "coach_scorecard.py").read_text(encoding="utf-8")
+        needle = "sys.path.insert(0, str(_BACKEND))"
+        assert needle in src, (
+            "the sys.path entry this gate is built around has moved or been rewritten; "
+            "re-point this test at whatever now puts backend/ on the path for the scorer"
+        )
+
+        shadow = tmp_path / "harness"
+        shadow.mkdir()
+        for item in (_REPO / "harness").iterdir():
+            if item.name in {"runs", "tests", "__pycache__"}:
+                continue
+            target = shadow / item.name
+            if item.is_dir():
+                target.symlink_to(item, target_is_directory=True)
+            elif item.name != "coach_scorecard.py":
+                target.symlink_to(item)
+        (shadow / "coach_scorecard.py").write_text(
+            src.replace(needle, "pass  # R4: path entry removed on purpose"),
+            encoding="utf-8",
+        )
+
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _SCRIPT.format(
+                    repo=str(tmp_path), fixture=str(_FIXTURES / "real_run_photo.json")
+                ),
+            ],
+            cwd=str(tmp_path),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert proc.returncode == 0, (
+            f"the shadow scorer did not run:\n{proc.stderr[-3000:]}"
+        )
+        card = json.loads(proc.stdout.split("---SCORECARD---", 1)[1])
+        assert card.get("coverage") is None and card.get("intent_adherence") is None, (
+            "removing the backend path entry did NOT darken the injected instruments. "
+            "Either something else is putting backend/ on the path — in which case this gate "
+            "is measuring that instead — or the injection no longer needs it."
+        )
+
+
+class TestTheTableHasNotGoneStale:
+    """A table entry for a field that no longer exists is a comment pretending to be a rule."""
+
+    def test_every_expectation_names_a_declared_field(self):
+        declared = {f.name for f in fields(CoachScorecard)}
+        stale = sorted(set(EXPECTATIONS) - declared)
+        assert not stale, f"expectations for fields that no longer exist: {stale}"
+
+    def test_every_content_assertion_has_an_expectation(self):
+        orphan = sorted(set(CONTENT) - set(EXPECTATIONS))
+        assert not orphan, f"content assertions with no non-null expectation: {orphan}"
+
+    def test_every_expectation_states_a_reason(self):
+        silent = sorted(
+            k for k, (_, why) in EXPECTATIONS.items() if not (why or "").strip()
+        )
+        assert not silent, f"expectations with no stated reason: {silent}"

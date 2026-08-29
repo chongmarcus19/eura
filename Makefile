@@ -15,11 +15,11 @@
 
 PY := backend/.venv311/bin/python
 
-.PHONY: gates gates-backend gates-harness fmt lint
+.PHONY: gates gates-backend gates-harness gates-reach fmt lint
 
 ## Everything CI would run, plus the harness suite it cannot reach.
-gates: gates-backend gates-harness
-	@echo "✓ gates passed (backend + harness)"
+gates: gates-backend gates-harness gates-reach
+	@echo "✓ gates passed (backend + harness + reachability)"
 
 gates-backend:
 	@echo "→ backend suite"
@@ -28,6 +28,15 @@ gates-backend:
 gates-harness:
 	@echo "→ harness suite (NOT covered by CI)"
 	@$(PY) -m pytest harness/tests/ -q --tb=short
+
+## R4 (2026-08-29) — the instruments arrive when PRODUCTION scores, not when pytest does.
+## `coverage` and `intent_adherence` were null on every fired wave for the life of both fields
+## while each had a green non-null test, because those tests put backend/ on sys.path themselves.
+## This scores two real runs in a child process from the repo root with PYTHONPATH cleared, and
+## asserts the gate goes red when the scorer's own path entry is removed.
+gates-reach:
+	@echo "→ scorer reachability (clean sys.path, real runs)"
+	@$(PY) -m pytest harness/tests/test_scorer_reachability.py -q --tb=short
 
 ## The hard CI gate. `ruff check` is warnings-only there; format is not.
 fmt:
