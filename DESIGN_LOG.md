@@ -5,6 +5,52 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-08-29 — Phase D closed: the governing defect is fixed, and the instruments were the story
+
+The camera round set out to stop Eura claiming things about garments she could not see. Run 10 of
+Phase C was the shape of it: footwear occluded 60/60, and she compared boots against sneakers she
+had pulled from stored closet state. W1's gate was whole-observation; the required invariant was
+claim-level.
+
+**That defect is fixed and observed live.** `photo_then_followup`, same occlusion, she said
+*"I can see this, but not the boots. Show me the whole fit?"* — per-entity scoping spoken aloud,
+no closet substitution, no invented chukkas.
+
+Ten closing conditions. **Four pass:** evidence integrity (0 real violations in 78 turns), zero
+silent photo turns under injected failure, pooled directness 0.7414 against a 0.7244 baseline,
+and latency deferred with its gap named (`time_to_first_audio_ms` does not exist; every number
+we have is server-side). **Two fail:** doubt reaffirmation 3/4 by hand against a 90% bar, with
+consecutive questions on 3 of 4 doubt turns; and the coaching density cap, p90 35 against 30 with
+16 over-cap turns. **One unmeasured:** the schema-failure rate — no telemetry survived into the
+wave, and two no-verdict notes are not a rate. **Two ruled by Marcus at close:** cards narrowed to
+recommendations (a card reinforcing a recommendation is the feature; a card cut from her own
+question or repair is the defect), and coverage precedence corrected so `user_supplied` outranks
+`occluded` — she takes his word for what he said, and does not extrapolate past the attributes he
+actually supplied.
+
+**The round's real lesson is not in the ten.** Twelve separate times, a detector was built, tested,
+green, and wired to nothing a reader could see. Two of them were the instruments for two of these
+conditions: `coverage` and `intent_adherence` are injected from `controller.*` so the harness
+scores the same function production gates on, both call sites swallow the import behind
+`except Exception -> None` reading "no backend on the path", and `coach_drive` runs from the repo
+root where that import can never succeed. Both gates were dark from the day they were written.
+Nobody chased it because a dark gate renders as *not measured* and a swallow that cannot speak
+tells you nothing. The conditions have numbers only because the wave was rescored offline with
+one `sys.path` entry added.
+
+Three shapes worth keeping: **built-but-not-routed** (correct code, passing tests, no caller);
+**routed-but-silent** (the detector runs and does not recognise its input); and the one this round
+added, **two correct mechanisms failing in the seam between them** — `reduce_em_dash_density`
+legitimately splits a clause, and J7 legitimately cuts a standalone imperative invite, and between
+them they amputated the ask off a repair for three rounds. The guard for that is at chain level,
+and one narrowing conjunct in it (`_ls is not None`) still leaves the guard dark on a turn with no
+look state, which is where the amputation recurred on this very wave. Carried forward, named, not
+fixed here.
+
+Closed with its gaps named rather than closed clean, which is the honest version.
+
+---
+
 ## 2026-08-24 — D18 retired for THE READ, and why a rule that was right stopped being right
 
 THE READ moved from `gpt-5.6-terra` to `gpt-4o` (board #153). That required retiring **D18 —
