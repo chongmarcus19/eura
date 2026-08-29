@@ -173,3 +173,53 @@ class TestTheJ7CollisionIsResolvedBothWays:
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "may_claim_outfit as _may_claim" in code
         assert "_is_repair" in code
+
+
+class TestTheGuardCanActuallyReport:
+    """THE ELEVENTH FIELD-NEVER-ARRIVES OF THIS ROUND, and it was inside the guard I shipped to
+    close the tenth.
+
+    `protect_the_ask` recorded every refusal into `ask_protected` and NOTHING READ IT. No
+    reader in diagnostics, none in the harness. The detector worked, the fixtures were green,
+    and a wave could not have told a turn where the guard held from a turn where it was never
+    reached. Same shape as the note this round already booked - a guard that cannot fail is a
+    guard that cannot report - one layer out, walked into while writing that entry.
+
+    Asserted at the SNAPSHOT, not at the capture. A test that the value is COMPUTED is exactly
+    the test that would have passed here.
+    """
+
+    def _snapshot(self, *, live: bool):
+        """`live` opens the capture the way a real turn does. Writing the test without it is
+        how the first version of this passed against the dark branch."""
+        from eura_mcp.diagnostics import rewrite_snapshot
+
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        if live:
+            _rw.begin_rewrite_capture("")
+        return rewrite_snapshot
+
+    def test_a_refusal_reaches_the_reader(self):
+        snap = self._snapshot(live=True)
+        protect_the_ask("Can't see it yet. Show me again.", "Can't see it yet.", "some_stage")
+        assert snap()["ask_protected"], "the guard fired and the reader saw nothing"
+
+    def test_the_record_names_the_stage(self):
+        """A count with no stage attached cannot say WHERE the chain tried to cut, and each of
+        the last three amputations needed exactly that to find."""
+        snap = self._snapshot(live=True)
+        protect_the_ask("Can't see it yet. Show me again.", "Can't see it yet.", "the_culprit")
+        assert "the_culprit" in str(snap()["ask_protected"])
+
+    def test_a_live_turn_where_it_never_fired_is_a_measured_zero(self):
+        snap = self._snapshot(live=True)
+        assert snap()["ask_protected"] == []
+
+    def test_the_dark_channel_and_the_held_guard_are_told_apart(self):
+        """Both read [], which is why the field alone cannot carry the answer. `captured` is
+        what separates them, and a reader that ignores it turns a channel that never ran into
+        a guard that held. That confusion is what voided the 2026-08-24 clean sheet."""
+        dark = self._snapshot(live=False)()
+        assert dark["ask_protected"] == [] and dark["captured"] is False
+        live = self._snapshot(live=True)()
+        assert live["ask_protected"] == [] and live["captured"] is True
