@@ -79,6 +79,14 @@ CALL_SITES: list[tuple[str, str, str, str]] = [
         "beside it means nothing.",
     ),
     (
+        "reasoner-error-is-copied",
+        "harness/coach_loop.py",
+        "turn.reasoner_error =",
+        "condition 3's schema-failure rate loses its input again. The scorer counts off "
+        "`t.reasoner_error`; without this copy it reads zero failures on every run forever, "
+        "which is the shape it has had since the field was returned.",
+    ),
+    (
         "camera-mode-reaches-the-wire",
         "harness/coach_loop.py",
         'photo_args["camera_mode"] = True',

@@ -585,6 +585,18 @@ class CoachScorecard:
     #: runs on `no_analysis` whose colour arm was dark by construction and nothing said so.
     #: A zero from a dark gate is not a measurement.
     rule_31_arms_live: dict = field(default_factory=dict)
+    # A10 (CONDITION 3) — THE SCHEMA-FAILURE RATE, NEVER MEASURED because nothing carried the
+    # error string past the MCP boundary. `send_message` has returned `reasoner_error` since the
+    # injected-failure work; `coach_loop`'s hand-written key list did not copy it, so the
+    # condition had no input rather than a bad one.
+    #
+    # KEYED ON THE EXACT STRING, NEVER BUCKETED. `phase_c_data` reports signatures whole because
+    # the audit and the crossed replay were only ever shown to share a failure by carrying the
+    # string, and a rate alone would have hidden that.
+    schema_failures: dict = field(default_factory=dict)
+    #: The denominator, beside the numerator rather than inferred from it (R5). Zero failures
+    #: over zero calls and zero over fifty are the same number and not the same finding.
+    reasoner_calls: int = 0
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -1018,6 +1030,9 @@ class CoachScorecard:
             "coverage": self.coverage.to_dict() if self.coverage else None,
             # Emitted even when empty — an absent key and an all-dark run must not look alike.
             "rule_31_arms_live": self.rule_31_arms_live or None,
+            "schema_failures": dict(self.schema_failures),
+            "schema_failure_count": sum(self.schema_failures.values()),
+            "reasoner_calls": self.reasoner_calls,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1333,6 +1348,16 @@ class CoachScorecard:
                     f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
                     f"measured; the count is REPORTED, the verdict is p90 alone)"
                 )
+        if self.reasoner_calls:
+            _fails = sum(self.schema_failures.values())
+            lines.append(
+                f"  reasoner calls     {self.reasoner_calls} photo call(s), {_fails} failed "
+                f"({_pct(_fails / self.reasoner_calls)})"
+            )
+            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[
+                :3
+            ]:
+                lines.append(f"                     {_n}x {_sig[:80]}")
         if self.rule_31_arms_live:
             _arms = " | ".join(
                 f"{_a} live {self.rule_31_arms_live.get(_a, {}).get('live', 0)}"
@@ -1911,6 +1936,14 @@ def score_coach_run(
         card.validity_fires += int(rw.get("validity_fires") or 0)
         for line in rw.get("self_repetition") or []:
             card.repeated_lines.append(f"T{n}: {line}")
+        # A10 — a photo call happened iff the seam timed one. `reasoner_ms` is stamped on every
+        # turn that resolved a photo and ran the pipeline, failure included, which is exactly the
+        # denominator condition 3 asks for.
+        if getattr(t, "reasoner_ms", None) is not None:
+            card.reasoner_calls += 1
+        _err = str(getattr(t, "reasoner_error", "") or "")
+        if _err:
+            card.schema_failures[_err] = card.schema_failures.get(_err, 0) + 1
         _arms = rw.get("rule_31_arms_live")
         if isinstance(_arms, dict):
             for _arm in ("colour", "body"):

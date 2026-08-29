@@ -279,6 +279,14 @@ class CoachTurn:
     # file. Found 2026-08-29 by the turn-attribute check in tests/test_field_writers.py, which
     # exists now so the next one is not found by accident either.
     state_diff: dict[str, Any] = field(default_factory=dict)
+    # A10 — THE EXACT ERROR STRING FROM A FAILED REASONER CALL, verbatim and never counted at
+    # the source. `send_message` has returned `reasoner_error` since the injected-failure work
+    # (server.py:740) with the absent-key contract -- no key means the reasoner did not fail --
+    # and this loop's hand-written key list did not copy it, so condition 3's schema-failure
+    # rate has never had an input. `phase_c_data` reports signatures whole for the reason that
+    # applies here too: the audit and the crossed replay were only ever shown to share a
+    # failure by carrying the string, and a rate would have hidden that.
+    reasoner_error: str = ""
     # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
     # handler landed — `products` carries title/brand/price/source/image_url/product_url/
     # retailer_url, `shop_stash` names the file where the images were baked at capture — and
@@ -902,6 +910,7 @@ async def run_coach_loop(
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
                 sdiff = result.get("state_diff")
                 turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
+                turn.reasoner_error = str(result.get("reasoner_error") or "")
                 prods = result.get("products")
                 turn.products = prods if isinstance(prods, list) else []
                 grade = result.get("shop_grade")
