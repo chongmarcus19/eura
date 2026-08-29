@@ -83,7 +83,12 @@ def _write_sites(src: str, name: str) -> int:
     unusual way.
     """
     attribute = re.compile(
-        rf"\b\w+\.{re.escape(name)}\s*(?:=[^=]|\+=|\|=|\.append\(|\.extend\(|\.update\(|\[)"
+        # `.setdefault(` added 2026-08-29: it mutates a dict field in place and is the natural
+        # idiom for a per-arm tally, so without it the guard rejects a real writer. A FALSE
+        # POSITIVE HERE IS NOT HARMLESS — it pushes the next person toward _EXEMPT, and an
+        # exemption granted to silence a wrong failure is how a real absence gets in later.
+        rf"\b\w+\.{re.escape(name)}\s*"
+        rf"(?:=[^=]|\+=|\|=|\.append\(|\.extend\(|\.update\(|\.setdefault\(|\[)"
     )
     # The constructor-kwarg form. `CoachScorecard(pack=..., owns=..., persona_mode=...)` is a
     # write and looks nothing like an attribute assignment; missing it flagged three fields
