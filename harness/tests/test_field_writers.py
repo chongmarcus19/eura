@@ -35,31 +35,46 @@ import pytest
 
 from harness.coach_scorecard import CoachScorecard
 
-#: Fields whose writer is somewhere other than `coach_scorecard.py`, with the reason.
-_EXEMPT: dict[str, str] = {
+#: Fields written by the CALLER or by the constructor rather than by a per-turn writer. No
+#: assertion is made about their write-site count in either direction — they are simply not this
+#: check's business.
+_WRITTEN_ELSEWHERE: dict[str, str] = {
     # Set by the caller from the run record, not derived from turns.
     "persona_id": "written by score_coach_run's caller",
     "cold": "written by score_coach_run's caller",
     "onboarded": "written by score_coach_run's caller",
     "turns": "written by score_coach_run's caller",
-    # A class constant, not a per-run measurement. `fields()` returns it because it carries a
-    # type annotation; nothing writes it and nothing should.
+}
+
+#: A class constant, not a per-run measurement. `fields()` returns it because it carries a type
+#: annotation; nothing writes it and nothing should.
+_NOT_A_MEASUREMENT: dict[str, str] = {
     "GATE_FIELDS": "class constant — the list of fields that fail a run, not a field itself",
-    # THE TWO THIS CHECK WAS BUILT FOR, AND THEY ARE STILL OPEN. Exempted so the gate can go
-    # green on everything else, and named here so the absence is a decision rather than a
-    # silence — which is the entire point of the file.
-    #
+}
+
+#: FIELDS CLAIMED TO HAVE NO WRITER AT ALL. This dict carries an ASSERTION, not a licence: a
+#: name in here must have ZERO write sites, and the moment someone wires one the entry is stale
+#: and the test says so. An exemption is a claim about the code, and a claim nobody rechecks is
+#: how the next absence gets in.
+#:
+#: `facts_saved` was in here until 2026-08-29 and the entry was WRONG in a way that cost a
+#: reader. It said "no writer"; there has been a writer since 2026-08-25
+#: (`card.facts_saved.setdefault(...)`, coach_scorecard.py:1822). What was missing was the
+#: INPUT: the writer reads `_t.state_diff`, and `CoachTurn` never declared the field, so the
+#: MCP's `state_diff` was dropped at the harness boundary and the carryover line read 0 on every
+#: run. Routed-but-silent, wearing a writerless field's clothes. The exemption sent the next
+#: person to look for a missing writer in the scorer, which is not where the defect was.
+#: `test_every_turn_attribute_the_scorer_reads_is_declared` below is what would have caught it.
+_OPEN_FINDINGS: dict[str, str] = {
     # `session_contaminated` is the fourth writerless field found by accident (the plan named
     # it). Nothing sets it, so `run_status` can never return STATUS_CONTAMINATED and the
     # contamination caveat is unreachable. Writing the detector is its own piece of work and
     # is out of scope for this round; it is named rather than quietly carried.
     "session_contaminated": "OPEN FINDING — no writer, so STATUS_CONTAMINATED is unreachable",
-    # `facts_saved` is a fifth, found BY THIS TEST rather than by accident, which is the
-    # first time that has happened. It renders a "carryover N fact(s) saved this run" line
-    # that is 0 on every run, so the onboarding carryover has been reported as measured-and-
-    # empty for as long as the field has existed.
-    "facts_saved": "OPEN FINDING — no writer; the carryover line reads 0 on every run",
 }
+
+#: Every name this file declines to assert a writer for, for whatever reason.
+_EXEMPT: dict[str, str] = {**_WRITTEN_ELSEWHERE, **_NOT_A_MEASUREMENT, **_OPEN_FINDINGS}
 
 
 def _source() -> str:
@@ -115,3 +130,58 @@ def test_the_exemption_list_has_not_gone_stale():
     declared = {f.name for f in fields(CoachScorecard)}
     stale = set(_EXEMPT) - declared
     assert not stale, f"exempted fields that no longer exist: {sorted(stale)}"
+
+
+@pytest.mark.parametrize("field_name", sorted(_OPEN_FINDINGS))
+def test_an_open_finding_that_has_been_closed_is_reported_as_closed(field_name):
+    """An OPEN FINDING claims there is no writer. Check the claim rather than trusting it.
+
+    The previous version of this file asserted only that an exempted field still EXISTED, so an
+    exemption could stay green for months after the thing it described stopped being true. That
+    is not a hypothetical: `facts_saved` sat here as "no writer" while a writer had existed for
+    four days, and the real defect was one layer upstream.
+    """
+    n = _write_sites(_source(), field_name)
+    assert n == 0, (
+        f"`{field_name}` is listed as an OPEN FINDING with no writer, and {n} write site(s) "
+        f"now exist. Either the finding is closed — remove the entry — or the writer does not "
+        f"do what the entry describes, in which case rewrite the entry to say what is actually "
+        f"wrong. An exemption nobody rechecks is how the next absence gets in."
+    )
+
+
+def test_every_turn_attribute_the_scorer_reads_is_declared():
+    """A writer that reads an attribute no turn carries is silent, not absent.
+
+    This is the check that would have caught `facts_saved`, and it catches the general class:
+    `coach_scorecard` reads per-turn attributes off `CoachTurn`, `coach_loop` populates them
+    from `send_message`'s return by a HAND-WRITTEN KEY LIST, and a name that exists on one side
+    and not the other produces a field that reports MEASURED AND ZERO forever. The comment at
+    that copy site says a field added to send_message and not added here is invisible and that
+    a test asserts the set so it cannot happen quietly — but that assertion covers
+    REASONED_TURN_FIELDS only, and `state_diff` fell through the gap beside it.
+
+    Static rather than behavioural, for the same reason as the writer check above: a
+    behavioural test proves the read works for one input, and what is wrong here is that the
+    name is not on the other side at all.
+    """
+    from harness.coach_loop import CoachTurn
+
+    declared = {f.name for f in fields(CoachTurn)}
+    src = _source()
+    reads: dict[str, list[int]] = {}
+    getattr_form = re.compile(r'getattr\(\s*(?:_?t|_t\w*|turn)\s*,\s*"([a-z_]+)"')
+    attr_form = re.compile(r"\b(?:_?t|_t\w*|turn)\.([a-z_]+)\b")
+    for lineno, line in enumerate(src.split("\n"), 1):
+        for m in getattr_form.finditer(line):
+            reads.setdefault(m.group(1), []).append(lineno)
+        for m in attr_form.finditer(line):
+            reads.setdefault(m.group(1), []).append(lineno)
+
+    undeclared = {k: sorted(set(v)) for k, v in reads.items() if k not in declared}
+    assert not undeclared, (
+        f"the scorer reads turn attributes that CoachTurn does not declare: {undeclared}. "
+        f"Every one of these is None on every turn of every run, so whatever field it feeds "
+        f"reports measured-and-zero. Either declare it on CoachTurn and copy it in "
+        f"coach_loop's key list, or stop reading it."
+    )

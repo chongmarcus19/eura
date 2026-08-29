@@ -269,6 +269,16 @@ class CoachTurn:
     # T5" and "she never recorded the polo at all" read identically in prose, and they
     # are a behaviour bug and a state bug respectively.
     conversation_state: dict[str, Any] = field(default_factory=dict)
+    # X4 — WHAT THIS TURN SAVED. `send_message` has returned `state_diff` since the MCP was
+    # built (server.py:832) and this loop's hand-written key list never copied it, so
+    # `coach_scorecard.py:1822` -- `card.facts_saved.setdefault(...)` off
+    # `_t.state_diff["known_facts_changed"]` -- read None on every turn of every run ever
+    # scored. The field HAD a writer, which is why the writer guard passed it; it never had an
+    # input. The carryover line has read "0 fact(s) saved this run" since it was written, and
+    # the guard's own exemption blamed a missing writer and sent the next reader to the wrong
+    # file. Found 2026-08-29 by the turn-attribute check in tests/test_field_writers.py, which
+    # exists now so the next one is not found by accident either.
+    state_diff: dict[str, Any] = field(default_factory=dict)
     # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
     # handler landed — `products` carries title/brand/price/source/image_url/product_url/
     # retailer_url, `shop_stash` names the file where the images were baked at capture — and
@@ -518,7 +528,11 @@ class CoachRun:
             # defect if it produced two and the chain flattened them — opposite fixes, and
             # indistinguishable from the shipped text alone.
             raw = rw.get("resp_raw")
-            if isinstance(raw, str) and raw.strip() and raw.strip() != (t.eura or "").strip():
+            if (
+                isinstance(raw, str)
+                and raw.strip()
+                and raw.strip() != (t.eura or "").strip()
+            ):
                 out.append(f"  [RAW] {raw.strip()}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
@@ -879,6 +893,8 @@ async def run_coach_loop(
                 )
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
+                sdiff = result.get("state_diff")
+                turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
                 prods = result.get("products")
                 turn.products = prods if isinstance(prods, list) else []
                 grade = result.get("shop_grade")
