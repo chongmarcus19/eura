@@ -204,6 +204,14 @@ export function MartScreen() {
     transform: [{ scale: 1 + feedbackSuccessPulse.value * 0.02 }],
   }));
 
+  // The Mart launcher stays visually idle so it cannot be mistaken for an
+  // active voice control. It only responds to the user's touch.
+  const feedbackLauncherPress = useSharedValue(0);
+  const feedbackLauncherOrbStyle = useAnimatedStyle(() => ({
+    opacity: 1 - feedbackLauncherPress.value * 0.12,
+    transform: [{ scale: 1 - feedbackLauncherPress.value * 0.06 }],
+  }));
+
   useEffect(
     () => () => {
       if (feedbackReceiptTimerRef.current) clearTimeout(feedbackReceiptTimerRef.current);
@@ -980,8 +988,20 @@ export function MartScreen() {
           </Text>
           <Pressable
             onPress={() => setShowFeedbackComposer(true)}
+            onPressIn={() => {
+              feedbackLauncherPress.value = withTiming(1, {
+                duration: 90,
+                easing: Easing.out(Easing.quad),
+              });
+            }}
+            onPressOut={() => {
+              feedbackLauncherPress.value = withTiming(0, {
+                duration: 150,
+                easing: Easing.out(Easing.quad),
+              });
+            }}
             accessibilityRole="button"
-            accessibilityLabel="Share something with Eura"
+            accessibilityLabel="Guide Eura's next picks"
             accessibilityHint="Opens written feedback for your Mart"
             style={({ pressed }) => ({
               minHeight: 48,
@@ -994,9 +1014,11 @@ export function MartScreen() {
             })}
             className="flex-row items-center px-3 gap-3"
           >
-            <EuraOrbMark size={26} />
+            <Animated.View style={feedbackLauncherOrbStyle}>
+              <EuraOrbMark size={26} />
+            </Animated.View>
             <Text style={{ color: colors.foreground }} className="flex-1 text-sm font-semibold">
-              Share something with Eura
+              Guide Eura&apos;s next picks
             </Text>
             <ChevronRight size={18} color={colors.primary} />
           </Pressable>
@@ -1023,6 +1045,8 @@ export function MartScreen() {
       filters,
       filteredItems.length,
       items.length,
+      feedbackLauncherOrbStyle,
+      feedbackLauncherPress,
       isPullingToRefresh,
       isRefreshing,
     ],
@@ -1294,13 +1318,13 @@ export function MartScreen() {
                       style={{ color: colors.foreground }}
                       className="text-lg font-semibold"
                     >
-                      Share with Eura
+                      Tell Eura anything
                     </Text>
                     <Text
                       style={{ color: colors.mutedForeground }}
                       className="text-xs leading-4 mt-0.5"
                     >
-                      She&apos;ll use this context for future Mart picks.
+                      She&apos;ll use it to shape future Mart picks.
                     </Text>
                   </View>
                   <TouchableOpacity
