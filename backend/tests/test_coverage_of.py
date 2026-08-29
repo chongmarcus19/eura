@@ -119,6 +119,48 @@ class TestPrecedence:
             == "user_supplied"
         )
 
+    def test_user_supplied_beats_occluded(self):
+        """A5a (2026-08-29), enacting board #49 — THE CASE THE RULING WAS WRITTEN ABOUT.
+
+        He names the boots. His feet are out of frame. The slot is BOTH occluded and
+        user-supplied, and until this commit `occluded` won — so a claim the ruling explicitly
+        permits was labelled claim-forbidden, and Phase D's condition 1 booked it as one of six
+        flagged claims that turned out to be instrument error in five distinct kinds.
+
+        Nothing in the backend calls `coverage_of`, so this changes MEASUREMENT and not
+        behaviour. Said out loud because the ruling was discussed as though it were a behaviour
+        fix and it is not: the prod claim gate is `may_claim_outfit` plus `scope_covers` in
+        rating_handlers, and neither reads this function.
+        """
+        assert coverage_of(self.ART, "feet", slot_of_known, said="the brown boots", state=self.STATE) == "user_supplied"
+
+    def test_the_rulings_own_phrase_is_anaphoric_and_does_not_resolve_on_one_turn(self):
+        """BOOKED, NOT FIXED, and the precedence flip cannot reach it.
+
+        Board #49 quotes him as saying "the brown ones". That phrase carries no garment noun,
+        `_slots_of_free_text` is noun-driven and reads only THIS turn's `said`, so it resolves
+        to no slot at all and the label falls through to `occluded`.
+
+        This is the honest state and it earns an explicit test rather than a silence: someone
+        reading only the test above would conclude the ruling's case is closed, and it is closed
+        only for the turn where he NAMES the garment. Resolving the anaphor needs the supplied
+        set to ACCUMULATE ACROSS THE RUN -- "brown boots" at T1, "the brown ones" at T3 -- which
+        is harness-side work (A5b) and not a change to this pure function. When that lands, this
+        is the test that should start failing.
+        """
+        assert coverage_of(self.ART, "feet", slot_of_known, said="the brown ones", state=self.STATE) == "occluded"
+
+    def test_occluded_still_wins_when_he_said_nothing_about_that_slot(self):
+        """The other half, and the one that keeps the flip from retiring `occluded`.
+
+        Precedence changes are the classic way to silence the rule beneath: if `user_supplied`
+        swallowed the occluded case whenever he was talking at all, F12's evidence-state check
+        would lose its input. He is talking about his shirt here; his feet are still occluded.
+        """
+        assert (
+            coverage_of(self.ART, "feet", slot_of_known, said="how does my shirt look", state=self.STATE) == "occluded"
+        )
+
     def test_closet_only_when_nothing_else_stands_behind_it(self):
         assert coverage_of(self.ART, "outer", slot_of_known, said="", state=self.STATE) == "closet_only"
 

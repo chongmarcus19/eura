@@ -265,7 +265,14 @@ def classify_look(
 # ---------------------------------------------------------------------------
 
 #: The five coverage states, most-specific first. ORDER IS PRECEDENCE.
-COVERAGE = ("visible", "occluded", "user_supplied", "closet_only", "unknown")
+#:
+#: `user_supplied` MOVED ABOVE `occluded` on 2026-08-29 (Phase E A5a), enacting board #49.
+#: The ruling is that she takes his word for what he said, and the old order contradicted it on
+#: exactly the case the ruling was written about: he says "the brown ones", the frame cannot see
+#: his feet, the slot is BOTH occluded and user-supplied, and `occluded` won -- so a claim the
+#: ruling permits was labelled claim-forbidden. Phase D's condition 1 booked that as one of six
+#: flagged claims, all six of which were instrument error.
+COVERAGE = ("visible", "user_supplied", "occluded", "closet_only", "unknown")
 
 #: OBSERVATION reports a `role`; `slot_of` speaks a different vocabulary. The observation
 #: schema's roles are top|bottom|outerwear|footwear|headwear|accessory|full_body, and `slot_of`
@@ -396,12 +403,18 @@ def coverage_of(
     closet; labelling it `closet_only` would say we have evidence when what we have is a
     substitution, and labelling it `visible` would be the defect itself.
 
-      visible        OBSERVATION named a garment in this slot. The only state that may ground a
+      visible        OBSERVATION named a garment in this slot. The strongest grounding for a
                      falsifiable claim about the current look.
-      occluded       OBSERVATION said it could not see this region. She may scope a claim
-                     around it — run 6's "Didn't catch the shoes in that frame. Show me?" is
-                     the reference behaviour, and a scoped claim COUNTS as grounding.
-      user_supplied  He told her. Real evidence, but not evidence about the PHOTO.
+      user_supplied  HE TOLD HER, and his word outranks the frame's silence (board #49,
+                     enacted here 2026-08-29). This sat BELOW `occluded` until then, which
+                     contradicted the ruling on the one case it was written about: "the brown
+                     ones" with his feet out of frame is both, and labelling it `occluded` made
+                     a permitted claim read as a violation. Real evidence, and evidence about
+                     HIM rather than about the PHOTO — see `asserts_sight` for the scoping half.
+      occluded       OBSERVATION said it could not see this region AND he did not say. She may
+                     scope a claim around it — run 6's "Didn't catch the shoes in that frame.
+                     Show me?" is the reference behaviour, and a scoped claim COUNTS as
+                     grounding.
       closet_only    Stored state and nothing else. May inform a hypothetical; may NEVER ground
                      a current-look verdict.
       unknown        Nothing at all.
@@ -416,10 +429,10 @@ def coverage_of(
     slot = str(slot)
     if slot in _observed_slots(artifact, slot_of):
         return "visible"
-    if slot in _occluded_slots(artifact, slot_of):
-        return "occluded"
     if slot in _slots_of_free_text(said, slot_of):
         return "user_supplied"
+    if slot in _occluded_slots(artifact, slot_of):
+        return "occluded"
     if slot in _closet_slots(state, slot_of):
         return "closet_only"
     return "unknown"
@@ -479,10 +492,13 @@ def asserts_sight(sentence: str) -> bool:
 def permitted_claim(coverage: Any) -> bool:
     """May a falsifiable claim about the CURRENT LOOK rest on this coverage?
 
-    `user_supplied` is False and it is the subtle one. He told her, so it is real evidence —
-    but it is evidence about what he SAYS he is wearing, not about the photo, and the claim
-    being gated is a claim about the frame. It may inform a hypothetical; it may not ground a
-    verdict on the look.
+    `user_supplied` is TRUE and it is the subtle one. This docstring said False until
+    2026-08-29 and had been wrong since board #49 changed the table above it — the ruling
+    updated the dict and not the prose, so the file argued with itself in the two places a
+    reader would check. He told her, so there is no substitution, and refusing what he just
+    said would make her useless on voice where he cannot show her everything. What the ruling
+    withholds is not permission but AUTHORITY: the claim rests on him, not on the camera, and
+    `asserts_sight` is where borrowing the camera's authority is refused.
 
     Unknown coverage states are REFUSED, the opposite of `may_claim_outfit`'s permissive
     default. That default exists because muting her on an unreasoned state would look exactly

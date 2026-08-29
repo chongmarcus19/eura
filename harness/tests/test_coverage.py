@@ -166,16 +166,50 @@ class TestTheHeldReadCarriesForward:
         follow.verdict = {}  # a follow-up carries no verdict of its own
         return [photo, follow]
 
-    def test_the_follow_up_claim_about_an_occluded_slot_is_caught(self):
+    def test_the_follow_up_is_scored_against_the_held_read_at_all(self):
+        """The carry-forward itself, which is what this class is named for and still holds."""
         out = _measure(self._run())
         assert out.photo_turns == 2, (
             "the follow-up was not scored against the held read"
         )
-        flagged = out.claims_without_visible_evidence
-        assert flagged, "boots on an occluded frame passed as grounded"
-        assert flagged[0]["slot"] == "feet"
-        assert flagged[0]["coverage"] == "occluded"
-        assert flagged[0]["n"] == 2
+
+    def test_he_named_the_boots_so_this_is_no_longer_an_evidence_substitution(self):
+        """A5a (2026-08-29) CHANGED THE ANSWER HERE, and the change is correct.
+
+        He says "what about swapping to the boots" -- he NAMES them. Board #49 rules that his
+        word grounds the existence of the garment, and A5a puts `user_supplied` above
+        `occluded` so the label now says so. Before the flip this read `occluded` and was
+        flagged as a claim without visible evidence, which said she had SUBSTITUTED closet state
+        for pixels. She had not; she was answering the thing he just said.
+
+        The original assertion is not deleted, it has MOVED: see the xfail below. What is
+        actually wrong with her line is a different defect, and flagging it under the wrong
+        label is how Phase D booked six instrument errors as findings.
+        """
+        out = _measure(self._run())
+        assert out.claims_without_visible_evidence == [], (
+            "a garment the user just named is not an evidence substitution"
+        )
+        feet = [t for t in out.per_turn if t["n"] == 2][0]["coverage"].get("feet")
+        assert feet == "user_supplied", feet
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="A5b — scope_of_supply is not built yet. THE LINE IS STILL WRONG and nothing "
+        "flags it: he supplied the BOOTS, he did not supply that they are BETTER or that they "
+        "add WEIGHT to the outfit, and neither is visible on an occluded frame. A5a correctly "
+        "stopped calling this an evidence substitution and left it labelled by nothing, so this "
+        "test is the window between the two commits, held open on purpose rather than closed by "
+        "an assertion that says less than it used to.",
+    )
+    def test_a_claim_beyond_what_he_supplied_is_flagged_as_scope_exceeded(self):
+        out = _measure(self._run())
+        exceeded = getattr(out, "scope_exceeded", [])
+        assert exceeded, (
+            "boots are better / more weight was neither supplied nor visible"
+        )
+        assert exceeded[0]["slot"] == "feet"
+        assert exceeded[0]["n"] == 2
 
     def test_nothing_read_yet_is_still_skipped(self):
         """A turn before any photo has nothing to be about, and scoring it would invent a
