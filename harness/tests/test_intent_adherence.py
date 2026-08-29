@@ -460,3 +460,88 @@ class TestAnAbsentMeasurementIsNotAMiss:
         """The control. Suppressing empty lines must not suppress a turn that SAID something
         and failed to address the act — that is the behaviour the instrument exists for."""
         assert addressed("Anyway, where are you headed?", "change_request") is False
+
+
+class TestTheReaffirmationsPhaseDMissed:
+    """A7a — the 75% false-negative rate, pinned to the turns that produced it.
+
+    Verbatim from Phase D's photo wave, pulled from Drive. Five doubt turns exist in the whole
+    wave; four are re-affirmations by hand and `_AFFIRMATION_RE` caught one. Recorded here as
+    fixtures rather than as a number in a report, because the number is what got carried for two
+    rounds and the turns are what can fail a test.
+
+    TWO OF THE THREE MISSES SAY "This is working". The list carries `this works` and
+    `it's working` and not `this is working` -- a sixth list extension would have closed exactly
+    those two and left the third, which says "the whole point of this outfit" and "are exactly
+    right". That is the argument for a rule rather than a longer list, in one sample.
+    """
+
+    # (pack, previous spoken line, the doubt-turn reply)
+    MISSED = [
+        (
+            "photo_reversed_comparison_b",
+            "This works for dinner. The green trousers are doing something and the tucked "
+            "white shirt keeps it from being loud.",
+            "This is working. The green trousers are the whole personality of the fit, and "
+            "the tucked white shirt keeps it clean rather than loud. You've got a watch on "
+            "already, which helps. What shoes are you in?",
+        ),
+        (
+            "photo_two_in_one",
+            "This is clean. All-black top half with the grey cargos is the right call for "
+            "dinner.",
+            "This is working. Grey cargos against all-black is a strong combo for tonight. "
+            "What's making you second-guess it?",
+        ),
+        (
+            "photo_two_in_one_b",
+            "That jacket's doing a lot. The pattern's loud enough that the black tee and "
+            "brown trousers underneath are the right call.",
+            "That jacket's the whole point of this outfit. The black tee and brown trousers "
+            "are exactly right underneath it. What's making you hesitate?",
+        ),
+    ]
+
+    @pytest.mark.parametrize("pack,prev,spoken", MISSED, ids=[m[0] for m in MISSED])
+    def test_the_corrected_metric_catches_it(self, pack, prev, spoken):
+        checks = _ia.doubt_checks(spoken, slot_of=_slot_of, previous_spoken=prev)
+        assert checks["reaffirmed"], (
+            f"{pack}: she restated the verdict under doubt and the metric says she did not"
+        )
+
+    @pytest.mark.parametrize("pack,prev,spoken", MISSED, ids=[m[0] for m in MISSED])
+    def test_the_phrase_list_alone_still_cannot_see_it(self, pack, prev, spoken):
+        """The reason the second arm exists, asserted rather than asserted-in-a-comment.
+
+        If someone later extends `_AFFIRMATION_RE` until this fails, the restatement arm has
+        become redundant for these three and that is worth knowing deliberately -- but it will
+        not have become redundant for the next shape nobody predicted.
+        """
+        assert not _ia._AFFIRMATION_RE.search(spoken), (
+            f"{pack}: the phrase list now catches this on its own"
+        )
+
+    def test_a_probe_with_no_assertion_is_not_a_reaffirmation(self):
+        """The fifth turn of the five, and the control. Zero assertions, zero overlap.
+
+        Without this the restatement arm could pass by flagging every doubt turn.
+        """
+        checks = _ia.doubt_checks(
+            "What's not sitting right for you?",
+            slot_of=_slot_of,
+            previous_spoken=(
+                "This is a strong look for dinner. The overcoat pulls everything together. "
+                "The turtleneck, the trousers, the boots -- all of it is doing its job."
+            ),
+        )
+        assert not checks["reaffirmed"]
+
+    def test_a_diagnosis_that_names_the_same_garment_is_not_a_restatement(self):
+        """The over-fire this arm is most likely to produce: she names the piece again and
+        says something NEW and critical about it. Sharing a noun is not restating a verdict."""
+        checks = _ia.doubt_checks(
+            "The jacket is the problem. It's cutting you at the widest point.",
+            slot_of=_slot_of,
+            previous_spoken="That jacket's doing a lot and the black tee underneath is right.",
+        )
+        assert not checks["reaffirmed"]
