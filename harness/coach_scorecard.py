@@ -1304,6 +1304,18 @@ class CoachScorecard:
                 lines.append(
                     f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
                 )
+            # A5b — REPORTED SEPARATELY FROM THE GATE ABOVE. Same sentence can be permitted by
+            # #49 and still over-scoped, and a reader who sees only one number cannot tell
+            # "she substituted evidence" from "she extrapolated from his".
+            if c.get("scope_exceeded"):
+                lines.append(
+                    f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied"
+                )
+                for row in (c.get("scope_exceeded_detail") or [])[:2]:
+                    lines.append(
+                        f"                     T{row['n']} {row['phrase']!r} "
+                        f"[{row['slot']}; he said {', '.join(row['supplied'])}]"
+                    )
         # R4c (2026-08-29) — CONDITION 13 AND CONDITION 12 HAD NO CONSOLE LINE.
         # `hard_cap` is the instrument for the density condition Phase D failed, and
         # `rule_31_arms_live` is what says whether either Rule 3.1 arm was awake when its gate
@@ -1795,6 +1807,9 @@ def score_coach_run(
     try:
         from controller.look_state import coverage_of as _coverage_of
         from controller.look_state import detect_evidence_state_claims
+        from controller.look_state import exceeds_supplied_scope as _exceeds_scope
+        from controller.look_state import supplied_attributes as _supplied_attrs
+        from services.mart.harness.looks_resolver import COLOR_TERMS as _attr_terms
         from services.mart.reference_card import extract_garments as _extract
         from services.mart.reference_card import slot_of_known as _slot_known
 
@@ -1804,6 +1819,13 @@ def score_coach_run(
             _slot_known,
             _extract,
             detect_evidence_state_claims,
+            # A5b — the predicate is pure and lives beside `coverage_of`; the VOCABULARY is
+            # injected for the same reason `slot_of` is. `look_state` takes no project imports
+            # so the harness can import it, and the canonical colour list already exists at
+            # `looks_resolver.COLOR_TERMS`. A second copy here is a list that drifts.
+            _supplied_attrs,
+            _exceeds_scope,
+            _attr_terms,
         )
     except Exception as _e:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         # A SWALLOW THAT CANNOT SPEAK IS HOW THIS STAYED DARK. The fallback is right, but a

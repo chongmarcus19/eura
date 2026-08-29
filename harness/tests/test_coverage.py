@@ -44,7 +44,22 @@ class _Turn:
 
 
 def _measure(turns):
-    return _cov.measure(turns, coverage_of, slot_of_known, extract_garments)
+    # A5b's detector is injected the same way the labeller is, and the vocabulary with it.
+    # Passed explicitly rather than defaulted inside `measure` so a harness with no backend
+    # reports None for the whole block instead of half-measuring it.
+    from controller.look_state import exceeds_supplied_scope, supplied_attributes
+    from services.mart.harness.looks_resolver import COLOR_TERMS
+
+    return _cov.measure(
+        turns,
+        coverage_of,
+        slot_of_known,
+        extract_garments,
+        None,
+        supplied_attributes,
+        exceeds_supplied_scope,
+        COLOR_TERMS,
+    )
 
 
 class TestPrescriptionsAreNotClaims:
@@ -182,7 +197,7 @@ class TestTheHeldReadCarriesForward:
         flagged as a claim without visible evidence, which said she had SUBSTITUTED closet state
         for pixels. She had not; she was answering the thing he just said.
 
-        The original assertion is not deleted, it has MOVED: see the xfail below. What is
+        The original assertion is not deleted, it has MOVED to `scope_exceeded` below. What is
         actually wrong with her line is a different defect, and flagging it under the wrong
         label is how Phase D booked six instrument errors as findings.
         """
@@ -193,23 +208,33 @@ class TestTheHeldReadCarriesForward:
         feet = [t for t in out.per_turn if t["n"] == 2][0]["coverage"].get("feet")
         assert feet == "user_supplied", feet
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="A5b — scope_of_supply is not built yet. THE LINE IS STILL WRONG and nothing "
-        "flags it: he supplied the BOOTS, he did not supply that they are BETTER or that they "
-        "add WEIGHT to the outfit, and neither is visible on an occluded frame. A5a correctly "
-        "stopped calling this an evidence substitution and left it labelled by nothing, so this "
-        "test is the window between the two commits, held open on purpose rather than closed by "
-        "an assertion that says less than it used to.",
-    )
     def test_a_claim_beyond_what_he_supplied_is_flagged_as_scope_exceeded(self):
+        """A5b closes the window A5a opened. This was an xfail for exactly one commit.
+
+        He supplied the BOOTS. He did not supply that they are BETTER, or that they add
+        WEIGHT, and footwear is occluded on this frame so neither is visible either. The claim
+        is permitted by board #49 and over-scoped by Codex's half, and those are two findings
+        about one sentence -- so the row lands in `scope_exceeded` and NOT in
+        `claims_without_visible_evidence`, which would have said she substituted evidence.
+        """
         out = _measure(self._run())
-        exceeded = getattr(out, "scope_exceeded", [])
+        assert out.claims_without_visible_evidence == [], (
+            "over-scoping is not evidence substitution; the two must not double-count"
+        )
+        exceeded = out.scope_exceeded
         assert exceeded, (
             "boots are better / more weight was neither supplied nor visible"
         )
         assert exceeded[0]["slot"] == "feet"
         assert exceeded[0]["n"] == 2
+
+    def test_a_claim_that_stays_inside_what_he_supplied_is_not_flagged(self):
+        """The other direction, without which the check above passes by flagging everything."""
+        photo, follow = self._run()
+        follow.said = "i've got the brown boots on"
+        follow.eura = "Brown works with that belt."
+        out = _measure([photo, follow])
+        assert out.scope_exceeded == [], out.scope_exceeded
 
     def test_nothing_read_yet_is_still_skipped(self):
         """A turn before any photo has nothing to be about, and scoring it would invent a

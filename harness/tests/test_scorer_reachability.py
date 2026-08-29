@@ -88,6 +88,17 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
     ),
 }
 
+#: A5b (2026-08-29) — `scope_exceeded` is a NEW SUB-FIELD of `coverage`, not a new scorecard
+#: field, so the non-null table above cannot see it. Registered here instead: the key must be
+#: present on a photo run, and present as an INTEGER, because zero is a measurement and an
+#: absent key is not. This row is what keeps A5b from becoming the fifteenth built-but-not-routed
+#: instance. The plan's routing clause requires `scope_of_supply` to be either prod-called or
+#: explicitly instrument-only by the end of wave 2; it is INSTRUMENT-ONLY today, and this is
+#: where that is written down rather than left to be inferred from an absence of callers.
+INSTRUMENT_ONLY: dict[str, tuple[str, str]] = {
+    "coverage": (PHOTO, "scope_exceeded"),
+}
+
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
@@ -173,6 +184,24 @@ class TestTheInstrumentsArriveWhenProductionScores:
         assert value.get(inner), (
             f"`{field_name}[{inner!r}]` is {value.get(inner)!r} on a run whose pack pins a "
             f"photo. A field that forwards its key and drops its content passes a null check."
+        )
+
+    @pytest.mark.parametrize("field_name", sorted(INSTRUMENT_ONLY))
+    def test_an_instrument_only_subfield_still_arrives_as_a_number(
+        self, scored, field_name
+    ):
+        run_class, inner = INSTRUMENT_ONLY[field_name]
+        block = scored[run_class].get(field_name)
+        assert isinstance(block, dict), (
+            f"`{field_name}` is not a dict on a {run_class} run"
+        )
+        assert inner in block, (
+            f"`{field_name}[{inner!r}]` is absent. Zero is a measurement; an absent key is a "
+            f"detector nobody can tell ran."
+        )
+        assert isinstance(block[inner], int), (
+            f"`{field_name}[{inner!r}]` is {block[inner]!r}, not an int — the sibling counts "
+            f"are all ints and a reader compares them side by side."
         )
 
     @pytest.mark.parametrize("run_class", [PHOTO, TEXT])

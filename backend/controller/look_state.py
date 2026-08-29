@@ -489,6 +489,124 @@ def asserts_sight(sentence: str) -> bool:
     return bool(_ASSERTS_SIGHT_RE.search(sentence or ""))
 
 
+# ---------------------------------------------------------------------------
+# A5b — SCOPE OF SUPPLY. The other half of board #49, and Codex's half.
+#
+# `user_supplied` says his word grounds the claim. It does NOT say his word grounds every claim
+# about that garment. He said "brown". That makes the colour his to assert, so "brown works with
+# the belt" passes. It does not make the SHAPE, the SOLE or the trouser break his to assert, so
+# "the boots work perfectly" concludes properties he never supplied and the frame never saw.
+#
+# `asserts_sight` refuses one adjacent move -- borrowing the CAMERA's authority. This refuses the
+# other -- borrowing more of HIS authority than he gave.
+#
+# THE RULE IS DELIBERATELY THE SIMPLE ONE, and it over-fires. A claim resting on `user_supplied`
+# is in scope when it mentions at least one attribute he actually stated for that slot, and out of
+# scope when it mentions none. That flags a sentence that is fine but does not happen to repeat
+# the word, and I would rather it did: the alternative is a list of evaluative predicates, and
+# this repo has already watched three list extensions fail on the durability detector before it
+# was rebuilt from a rule. This IS the rule; its precision is a measurement, not a hope.
+#
+# WHICH IS WHY IT IS DETECTION AND NOT ENFORCEMENT. The prompt edit that would act on this is
+# gated on hand-reading the flags and clearing 0.8 precision. Phase D's condition 1 flagged six
+# claims and all six were instrument error, so a raw count from a new detector is not evidence.
+#
+# THE VOCABULARY IS INJECTED, exactly like `slot_of` above, and for the same reason: this module
+# takes no project imports so the harness can import it, and the canonical colour list already
+# exists at `services/mart/harness/looks_resolver.COLOR_TERMS`. Copying it here would be a second
+# copy of a list that drifts, which is the failure this file's own header warns about.
+# ---------------------------------------------------------------------------
+
+
+def supplied_attributes(
+    said: str,
+    slot_of: Any,
+    attr_terms: Any = (),
+) -> dict[str, set[str]]:
+    """Which attribute words he actually stated, per slot, on THIS turn.
+
+    Clause-scoped rather than turn-scoped: "navy blazer over grey trousers" must not make
+    `navy` an attribute of the trousers. Split on commas and conjunctions, and attribute the
+    words in a clause to the slots named in that same clause.
+
+    A clause that names two garments gives both the same attributes. That is wrong in principle
+    and unresolvable without parsing; it is also rare and it errs toward NOT flagging, which is
+    the safe direction for a detector whose precision gates a prompt change.
+
+    Never raises. An empty result means he stated nothing about that slot, and the caller must
+    read that as "no supply-scope question arises", not as "he supplied nothing".
+    """
+    out: dict[str, set[str]] = {}
+    if not said:
+        return out
+    terms = {str(t).lower() for t in (attr_terms or ())}
+    if not terms:
+        return out
+    for clause in _CLAUSE_SPLIT_RE.split(str(said)):
+        words = {w for w in re.findall(r"[a-z]+", clause.lower())}
+        found = words & terms
+        if not found:
+            continue
+        try:
+            slots = _slots_of_free_text(clause, slot_of)
+        except Exception:  # noqa: BLE001 — a labelling failure must not fail the run
+            continue
+        for slot in slots:
+            out.setdefault(slot, set()).update(found)
+    return out
+
+
+#: Commas and coordinating conjunctions. Not sentence boundaries — "navy blazer, grey trousers"
+#: is one sentence and two garments, and the whole point is to keep their attributes apart.
+_CLAUSE_SPLIT_RE = re.compile(r"[,;]|\band\b|\bwith\b|\bover\b|\bunder\b", re.I)
+
+
+def exceeds_supplied_scope(sentence: str, supplied: Any) -> bool:
+    """Does this sentence claim more than he supplied for the slot it is about?
+
+    CALL THIS ONLY FOR A SLOT ALREADY LABELLED `user_supplied`. The question it answers is
+    narrow — given that his word is the grounding, does the claim stay inside it — and asking
+    it of a `visible` slot would put this on top of every grounded claim in the run.
+
+    AN EMPTY `supplied` IS THE STRONGEST CASE, NOT THE WEAKEST, and the first version of this
+    had it backwards. Empty means he NAMED the garment and said nothing about it: "what about
+    swapping to the boots". Every property claim that follows -- they are better, they add
+    weight -- is then entirely unsupplied, which is the maximum over-scope rather than the
+    absence of a question. Returning False there exempted precisely the case the check exists
+    for, and the fixture it was written against is the one that caught it.
+
+    `entities_of` has already dropped questions and prescriptions upstream, so a phrase
+    reaching here sits in a sentence that ASSERTS. That is what makes the simple rule fair:
+    an assertion about a garment, on his authority, that does not touch anything he said.
+
+    TWO ARMS, AND THE SECOND HAS A KNOWN FALSE NEGATIVE WORTH STATING RATHER THAN DISCOVERING.
+
+      no attributes supplied  every claim exceeds. He named the garment, said nothing about it,
+                              and anything asserted past its existence is unsupplied.
+      attributes supplied     the claim must echo one of them.
+
+    The second arm admits a WHOLE-GARMENT VERDICT that happens to name the attribute. Board #49's
+    own example is the case: "Brown works with the belt" should pass and "Brown boots work
+    perfectly with that belt" should not, and the second contains `brown`, so this arm passes
+    both. Today that sentence is caught by the FIRST arm instead -- the clause-scoped extractor
+    never attaches "brown" to `feet` because he said the colour and the noun in different turns --
+    which means the detector gets the right answer for a reason that would evaporate if the
+    extractor improved.
+
+    Separating them needs PREDICATE scope: is the claim about the attribute, or about the garment
+    as a whole. That is not a phrase list, and a phrase list is what this file's neighbours have
+    already watched fail three times on the durability detector. So it is named here and left,
+    and the precision gate before any prompt change is what it is left to.
+
+    Never raises.
+    """
+    words = {str(w).lower() for w in (supplied or ()) if w}
+    low = str(sentence or "").lower()
+    if not words:
+        return True
+    return not any(w in low for w in words)
+
+
 def permitted_claim(coverage: Any) -> bool:
     """May a falsifiable claim about the CURRENT LOOK rest on this coverage?
 
