@@ -229,7 +229,9 @@ export function MartScreen() {
 
   const martTabX = useSharedValue(0);
   const martTabWidth = useSharedValue(0);
-  const martContentProgress = useSharedValue(1);
+  const martContentOpacity = useSharedValue(1);
+  const martContentOffset = useSharedValue(0);
+  const martTabTransitionRef = useRef(false);
   const martTabLayoutsRef = useRef<
     Partial<Record<"forYou" | "saved", { x: number; width: number }>>
   >({});
@@ -238,7 +240,8 @@ export function MartScreen() {
     width: martTabWidth.value,
   }));
   const martContentStyle = useAnimatedStyle(() => ({
-    opacity: 0.68 + martContentProgress.value * 0.32,
+    opacity: martContentOpacity.value,
+    transform: [{ translateX: martContentOffset.value }],
   }));
 
   const detailImageProgress = useSharedValue(0);
@@ -264,14 +267,7 @@ export function MartScreen() {
         easing: Easing.out(Easing.cubic),
       });
     }
-    if (!showSaved || !isSavedLoading) {
-      martContentProgress.value = 0;
-      martContentProgress.value = withTiming(1, {
-        duration: reduceMotion ? 1 : 160,
-        easing: Easing.out(Easing.cubic),
-      });
-    }
-  }, [isSavedLoading, martContentProgress, martTabWidth, martTabX, reduceMotion, showSaved]);
+  }, [martTabWidth, martTabX, reduceMotion, showSaved]);
 
   useEffect(() => {
     if (!showFeedbackComposer) return;
@@ -359,6 +355,63 @@ export function MartScreen() {
       setIsSavedLoading(false);
     }
   }, []);
+
+  const finishMartTabTransition = useCallback(
+    (targetSaved: boolean, direction: number) => {
+      setShowSaved(targetSaved);
+      martContentOffset.value = direction * 6;
+      martContentOpacity.value = 0;
+      martContentOffset.value = withTiming(0, {
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+      });
+      martContentOpacity.value = withTiming(1, {
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+      });
+      martTabTransitionRef.current = false;
+    },
+    [martContentOffset, martContentOpacity],
+  );
+
+  const handleMartTabChange = useCallback(
+    (targetSaved: boolean) => {
+      if (targetSaved === showSaved || martTabTransitionRef.current) return;
+
+      // Begin fetching while the current panel leaves so Saved is more likely to
+      // be ready by the time its entrance starts.
+      if (targetSaved) void fetchSavedItems();
+
+      if (reduceMotion) {
+        setShowSaved(targetSaved);
+        martContentOffset.value = 0;
+        martContentOpacity.value = 1;
+        return;
+      }
+
+      martTabTransitionRef.current = true;
+      const direction = targetSaved ? 1 : -1;
+      martContentOffset.value = withTiming(-direction * 6, {
+        duration: 110,
+        easing: Easing.in(Easing.cubic),
+      });
+      martContentOpacity.value = withTiming(
+        0,
+        { duration: 110, easing: Easing.in(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(finishMartTabTransition)(targetSaved, direction);
+        },
+      );
+    },
+    [
+      fetchSavedItems,
+      finishMartTabTransition,
+      martContentOffset,
+      martContentOpacity,
+      reduceMotion,
+      showSaved,
+    ],
+  );
 
   // Re-pull the Saved list whenever the user comes back to this screen with it open.
   // Without it, items un-hearted last visit sit in the list until something else
@@ -1214,7 +1267,7 @@ export function MartScreen() {
           <View className="flex-row items-center justify-between mt-2">
             <View className="flex-row gap-3 relative">
               <TouchableOpacity
-                onPress={() => setShowSaved(false)}
+                onPress={() => handleMartTabChange(false)}
                 className="pb-2"
                 onLayout={(event) => handleMartTabLayout("forYou", event)}
                 accessibilityRole="tab"
@@ -1229,10 +1282,7 @@ export function MartScreen() {
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => {
-                  setShowSaved(true);
-                  fetchSavedItems();
-                }}
+                onPress={() => handleMartTabChange(true)}
                 className="pb-2"
                 onLayout={(event) => handleMartTabLayout("saved", event)}
                 accessibilityRole="tab"
@@ -1303,78 +1353,77 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Loading State — also while Eura assembles the first drop in the background */}
-        {isBuilding && !showSaved && <FirstMartBuildScreen />}
+        <Animated.View style={[{ flex: 1 }, martContentStyle]}>
+          {/* Loading State — also while Eura assembles the first drop in the background */}
+          {isBuilding && !showSaved && <FirstMartBuildScreen />}
 
-        {(isLoading || (showSaved && isSavedLoading)) && !isBuilding && (
-          <>
-            <MartSkeleton />
-          </>
-        )}
+          {(isLoading || (showSaved && isSavedLoading)) && !isBuilding && <MartSkeleton />}
 
-        {/* Error State */}
-        {error && !isLoading && !showSaved && (
-          <View className="flex-1 items-center justify-center px-4">
-            <AlertCircle size={48} color={colors.destructive} />
-            <Text style={{ color: colors.destructive }} className="mt-4 text-center">
-              {error}
-            </Text>
-            <TouchableOpacity
-              onPress={() => fetchFeed(false, true)}
-              style={{ backgroundColor: colors.primary }}
-              className="mt-4 px-6 py-3 rounded-full"
-            >
-              <Text style={{ color: colors.primaryForeground }} className="font-medium">
-                Retry
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Empty State */}
-        {!isLoading &&
-          !isBuilding &&
-          !(showSaved && isSavedLoading) &&
-          !error &&
-          filteredItems.length === 0 && (
+          {/* Error State */}
+          {error && !isLoading && !showSaved && (
             <View className="flex-1 items-center justify-center px-4">
-              <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-              <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
-                {showSaved
-                  ? "No saved items yet"
-                  : items.length === 0
-                    ? "No products available"
-                    : "No products match your filters"}
+              <AlertCircle size={48} color={colors.destructive} />
+              <Text style={{ color: colors.destructive }} className="mt-4 text-center">
+                {error}
               </Text>
-              {showSaved ? (
-                <Text
-                  style={{ color: colors.mutedForeground }}
-                  className="text-center text-sm mt-2"
-                >
-                  Tap the heart on any product to save it here
+              <TouchableOpacity
+                onPress={() => fetchFeed(false, true)}
+                style={{ backgroundColor: colors.primary }}
+                className="mt-4 px-6 py-3 rounded-full"
+              >
+                <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                  Retry
                 </Text>
-              ) : items.length > 0 ? (
-                <TouchableOpacity
-                  onPress={() => setFilters({ categories: [], brands: [] })}
-                  style={{ backgroundColor: colors.primary }}
-                  className="mt-4 px-6 py-3 rounded-full"
-                >
-                  <Text style={{ color: colors.primaryForeground }} className="font-medium">
-                    Clear Filters
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+              </TouchableOpacity>
             </View>
           )}
 
-        {/* Product Grid — FlatList with infinite scroll. The header is passed as an
+          {/* Empty State */}
+          {!isLoading &&
+            !isBuilding &&
+            !(showSaved && isSavedLoading) &&
+            !error &&
+            filteredItems.length === 0 && (
+              <View className="flex-1 items-center justify-center px-4">
+                <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-center text-lg mt-4"
+                >
+                  {showSaved
+                    ? "No saved items yet"
+                    : items.length === 0
+                      ? "No products available"
+                      : "No products match your filters"}
+                </Text>
+                {showSaved ? (
+                  <Text
+                    style={{ color: colors.mutedForeground }}
+                    className="text-center text-sm mt-2"
+                  >
+                    Tap the heart on any product to save it here
+                  </Text>
+                ) : items.length > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => setFilters({ categories: [], brands: [] })}
+                    style={{ backgroundColor: colors.primary }}
+                    className="mt-4 px-6 py-3 rounded-full"
+                  >
+                    <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                      Clear Filters
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
+
+          {/* Product Grid — FlatList with infinite scroll. The header is passed as an
             element so React never interprets a changing callback as a new component type. */}
-        {!isLoading &&
-          !isBuilding &&
-          !(showSaved && isSavedLoading) &&
-          !error &&
-          filteredItems.length > 0 && (
-            <Animated.View style={[{ flex: 1 }, martContentStyle]}>
+          {!isLoading &&
+            !isBuilding &&
+            !(showSaved && isSavedLoading) &&
+            !error &&
+            filteredItems.length > 0 && (
               <FlatList
                 style={{ flex: 1 }}
                 data={filteredItems}
@@ -1415,8 +1464,8 @@ export function MartScreen() {
                   />
                 }
               />
-            </Animated.View>
-          )}
+            )}
+        </Animated.View>
 
         {/* Written Eura entry point. This sheet intentionally owns the ordinary
             text control so the Mart feed itself can stay editorial. Voice can

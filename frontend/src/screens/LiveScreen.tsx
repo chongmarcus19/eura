@@ -25,6 +25,8 @@ import Animated, {
   Easing,
   FadeIn,
   FadeOut,
+  FadeOutLeft,
+  FadeOutRight,
   SlideInDown,
   SlideOutDown,
   useAnimatedStyle,
@@ -985,7 +987,7 @@ export function LiveScreen() {
                         transform: [{ translateX: 8 }],
                       })
                 }
-                exiting={FadeOut.duration(reduceMotion ? 1 : 120)}
+                exiting={reduceMotion ? FadeOut.duration(1) : FadeOutRight.duration(150)}
                 style={{ flex: 1, backgroundColor: colors.background }}
               >
                 <ConstellationBackdrop variant="textChat" />
@@ -1162,7 +1164,7 @@ export function LiveScreen() {
                           transform: [{ translateX: -8 }],
                         })
                 }
-                exiting={FadeOut.duration(reduceMotion ? 1 : 120)}
+                exiting={reduceMotion ? FadeOut.duration(1) : FadeOutLeft.duration(150)}
                 style={{
                   flex: 1,
                   alignItems: "center",
