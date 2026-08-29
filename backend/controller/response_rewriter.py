@@ -269,6 +269,9 @@ def _blank_capture() -> dict:
         #: HUMAN-1's session counter. 0 rather than None: a session with no photo is a
         #: MEASURED zero, and the wave needs to tell that from an absent field.
         "camera_frames_seen": 0,
+        #: D4 — stages that would have deleted the ask and were refused. Declared so a turn
+        #: where none fired reads as MEASURED-AND-ZERO.
+        "ask_protected": [],
         # J5 — third parties she invented on a bereavement turn.
         "invented_third_party": [],
         # J3 — a rationale contradicting a known fact about the garment on the table.
@@ -439,6 +442,94 @@ def begin_rewrite_capture(response: str) -> None:
 def rewrite_capture() -> dict:
     """Read-only view of the last captured chain."""
     return dict(LAST_REWRITE_CAPTURE)
+
+
+#: THE ASK — a clause whose job is to get him to show her. Deliberately narrow: this is not
+#: "any imperative", it is the small family of sentences the repair copy and the scoping copy
+#: are actually built from, plus the marker itself.
+_THE_ASK_RE = re.compile(
+    r"\[LOOK\]"
+    r"|\b(?:show|send|flash)\s+(?:me|it|them)\b"
+    r"|\blet\s+me\s+(?:see|look|have\s+a\s+look)\b"
+    r"|\b(?:turn|flip|switch|pop|open|point)\s+(?:the\s+)?camera\b"
+    r"|\bgive\s+me\s+(?:one\s+)?more\s+look\b"
+    r"|\bshow\s+me\s+(?:again|the|how)\b",
+    re.I,
+)
+
+
+def protect_the_ask(before: str, after: str, stage: str = "") -> str:
+    """THE CHAIN MAY NOT DELETE THE ASK. Ruled 2026-08-28 (board #53).
+
+    THREE AMPUTATIONS, THREE SENTENCE SHAPES, ACROSS THREE ROUNDS:
+
+        run 5   "Can't rate what I can't see. Show me. [LOOK]"      -> the ask gone
+        CD      "Show me how they're sitting if you want a proper call."  -> the clause gone
+        board 8 "Can't see it yet - show me again. [LOOK]"          -> "Can't see it yet."
+
+    A PER-STAGE PATCH FIXES ONE AND LEAVES TWO. If the three turn out to be different stages a
+    fix inside the guilty one is a third of a fix; if they are the same stage it still leaves
+    the class unprotected the next time a stage is added. So the constraint sits at chain level
+    and is shape-independent: whatever a stage does, it may not be the thing that removes the
+    ask.
+
+    THIS IS NOT A DETECTOR REPAIRING. Detectors detect and never repair, and that rule is
+    untouched — this is a constraint on an EDITOR, which is a different object. The editor is
+    told what it may not delete, exactly as `_guard` already tells it not to emit a malformed
+    string.
+
+    Returns the text the stage may ship: its own output when the ask survived, the input when
+    the stage would have removed it.
+    """
+    if not before or not after:
+        return after
+    if not _THE_ASK_RE.search(before):
+        return after  # nothing to protect
+    if _THE_ASK_RE.search(after):
+        return after  # it survived
+    logger.warning(
+        "[ASK_PROTECTED] stage=%s would have removed the ask | before=%r after=%r",
+        stage or "?",
+        before[:120],
+        after[:120],
+    )
+    LAST_REWRITE_CAPTURE.setdefault("ask_protected", []).append(
+        {"stage": stage or "?", "before": before, "after": after}
+    )
+    return before
+
+
+def note_stage(stage: str, before: str, after: str) -> None:
+    """Record one chain stage's edit. D4 — the chain must be able to attribute its own edits.
+
+    NINE STAGES RUN AND TWO CALLED `_guard`. Seven could rewrite the response and leave no
+    trace, so `stages` — the instrument built to answer "which stage changed this" — covered
+    two ninths of the chain. The handoff has carried "the rewriter alters 94% of lines" as a
+    standing trap since Phase A; most of that 94% was UNATTRIBUTABLE, and five findings bottom
+    out here: D1's staleness, F5's gate-reads-shipped-text, run 5's [LOOK] amputation, the
+    chukkas scoping clause, and Marcus's own board #8 repair line.
+
+    Recorded at the CALL SITE rather than inside each stage. One implementation, nine stages,
+    and a stage added later is instrumented by the line that calls it rather than by remembering
+    to instrument itself — which is the failure mode that produced the two-of-nine in the first
+    place.
+
+    `_guard` stays where it is: it does a second job (refusing a worse-formed output) that this
+    does not, and the two records interleave in one list.
+    """
+    if after == before:
+        return
+    LAST_REWRITE_CAPTURE["stages"].append(
+        {
+            "stage": stage,
+            "before": before,
+            "after": after,
+            "changed": True,
+            "patterns_fired": [],
+            "rejected": None,
+            "inherited_malformation": None,
+        }
+    )
 
 
 def _guard(stage: str, before: str, after: str, fired: list) -> str:
