@@ -848,9 +848,41 @@ class MiraController(
         # below and is unchanged.
         _imperative = _imperative_camera_invite(cleaned)
         if _imperative:
-            cleaned = cut_camera_invite(cleaned)
-            logger.info("[CAMERA] imperative invite cut: %r", _imperative)
-            _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
+            # D4 (board #53) — J7's CUT AND MARCUS'S REPAIR COPY WERE IN DIRECT CONFLICT, and
+            # this is where the board #8 line lost its second half.
+            #
+            # J7 cuts an imperative invite because an invite that ships has to be one he can
+            # decline. Its target is an ORDER appended to an ordinary turn. But W1's ruled repair
+            # IS an imperative invite — "Can't see it yet — show me again. [LOOK]" — and cutting
+            # it leaves "Can't see it yet.", a report of failure with no way forward.
+            #
+            # THE INTERACTION IS WHY NOBODY SAW IT. The em dash protected the clause: J7 only
+            # matches a standalone sentence, and `reduce_em_dash_density` upstream turns
+            # "yet — show me again" into "yet. Show me again." — a legitimate edit that hands
+            # this cutter a target it could not otherwise reach. Two correct mechanisms, and the
+            # amputation lives in the seam between them, which is exactly why the ruling put the
+            # invariant at chain level rather than inside either one.
+            # NARROWED TO THE REPAIR TURN, because a blanket guard here KILLS J7. Every
+            # invite J7 targets is an ask by construction, so protecting all of them would
+            # mean it never cuts anything again — I wrote that version first and it silently
+            # retired a shipped rule.
+            #
+            # The distinction is what the remainder is left saying. On a repair turn the ask
+            # is the ONLY way forward: cut it and she reports an inability and stops. On an
+            # ordinary turn she has already given a read and the invite is an ORDER appended
+            # to it, which is J7's actual target and still gets cut.
+            #
+            # Keyed on W1's own state rather than on a second reading of the sentence.
+            from controller.look_state import may_claim_outfit as _may_claim
+
+            _ls = getattr(self.state, "look_state", None)
+            _is_repair = _ls is not None and not _may_claim(_ls)
+            _cut = cut_camera_invite(cleaned)
+            _kept = _rw.protect_the_ask(cleaned, _cut, "cut_camera_invite") if _is_repair else _cut
+            if _kept == _cut:
+                cleaned = _cut
+                logger.info("[CAMERA] imperative invite cut: %r", _imperative)
+                _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
 
         # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
         # acceptance criteria and neither was enforced anywhere: suppression was
@@ -1592,31 +1624,44 @@ class MiraController(
                 # and then shipped it, and nothing in the chain trimmed it. Deletes a
                 # severed trailing fragment back to the last complete sentence; never
                 # empties a turn. See trim_incomplete_tail.
+                _before = final_response
                 final_response = trim_incomplete_tail(final_response)
+                _rw.note_stage("trim_incomplete_tail", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
 
+                _before = final_response
                 final_response = rewrite_assertive_conversational(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
+                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
                 # don't hold on Haiku (4 A/B iterations); excise the "without trying"
                 # family / "that's the move", swap "intentional"->"put-together", and
                 # log (never cut) predicate tics. Pure function; never raises.
+                _before = final_response
                 final_response = scrub_phrase_tics(final_response)
+                _rw.note_stage("scrub_phrase_tics", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
                 # scrub so it measures the final text. Phase 2 em-dash→period replacement
                 # creates sentence boundaries — it must run BEFORE defuse_premature_closure
                 # so premature-closure detection sees the final sentence structure. Phase 1
                 # only logs, so ordering is harmless today; the position is set for Phase 2.
+                _before = final_response
                 final_response = reduce_em_dash_density(final_response)
+                _rw.note_stage("reduce_em_dash_density", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
                 # of the 5A.2-tail rule: when Eura says "you're set" before accessories
                 # or a camera look are covered, swap to "that's the base" so the
                 # 5C.1/5C.2 injections can drive the next turn. Gated inside the
                 # function on prior Eura turns + camera state. Pure; never raises.
+                _before = final_response
                 final_response = defuse_premature_closure(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
@@ -1627,37 +1672,49 @@ class MiraController(
                     # of six locked runs, manufacturing the very defect V2 names.
                     outfit_locked=_outfit_locked,
                 )
+                _rw.note_stage("defuse_premature_closure", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
                 # it hold. She closed at T4 and sent him off again at T6 and T7 in the
                 # 2026-08-22 closure run, near-identically enough that the verbatim
                 # repetition check could not see it either.
+                _before = final_response
                 final_response = suppress_repeat_farewell(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     user_closed=_user_closed,
                 )
+                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
                 # "What shoes are you working with?" on T3 and again on T4. This is
                 # the deterministic pass rating_handlers.py:290-307 concluded was the
                 # only thing that would, after three prose attempts at the same shape.
+                _before = final_response
                 final_response = suppress_repeat_question(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
+                _rw.note_stage("suppress_repeat_question", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
                 # de-duplication and is blind to a turn that asks three fresh questions; there
                 # was no per-turn counter anywhere. Runs AFTER it, so a turn whose first
                 # question is a repeat has that one cut and the second promoted, rather than
                 # keeping the repeat and cutting the fresh one.
+                _before = final_response
                 final_response = suppress_extra_questions(final_response)
+                _rw.note_stage("suppress_extra_questions", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
                 # sentence is correct on a lock-in, which is what A5 exists to produce.
+                _before = final_response
                 final_response = suppress_restatement(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
@@ -1673,6 +1730,8 @@ class MiraController(
                     # combo does it", clean on every gate.
                     occasion_changed=self._occasion_changed_this_turn,
                 )
+                _rw.note_stage("suppress_restatement", _before, final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
