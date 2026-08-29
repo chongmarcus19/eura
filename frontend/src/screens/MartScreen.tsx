@@ -15,7 +15,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -231,20 +230,6 @@ export function MartScreen() {
     transform: [{ translateY: (1 - feedbackSheetProgress.value) * 20 }],
   }));
 
-  const martTabX = useSharedValue(0);
-  const martTabWidth = useSharedValue(0);
-  const martContentOffset = useSharedValue(0);
-  const martTabLayoutsRef = useRef<
-    Partial<Record<"forYou" | "saved", { x: number; width: number }>>
-  >({});
-  const martTabIndicatorStyle = useAnimatedStyle(() => ({
-    left: martTabX.value,
-    width: martTabWidth.value,
-  }));
-  const martContentStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: martContentOffset.value }],
-  }));
-
   const detailImageProgress = useSharedValue(0);
   const detailMetadataProgress = useSharedValue(0);
   const detailImageStyle = useAnimatedStyle(() => ({
@@ -255,20 +240,6 @@ export function MartScreen() {
     opacity: detailMetadataProgress.value,
     transform: [{ translateY: (1 - detailMetadataProgress.value) * 6 }],
   }));
-
-  useEffect(() => {
-    const layout = martTabLayoutsRef.current[showSaved ? "saved" : "forYou"];
-    if (layout) {
-      martTabX.value = withTiming(layout.x, {
-        duration: reduceMotion ? 1 : 190,
-        easing: Easing.out(Easing.cubic),
-      });
-      martTabWidth.value = withTiming(layout.width, {
-        duration: reduceMotion ? 1 : 190,
-        easing: Easing.out(Easing.cubic),
-      });
-    }
-  }, [martTabWidth, martTabX, reduceMotion, showSaved]);
 
   useEffect(() => {
     if (!showFeedbackComposer) return;
@@ -295,19 +266,6 @@ export function MartScreen() {
       }),
     );
   }, [detailImageProgress, detailMetadataProgress, reduceMotion, selectedItem]);
-
-  const handleMartTabLayout = useCallback(
-    (tab: "forYou" | "saved", event: LayoutChangeEvent) => {
-      const { x, width } = event.nativeEvent.layout;
-      martTabLayoutsRef.current[tab] = { x, width };
-      const isSelected = tab === (showSaved ? "saved" : "forYou");
-      if (isSelected && martTabWidth.value === 0) {
-        martTabX.value = x;
-        martTabWidth.value = width;
-      }
-    },
-    [martTabWidth, martTabX, showSaved],
-  );
 
   useEffect(
     () => () => {
@@ -380,24 +338,9 @@ export function MartScreen() {
       // the call here as a deduplicated fallback for an unusually quick tap.
       if (targetSaved) void fetchSavedItems();
 
-      // Swap the dataset immediately. The old two-stage fade waited for a
-      // UI-thread completion callback before updating React state; network and
-      // list work could delay that callback and leave the page flashing or blank.
       setShowSaved(targetSaved);
-
-      if (reduceMotion) {
-        martContentOffset.value = 0;
-        return;
-      }
-
-      const direction = targetSaved ? 1 : -1;
-      martContentOffset.value = direction * 7;
-      martContentOffset.value = withTiming(0, {
-        duration: 170,
-        easing: Easing.out(Easing.cubic),
-      });
     },
-    [fetchSavedItems, martContentOffset, reduceMotion, showSaved],
+    [fetchSavedItems, showSaved],
   );
 
   // Prefetch Saved the first time Mart becomes visible, then silently refresh it
@@ -1267,7 +1210,10 @@ export function MartScreen() {
               <TouchableOpacity
                 onPress={() => handleMartTabChange(false)}
                 className="pb-2"
-                onLayout={(event) => handleMartTabLayout("forYou", event)}
+                style={{
+                  borderBottomWidth: 2,
+                  borderBottomColor: showSaved ? "transparent" : colors.primary,
+                }}
                 accessibilityRole="tab"
                 accessibilityLabel="For You"
                 accessibilityState={{ selected: !showSaved }}
@@ -1282,7 +1228,10 @@ export function MartScreen() {
               <TouchableOpacity
                 onPress={() => handleMartTabChange(true)}
                 className="pb-2"
-                onLayout={(event) => handleMartTabLayout("saved", event)}
+                style={{
+                  borderBottomWidth: 2,
+                  borderBottomColor: showSaved ? colors.cosmicPlum : "transparent",
+                }}
                 accessibilityRole="tab"
                 accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
                 accessibilityState={{ selected: showSaved }}
@@ -1294,19 +1243,6 @@ export function MartScreen() {
                   Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ""}
                 </Text>
               </TouchableOpacity>
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  {
-                    position: "absolute",
-                    bottom: 0,
-                    height: 2,
-                    borderRadius: 1,
-                    backgroundColor: showSaved ? colors.cosmicPlum : colors.primary,
-                  },
-                  martTabIndicatorStyle,
-                ]}
-              />
             </View>
             <TouchableOpacity
               onPress={() => setShowMartInfo(true)}
@@ -1351,7 +1287,7 @@ export function MartScreen() {
           </View>
         )}
 
-        <Animated.View style={[{ flex: 1 }, martContentStyle]}>
+        <View style={{ flex: 1 }}>
           {/* Loading State — also while Eura assembles the first drop in the background */}
           {isBuilding && !showSaved && <FirstMartBuildScreen />}
 
@@ -1463,7 +1399,7 @@ export function MartScreen() {
                 }
               />
             )}
-        </Animated.View>
+        </View>
 
         {/* Written Eura entry point. This sheet intentionally owns the ordinary
             text control so the Mart feed itself can stay editorial. Voice can
