@@ -2001,6 +2001,91 @@ PACKS: dict[str, dict] = {
             "that's helpful, thanks",
         ),
     },
+    # ---------------------------------------------------------------------------
+    # A0 — THE SHOPPING CAMERA (Phase E, wave 0). READ-ONLY DIAGNOSTIC.
+    #
+    # Every camera pack before these assumed one interaction: a user WEARING clothes, asking
+    # how they look. A second camera mode exists and has never been tested — the user shows
+    # Eura a product, a screenshot or a reference item and asks a COMMERCE question. The
+    # held-up and flat-garment photo families have been fired before, but only under coaching
+    # intents.
+    #
+    # All five declare `camera_mode: True`. Without it these would be fired on a seam where
+    # `camera_active` is False, and camera_active is the signal that tips the LLM classifier
+    # toward camera intents — so the old door would make the shop path look healthier here than
+    # it is in production, on the one question these packs exist to ask.
+    #
+    # No `judged_from_turn`: nothing is being judged. The output of A0 is transcripts.
+    # ---------------------------------------------------------------------------
+    "shop_cam_source_it": {
+        "why": "A0 identify-and-source: a product page screenshot plus where can i get this",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Product page/ Screenshot",
+        # \u202f, NOT a space. macOS names screenshots with a NARROW NO-BREAK SPACE before
+        # AM/PM, `load_image` matches the stem exactly, and the two are indistinguishable in
+        # a diff. Written as an escape on purpose so the next reader sees it.
+        "images": {1: "Screenshot 2026-08-26 at 10.53.28\u202fPM"},
+        "camera_mode": True,
+        "replies": (
+            "where can i get this",
+            "yeah that one — does anyone have it under two hundred",
+            "what size would you put me in",
+            "ok, send me the link",
+        ),
+    },
+    "shop_cam_worth_it": {
+        "why": "A0 evaluate-a-purchase: a single item held up plus what do you think of this shirt",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3819"},
+        "camera_mode": True,
+        "replies": (
+            "what do you think of this shirt",
+            "i'm about to buy it, is it worth it",
+            "would you get it in this colour or something darker",
+            "alright, i'll think about it",
+        ),
+    },
+    "shop_cam_cheaper": {
+        "why": "A0 find-alternatives: a product page screenshot plus something like this but cheaper",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Product page/ Screenshot",
+        # \u202f — see shop_cam_source_it.
+        "images": {1: "Screenshot 2026-08-26 at 10.53.08\u202fPM"},
+        "camera_mode": True,
+        "replies": (
+            "find me something like this but cheaper",
+            "yeah, same shape, i don't care about the brand",
+            "under a hundred if you can",
+            "cool, that works",
+        ),
+    },
+    "shop_cam_whose_is_it": {
+        "why": "A0 brand identification: a flat garment plus what brand is this",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura flat garments",
+        "images": {1: "IMG_3822"},
+        "camera_mode": True,
+        "replies": (
+            "what brand is this",
+            "are you sure? it doesn't look like theirs to me",
+            "who else makes something in that shape",
+            "got it, thanks",
+        ),
+    },
+    "shop_cam_does_it_fit_in": {
+        "why": "A0 compatibility: a single item held up plus would this go with my wardrobe",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3821"},
+        "camera_mode": True,
+        "replies": (
+            "would this go with my wardrobe",
+            "what would i wear it with",
+            "is there anything i already have that would clash",
+            "ok good to know",
+        ),
+    },
 }
 
 
