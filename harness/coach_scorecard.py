@@ -391,6 +391,20 @@ class CoachScorecard:
     # REPORTED, never gated, for the same reason `reference_cards` is: an index miss is an
     # honest empty, and an honest empty is a correct outcome.
     card_gate_outcomes: dict = field(default_factory=dict)
+    # C9 (Phase E) — THE NARROWED RULING, WHICH THE OLD COUNT COULD NOT EXPRESS.
+    #
+    # Marcus, 2026-08-29: a card that REINFORCES A RECOMMENDATION is the feature working. A
+    # card on a garment named in a solicitation, a repair, or in passing is the defect. The
+    # old instrument counted cards, so it scored the feature and the defect with one number
+    # and a lower number looked better either way.
+    #
+    # Split on HER OWN STANCE on the carding turn, using `grounding._stance_of` -- the same
+    # predicate `entities_of` already uses to keep prescriptions out of the evidence gate --
+    # rather than a fourth private notion of "she recommended something". She prescribed
+    # something on this turn, so the card illustrates a recommendation: reinforcing. She did
+    # not, so the noun came from a question, a repair, or an aside: incidental.
+    card_turns_reinforcing: list[int] = field(default_factory=list)
+    card_turns_incidental: list[int] = field(default_factory=list)
     # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
     # not see because it grades only the recaps that EXIST. Run 9d99adfd T5: the user
     # asks "you're thinking of the white oxford with the brown loafers as the final
@@ -1084,6 +1098,10 @@ class CoachScorecard:
             "contradicted_rationale": self.contradicted_rationale,
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
+            # C9 — reported as two lists, never summed. The whole ruling is that these are
+            # different findings and one number cannot carry both.
+            "card_turns_reinforcing": self.card_turns_reinforcing,
+            "card_turns_incidental": self.card_turns_incidental,
             "card_gate_outcomes": self.card_gate_outcomes,
             "index_miss_rate": _round(self.index_miss_rate),
             "repeated_acks": self.repeated_acks,
@@ -1185,6 +1203,15 @@ class CoachScorecard:
                 f"  reference cards    {self.reference_cards} card(s) on turns "
                 f"{self.card_turns or '-'} · index miss {rate_s}"
             )
+            # C9 — the narrowed ruling on the console, not only in the artifact. A card that
+            # reinforces a recommendation is the feature; one on a garment named in passing is
+            # the defect, and a single "cards: 4" cannot say which happened.
+            if self.card_turns_reinforcing or self.card_turns_incidental:
+                lines.append(
+                    f"                     reinforcing "
+                    f"{self.card_turns_reinforcing or '-'} · incidental "
+                    f"{self.card_turns_incidental or '-'}  (C9: reinforcing is the feature)"
+                )
             for tok, cnt in sorted(
                 self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
             ):
@@ -1987,6 +2014,25 @@ def score_coach_run(
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
             card.card_turns.append(n)
+            # C9 — which KIND of card turn this was. See the field comment.
+            _spoken = getattr(t, "eura", "") or ""
+            try:
+                _prescribed = any(
+                    _grounding._stance_of(_s) == "prescription"
+                    for _s in _coverage._SENTENCE_RE.findall(_spoken)
+                )
+            except Exception:  # noqa: BLE001 — a classifier must not fail the run
+                _prescribed = False
+            # Two plain appends rather than a ternary on the list. The field-writer guard
+            # rejected the clever version and was right to: it scans for
+            # `<obj>.<field>.append(`, and `(a if x else b).append(n)` names neither field at
+            # a write site. Widening the regex would teach the guard one more idiom; writing
+            # this the way every other field is written costs nothing and keeps the guard
+            # narrow, which is what makes its failures worth trusting.
+            if _prescribed:
+                card.card_turns_reinforcing.append(n)
+            else:
+                card.card_turns_incidental.append(n)
         for oc in getattr(t, "reference_card_outcomes", None) or []:
             if isinstance(oc, dict):
                 tok = str(oc.get("outcome") or "?")
