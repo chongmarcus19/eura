@@ -58,15 +58,21 @@ function HandDrawnProfileIcon({ color, size, strokeWidth }: HandDrawnIconProps) 
   );
 }
 
-function HandDrawnLiveIcon({ color, size, strokeWidth }: HandDrawnIconProps) {
+function HandDrawnEuraIcon({ color, size, strokeWidth }: HandDrawnIconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 32 32" fill="none">
       <Path
-        d="M5.5 8.8c.3-3 2.4-4.9 5.2-4.5 4.8.5 10.5-.2 14.6.3 2.7.3 3.9 2 3.7 4.8l-.3 8.7c-.1 2.6-2.1 4.3-4.8 4l-7.1-.7-6.1 5 1.3-5.4c-4 .1-6.8-2.6-6.4-6.5Z"
+        d="M16.2 4.3c6.6-.1 11.4 4.8 11.5 11.4.2 6.8-4.5 11.8-11.2 11.9C9.7 27.8 4.4 23 4.4 16.2 4.3 9.7 9.4 4.5 16.2 4.3Z"
         stroke={color}
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+      <Path
+        d="M10.3 11.8c1.2-1.7 3-2.7 5-3.1"
+        stroke={color}
+        strokeWidth={Math.max(2, strokeWidth - 0.5)}
+        strokeLinecap="round"
       />
     </Svg>
   );
@@ -151,7 +157,7 @@ function IconTabButton({
 
   const Icon =
     routeName === "Live"
-      ? HandDrawnLiveIcon
+      ? HandDrawnEuraIcon
       : routeName === "Mart"
         ? HandDrawnMartIcon
         : HandDrawnProfileIcon;
@@ -286,9 +292,10 @@ function MainNavigator() {
           })}
         >
           <Tab.Screen
-            name="Profile"
-            listeners={{ focus: () => setActiveScreen("Profile") }}
-            component={ProfileScreen}
+            name="Mart"
+            options={{ title: "Eura Mart" }}
+            listeners={{ focus: () => setActiveScreen("Mart") }}
+            component={MartScreen}
           />
           <Tab.Screen
             name="Live"
@@ -297,10 +304,9 @@ function MainNavigator() {
             component={LiveScreen}
           />
           <Tab.Screen
-            name="Mart"
-            options={{ title: "Eura Mart" }}
-            listeners={{ focus: () => setActiveScreen("Mart") }}
-            component={MartScreen}
+            name="Profile"
+            listeners={{ focus: () => setActiveScreen("Profile") }}
+            component={ProfileScreen}
           />
         </Tab.Navigator>
       </View>
