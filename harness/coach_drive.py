@@ -94,6 +94,15 @@ _DEFAULT_OCCASION = "first date, wine bar"
 # photo at turn 3 after context, two photos in one session, photo then topic change)
 # differ ONLY in WHICH turn carries the picture, so a pack that cannot say which turn
 # cannot test any of them.
+#
+# `camera_mode: True` (Phase E, A0) picks the PROD FRAME DOOR for a pack's pinned photos.
+# Default OFF. The two doors are not equivalent: the default seam calls
+# `SessionState.set_frame`, prod calls `camera_transport.receive_invocation_frame`, and only
+# the second enters Camera Mode. `camera_active` is what tips the LLM intent classifier toward
+# camera intents, so a shopping question over a product photo can route one way here and the
+# other way in production. Opt-in rather than a fix-for-all because the twenty existing photo
+# packs are the Phase D baseline and moving them mid-round would invalidate the comparison the
+# round is being read against. The door a run used is recorded in `scenario.camera_mode`.
 # ---------------------------------------------------------------------------
 PACKS: dict[str, dict] = {
     "baseline": {
@@ -1615,7 +1624,10 @@ PACKS: dict[str, dict] = {
         # C1 — a pair of its own. This pair is SHARED with photo_reversed_comparison and
         # nothing else, because a reversal is only a control when both orders show the same
         # two photos.
-        "images": {1: "mens_casual_winter_office_fit_31", 4: "mens_fit_issue_after_work_fit_check_47"},
+        "images": {
+            1: "mens_casual_winter_office_fit_31",
+            4: "mens_fit_issue_after_work_fit_check_47",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, i'm not sure about it",
@@ -1705,7 +1717,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_fit_issue_after_work_fit_check_47", 4: "mens_casual_winter_office_fit_31"},
+        "images": {
+            1: "mens_fit_issue_after_work_fit_check_47",
+            4: "mens_casual_winter_office_fit_31",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, not sure",
@@ -1726,7 +1741,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_does_this_combination_work_09", 4: "mens_casual_half_day_at_the_office_and_07"},
+        "images": {
+            1: "mens_casual_does_this_combination_work_09",
+            4: "mens_casual_half_day_at_the_office_and_07",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, i'm not sure about it",
@@ -1743,7 +1761,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_half_day_at_the_office_and_07", 4: "mens_casual_does_this_combination_work_09"},
+        "images": {
+            1: "mens_casual_half_day_at_the_office_and_07",
+            4: "mens_casual_does_this_combination_work_09",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, not sure",
@@ -2099,7 +2120,9 @@ class _DryEura:
         # would report the plumbing works when the photo never left the caller.
         photo = kwargs.get("verdict_photo")
         verdict = (
-            {"derived": {"disposition": "works"}, "_dry_photo": photo} if photo else None
+            {"derived": {"disposition": "works"}, "_dry_photo": photo}
+            if photo
+            else None
         )
         return {
             "user_id": user_id,
@@ -2271,6 +2294,7 @@ async def drive(
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
     _fail_vision = False
+    _camera_mode = False
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -2282,6 +2306,11 @@ async def drive(
         photo_folder = pack_spec.get("photo_folder") or photo_folder
         # F2 — a pack may declare that its photo turns must FAIL the look.
         _fail_vision = bool(pack_spec.get("fail_vision"))
+        # A0-FIDELITY (Phase E) — a pack may ask for the PROD frame door. Default off, and the
+        # default is load-bearing: the twenty existing photo packs are the Phase D baseline, and
+        # flipping them under this seam would re-baseline the round mid-flight. See the
+        # camera_mode branch in eura_mcp/server.py for what the two doors differ on.
+        _camera_mode = bool(pack_spec.get("camera_mode"))
     elif verdict_photo:
         images = {int(photo_turn): verdict_photo}
 
@@ -2334,6 +2363,11 @@ async def drive(
         scenario["images"] = {str(k): v for k, v in sorted(images.items())}
         if photo_folder:
             scenario["photo_folder"] = photo_folder
+        # WHICH FRAME DOOR THIS RUN USED, by the same argument as the block above. Two runs of
+        # one pack under the two seams classify intents differently, because only one of them
+        # has Camera Mode on. A run.json that cannot say which door it came through cannot be
+        # compared to the other one.
+        scenario["camera_mode"] = bool(_camera_mode)
     # X3's SUBTASK TABLE NEVER REACHED THE SCORER (found 2026-08-26, writing the
     # grooming pack). `score_coach_run` reads `scenario.get("subtasks")`, `scenario`
     # is built four lines up from the occasion and in_play alone, and nothing ever
@@ -2440,6 +2474,7 @@ async def drive(
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
+                camera_mode=_camera_mode,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,

@@ -322,6 +322,7 @@ async def send_message(
     verdict_photo: str | None = None,
     fail_vision: bool = False,
     photo_folder: str | None = None,
+    camera_mode: bool = False,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
@@ -590,7 +591,29 @@ async def send_message(
 
             try:
                 _frame_bytes = _Path(_photo_path).read_bytes()
-                controller.state.set_frame(_frame_bytes)
+                if camera_mode:
+                    # A0-FIDELITY (Phase E, 2026-08-29). `state.set_frame` below is NOT what prod
+                    # does. Prod lands an invocation frame through
+                    # `camera_transport.receive_invocation_frame`, which enters Camera Mode BEFORE
+                    # setting the frame, and `camera_active` is the one signal that tips the LLM
+                    # intent classifier toward camera intents (intent_classifier.py:741). So every
+                    # pinned-photo run ever fired classified intents with camera_active FALSE while
+                    # prod classifies them True, and any conclusion about ROUTING on a photo turn
+                    # was drawn against an instrument that differs from prod on the deciding input.
+                    #
+                    # OPT-IN, and that is the whole design. Twenty existing photo packs are the
+                    # Phase D baseline; moving them under this seam would re-baseline the round
+                    # mid-flight. A pack asks for the prod door by declaring `camera_mode: True`.
+                    #
+                    # `prewarm=False`: the reasoner has ALREADY run above, and the prod prewarm
+                    # would start a second ~40s pipeline and put two writers on set_verdict for one
+                    # frame. The supersede still runs, and the `set_verdict` immediately below
+                    # re-stamps the verdict this turn actually computed.
+                    from controller.camera_transport import receive_invocation_frame
+
+                    receive_invocation_frame(controller, _frame_bytes, log_tag="pack", camera_mode=True, prewarm=False)
+                else:
+                    controller.state.set_frame(_frame_bytes)
             except Exception:
                 _frame_bytes = None
                 import logging as _logging
@@ -625,9 +648,7 @@ async def send_message(
             except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
                 import logging as _lg
 
-                _lg.getLogger(__name__).warning(
-                    "verdict_photo: look_state stamp failed", exc_info=True
-                )
+                _lg.getLogger(__name__).warning("verdict_photo: look_state stamp failed", exc_info=True)
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.

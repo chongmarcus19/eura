@@ -78,6 +78,20 @@ CALL_SITES: list[tuple[str, str, str, str]] = [
         "condition 12 can no longer say whether either arm was awake, so a zero on the gate "
         "beside it means nothing.",
     ),
+    (
+        "camera-mode-reaches-the-wire",
+        "harness/coach_loop.py",
+        'photo_args["camera_mode"] = True',
+        "a pack declaring camera_mode gets the OLD frame door and its run reads as "
+        "prod-faithful when it is not, which is worse than not having the flag.",
+    ),
+    (
+        "prod-frame-door-exists",
+        "backend/eura_mcp/server.py",
+        "from controller.camera_transport import receive_invocation_frame",
+        "the pinned-photo seam stops reaching the prod frame writer, so camera_active is "
+        "False on every photo turn and intent routing is measured against the wrong signal.",
+    ),
 ]
 
 

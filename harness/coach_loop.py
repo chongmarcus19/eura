@@ -711,6 +711,7 @@ async def run_coach_loop(
     images: dict[int, str] | None = None,
     photo_folder: str = "",
     fail_vision: bool = False,
+    camera_mode: bool = False,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -865,6 +866,12 @@ async def run_coach_loop(
                 # the look_state stamp and the repair rather than a special case.
                 if fail_vision:
                     photo_args["fail_vision"] = True
+                # A0-FIDELITY — land the frame the way PROD lands it, through
+                # receive_invocation_frame, so Camera Mode is on when the intent classifier
+                # runs. Opt-in per pack: the existing photo packs are the Phase D baseline and
+                # keep the old seam. See eura_mcp/server.py's camera_mode branch.
+                if camera_mode:
+                    photo_args["camera_mode"] = True
             result = await mcp.send_message(
                 user_id, turn.said, shop=shop, shop_async=shop_async, **photo_args
             )
