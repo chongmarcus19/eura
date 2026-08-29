@@ -2021,10 +2021,15 @@ PACKS: dict[str, dict] = {
         "why": "A0 identify-and-source: a product page screenshot plus where can i get this",
         "occasion": "nothing specific",
         "photo_folder": "Eura Product page/ Screenshot",
-        # \u202f, NOT a space. macOS names screenshots with a NARROW NO-BREAK SPACE before
-        # AM/PM, `load_image` matches the stem exactly, and the two are indistinguishable in
-        # a diff. Written as an escape on purpose so the next reader sees it.
-        "images": {1: "Screenshot 2026-08-26 at 10.53.28\u202fPM"},
+        # TWO TRAPS IN ONE FILENAME, both of which cost a fired run.
+        # (1) \u202f, NOT a space. macOS names screenshots with a NARROW NO-BREAK SPACE
+        #     before AM/PM. Written as an escape on purpose so the next reader sees it;
+        #     in a diff it is indistinguishable from a space.
+        # (2) THE EXTENSION IS REQUIRED HERE and is optional everywhere else. `load_image`
+        #     matches on `name.rsplit('.', 1)[0]`, so a pin containing dots gets truncated
+        #     at the LAST one: 'Screenshot ... 10.53.28 PM' becomes 'screenshot ... 10.53'
+        #     and matches nothing. Every other pack pins a dotless stem and never meets it.
+        "images": {1: "Screenshot 2026-08-26 at 10.53.28\u202fPM.png"},
         "camera_mode": True,
         "replies": (
             "where can i get this",
@@ -2051,7 +2056,7 @@ PACKS: dict[str, dict] = {
         "occasion": "nothing specific",
         "photo_folder": "Eura Product page/ Screenshot",
         # \u202f — see shop_cam_source_it.
-        "images": {1: "Screenshot 2026-08-26 at 10.53.08\u202fPM"},
+        "images": {1: "Screenshot 2026-08-26 at 10.53.08\u202fPM.png"},
         "camera_mode": True,
         "replies": (
             "find me something like this but cheaper",

@@ -390,12 +390,26 @@ class TestEveryPinnedPhotoExists:
                 _pytest.skip(
                     f"no Drive credentials on this machine: {type(e).__name__}: {e}"
                 )
-            missing += [
-                f"{folder}/{s}"
-                for s in sorted(stems)
-                if not any(n.startswith(s) for n in pool)
-            ]
-        assert not missing, f"packs pin photos that do not exist: {missing}"
+            # MATCH THE WAY THE RESOLVER MATCHES, not more loosely (Phase E, 2026-08-29).
+            # This used to ask whether any Drive name STARTS WITH the pin. `load_image` --
+            # the thing that actually fetches the photo at fire time -- compares
+            # `name.rsplit(".", 1)[0]` on both sides. The two disagree on any pin containing
+            # a dot: "Screenshot 2026-08-26 at 10.53.28 PM" passes startswith and truncates
+            # to "screenshot 2026-08-26 at 10.53" under the resolver, which matches nothing.
+            # A green guard therefore shipped a pin that failed at fire time, on turn 1, after
+            # the run had been paid for -- which is the whole failure this guard exists to
+            # prevent. A guard looser than the thing it guards is not a guard.
+            for s in sorted(stems):
+                stem = s.lower().rsplit(".", 1)[0]
+                if not any(n.lower().rsplit(".", 1)[0] == stem for n in pool):
+                    near = sorted(n for n in pool if n.lower().startswith(stem[:20]))
+                    missing.append(
+                        f"{folder}/{s}" + (f" (near: {near})" if near else "")
+                    )
+        assert not missing, (
+            f"packs pin photos `load_image` cannot resolve: {missing}. A pin whose filename "
+            f"contains a dot must carry its extension -- the resolver splits at the LAST dot."
+        )
 
 
 class TestAnUnknownPersonaIsRefusedAtTheDoor:
