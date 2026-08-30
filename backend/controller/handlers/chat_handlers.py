@@ -2384,35 +2384,36 @@ Top colors: {color_summary}.
             user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
-        # CONDITION 16, SECOND HALF (Marcus, 2026-08-30). THE CARD IS ALREADY ON SCREEN.
+        # CONDITION 16's VOICE HALF IS CONCEDED (board #78). THREE ATTEMPTS, ALL MEASURED.
         #
-        # `hume.py` pushes every shop turn's picks to the phone via `push_shop_products` BEFORE
-        # the words stream, and the card carries brand, title, price and image. So reading the
-        # brand and the price aloud narrates what he is already looking at, and it is where the
-        # shopping turn's word count goes: measured at 47-51 words a turn with a median p90 of
-        # 40 against a cap of 30.
+        # She narrates brand and price while the phone is showing both. hume.py:1136 pushes the
+        # picks as cards BEFORE the words stream, so reading the tag aloud is redundant.
         #
-        # The existing instructions already said "note price only if it matters" and she read
-        # them anyway on 5 of 5 product turns. What they never said is the fact that changes the
-        # answer -- that the price is visible. This states it.
+        #   1. the standing instruction already here -- note price only if it matters
+        #      read the price on 5 of 5 product turns
+        #   2. a standing RULE -- the phone is showing each pick, do not read those back
+        #      48 -> 44 words, price on 4 of 4
+        #   3. CD's EVIDENCE framing -- ON HIS SCREEN RIGHT NOW, as cards: <brand> <price>
+        #      44 -> 50 words, price on 4 of 4
         #
-        # A CONTENT instruction, not a shape one. Ruling 3 measured three shape instructions
-        # (a number, one sentence, name-the-look) and none moved; the content instructions in
-        # the same round did (only-tell-me-what-to-change went 0/3 to 3/3). This one is the
-        # second kind: it says what NOT to say, not how long to be.
-        card_note = (
-            "The user is LOOKING AT these right now — the phone is showing each pick as a card "
-            "with its brand, its title, its price and a photo. Do NOT read those back to him. "
-            "He can see them. Your job is the part the card cannot show: WHY this one, for him. "
-            "Name a pick by the brand only when you need to point at which one you mean."
-        )
+        # The third was the interesting one and it is why nothing is left behind here. CD's
+        # diagnosis was that she consumes what is in EVIDENCE, and a rule about a screen she
+        # cannot see is a counterfactual -- the same thesis that made A1 work. Stated as a fact
+        # about the turn, in the shape `miss_block` below uses successfully, it still did not
+        # move, and it made the turns LONGER.
+        #
+        # So the lever is not the prompt, and none of the three is kept: a mechanism that failed
+        # its own measurement is prompt weight for nothing. The commerce density class at 45
+        # (board #74 ruling 2) carries the size question, and the redundancy is a named gap.
+        # A post-processor is refused separately and on its own grounds -- see board #74 ruling
+        # 1: the $13 in "the black Rockstar one at $13 is a low-risk grab" IS the sentence, and
+        # a blanket price-stripper deletes the answer, which is A3 verbatim.
         budget_note = f" They capped budget at ${budget_max:g}." if budget_max else ""
         # Count instruction (board commerce P4). over_cap: the user asked for more than you'd
         # ever dump, so push back and curate the default. Explicit 1-5: honor it exactly.
         # Otherwise: the natural default 2-3. A larger honored count needs more room to speak.
         if over_cap:
             count_instruction = (
-                card_note + " "
                 "The user asked for a lot of options. Push back in your voice — you curate, you "
                 "don't dump a list — then recommend 2-3 of your best picks here. Name the brand "
                 "and why each fits their taste, note price only if it matters, end with ONE short "
@@ -2421,7 +2422,6 @@ Top colors: {color_summary}.
             max_tokens = 180
         elif count and count >= 4:
             count_instruction = (
-                card_note + " "
                 f"Recommend exactly {count} of these in your own voice — for each, name the brand "
                 "and why it fits their taste, note price only if it matters. End with ONE short "
                 "question (which direction, or want to see more). Do NOT claim the user owns "
@@ -2430,7 +2430,6 @@ Top colors: {color_summary}.
             max_tokens = 320
         elif count:
             count_instruction = (
-                card_note + " "
                 f"Recommend exactly {count} of these in your own voice — name the brand and why "
                 "it fits their taste, note price only if it matters, and end with ONE short "
                 "question (which direction, or want to see more). Do NOT list all of them. Do NOT "
@@ -2439,7 +2438,6 @@ Top colors: {color_summary}.
             max_tokens = 180
         else:
             count_instruction = (
-                card_note + " "
                 "Recommend 2-3 of these in your own voice — name the brand and why it fits "
                 "their taste, note price only if it matters, and end with ONE short question "
                 "(which direction, or want to see more). 2-3 sentences. Do NOT list all of "
