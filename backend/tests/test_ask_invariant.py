@@ -22,6 +22,7 @@ bottom out there: D1's staleness, F5's gate-reads-shipped-text, and all three am
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -273,3 +274,80 @@ class TestTheGuardCanActuallyReport:
         assert dark["ask_protected"] == [] and dark["captured"] is False
         live = self._snapshot(live=True)()
         assert live["ask_protected"] == [] and live["captured"] is True
+
+
+class TestTheGuardIsLitOnTheLeastEvidencedTurn:
+    """A2 — `_is_repair` was `_ls is not None and not _may_claim(_ls)`, so an ABSENT look state
+    took the else branch and J7 cut unguarded.
+
+    `photo_junk` shipped the same raw string two ways in one run because of it: T1 had a look
+    state and T2 did not. The honest sentence Phase D closed on was that the governing defect is
+    fixed for turns that HAVE a look state and not for turns that do not. This is the second
+    half.
+
+    THE OBVIOUS FIX RETIRES J7 AND IS NOT WHAT SHIPPED. Treating None as a repair protects the
+    ask on every turn with no look state -- which is every turn that never reaches the reasoner,
+    which is every text turn. J7 would never cut again, with the suite green. Named before
+    shipping, per the standing rule. What ships asks a narrower question: is a photo in hand
+    whose read has not come back.
+    """
+
+    def _probe(self, *, frame=None, verdict_hash=None, frame_hash=None, look_state=None):
+        from controller.mira_controller import MiraController
+
+        probe = types.SimpleNamespace(
+            state=types.SimpleNamespace(
+                current_frame=frame,
+                look_state=look_state,
+                get_verdict_frame_hash=lambda: verdict_hash,
+            ),
+            _frame_hash=lambda: frame_hash,
+        )
+        return MiraController._evidence_is_pending(probe)
+
+    def test_a_text_turn_has_no_evidence_pending(self):
+        """No frame ever landed. J7 must stay live here -- this is the case the naive fix
+        would have retired, and it is the overwhelming majority of turns."""
+        assert self._probe() is False
+
+    def test_a_landed_frame_with_no_read_is_pending(self):
+        """The photo arrived and the reasoner has not answered. She cannot claim anything
+        about the look, so the ask is the only way forward."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="abc") is True
+
+    def test_a_read_that_matches_the_frame_is_not_pending(self):
+        """The read landed. Nothing is outstanding, so J7's ordinary behaviour applies."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="abc", verdict_hash="abc") is False
+
+    def test_a_read_held_from_a_different_photo_is_still_pending(self):
+        """A verdict for the PREVIOUS frame is not a read of this one. Requiring the hashes to
+        agree rather than merely to exist is what separates those."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="def", verdict_hash="abc") is True
+
+    def test_a_broken_predicate_does_not_silently_cut_the_ask(self):
+        """The except arm returns False, which restores the OLD behaviour rather than inventing
+        a new one -- but the old behaviour is the defect, so this is worth seeing. It is the
+        conservative direction: an unknown answer must not newly protect every invite in the
+        product, which is the failure mode of the fix that was not shipped."""
+        from controller.mira_controller import MiraController
+
+        exploding = types.SimpleNamespace(
+            state=types.SimpleNamespace(current_frame=b"x"),
+            _frame_hash=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        assert MiraController._evidence_is_pending(exploding) is False
+
+    def test_the_guard_expression_consults_both_arms(self):
+        """Source-level, same idiom as `test_the_gate_is_keyed_on_w1s_state_not_a_second_reading`
+        above, because the bug was the SHAPE of the boolean and a behavioural test on the
+        downstream helper cannot see it."""
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "_evidence_is_pending()" in code, (
+            "the pending-evidence arm is gone, so an absent look state takes the else branch "
+            "again and J7 cuts the ask on exactly the turns with the least evidence"
+        )
+        assert "_ls is None and self._evidence_is_pending()" in code, (
+            "the second arm must be reached ONLY when look_state is absent; without that "
+            "condition it also fires on turns that have a state, which is a different rule"
+        )

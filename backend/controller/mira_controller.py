@@ -822,6 +822,41 @@ class MiraController(
         except RuntimeError:
             pass  # No event loop (sync context)
 
+    def _evidence_is_pending(self) -> bool:
+        """A photo has landed and no read for THAT photo has come back yet.
+
+        A2 (Phase E). This exists to tell two absences apart, because `look_state` is None for
+        both and they want opposite treatment:
+
+          no camera turn happened      every text turn. J7 must still cut here -- an imperative
+                                       invite appended to an ordinary reply is an ORDER, which
+                                       is J7's actual target.
+          the read has not landed      a frame is in hand and the reasoner has not answered for
+                                       it. She cannot claim anything about the look, so an ask
+                                       is the ONLY way forward and cutting it leaves her
+                                       reporting an inability and stopping.
+
+        `look_state` has exactly one writer, `_record_look_state`, on the reasoner path. Every
+        turn that never reaches the reasoner leaves it None, so `_ls is None` on its own cannot
+        separate these -- and treating None as a repair, which is the obvious fix, RETIRES J7 on
+        every text turn with the suite green.
+
+        Keyed on the frame rather than on a second reading of the sentence, and requires the
+        hashes to DISAGREE rather than merely to be absent: a verdict already stamped for this
+        frame means the read landed, so nothing is pending. Never raises -- a broken predicate
+        here must not decide a cut by accident.
+        """
+        try:
+            state = getattr(self, "state", None)
+            if state is None or not getattr(state, "current_frame", None):
+                return False
+            verdict_hash = getattr(state, "get_verdict_frame_hash", lambda: None)()
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            return not (verdict_hash and frame_hash and verdict_hash == frame_hash)
+        except Exception:  # noqa: BLE001 — an unknown answer must not silently cut the ask
+            logger.debug("[CAMERA] evidence-pending check failed", exc_info=True)
+            return False
+
     def _take_camera_marker(self, text: str) -> str:
         """Pull Eura's [LOOK] marker out of a reply and record the decision on state.
 
@@ -875,8 +910,20 @@ class MiraController(
             # Keyed on W1's own state rather than on a second reading of the sentence.
             from controller.look_state import may_claim_outfit as _may_claim
 
+            # A2 (Phase E) — THE GUARD WAS DARK ON THE LEAST-EVIDENCED TURNS.
+            #
+            # `_ls is not None and ...` means an absent look state took the ELSE branch and J7
+            # cut unguarded. photo_junk shipped the same raw string two ways in one run because
+            # of it: T1 had a look state and T2 did not.
+            #
+            # The obvious repair -- treat None as a repair -- retires J7 everywhere, because
+            # `look_state` is None on every turn that never reaches the reasoner, which is every
+            # text turn. Named before shipping, per the standing rule, and not shipped. What
+            # ships distinguishes "no camera turn happened" from "the read has not landed": see
+            # `_evidence_is_pending`. The least-evidenced turn is now the most-protected one,
+            # and an imperative invite on an ordinary text turn is still cut.
             _ls = getattr(self.state, "look_state", None)
-            _is_repair = _ls is not None and not _may_claim(_ls)
+            _is_repair = (_ls is not None and not _may_claim(_ls)) or (_ls is None and self._evidence_is_pending())
             _cut = cut_camera_invite(cleaned)
             _kept = _rw.protect_the_ask(cleaned, _cut, "cut_camera_invite") if _is_repair else _cut
             if _kept == _cut:
