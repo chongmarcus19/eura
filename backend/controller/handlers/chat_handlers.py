@@ -1948,6 +1948,53 @@ Top colors: {color_summary}.
         except Exception:
             return []
 
+    def _query_from_held_read(self) -> str:
+        """The garment she is LOOKING AT, as a search query, or "" when there is none.
+
+        A1/A11 (Phase E). A0 fired five shopping-camera packs and the shop handler asked the
+        user to name the piece on three of them, while a successful read of that piece sat in
+        session state:
+
+            he : where can i get this      [product page screenshot, reasoner ran 9058ms]
+            her: What are you hunting for? Name the piece and I'll pull some options.
+
+        `_handle_shop_for_item` was frame-blind by construction -- no `current_frame`, no
+        `latest_verdict`, no path at all from what OBSERVATION saw into the search query. That
+        is the fourth mechanism A0 pre-registered and the only one of the four that reproduced.
+
+        BOTH HASHES PRESENT AND EQUAL, not `_verdict_matches_frame`, which fails open. Same
+        correction as the C9 card gate one commit earlier: on a text turn both hashes are None,
+        and a fail-open predicate would let a verdict from any earlier photo drive a live
+        product search. A stale read spending money is worse than a deflection.
+
+        Descriptions, not roles -- "grey pocket tee" is a query and "top" is not. Capped at two
+        because a search query is not an outfit, and the second garment is usually the context
+        rather than the subject. Never raises: a broken read must cost the enrichment and not
+        the turn.
+        """
+        try:
+            state = getattr(self, "state", None)
+            if state is None:
+                return ""
+            verdict_hash = getattr(state, "get_verdict_frame_hash", lambda: None)()
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            if not (verdict_hash and frame_hash and verdict_hash == frame_hash):
+                return ""
+            verdict = getattr(state, "get_verdict", lambda: None)()
+            per = verdict.get("perception") if isinstance(verdict, dict) else None
+            garments = per.get("garments") if isinstance(per, dict) else None
+            if not isinstance(garments, list):
+                return ""
+            described = [
+                str(g.get("description") or "").strip()
+                for g in garments
+                if isinstance(g, dict) and str(g.get("description") or "").strip()
+            ]
+            return " ".join(described[:2]).strip()
+        except Exception:  # noqa: BLE001 — a read must never cost the turn
+            logger.debug("shop_for_item: held-read query unavailable", exc_info=True)
+            return ""
+
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under
         $300', 'recommend me a crewneck'.
@@ -2056,6 +2103,17 @@ Top colors: {color_summary}.
         # SKIMS product and is not in the graph). What the original guard was for (board R4 P1) is
         # a VAD-truncated utterance arriving as a bare "mens …" query — and that case leaves
         # nothing but filler, which is what `_is_searchable` tests. See its docstring.
+        # A1/A11 — SHE IS HOLDING A READ OF THE THING HE IS ASKING ABOUT. Checked before the
+        # deflection rather than after it, because the deflection is the defect: asking him to
+        # name a piece she just described is the shape A0 found on three of five packs.
+        if not _is_searchable(query):
+            _seen = self._query_from_held_read()
+            if _seen:
+                logger.info(
+                    "shop_for_item: query taken from the held read instead of deflecting: %r",
+                    _seen,
+                )
+                query = _cap_query_words(reinject_modifiers(_seen, user_input))
         if not _is_searchable(query):
             # Board id 5 P1 — this return was SILENT, and the log is what proved the gate itself
             # was the bug: four deflections in one prod session, every one of them a request a

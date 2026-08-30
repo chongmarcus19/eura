@@ -436,6 +436,11 @@ def _fake_self():
     # None through its own gates and these tests keep exercising the prod path they are about. A
     # lambda would go stale the way this file's _build_coaching_context stub once did.
     s._fork_improvement_answer = lambda ui, _s=s: SelectionHandlersMixin._fork_improvement_answer(_s, ui)
+    # A1/A11 (Phase E): the shop handler now consults the held read before deflecting to "name
+    # the piece". Bound REAL, same argument as the two above — with no verdict and no frame on
+    # this double it returns "" through its own gates, so these tests keep exercising the prod
+    # path. Stubbing it to "" would make the frame-blindness this fixes invisible here again.
+    s._query_from_held_read = lambda _s=s: ChatHandlersMixin._query_from_held_read(_s)
     s.db = types.SimpleNamespace(
         get_taste_identity=lambda uid: {"synthesized_anchor": "rugged heritage", "confidence": 0.7}
     )

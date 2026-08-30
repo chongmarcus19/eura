@@ -848,3 +848,87 @@ async def test_no_photo_at_all_does_not_suppress(on):
     """
     cards = await _PhotoProbe()._maybe_reference_cards("A fitted tee and dark jeans.", "drinks tonight")
     assert len(cards) == 2
+
+
+class _ShopProbe(ChatHandlersMixin):
+    """A1/A11 — a controller holding a read, for the shop handler's frame-blindness."""
+
+    def __init__(self, *, verdict=None, verdict_hash=None, frame_hash=None):
+        self.state = types.SimpleNamespace(
+            get_verdict_frame_hash=lambda: verdict_hash,
+            get_verdict=lambda: verdict,
+        )
+        self.__frame = frame_hash
+
+    def _frame_hash(self):
+        return self.__frame
+
+
+def _read(*descriptions):
+    return {"perception": {"garments": [{"role": "top", "description": d} for d in descriptions]}}
+
+
+class TestTheShopHandlerCanSeeWhatSheIsLookingAt:
+    """A0 fired five shopping-camera packs and the shop handler asked the user to name the piece
+    on three of them, while a successful read of that piece sat in session state.
+
+        he : where can i get this      [product page screenshot, reasoner ran 9058ms]
+        her: What are you hunting for? Name the piece and I'll pull some options.
+
+    That deflection is `chat_handlers.py`'s no-searchable-query branch, and it was unreachable
+    from the read because `_handle_shop_for_item` had no path to `current_frame` or
+    `latest_verdict` at all. The fourth mechanism A0 pre-registered, and the only one of the
+    four that reproduced.
+    """
+
+    def test_the_query_comes_from_the_read(self):
+        probe = _ShopProbe(
+            verdict=_read("grey pocket tee", "dark denim jeans"),
+            verdict_hash="abc",
+            frame_hash="abc",
+        )
+        assert probe._query_from_held_read() == "grey pocket tee dark denim jeans"
+
+    def test_descriptions_not_roles(self):
+        """ "grey pocket tee" is a query; "top" is not."""
+        probe = _ShopProbe(
+            verdict={"perception": {"garments": [{"role": "top", "description": ""}]}},
+            verdict_hash="abc",
+            frame_hash="abc",
+        )
+        assert probe._query_from_held_read() == ""
+
+    def test_a_stale_read_never_drives_a_paid_search(self):
+        """BOTH HASHES PRESENT AND EQUAL, not `_verdict_matches_frame`, which fails open.
+
+        Same correction as the C9 card gate: on a text turn both hashes are None, and a
+        fail-open predicate would let a verdict from any earlier photo drive a live product
+        search. A stale read spending money is worse than a deflection.
+        """
+        assert (
+            _ShopProbe(verdict=_read("grey pocket tee"), verdict_hash="abc", frame_hash="def")._query_from_held_read()
+            == ""
+        )
+
+    def test_no_photo_at_all_yields_nothing(self):
+        assert _ShopProbe(verdict=_read("grey tee"))._query_from_held_read() == ""
+
+    def test_a_broken_read_costs_the_enrichment_and_not_the_turn(self):
+        probe = _ShopProbe(verdict="not-a-dict", verdict_hash="abc", frame_hash="abc")
+        assert probe._query_from_held_read() == ""
+
+    def test_the_deflection_consults_the_read_before_firing(self):
+        """Source-level, because the ORDER is the fix: checked before the deflection, not after.
+
+        Reversing them would leave the deflection shipping first and the read used only on
+        turns that never needed it.
+        """
+        import inspect
+
+        src = inspect.getsource(ChatHandlersMixin._handle_shop_for_item)
+        assert "_query_from_held_read()" in src, (
+            "the shop handler is frame-blind again, which is the mechanism A0 confirmed"
+        )
+        assert src.index("_query_from_held_read()") < src.index("What are you hunting for?"), (
+            "the read is consulted after the deflection has already been returned"
+        )
