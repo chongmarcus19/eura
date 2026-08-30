@@ -83,6 +83,31 @@ Name these when you hit them again — CD tracks them as a register.
    - This is R4's own failure mode arriving through the back door: the gate scores in a clean
      subprocess *from the repo root* precisely so the environment is part of what is asserted.
 
+8. **THE INSTRUMENT REPORTED A CAUSE THE API HAD ALREADY RULED OUT, IN A FIELD IT NEVER READ.**
+   New 2026-08-30, and the sharpest one in the register. Seven of the round's eight real
+   reasoner failures were photos with no garment in them, and every one was reported as
+   `returned non-JSON` and blamed on `max_tokens`. Probed against the real API — the dog photo
+   comes back `finish_reason="stop"`, `completion_tokens=10`, `content=""`, and
+   **`message.refusal = "I'm sorry, I can't help with that."`**
+   - `_verdict_via_openai` read `resp.choices[0].message.content or ""` and **never looked at
+     `.refusal`**. The answer arrived on every one of those calls and was discarded on every one.
+   - The blame was wrong twice: the `max_tokens` hypothesis had **already been killed by
+     measurement in `call_verdict_llm`** (median 258 tokens against a 2000 cap) *one screen down
+     in the same file*, and a refusal spends **ten** tokens. Stale prose sitting directly on the
+     thing it misexplains — the third instance this round, after `permitted_claim`'s docstring
+     and the SSH bullet I corrected wrongly.
+   - Worse than family 4 (*a guard that cannot fail cannot report*): this guard **did** report,
+     confidently, and was wrong. **A confident wrong cause is more expensive than a null**, because
+     nobody re-opens it.
+   - **Probe before you fix.** Three trials per frame decided the shape: the dog refused 3/3
+     (deterministic), the landscape 1/2 (transient). Neither `always retry` nor `never retry`
+     was right alone, and reasoning about it would have picked one.
+   - **The rate was three populations added together** — injected / refusal / schema — and the
+     split by *frame kind* was starker than the split by *failure kind*: **7 of 7 not-clothing
+     calls failed against 1 of 98 clothing calls.** A number that looked like schema fragility
+     was measuring the not-clothing gap the whole time. R5 is not only about denominators; a
+     numerator can be heterogeneous too.
+
 **The two that cost the most, and why R4 exists:** `coverage` and `intent_adherence` were dark
 from the day they were written. Both are injected from `controller.*`, both call sites swallow
 the import behind `except Exception -> None` reading "no backend on the path", and
