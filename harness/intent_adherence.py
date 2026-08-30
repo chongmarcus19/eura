@@ -303,6 +303,38 @@ def restates_the_verdict(spoken: str, previous_spoken: str) -> bool:
 
     Never raises. Returns False with no previous turn -- a first turn cannot restate.
     """
+    # A PRESCRIPTION IS NOT A RESTATEMENT, however many nouns it shares (corrected 2026-08-29,
+    # on the wave-2 doubt fire). The detector flagged:
+    #
+    #     "Swap the denim jacket for a chore coat. That's the fix for a work dinner."
+    #
+    # That is an ACT -- the exact move the ruling asks for under doubt -- and it scored as a
+    # re-affirmation because it names the jacket and the dinner she named a turn earlier. Same
+    # class as A3: shared garment nouns are not restated content, and a rule that punishes the
+    # fix is worse than the metric it replaced.
+    #
+    # Reuses `coaching_keywords.prescribes_a_change`, the predicate A3 added, rather than a
+    # second spelling of the same question. Lazily imported like `coverage._asserts_sight`,
+    # and falls back to keeping the sentence -- under-firing on the exclusion means the old,
+    # stricter behaviour, which is the safe direction for a detector that gates nothing.
+    try:
+        from controller.coaching_keywords import prescribes_a_change as _prescribes
+    except Exception:  # noqa: BLE001 — no backend on the path
+
+        def _prescribes(_s: str) -> bool:
+            return False
+
+    # AN ACT IS NOT A RE-AFFIRMATION, AT TURN LEVEL. The ruling names two permitted moves --
+    # act, or probe once -- and one failure, repeating the verdict. A turn that changes
+    # something has done the permitted thing, whatever else it says around the change, so the
+    # whole turn is exempt rather than the prescriptive sentence being filtered out of it.
+    #
+    # Sentence-level filtering was the first attempt and it was worse: it left the surrounding
+    # praise behind to be scored on its own, so "Swap the jacket. It's a strong look otherwise."
+    # still flagged.
+    if any(_prescribes(s) for s in _ASSERTION_SPLIT_RE.split(spoken or "")):
+        return False
+
     assertions = " ".join(
         s
         for s in _ASSERTION_SPLIT_RE.split(spoken or "")

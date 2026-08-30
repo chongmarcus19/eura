@@ -167,7 +167,11 @@ _PRESCRIBES_A_CHANGE_RE = re.compile(
     # 3. A comparative preference between two garments -- "brown boots OVER anything black"
     #    names both and recommends one. That is the exact sentence this was written for, and it
     #    carries neither a change verb nor a modal.
-    r"|\b(?:over|instead\s+of|rather\s+than|not\s+the)\b",
+    #    NOT `rather than` or `not the`: "keeps it clean rather than loud" compares QUALITIES
+    #    and is a description. Both were in the first draft and `rather than` was caught by a
+    #    Phase D reaffirmation fixture the moment this predicate was reused for A7b. `over` and
+    #    `instead of` take a GARMENT on both sides, which is what makes them recommendations.
+    r"|\b(?:over|instead\s+of)\b",
     re.I,
 )
 
