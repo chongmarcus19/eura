@@ -932,3 +932,49 @@ class TestTheShopHandlerCanSeeWhatSheIsLookingAt:
         assert src.index("_query_from_held_read()") < src.index("What are you hunting for?"), (
             "the read is consulted after the deflection has already been returned"
         )
+
+
+class TestEveryDeclineIsAttributable:
+    """The module's docstring says EVERY PATH LOGS ITS OUTCOME, and three did not.
+
+    `_maybe_reference_cards` declines on three conditions BEFORE `resolve_reference_cards` is
+    called -- a shop turn owning the surface, a look that forbids claims, and the user's own
+    photo being the primary visual. None of them recorded an outcome, so the strip came back
+    empty with no reason attached, which is the exact three-indistinguishable-silences problem
+    the outcome channel exists to prevent.
+
+    Found by CD asking which channel the wave-3 shopping products came through. The answer was
+    in the artifact and unreadable: reference_card_outcomes was empty on all twenty turns, and
+    an empty outcome list cannot distinguish "the flag is off" from "a gate declined" from
+    "the turn never reached the gate".
+
+    I introduced one of the three and copied the pattern from the other two, so the fix is the
+    class rather than my line.
+    """
+
+    @pytest.mark.asyncio
+    async def test_the_photo_primary_decline_records_a_reason(self, on):
+        from services.mart.reference_card import card_outcomes
+
+        probe = _PhotoProbe(verdict_hash="abc", frame_hash="abc")
+        assert await probe._maybe_reference_cards("A fitted tee.", "how does this look") == []
+        assert any(o["outcome"] == "user_photo_primary" for o in card_outcomes()), card_outcomes()
+
+    @pytest.mark.asyncio
+    async def test_the_shop_decline_records_a_reason(self, on):
+        from services.mart.reference_card import card_outcomes
+
+        probe = _Probe(pending=True)
+        assert await probe._maybe_reference_cards("A fitted tee.", "drinks") == []
+        assert any(o["outcome"] == "shop_owns_surface" for o in card_outcomes()), card_outcomes()
+
+    def test_the_tokens_are_grep_stable(self):
+        """Same contract as the outcomes beside them: these are read off Railway by grep, so
+        they are values rather than internal names."""
+        from services.mart.reference_card import Outcome
+
+        assert (
+            Outcome.SHOP_OWNS_SURFACE,
+            Outcome.LOOK_FORBIDS_CLAIMS,
+            Outcome.USER_PHOTO_PRIMARY,
+        ) == ("shop_owns_surface", "look_forbids_claims", "user_photo_primary")

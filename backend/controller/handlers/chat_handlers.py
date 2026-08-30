@@ -1834,9 +1834,13 @@ Top colors: {color_summary}.
         try:
             from services.mart.reference_card import recent_user_text, resolve_reference_cards
 
+            from services.mart.reference_card import Outcome, note_suppressed
+
             state = getattr(self, "state", None)
             if state is not None and getattr(state, "shop_pending_offered", False):
-                return []  # a shop turn owns the card surface this turn — never compete
+                # a shop turn owns the card surface this turn — never compete
+                note_suppressed(Outcome.SHOP_OWNS_SURFACE)
+                return []
             # F10(a) — NO CARDS WHEN THE LOOK FORBIDS CLAIMS.
             #
             # Run 1 carded `shoes`, illustrated with a shoe tree, during a repair solicitation
@@ -1854,6 +1858,7 @@ Top colors: {color_summary}.
                 _ls = getattr(state, "look_state", None)
                 if _ls is not None and not may_claim_outfit(_ls):
                     logger.info("[REFCARD] suppressed | reason=look_state=%s", _ls)
+                    note_suppressed(Outcome.LOOK_FORBIDS_CLAIMS, str(_ls))
                     return []
             # C9 (Phase E, ruled by Marcus 2026-08-29) — NO STOCK CARD WHILE HIS OWN PHOTO IS
             # THE PRIMARY VISUAL.
@@ -1884,6 +1889,7 @@ Top colors: {color_summary}.
                     _fh = self._frame_hash() if hasattr(self, "_frame_hash") else None
                     if _vh and _fh and _vh == _fh:
                         logger.info("[REFCARD] suppressed | reason=user_photo_is_primary_visual")
+                        note_suppressed(Outcome.USER_PHOTO_PRIMARY)
                         return []
                 except Exception:  # noqa: BLE001 — a card gate must never cost the answer
                     logger.debug("[REFCARD] photo-primary check failed", exc_info=True)
