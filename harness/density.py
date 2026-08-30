@@ -42,6 +42,24 @@ CAPS: dict[str, int] = {
     "coaching": 30,
     "knowledge": 40,
     "greeting": 20,
+    # COMMERCE (board #74 ruling 2, 2026-08-30). Marcus reversed his own board-70 ruling here,
+    # and the reversal is worth recording because the reason changed underneath it.
+    #
+    # #70 said the cap is not wrong, the channel was missing -- meaning the 84-word shopping
+    # turn narrates five products because voice is the only surface. The channel was NOT
+    # missing: `hume.py:1136` has pushed every shop turn's picks to the phone via
+    # `push_shop_products` since before this round, before the words stream. So the question
+    # #70 deferred is the actual question, and the answer is that two products with reasons and
+    # a choice question is a legitimate voice turn when the card strip is on screen.
+    #
+    # THE SPLIT ALREADY DOES REAL WORK ONE CLASS UP. Phase D showed a pooled p90 would have
+    # failed the knowledge class for being knowledge -- a "why" answer is longer than a read and
+    # that is correct, not a breach. This is the same argument one class down.
+    #
+    # Condition 13 is measured against COACHING turns and shop turns are no longer among them.
+    # Commerce is reported separately with its own denominator (R5), so the trade is visible
+    # rather than absorbed.
+    "commerce": 45,
 }
 
 #: Intents whose answer is knowledge rather than a read of what he is wearing. These are the
@@ -62,12 +80,20 @@ _KNOWLEDGE_INTENTS: frozenset[str] = frozenset(
 #: substantive turns and giving it the 20-word cap would breach on ordinary coaching.
 _GREETING_INTENTS: frozenset[str] = frozenset({"small_talk"})
 
+#: The turn is a product recommendation. ONLY `shop_for_item`: a follow-up about a pick she
+#: already returned classifies as fashion_question and is correctly knowledge-capped, and
+#: widening this to "any turn near a shop turn" would quietly relax the cap on ordinary
+#: coaching that happens to follow one.
+_COMMERCE_INTENTS: frozenset[str] = frozenset({"shop_for_item"})
+
 
 def density_class(intent: Any) -> str:
     """Which cap applies to a turn with this intent. Unknown or missing -> coaching."""
     key = str(intent or "").strip().lower()
     if key in _GREETING_INTENTS:
         return "greeting"
+    if key in _COMMERCE_INTENTS:
+        return "commerce"
     if key in _KNOWLEDGE_INTENTS:
         return "knowledge"
     return "coaching"

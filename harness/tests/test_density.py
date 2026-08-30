@@ -23,8 +23,29 @@ def _turn(words: int, intent: str = "rate_outfit") -> dict:
 
 
 class TestTheClassMap:
-    def test_the_three_caps_are_the_prompts_three_caps(self):
-        assert CAPS == {"coaching": 30, "knowledge": 40, "greeting": 20}
+    def test_the_caps_are_the_prompts_caps(self):
+        """FOUR NOW. `commerce` at 45 was added by board #74 ruling 2, which REVERSED board
+        #70's the-cap-is-not-wrong-the-channel-was-missing on the ground that the channel was
+        not missing: hume.py has pushed shop picks to the phone since before this round. Two
+        products with reasons and a choice question is a legitimate voice turn when the card
+        strip is on screen."""
+        assert CAPS == {"coaching": 30, "knowledge": 40, "greeting": 20, "commerce": 45}
+
+    def test_a_shop_turn_is_commerce_not_coaching(self):
+        assert density_class("shop_for_item") == "commerce"
+        assert cap_for("shop_for_item") == 45
+
+    def test_only_the_shop_intent_is_commerce(self):
+        """A follow-up about a pick she already returned classifies as fashion_question and is
+        correctly knowledge-capped. Widening this to any-turn-near-a-shop-turn would quietly
+        relax the cap on ordinary coaching that happens to follow one."""
+        for near in (
+            "fashion_question",
+            "find_complementary",
+            "general_chat",
+            "rate_outfit",
+        ):
+            assert density_class(near) != "commerce", near
 
     def test_a_knowledge_question_is_not_coaching(self):
         assert density_class("fashion_question") == "knowledge"

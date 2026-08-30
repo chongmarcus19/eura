@@ -832,6 +832,38 @@ class MiraController(
         except RuntimeError:
             pass  # No event loop (sync context)
 
+    def _sight_context(self, cv_context) -> dict:
+        """The three prompt keys that assert WHAT SHE SAW, or empties when she may not claim.
+
+        Board #78. `may_claim_outfit` is the same predicate `_maybe_reference_cards` already
+        uses to refuse a card on a look that forbids claims; this puts it in front of the
+        prompt block that says "What you see (CV output)". A list handed to the model under
+        that heading is sight, whatever its provenance -- and on the black frame its provenance
+        was the closet.
+
+        UNKNOWN STATES STILL SEE, matching `may_claim_outfit`'s own permissive default: an
+        unreasoned state must not silently mute a working feature, and the states that refuse
+        here are the four explicit failures (no image, invalid model output, low quality,
+        stage disagreement).
+
+        Never raises: a broken gate must cost the annotation, never the turn.
+        """
+        items = (cv_context or {}).get("items", []) or []
+        try:
+            from controller.look_state import may_claim_outfit
+
+            st = getattr(self.state, "look_state", None)
+            if items and st is not None and not may_claim_outfit(st):
+                logger.info("[SIGHT] cv_output withheld | reason=look_state=%s", st)
+                return {"cv_output": [], "closet_matched": [], "cold_identified": False}
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("[SIGHT] claim gate failed; leaving cv_output as-is", exc_info=True)
+        return {
+            "cv_output": items,
+            "closet_matched": (cv_context or {}).get("closet_matches", []),
+            "cold_identified": (cv_context or {}).get("cold_identified", False),
+        }
+
     def _subject_is_third_party(self) -> bool:
         """Is the photo in play of someone OTHER than the person talking to her?
 
@@ -3443,9 +3475,31 @@ class MiraController(
             "user_color_season": profile.get("color_palette", {}).get("season_type")
             if isinstance(profile.get("color_palette"), dict)
             else None,
-            "cv_output": (cv_context or {}).get("items", []),
-            "closet_matched": (cv_context or {}).get("closet_matches", []),
-            "cold_identified": (cv_context or {}).get("cold_identified", False),
+            # THE CLAIM GATE, ON THE VOICE PATH (board #78, Phase E). It was on the CARD path
+            # only, and the black frame is what that cost.
+            #
+            #   he : can you see it        [a near-black frame, phone in pocket]
+            #   her: Yeah, got it this time — burgundy pants, black tee, denim jacket,
+            #        white sneakers.
+            #
+            # OBSERVATION returned no garments on any turn of that run. Those four are four of
+            # the six items in his SEEDED CLOSET. She read the wardrobe and spoke it as a camera
+            # read. That is the Phase D governing defect on a frame with no pixels in it.
+            #
+            # `may_claim_outfit` fired correctly the whole time -- `_maybe_reference_cards`
+            # logged look_forbids_claims and the card was suppressed. The prompt still said
+            # "What you see (CV output): ..." and handed her the list. So the predicate was
+            # right, reached one surface, and the other surface is the one that talks.
+            #
+            # THE FIX REMOVES A FALSE PREMISE, IT DOES NOT EDIT HER WORDS. Deleting garments
+            # out of a generated line is the A3 trap in this round's own P0 list. This says:
+            # on a look that may not be claimed about, there is nothing she SAW, so the block
+            # renders its own "nothing" branch and the closet cannot arrive labelled as sight.
+            #
+            # `closet_matched` and `cold_identified` go with it. Both are annotations ON the
+            # cv_output list -- "of these, already his" -- and an ownership note about a list
+            # that is not there is worse than no note.
+            **self._sight_context(cv_context),
             "aesthetic_fingerprint": profile.get("style_dna", {}),
             "color_palette": profile.get("color_palette", {}),
             # Pinterest onboarding signals + explicit dislikes — previously
