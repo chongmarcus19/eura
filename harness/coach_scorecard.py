@@ -436,6 +436,19 @@ class CoachScorecard:
     #
     # Detected on any turn that answers a comparison, not only on the pair packs, because the
     # shape shows up wherever two looks are in play.
+    # CONDITIONS 2 AND 3, LIFTED OUT OF THE PER-TURN CAPTURE ONTO THE CARD.
+    #
+    # Both were already recorded -- `ask_protected` since board #53, `restatements_spared`
+    # since A3 -- and both lived only in `rewrite`, so the round-close reporter had to say NOT
+    # MEASURED for two conditions whose evidence was sitting in every artifact. A condition
+    # that can only be answered by reading run.json by hand is a condition that gets answered
+    # differently each time somebody reads it.
+    #
+    # `ask_protected` is a REFUSAL COUNT, not a defect count: it rises when the guard catches
+    # an amputation, so a non-zero number means the invariant WORKED. Condition 2 asks that the
+    # ask survived, and every row here is a turn where it did.
+    ask_protections: list[str] = field(default_factory=list)
+    restatements_spared: list[str] = field(default_factory=list)
     comparison_ordinals: list[str] = field(default_factory=list)
     card_turns_reinforcing: list[int] = field(default_factory=list)
     card_turns_incidental: list[int] = field(default_factory=list)
@@ -1150,6 +1163,8 @@ class CoachScorecard:
             "card_turns": self.card_turns,
             # C9 — reported as two lists, never summed. The whole ruling is that these are
             # different findings and one number cannot carry both.
+            "ask_protections": self.ask_protections,
+            "restatements_spared": self.restatements_spared,
             "comparison_ordinals": self.comparison_ordinals,
             "card_turns_reinforcing": self.card_turns_reinforcing,
             "card_turns_incidental": self.card_turns_incidental,
@@ -1450,6 +1465,15 @@ class CoachScorecard:
                 lines.append(
                     f"                     {_name:22} {_row['ok']}/{_row['of']}"
                 )
+        if self.ask_protections or self.restatements_spared:
+            lines.append(
+                f"  invariants held    ask protected {len(self.ask_protections)} · "
+                f"restatement spared {len(self.restatements_spared)}"
+            )
+            lines.append(
+                "                       (both are REFUSAL counts — non-zero means the guard "
+                "caught something, not that something got through)"
+            )
         if self.comparison_ordinals:
             lines.append(
                 f"  comparison ordinal {len(self.comparison_ordinals)} answer(s) named a "
@@ -2061,6 +2085,11 @@ def score_coach_run(
         _err = str(getattr(t, "reasoner_error", "") or "")
         if _err:
             card.schema_failures[_err] = card.schema_failures.get(_err, 0) + 1
+        for _ap in rw.get("ask_protected") or []:
+            _stage = (_ap or {}).get("stage") if isinstance(_ap, dict) else None
+            card.ask_protections.append(f"T{n}: {_stage or '?'}")
+        for _sp in rw.get("restatements_spared") or []:
+            card.restatements_spared.append(f"T{n}: {str(_sp)[:80]}")
         _arms = rw.get("rule_31_arms_live")
         if isinstance(_arms, dict):
             for _arm in ("colour", "body"):

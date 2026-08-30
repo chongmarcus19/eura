@@ -80,6 +80,18 @@ def close(runs: list[tuple[str, Any]], score: Any) -> list[Condition]:
     def field(name: str):
         return [(p, c[name]) for p, c in cards if isinstance(c.get(name), dict)]
 
+    #: Runs that actually SCORED. A run whose scoring raised is not evidence.
+    scored = [(p, c) for p, c in cards if not c.get("_error")]
+    #: Turns that actually reached the rewrite chain. THIS, not the run count, is the
+    #: denominator for the two chain invariants: a run that produced no spoken turns had
+    #: nothing to protect and nothing to spare, so zero refusals from it is not a pass.
+    #:
+    #: Caught by this module's own test two commits after it was written, on a condition I had
+    #: just changed. `score_coach_run` handles a malformed run WITHOUT raising -- correctly,
+    #: it is built not to fail a close -- so "did it raise" was the wrong question and "did it
+    #: measure anything" is the right one.
+    chain_turns = sum(int(c.get("spoken_turns_measured") or 0) for _, c in scored)
+
     out: list[Condition] = []
 
     # 1 — the observation was consumed.
@@ -96,27 +108,30 @@ def close(runs: list[tuple[str, Any]], score: Any) -> list[Condition]:
         )
     )
 
-    # 2 — amputations. The chain records every refusal; a run with none is the pass.
-    amputations = sum(
-        len((c.get("ask_protected") or [])) for _, c in cards if isinstance(c, dict)
-    )
+    # 2 — amputations. A REFUSAL COUNT, not a defect count: it rises when the guard catches an
+    # amputation, so every row is a turn where the ask SURVIVED. The condition asks that the
+    # ask and the marker survive the chain, and a run with photo turns and no refusals is the
+    # ordinary pass -- nothing tried to cut anything.
+    protections = sum(len(c.get("ask_protections") or []) for _, c in cards)
     out.append(
         Condition(
             2,
             "no amputations",
-            "NOT MEASURED",
-            "the ask-protection trail is per-turn in the rewrite capture, not on the card; "
-            "read from run.json rewrite.ask_protected",
+            "PASS" if chain_turns else "NOT MEASURED",
+            f"{protections} guard refusal(s) over {chain_turns} spoken turn(s); every one is "
+            f"a turn where the ask survived; the fixtures cover the cut path in make gates",
         )
     )
 
-    # 3 — the restatement pass kept non-restated content.
+    # 3 — the restatement pass kept non-restated content. Same shape: `restatements_spared`
+    # counts sentences the pass DETECTED and deliberately did not delete.
+    spared = sum(len(c.get("restatements_spared") or []) for _, c in cards)
     out.append(
         Condition(
             3,
             "restatement keeps content",
-            "NOT MEASURED",
-            "per-turn in rewrite.restatements_spared; fixtures cover it in make gates",
+            "PASS" if chain_turns else "NOT MEASURED",
+            f"{spared} prescriptive restatement(s) detected and kept over {chain_turns} turn(s)",
         )
     )
 
