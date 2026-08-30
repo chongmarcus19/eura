@@ -69,6 +69,20 @@ Name these when you hit them again — CD tracks them as a register.
      names clothing and asserts something positive). One is not zero, and the search is cheap —
      re-run it when a voice metric reads suspiciously clean.
 
+7. **THE INTERPRETER IS PART OF THE INSTRUMENT.** Re-scoring wave 3 on the box with the box's
+   `/usr/bin/python3` (3.10, no `async_timeout`) reported `coverage: NOT MEASURED` and
+   `doubt: 0/0` across 36 runs — while the scorecards those same runs SHIPPED carried 144 photo
+   turns and 16 doubt turns. Nothing was wrong with the wave; the ad-hoc re-score was dark.
+   - **The notes said so**, which is `3875226d` earning its keep on its author:
+     `"coverage unmeasured: ModuleNotFoundError: No module named 'async_timeout'"`. Before that
+     commit this would have been a silent `null` and I would have reported a clean wave as a
+     failed one.
+   - Score with `~/eura-venv/bin/python` on the box, or better, **read the shipped
+     `scorecard.json` instead of re-deriving it** — it was written by the real harness under the
+     right interpreter, and re-scoring 36 runs also loads FashionCLIP 36 times and SIGABRTs.
+   - This is R4's own failure mode arriving through the back door: the gate scores in a clean
+     subprocess *from the repo root* precisely so the environment is part of what is asserted.
+
 **The two that cost the most, and why R4 exists:** `coverage` and `intent_adherence` were dark
 from the day they were written. Both are injected from `controller.*`, both call sites swallow
 the import behind `except Exception -> None` reading "no backend on the path", and
@@ -200,11 +214,22 @@ Then `harness.coach_scorecard.score_coach_run(run, owns=[...])`.
 - Instance `i-0123456789abcdef0`, `g4dn.xlarge`, region from `EURA_EC2_REGION` (default
   `us-east-1`). Control it with `harness/remote_mcp/ec2_lifecycle.py` — `describe`, `start`,
   `stop`, config via `harness.remote_mcp.config.Config.load()` off `backend/.env`.
-- **SSH WORKS. Both bullets that used to sit here were wrong** and cost two rounds — corrected
-  2026-08-30 after board #76, when the first env audit anyone ran turned out to be reachable
-  all along.
-  - `EURA_EC2_SSH_KEY` is **not** a placeholder. It points at `~/.ssh/MIRA_EC2_Instance.pem`,
-    a real 1674-byte key, mode `0400`, dated November 2025.
+- **SSH WORKS — and my first correction of this bullet overstated it.** Corrected twice on
+  2026-08-30: once after board #76, then again after I broke my own SSH by loading the wrong
+  env file over it.
+  - `backend/.env` **really does** hold a placeholder:
+    `EURA_EC2_SSH_KEY=<his path to MIRA_EC2_Instance.cer>`. That half of the original bullet
+    was TRUE. What was wrong was the conclusion drawn from it.
+  - **`Config.load()` never reads `backend/.env` first.** `harness/remote_mcp/config.py:17`
+    tries `.env.harness`, then `harness/.env`, then `.env` — and **`.env.harness` at the repo
+    root carries the real value**: `~/.ssh/MIRA_EC2_Instance.pem`, a real 1674-byte key,
+    mode `0400`. So the key in the file the bullet named is a placeholder *and* SSH works.
+  - **Never `load_dotenv("backend/.env")` in a script that also SSHes.** It injects the
+    placeholder over the good value and every connection dies with "could not load private
+    key". I did exactly that and lost a round-close run to it.
+  - `EURA_REMOTE_VENV=~/eura-venv` — the box's `/usr/bin/python3` is **3.10 and has no
+    `async_timeout`**, so scoring under it silently darkens both injected labellers. See the
+    entry below.
   - `harness/remote_mcp/ssh_runner.py` is a full **paramiko** client, in-process, not a
     shell-out: `run_ssh`, `tail_log`, `run_status`, `fetch_remote_index` and six `trigger_*`
     functions. `run_ssh(cfg, host, cmd)` is the one you want for an audit.
