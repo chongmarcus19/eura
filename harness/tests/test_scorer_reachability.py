@@ -81,6 +81,12 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
     ),
     "directness": ((PHOTO, TEXT), "carried control for condition 11."),
     "hard_cap": ((PHOTO, TEXT), "condition 13's instrument."),
+    "image_consumption": (
+        (PHOTO,),
+        "A1's instrument for condition 1. Pure-harness, so it has no import swallow to go dark "
+        "behind -- registered because a NEW instrument that never joins this table is how the "
+        "last two stayed invisible, not because this one is fragile in the same way.",
+    ),
     "rule_31_arms_live": (
         (PHOTO,),
         "per-arm liveness for condition 12. Photo-class only: the text fixture predates the "
@@ -105,6 +111,7 @@ CONTENT: dict[str, tuple[str, str]] = {
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
+    "image_consumption": (PHOTO, "turns_with_a_read"),
 }
 
 _SCRIPT = """
@@ -356,6 +363,7 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             "intent_adherence",
             "grounding",
             "directness",
+            "image_consumption",
         }
         assert has_own_block or field_name in self.PROJECTED, (
             f"`{field_name}` is required non-null by this file and nothing here says whether a "

@@ -46,6 +46,7 @@ from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
 from harness import grounding as _grounding
+from harness import image_consumption as _image_consumption
 from harness import intent_adherence as _intent
 
 #: The coaching density cap. Mirrored from the prompt discipline rather than imported — the
@@ -607,6 +608,12 @@ class CoachScorecard:
     # KEYED ON THE EXACT STRING, NEVER BUCKETED. `phase_c_data` reports signatures whole because
     # the audit and the crossed replay were only ever shown to share a failure by carrying the
     # string, and a rate alone would have hidden that.
+    # A1 (CONDITION 1) — a successful observation existed and the response did not consume it.
+    # Conjunctive, per CD's review: the line must carry a concrete term from the read AND must
+    # not ask him to supply what she can already see. The one-term version is satisfiable while
+    # committing the defect. See harness/image_consumption.py for why the raw
+    # no-current_image-phrase count is NOT this number.
+    image_consumption: Any = None
     schema_failures: dict = field(default_factory=dict)
     #: The denominator, beside the numerator rather than inferred from it (R5). Zero failures
     #: over zero calls and zero over fifty are the same number and not the same finding.
@@ -1044,6 +1051,9 @@ class CoachScorecard:
             "coverage": self.coverage.to_dict() if self.coverage else None,
             # Emitted even when empty — an absent key and an all-dark run must not look alike.
             "rule_31_arms_live": self.rule_31_arms_live or None,
+            "image_consumption": (
+                self.image_consumption.to_dict() if self.image_consumption else None
+            ),
             "schema_failures": dict(self.schema_failures),
             "schema_failure_count": sum(self.schema_failures.values()),
             "reasoner_calls": self.reasoner_calls,
@@ -1374,6 +1384,20 @@ class CoachScorecard:
                     f"vs cap {_row.get('cap')}  {_row.get('verdict')} "
                     f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
                     f"measured; the count is REPORTED, the verdict is p90 alone)"
+                )
+        if (
+            self.image_consumption is not None
+            and self.image_consumption.turns_with_a_read
+        ):
+            _ic = self.image_consumption
+            lines.append(
+                f"  image consumed     {_ic.turns_that_used_it}/{_ic.turns_with_a_read} "
+                f"turn(s) with a read in hand carried a term from it · "
+                f"ASKED HIM TO NARRATE {len(_ic.asked_him_to_narrate)}"
+            )
+            for _row in _ic.asked_him_to_narrate[:2]:
+                lines.append(
+                    f"                     T{_row['n']} {_row['spoken'][:64]!r}"
                 )
         if self.reasoner_calls:
             _fails = sum(self.schema_failures.values())
@@ -1853,6 +1877,12 @@ def score_coach_run(
     # of strings has thrown all three away. This is the difference between an instrument
     # that can say "she named a garment nobody saw" and one that can only count words.
     card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    # A1 — the consumption invariant, with `classify_turn` INJECTED rather than imported inside
+    # the module, matching every other cross-module predicate here. Pure-harness, no backend
+    # needed, so it has no swallow to go dark behind.
+    card.image_consumption = _image_consumption.measure(
+        getattr(run, "turns", []) or [], _grounding.classify_turn
+    )
     # D3 — per-entity coverage. The LABELLER is injected from `controller.look_state` for the
     # same reason the act classifier is: F1 gates on that function and this measures it, and two
     # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.

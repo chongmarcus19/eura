@@ -79,6 +79,13 @@ CALL_SITES: list[tuple[str, str, str, str]] = [
         "beside it means nothing.",
     ),
     (
+        "image-consumption-injection",
+        "harness/coach_scorecard.py",
+        "_image_consumption.measure(",
+        "condition 1 loses its instrument. A1's exit criterion is a count off this, and a "
+        "missing measure() call reads as zero violations rather than as no measurement.",
+    ),
+    (
         "reasoner-error-is-copied",
         "harness/coach_loop.py",
         "turn.reasoner_error =",
