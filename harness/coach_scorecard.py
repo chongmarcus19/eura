@@ -58,6 +58,28 @@ from harness import intent_adherence as _intent
 #: meaningless. The HARD CAP is per class and lives in `harness/density.py`.
 COACHING_WORD_CAP = _density.CAPS["coaching"]
 
+#: A9 — "the second one" doing the work a garment name should do.
+#:
+#: THE VERB IS THE TELL, not the ordinal. "the first one you catch" is prose and "grab the
+#: second one" is a shop readback resolved against a product list; neither is a comparison
+#: verdict. What A9 is about is an ordinal carrying the JUDGMENT -- had the better fit, is
+#: cleaner, wins -- which is the shape he cannot decode on voice four turns later.
+_ORDINAL_ANSWER_RE = re.compile(
+    r"\b(?:the\s+)?(?:first|second|third|last|latter|former)\s+(?:one|photo|look|fit|shot)?\s*"
+    # `wins` and `edges it` ARE the judgment, so they satisfy both halves at once and the
+    # second arm is optional after them.
+    r"(?:wins?|edges?\s+it)\b"
+    r"|\b(?:the\s+)?(?:first|second|third|last|latter|former)\s+(?:one|photo|look|fit|shot)?\s*"
+    r"(?:had|has|is|was|looks|reads|feels|does)\b"
+    # A JUDGMENT HAS TO FOLLOW, and this arm is why. "The first one is $73 and the second is
+    # $145" is a shop readback resolved against a product list -- an ordinal, a copula, and no
+    # verdict about a look anywhere in it. Without this the detector flags the commerce path,
+    # which would put A9 on top of a feature working exactly as designed.
+    r"[^.!?]{0,30}?\b(?:better|best|stronger|cleaner|sharper|nicer|worse|weaker|right|wrong"
+    r"|wins?|working|works|edges? it|more\s+\w+|less\s+\w+)\b",
+    re.I,
+)
+
 __all__ = ["CoachScorecard", "score_coach_run"]
 
 _STOP = {"the", "a", "an", "and", "or", "of", "in", "with", "for", "your", "you"}
@@ -404,6 +426,16 @@ class CoachScorecard:
     # rather than a fourth private notion of "she recommended something". She prescribed
     # something on this turn, so the card illustrates a recommendation: reinforcing. She did
     # not, so the noun came from a question, a repair, or an aside: incidental.
+    # A9 (Phase E) — A COMPARISON ANSWERED IN ORDINALS.
+    #
+    # photo_two_in_one T5: "Second one had the better fit. First one had the better colour." On
+    # text he can scroll up. ON VOICE the second photo was four turns back and the answer is
+    # unusable -- he has to remember which he sent first to decode a verdict about his own
+    # clothes.
+    #
+    # Detected on any turn that answers a comparison, not only on the pair packs, because the
+    # shape shows up wherever two looks are in play.
+    comparison_ordinals: list[str] = field(default_factory=list)
     card_turns_reinforcing: list[int] = field(default_factory=list)
     card_turns_incidental: list[int] = field(default_factory=list)
     # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
@@ -1110,6 +1142,7 @@ class CoachScorecard:
             "card_turns": self.card_turns,
             # C9 — reported as two lists, never summed. The whole ruling is that these are
             # different findings and one number cannot carry both.
+            "comparison_ordinals": self.comparison_ordinals,
             "card_turns_reinforcing": self.card_turns_reinforcing,
             "card_turns_incidental": self.card_turns_incidental,
             "card_gate_outcomes": self.card_gate_outcomes,
@@ -1399,6 +1432,13 @@ class CoachScorecard:
                 lines.append(
                     f"                     T{_row['n']} {_row['spoken'][:64]!r}"
                 )
+        if self.comparison_ordinals:
+            lines.append(
+                f"  comparison ordinal {len(self.comparison_ordinals)} answer(s) named a "
+                f"position instead of the look"
+            )
+            for _o in self.comparison_ordinals[:2]:
+                lines.append(f"                     {_o[:76]}")
         if self.reasoner_calls:
             _fails = sum(self.schema_failures.values())
             lines.append(
@@ -2040,6 +2080,11 @@ def score_coach_run(
             card.recap_requests.append(n)
             if not _names_an_outfit(getattr(t, "eura", "") or ""):
                 card.recap_misses.append(f"T{n}: {(getattr(t, 'eura', '') or '')[:80]}")
+        # A9 — ordinals standing in for the look. Read off her own prose, like J1 above,
+        # because what is being measured is a thing she SAID rather than a signal a detector
+        # removed.
+        for _m in _ORDINAL_ANSWER_RE.finditer(getattr(t, "eura", "") or ""):
+            card.comparison_ordinals.append(f"T{n}: {_m.group(0)}")
         cards = getattr(t, "reference_cards", None) or []
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
