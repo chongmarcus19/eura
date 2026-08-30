@@ -108,6 +108,38 @@ Name these when you hit them again — CD tracks them as a register.
      was measuring the not-clothing gap the whole time. R5 is not only about denominators; a
      numerator can be heterogeneous too.
 
+9. **A NUMBER READ INSTEAD OF THE THING UNDER IT.** Twice in one round close, 2026-08-30.
+   - Condition 14: I reported `n=47, three short of 50` by counting one wave, when my own D9
+     ruling says the counter **accumulates across every fire in the round**. True n was 105 local
+     plus 47 box. I broke my own ruling by not re-reading it.
+   - Condition 9: I reported `0/2, under-fired, needs packs` — five packs had fired. The
+     denominator is `perception.subjects.provenance == "third_party"`, the **detector's own
+     output**, and it returns third_party **0 of 5** on the pack images. Not a pack gap: a
+     routed-but-silent detector sitting on a closing condition.
+   - **The habit to break: when a denominator looks wrong, open it before naming the cause.**
+     Both diagnoses were guesses dressed as findings, and both were cheap to check — the
+     condition-9 answer took one offline probe against cached images, no fire, no box.
+
+10. **TUNING AGAINST FIVE IMAGES IS FITTING TO THE SAMPLE — LOOK AT THEM FIRST.**
+   Three prompt rewrites of the provenance field, all measured, **all reverted**
+   (`backend/scripts/provenance_recall_probe.py` carries the numbers):
+   `original 0/5 recall · 14/14 precision` → `v1 4/5 · 13/14` → `v2 1/5 · 14/14` →
+   `v3 0/5 · 15/15`.
+   - **v1 looks like the winner and is not shippable.** Its one false positive was a real user's
+     own garden fit pic — full-length, looking away, taken by a friend, which is *the shape of an
+     ordinary outfit photo*. It would have passed condition 9 by interrupting users about
+     pictures of themselves: a scorecard fix and a product regression.
+   - Looking at the five images settled in one minute what two rewrites could not: they are
+     film-grain flash snapshots, **not visually distinguishable from a user's own photo.** The
+     original prompt's caution — *a tripod shot of the user and a candid of a stranger look
+     identical* — was right about the difficulty; it was wrong only to resolve that by never
+     firing. I read zero recall as proof the wording was broken and started tuning.
+   - **The real signal is not in those pixels.** It is the utterance ("my friend sent me this"),
+     and it is **photo-of-a-screen** cues — because in prod a third-party image arrives as *the
+     camera pointed at another screen*, camera invocation being the only image door. The harness
+     hands the image file straight to the reasoner, so **every condition-9 number ever taken was
+     against an input shape the product does not produce.** Same class as `camera_active`.
+
 **The two that cost the most, and why R4 exists:** `coverage` and `intent_adherence` were dark
 from the day they were written. Both are injected from `controller.*`, both call sites swallow
 the import behind `except Exception -> None` reading "no backend on the path", and
