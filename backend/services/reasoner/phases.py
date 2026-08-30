@@ -57,6 +57,38 @@ class ReasonerError(RuntimeError):
     """A phase produced output the instrument cannot use (bad JSON, missing blocks)."""
 
 
+class ReasonerRefusal(ReasonerError):
+    """The MODEL declined the frame. Not a schema break, and the difference is the whole point.
+
+    Measured 2026-08-30 against the round's schema-failure telemetry: 7 of 8 real failures were
+    photos with no garment in them (a dog, a landscape, a black frame), and every one arrived as
+    `content = ""` with `finish_reason = "stop"`, `completion_tokens = 10`, and
+    `message.refusal = "I'm sorry, I can't help with that."`. **The API said exactly why and we
+    threw the field away** — `resp.choices[0].message.content or ""` never looks at `.refusal` —
+    so a refusal was reported as non-JSON and blamed on max_tokens by the hint below.
+
+    That blame was doubly wrong: the max_tokens hypothesis was already KILLED by measurement in
+    `call_verdict_llm` (median 258 out of 2000), one screen down in this same file, and a refusal
+    spends ten tokens rather than two thousand.
+
+    A subclass, not a sibling: every existing `except ReasonerError` site keeps catching it, so
+    the failure posture does not move. Only the NAME moves, and the name is the finding.
+    """
+
+
+def _refusal_of(resp: Any) -> str | None:
+    """The refusal string on an OpenAI-shaped response, or None.
+
+    Guarded at every hop — an older SDK, a provider behind an OpenAI-compatible shim, or a fake in
+    a test has no `.refusal`, and a missing field must read as `no refusal` rather than raise. A
+    populated-but-blank value is also None: it carries no information.
+    """
+    try:
+        return (getattr(resp.choices[0].message, "refusal", None) or "").strip() or None
+    except Exception:  # pragma: no cover — a response shape we do not model is not a refusal
+        return None
+
+
 def _parse_json(text: str) -> dict[str, Any]:
     cleaned = (text or "").strip()
     if cleaned.startswith("```json"):
@@ -164,6 +196,11 @@ async def _verdict_via_anthropic(
     finally:
         await client.close()
     latency_ms = int((time.monotonic() - t0) * 1000)
+    # Symmetrical with the OpenAI twin. Anthropic spells a decline as a stop_reason rather than a
+    # message field, and carries no text with it. Guarded with getattr because an SDK that predates
+    # the value simply never matches — an unknown stop_reason is not a refusal.
+    if str(getattr(resp, "stop_reason", "") or "").lower() == "refusal":
+        raise ReasonerRefusal(f"{model} declined the frame: stop_reason=refusal")
     text = "".join(getattr(b, "text", "") or "" for b in resp.content if getattr(b, "type", "") == "text")
     usage = getattr(resp, "usage", None)
     # 0 reasoning tokens, and that is a FACT about this path rather than a placeholder: Anthropic
@@ -218,6 +255,13 @@ async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model:
     resp = await call_openai_adaptive(lambda **kw: async_call_with_retry(client.async_client, **kw), **kwargs)
 
     latency_ms = int((time.monotonic() - t0) * 1000)
+    if (_refused := _refusal_of(resp)) is not None:
+        # RAISED, not returned, and deliberately not swallowed here: the two callers each wrap this
+        # in their own bounded content retry, because a refusal is not always deterministic. Probed
+        # 2026-08-30 over three trials per frame: the dog refused 3/3, the landscape refused 1/2 —
+        # same photo, same prompt, one call apart. So neither `retry always` nor `never retry` is
+        # right on its own; retry once and say what happened is.
+        raise ReasonerRefusal(f"{model} declined the frame: {_refused[:200]!r}")
     text = resp.choices[0].message.content or ""
     usage = getattr(resp, "usage", None)
     return (
@@ -286,7 +330,18 @@ async def call_verdict_llm(
     last_error = ""
     verdict_block = None
     for attempt in (1, 2):
-        text, latency_ms, tokens_in, tokens_out, reasoning = await _call()
+        try:
+            text, latency_ms, tokens_in, tokens_out, reasoning = await _call()
+        except ReasonerRefusal as _ref:
+            # A REFUSAL IS A CONTENT FAILURE, so it belongs inside F3's retry rather than past it.
+            # It reaches here as an exception only because the 5-tuple has eight monkeypatch sites
+            # across the suite and widening it to carry one diagnostic would have been the more
+            # invasive change, not the safer one.
+            last_error = str(_ref)
+            if attempt == 1:
+                logger.warning("[REASONER_RETRY] stage=verdict attempt=1 refused: %s", last_error)
+                continue
+            break
         try:
             parsed = _parse_json(text)
         except json.JSONDecodeError:
@@ -618,18 +673,43 @@ async def run_observation_room(
 
     model = model or OBSERVATION_ROOM_MODEL
     provider = provider_for_model(model)
-    if provider == "anthropic":
-        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_anthropic(
-            system, user, image_bytes, model
-        )
-    else:
-        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_openai(system, user, image_bytes, model)
 
-    try:
-        payload = _parse_json(text)
-    except json.JSONDecodeError as exc:
-        hint = " (empty response — the model may have spent max_tokens before emitting)" if not text.strip() else ""
-        raise ReasonerError(f"observation+room from {model} returned non-JSON{hint}: {text[:300]!r}") from exc
+    async def _call() -> tuple[str, int, int, int, int]:
+        if provider == "anthropic":
+            return await _verdict_via_anthropic(system, user, image_bytes, model)
+        return await _verdict_via_openai(system, user, image_bytes, model)
+
+    # ONE BOUNDED CONTENT RETRY, the same shape F3 gave `call_verdict_llm` and for the same reason.
+    # This stage never had one, and it is the stage that actually fails: 6 of the round's 8 real
+    # schema failures were observation+room, every one of them a REFUSAL on a frame with no garment
+    # in it. Probed over three trials per frame on 2026-08-30 — the dog refused 3/3, the landscape
+    # refused 1/2. The landscape is precisely F3's stated case (same photo, one call apart, one
+    # fail one pass) arriving at the stage F3 did not cover; the dog costs one extra call and still
+    # lands on the repair line, correctly.
+    #
+    # THE max_tokens HINT THAT USED TO LIVE HERE IS DELETED, not softened. It contradicted a kill
+    # already recorded in `call_verdict_llm` above (median 258 out of 2000), and the real answer
+    # was in `message.refusal` all along — ten completion tokens and an apology. Stale prose sitting
+    # directly on the thing it misexplains is how the last three of these lasted a round each.
+    last_error = ""
+    payload = None
+    for attempt in (1, 2):
+        try:
+            text, latency_ms, tokens_in, tokens_out, reasoning = await _call()
+            payload = _parse_json(text)
+        except ReasonerRefusal as _ref:
+            last_error = str(_ref)
+        except json.JSONDecodeError:
+            last_error = f"observation+room from {model} returned non-JSON: {text[:300]!r}"
+        else:
+            break
+        if attempt == 1:
+            # Logged whether or not the retry saves it, per F3 — a retry that silently rescues a
+            # call turns a measurable defect rate into an invisible one, and this stage's rate is
+            # the one condition 14 reports.
+            logger.warning("[REASONER_RETRY] stage=observation_room attempt=1 failed: %s", last_error)
+    if payload is None:
+        raise ReasonerError(last_error)
 
     if subject.occasion:
         observation = payload.get("observation")
