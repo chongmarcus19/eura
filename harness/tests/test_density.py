@@ -29,11 +29,11 @@ class TestTheClassMap:
         not missing: hume.py has pushed shop picks to the phone since before this round. Two
         products with reasons and a choice question is a legitimate voice turn when the card
         strip is on screen."""
-        assert CAPS == {"coaching": 30, "knowledge": 40, "greeting": 20, "commerce": 45}
+        assert CAPS == {"coaching": 30, "knowledge": 40, "greeting": 20, "commerce": 50}
 
     def test_a_shop_turn_is_commerce_not_coaching(self):
         assert density_class("shop_for_item") == "commerce"
-        assert cap_for("shop_for_item") == 45
+        assert cap_for("shop_for_item") == 50
 
     def test_only_the_shop_intent_is_commerce(self):
         """A follow-up about a pick she already returned classifies as fashion_question and is

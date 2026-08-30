@@ -53,6 +53,21 @@ Name these when you hit them again — CD tracks them as a register.
 5. **A guard that cannot decline to fire has silently retired the rule beside it.** The first
    version of the J7 fix protected every invite, which retires J7 entirely — with the suite
    green.
+6. **BEHAVIOUR THAT NEVER GENERATES IS BEHAVIOUR NO VOICE INSTRUMENT SEES.** New in Phase E
+   (board #80). `selection_handlers.py` returned the constant *"This outfit looks great as is!
+   I don't have any major suggestions."* whenever `improvements` came back empty — a claim that
+   an outfit is great, made without consulting whether there is an outfit. The board-75
+   diagnostic caught it on a **close-up of a golden retriever**.
+   - It survived two rounds because **every voice instrument in this workstream samples
+     generated text**: density, directness, grounding, the phrase-tic scrubs, the whole rewrite
+     chain and its capture. A line emitted whole is dark to all of them.
+   - It is also workstream C's **positivity bias**, in one line, invisible for the same reason —
+     which is why three rounds of prompt work never touched it.
+   - The claim-level gate could not reach it either: `_sight_context` gates what the **prompt**
+     asserts, and this never reached a prompt.
+   - **A grep for the family found exactly one instance** (a `"response"` constant that both
+     names clothing and asserts something positive). One is not zero, and the search is cheap —
+     re-run it when a voice metric reads suspiciously clean.
 
 **The two that cost the most, and why R4 exists:** `coverage` and `intent_adherence` were dark
 from the day they were written. Both are injected from `controller.*`, both call sites swallow

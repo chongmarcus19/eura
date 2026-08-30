@@ -851,6 +851,32 @@ class SelectionHandlersMixin:
         improvements = rating_data.get("improvements", [])
 
         if not improvements:
+            # BOARD #80 — A CONSTANT THAT ASSERTS AN OUTFIT IS GREAT, WITHOUT CONSULTING
+            # WHETHER THERE IS AN OUTFIT.
+            #
+            # Found by the board-75 diagnostic firing a close-up of a golden retriever:
+            #
+            #   he : what would you change about it
+            #   her: This outfit looks great as is! I don't have any major suggestions.
+            #
+            # OBSERVATION returned no garments on any turn of that run. Same class as the black
+            # frame, and NOT reachable by the same fix -- `_sight_context` gates what the PROMPT
+            # asserts, and this line never goes through generation at all. It is emitted whole.
+            #
+            # THAT IS WHY TWO ROUNDS OF VOICE INSTRUMENTS MISSED IT. Every one of them samples
+            # generated text. A behaviour that ships as a constant is dark to all of them, which
+            # is a failure family in its own right and is now in the design log.
+            #
+            # THE BRANCH KEEPS ITS JOB. On a real outfit with a real read and genuinely nothing
+            # to change, "nothing to change" is the correct answer and she should say it. What
+            # it may not do is say it about a look she is not permitted to claim about, so the
+            # gate is the same predicate the card path and `_sight_context` use.
+            from controller.look_state import may_claim_outfit
+
+            _ls = getattr(self.state, "look_state", None)
+            if _ls is not None and not may_claim_outfit(_ls):
+                logger.info("[SUGGEST] withheld the nothing-to-change line | reason=look_state=%s", _ls)
+                return await self._handle_fashion_question(params, user_input, context)
             return {
                 "response": "This outfit looks great as is! I don't have any major suggestions.",
                 "data": improvements,

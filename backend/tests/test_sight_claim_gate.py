@@ -117,3 +117,60 @@ class TestItIsTheSamePredicateAsTheCardPath:
         assert "**self._sight_context(cv_context)," in code, (
             "the coaching context builds cv_output directly again, so the closet can reach the prompt labelled as sight"
         )
+
+
+class TestTheConstantThatAssertsAnOutfitIsGreat:
+    """Board #80 — selection_handlers' nothing-to-change line, and why no voice instrument saw it.
+
+    The board-75 diagnostic fired a close-up of a golden retriever:
+
+        he : what would you change about it
+        her: This outfit looks great as is! I don't have any major suggestions.
+
+    OBSERVATION returned no garments on any turn of that run. Same class as the black frame and
+    NOT reachable by the same fix: `_sight_context` gates what the PROMPT asserts, and this line
+    never goes through generation. It is emitted whole.
+
+    THAT IS THE FAILURE FAMILY. Every voice instrument in this workstream samples generated
+    text -- density, directness, grounding, the phrase-tic scrubs, the whole rewrite chain. A
+    behaviour that ships as a CONSTANT is dark to all of them. It sat in a single line for two
+    rounds, and it is also workstream C's positivity bias, uncaught for the same reason.
+
+    THE BRANCH KEEPS ITS JOB. On a real outfit with a real read and genuinely nothing to change,
+    "nothing to change" is the correct answer.
+    """
+
+    def _src(self):
+        return (Path(__file__).parent.parent / "controller" / "handlers" / "selection_handlers.py").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_line_is_gated_on_the_same_predicate(self):
+        """A second private notion of "may she claim" is how two spellings of one answer drift
+        apart. This is the third caller of `may_claim_outfit` and it reads the same one."""
+        src = self._src()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "may_claim_outfit" in code
+        assert code.index("may_claim_outfit") < code.index("This outfit looks great as is"), (
+            "the constant is returned before the gate is consulted, so the gate cannot stop it"
+        )
+
+    def test_a_forbidden_look_reroutes_instead_of_asserting(self):
+        """It reroutes to the coaching handler rather than returning a different constant --
+        the same move the two reroutes above it already make, and it means she answers the
+        question instead of going silent."""
+        # Comments stripped first: the block comment I added quotes the line verbatim, so an
+        # un-stripped search finds the QUOTE and closes the window before the code it is about.
+        code = "\n".join(l for l in self._src().splitlines() if not l.lstrip().startswith("#"))
+        window = code[code.index("if not improvements:") : code.index("This outfit looks great as is")]
+        assert "_handle_fashion_question" in window
+
+    def test_the_branch_still_speaks_on_an_ordinary_turn(self):
+        """THE RULE THE FIX MUST NOT RETIRE. `_ls is not None and not may_claim_outfit(_ls)` --
+        an absent or claimable look state falls through to the line, which is correct on a real
+        outfit with nothing to change."""
+        src = self._src()
+        assert "_ls is not None and not may_claim_outfit(_ls)" in src, (
+            "the gate no longer requires an explicit forbidding state, so it fires on every "
+            "turn with no look state -- which is every text turn, and retires the branch"
+        )

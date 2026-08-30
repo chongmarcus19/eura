@@ -59,7 +59,16 @@ CAPS: dict[str, int] = {
     # Condition 13 is measured against COACHING turns and shop turns are no longer among them.
     # Commerce is reported separately with its own denominator (R5), so the trade is visible
     # rather than absorbed.
-    "commerce": 45,
+    #
+    # 50, AND PROVISIONAL IN A WAY 30 AND 40 ARE NOT. Marcus ruled 50 on board #80. It was
+    # chosen because it carries four of the five observed runs -- so it is FITTED TO FIVE DATA
+    # POINTS FROM ONE WAVE, and a reader should not treat it as load-bearing the way the
+    # coaching cap is. Re-derive it on a larger n before anything depends on it.
+    #
+    # THE CAP DOES NOT ADDRESS THE ACTUAL FINDING. Commerce p90 ran 42, 47, 48, 52, 59 across
+    # five runs of the same intent. A 17-word spread is a CONSISTENCY problem, not a length
+    # one, and no cap fixes it. Open into Phase F.
+    "commerce": 50,
 }
 
 #: Intents whose answer is knowledge rather than a read of what he is wearing. These are the
