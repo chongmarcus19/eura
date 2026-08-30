@@ -140,6 +140,34 @@ Name these when you hit them again — CD tracks them as a register.
      hands the image file straight to the reasoner, so **every condition-9 number ever taken was
      against an input shape the product does not produce.** Same class as `camera_active`.
 
+11. **A RULING ON COPY CAN SILENTLY DISABLE AN INVARIANT.** Found writing the round report,
+   2026-08-30, on wave-3 box run `photo_junk` T2: raw *"I got that, but I couldn't read it. One
+   more? [LOOK]"* shipped as *"I got that, but I couldn't read it."* — the ask amputated, by
+   `suppress_repeat_question`, **inside `protect_the_ask`**, with `ask_protections` reporting
+   **zero across all 178 spoken turns**.
+   - `[LOOK]` is stripped before the chain runs, so the marker cannot carry the match. Once it is
+     gone, `"One more?"` matched none of `_THE_ASK_RE`'s alternatives. **Two of the five A4 repair
+     templates were invisible to the guard built to protect repair lines** — and one was
+     `FORK_READ_FAILED_LINE`, board-approved copy.
+   - Family 4 arriving through the **copy** rather than through an `except`: the guard did not
+     fail silently, it **reported a clean zero**. And family 3 with both halves written by the
+     same author in the same round, neither checked against the other.
+   - **The fix is not the regex.** `test_ask_invariant` now enumerates `look_state._REPAIRS` plus
+     the fork line and asserts every one is recognised **with the marker stripped** — the state
+     the chain actually sees. A narrow pattern that must track copy needs a test that reads the
+     copy, not three hand-typed strings.
+   - Verified negatively rather than assumed: the pre-fix pattern was rebuilt in a scratch process
+     and confirmed blind to exactly those two.
+
+12. **REPORTED IS NOT LIVE, AND A FIX THAT SHIPPED IS NOT A FIX THAT RAN.** Two instances, same
+   day, both caught only by writing the report.
+   - `rule_31_arms_live` is present on 36 of 36 runs — the `f7d85f2f` fix working — and I read
+     that as condition 12 passing. **The body arm is live on 2 of 167 turns.** Presence of the
+     field and liveness of the arm are different claims; R1 is about the second.
+   - Board #80's pet fix landed at 22:33Z; both `nonfashion_pet` runs were fired at 20:48Z and
+     21:35Z. **The fix had shipped and no run had ever exercised it.** Check the clock on the fix
+     against the clock on the runs before citing a run as evidence for it.
+
 **The two that cost the most, and why R4 exists:** `coverage` and `intent_adherence` were dark
 from the day they were written. Both are injected from `controller.*`, both call sites swallow
 the import behind `except Exception -> None` reading "no backend on the path", and
