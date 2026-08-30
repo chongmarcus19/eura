@@ -287,6 +287,11 @@ class CoachTurn:
     # applies here too: the audit and the crossed replay were only ever shown to share a
     # failure by carrying the string, and a rate would have hidden that.
     reasoner_error: str = ""
+    # WORKSTREAM B — which format instruction THIS turn carried, stamped from the pack rather
+    # than inferred from her reply. Inferring the instruction out of the user's phrasing is a
+    # second detector that can be wrong, and a grid whose rows are wrong grades the wrong thing
+    # silently. Empty on every turn that is not a format cell.
+    format_check: dict[str, Any] = field(default_factory=dict)
     # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
     # handler landed — `products` carries title/brand/price/source/image_url/product_url/
     # retailer_url, `shop_stash` names the file where the images were baked at capture — and
@@ -720,6 +725,7 @@ async def run_coach_loop(
     photo_folder: str = "",
     fail_vision: bool = False,
     camera_mode: bool = False,
+    format_checks: dict | None = None,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -863,6 +869,13 @@ async def run_coach_loop(
             # A3 — the photo pinned to THIS turn number, and no other. `verdict_photo` runs the
             # REAL reasoner on real pixels, unlike `camera_result`, which is scripted text over
             # a stub frame and therefore tests no vision at all.
+            # WORKSTREAM B — the format cell for this turn, from the pack. Stamped before the
+            # call so it is recorded even if the turn errors: a cell that failed because the
+            # turn died is still a cell that did not comply, and dropping it would quietly
+            # shrink the denominator.
+            if i in (format_checks or {}):
+                turn.format_check = dict((format_checks or {})[i])
+
             photo_args: dict[str, Any] = {}
             if i in images:
                 turn.verdict_photo = images[i]

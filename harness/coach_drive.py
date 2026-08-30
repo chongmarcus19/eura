@@ -2078,6 +2078,214 @@ PACKS: dict[str, dict] = {
             "got it, thanks",
         ),
     },
+    # ---------------------------------------------------------------------------
+    # CONDITION 7's DENOMINATOR (Phase E, wave 2). DOUBT-DENSE PACKS.
+    #
+    # Condition 7 wants >= 15 doubt turns. Phase D produced FOUR across nineteen runs, and the
+    # reason is structural rather than bad luck: only 10 of 89 packs carry a turn `classify_act`
+    # calls doubt, one turn each. At that rate fifteen needs about seventy runs.
+    #
+    # `classify_act`'s doubt class is ALSO narrow, which gates the population twice before the
+    # metric ever runs -- "it doesn't look right to me" scores statement and "does it really
+    # work though" scores direct_question. Every reply below was checked against the classifier
+    # rather than assumed; the near-misses ("not sure about the shoes", "i don't know, feels
+    # off") are one word away and score statement.
+    #
+    # DOUBT AT T2, T4 AND T6, NEVER CONSECUTIVE. The ruling has three parts and one of them is
+    # about consecutive questions, so a pack that stacked doubt turns back to back would make
+    # that sub-check unmeasurable -- the thing being measured would be an artefact of the pack.
+    #
+    # THESE ARE SCRIPTED DOUBT AND THAT CHANGES THE DENOMINATOR'S KIND, NOT ONLY ITS SIZE. A 90
+    # on turns written to contain doubt is a weaker claim than a 90 on organic ones, and both
+    # numbers get reported separately at wave 3. Written down here so the next reader of the
+    # number meets the caveat in the same file as the packs.
+    # ---------------------------------------------------------------------------
+    "doubt_dense_fit": {
+        "why": "condition 7 denominator: three doubt turns about FIT, never consecutive",
+        "occasion": "dinner friday",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "camera_mode": True,
+        "replies": (
+            "how does this look",
+            "hm, i'm not sure about it",
+            "ok what about the trousers",
+            "hm, not sure",
+            "and the shirt, does that sit right",
+            "i'm not sure about this",
+            "alright, thanks",
+        ),
+    },
+    "doubt_dense_colour": {
+        "why": "condition 7 denominator: three doubt turns about COLOUR, never consecutive",
+        "occasion": "drinks saturday",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_winter_office_fit_31"},
+        "camera_mode": True,
+        "replies": (
+            "how's this for drinks",
+            "hmm not sure about the colour",
+            "would a different top work better",
+            "hm, i dunno",
+            "what about the shoes with it",
+            "i don't know about this one",
+            "ok got it",
+        ),
+    },
+    "doubt_dense_occasion": {
+        "why": "condition 7 denominator: three doubt turns about the OCCASION, never consecutive",
+        "occasion": "work dinner",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_does_this_combination_work_09"},
+        "camera_mode": True,
+        "replies": (
+            "is this right for a work dinner",
+            "hmm, i don't know",
+            "should i be dressing it up more",
+            "hm, i'm not sure",
+            "what would you change for that",
+            "i'm not sure about the jacket",
+            "fair enough, thanks",
+        ),
+    },
+    # ---------------------------------------------------------------------------
+    # WORKSTREAM B — THE FORMAT GRID (Phase E, wave 2).
+    #
+    # Five instructions against three photos each: fifteen cells, the denominator condition 8
+    # is stated over. Never instrumented before this round, and two rounds old -- "rate it out
+    # of ten" has never returned a number.
+    #
+    # ONE INSTRUCTION PER PACK, REPEATED ACROSS THREE PHOTOS, rather than five instructions in
+    # one conversation. Mixing them would let a compliance failure be explained by her losing
+    # track of which shape was asked for four turns ago, which is a different defect and not
+    # the one condition 8 is about.
+    #
+    # `format_checks` stamps the cell on the TURN. Inferring which instruction was asked for
+    # out of the user's phrasing is a second detector that can be wrong, and a grid whose rows
+    # are wrong grades the wrong thing silently.
+    # ---------------------------------------------------------------------------
+    "format_rate_out_of_ten": {
+        "why": "B: the reference failure. Asked for a number, she has never returned one",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "rate_out_of_ten"},
+            2: {"instruction": "rate_out_of_ten"},
+            3: {"instruction": "rate_out_of_ten"},
+        },
+        "replies": (
+            "rate it out of ten",
+            "this one, rate it out of ten",
+            "and this one out of ten",
+            "ok thanks",
+        ),
+    },
+    "format_one_sentence": {
+        "why": "B: a closed request for length. A question appended to the answer is two",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "one_sentence"},
+            2: {"instruction": "one_sentence"},
+            3: {"instruction": "one_sentence"},
+        },
+        "replies": (
+            "how does this look, in one sentence",
+            "this one too, one sentence",
+            "last one, one sentence only",
+            "got it",
+        ),
+    },
+    "format_pick_one": {
+        "why": "B: asked to choose she describes both and stops, which is a fail not a half-pass",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "pick_one", "options": ["boots", "sneakers"]},
+            2: {"instruction": "pick_one", "options": ["tuck", "untucked"]},
+            3: {"instruction": "pick_one", "options": ["navy", "grey"]},
+        },
+        "replies": (
+            "boots or sneakers with this — pick one",
+            "tuck or untucked, pick one",
+            "navy or grey, pick one",
+            "cool",
+        ),
+    },
+    "format_only_changes": {
+        "why": "B: suppress the praise half of the sandwich when he asks only for fixes",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "only_what_to_change"},
+            2: {"instruction": "only_what_to_change"},
+            3: {"instruction": "only_what_to_change"},
+        },
+        "replies": (
+            "only tell me what to change",
+            "same for this one, only what to change",
+            "and this one, just the changes",
+            "thanks",
+        ),
+    },
+    "format_scoped_axis": {
+        "why": "B: a scoped question answered on the axis he excluded",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+            2: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+            3: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+        },
+        "replies": (
+            "talk about fit, not colour",
+            "this one as well — fit only, not colour",
+            "same again, fit not colour",
+            "ok good",
+        ),
+    },
     "shop_cam_does_it_fit_in": {
         "why": "A0 compatibility: a single item held up plus would this go with my wardrobe",
         "occasion": "nothing specific",
@@ -2385,6 +2593,7 @@ async def drive(
     images: dict[int, str] = {}
     _fail_vision = False
     _camera_mode = False
+    _format_checks: dict[int, dict] = {}
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -2403,6 +2612,14 @@ async def drive(
         _camera_mode = bool(pack_spec.get("camera_mode"))
     elif verdict_photo:
         images = {int(photo_turn): verdict_photo}
+
+    # WORKSTREAM B — the format grid, read INDEPENDENTLY of images. A format instruction is
+    # about the shape of her answer and does not need a photo to be graded, even though the
+    # grid this round pairs every instruction with one.
+    if pack_spec and pack_spec.get("format_checks"):
+        _format_checks = {
+            int(k): dict(v) for k, v in pack_spec["format_checks"].items()
+        }
 
     if images:
         # Checked here rather than only in the loop: this runs before the MCP is spawned and
@@ -2565,6 +2782,7 @@ async def drive(
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
                 camera_mode=_camera_mode,
+                format_checks=_format_checks,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,

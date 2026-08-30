@@ -45,6 +45,7 @@ if _BACKEND.is_dir() and str(_BACKEND) not in sys.path:
 from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
+from harness import format_compliance as _format_compliance
 from harness import grounding as _grounding
 from harness import image_consumption as _image_consumption
 from harness import intent_adherence as _intent
@@ -646,6 +647,10 @@ class CoachScorecard:
     # committing the defect. See harness/image_consumption.py for why the raw
     # no-current_image-phrase count is NOT this number.
     image_consumption: Any = None
+    # WORKSTREAM B (CONDITION 8) — she was asked for a FORMAT and did not produce it. Two
+    # rounds old and never instrumented; "rate it out of ten" never returns a number. The
+    # contract is produce the format, THEN coach inside it.
+    format_compliance: Any = None
     schema_failures: dict = field(default_factory=dict)
     #: The denominator, beside the numerator rather than inferred from it (R5). Zero failures
     #: over zero calls and zero over fifty are the same number and not the same finding.
@@ -1083,6 +1088,9 @@ class CoachScorecard:
             "coverage": self.coverage.to_dict() if self.coverage else None,
             # Emitted even when empty — an absent key and an all-dark run must not look alike.
             "rule_31_arms_live": self.rule_31_arms_live or None,
+            "format_compliance": (
+                self.format_compliance.to_dict() if self.format_compliance else None
+            ),
             "image_consumption": (
                 self.image_consumption.to_dict() if self.image_consumption else None
             ),
@@ -1431,6 +1439,16 @@ class CoachScorecard:
             for _row in _ic.asked_him_to_narrate[:2]:
                 lines.append(
                     f"                     T{_row['n']} {_row['spoken'][:64]!r}"
+                )
+        if self.format_compliance is not None and self.format_compliance.measured:
+            _f = self.format_compliance.to_dict()
+            lines.append(
+                f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) "
+                f"({_pct(_f['rate'])})"
+            )
+            for _name, _row in sorted(_f["by_instruction"].items()):
+                lines.append(
+                    f"                     {_name:22} {_row['ok']}/{_row['of']}"
                 )
         if self.comparison_ordinals:
             lines.append(
@@ -1920,6 +1938,8 @@ def score_coach_run(
     # A1 — the consumption invariant, with `classify_turn` INJECTED rather than imported inside
     # the module, matching every other cross-module predicate here. Pure-harness, no backend
     # needed, so it has no swallow to go dark behind.
+    # B — graded off the per-turn `format_check` marker the pack stamps. Pure-harness.
+    card.format_compliance = _format_compliance.measure(getattr(run, "turns", []) or [])
     card.image_consumption = _image_consumption.measure(
         getattr(run, "turns", []) or [], _grounding.classify_turn
     )
