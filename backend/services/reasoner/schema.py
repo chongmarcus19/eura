@@ -148,6 +148,25 @@ class Subjects:
 
     count: int = 1
     reading: str = ""  # "" when count <= 1; otherwise which subject was read, and how it was chosen
+    # A8 (Phase E) — IS THE SUBJECT THE USER, OR SOMEONE HE IS SHOWING HER?
+    #
+    # F11: five of five third-party photos were accepted as the user and none asked whose photo
+    # it was. `_subject_lines` is the only thing that could have asked and it gates on
+    # `count >= 2`, so a single-subject celebrity shot has count 1 and CANNOT fire it. The
+    # mechanism is not a threshold -- there was no provenance concept at all, so a photo of
+    # someone else was structurally indistinguishable from a photo of him.
+    #
+    # A SCALAR, keeping the one-field design the docstring above argues for. Values:
+    #
+    #   "self"       a selfie, a mirror shot, a phone visible in hand, arm's-length framing
+    #   "third_party" editorial, candid, full-body from a distance, a screenshot of a person
+    #   "unknown"    the honest default and the one that must not trigger an ask
+    #
+    # UNKNOWN IS THE DEFAULT AND IT IS LOAD-BEARING. Marcus ruled the ask must be gated on
+    # provenance rather than on count, precisely so it does not fire on every ordinary rate-me
+    # photo -- which is also count 1. A default of "third_party" would ask everyone, which is
+    # how the literal reading of the exit criterion passes while making the product worse.
+    provenance: str = "unknown"
 
 
 @dataclass

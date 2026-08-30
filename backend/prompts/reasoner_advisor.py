@@ -297,6 +297,31 @@ def _subject_lines(verdict: dict[str, Any]) -> list[str]:
     except (TypeError, ValueError):
         return []
     if count < 2:
+        # A8 (Phase E) — THE SINGLE-SUBJECT CASE, WHICH THIS FUNCTION COULD NEVER REACH.
+        #
+        # F11: five of five third-party photos were accepted as the user and none asked whose
+        # photo it was. This was the only place that could have asked, and `count >= 2` made a
+        # celebrity shot -- count 1 -- structurally indistinguishable from his own mirror
+        # selfie. The mechanism was never a threshold; there was no provenance concept at all.
+        #
+        # GATED ON PROVENANCE, NOT ON COUNT (Marcus's ruling). Every ordinary rate-me photo is
+        # also count 1, so a count-based ask would fire on all of them -- which is how the
+        # literal reading of the exit criterion passes while making the product worse. "unknown"
+        # is treated as the user, deliberately: a tripod shot of him and a candid of a stranger
+        # look identical, and interrupting him to ask whose photo it is while he stands in front
+        # of his own mirror is the worse error.
+        #
+        # SHE ASKS, SHE DOES NOT REFUSE. The reference-photo use case is the point of the
+        # feature -- showing her someone whose style he likes is a thing to encourage. The line
+        # asks whose it is and keeps analysing either way.
+        if str(subjects.get("provenance") or "").lower() == "third_party":
+            return [
+                "  - THIS LOOKS LIKE SOMEONE ELSE, not the person you are talking to — a "
+                "candid, an editorial shot, or a screenshot rather than a selfie or mirror shot.",
+                "  - Read the look as you normally would, and ASK whether it is him or a "
+                "reference before you say anything about HIS proportions, HIS colouring or what "
+                "HE owns. Do not refuse it: showing you a style he likes is the point.",
+            ]
         return []
     reading = _clean(subjects.get("reading"), 160) or "the most prominent one"
     return [

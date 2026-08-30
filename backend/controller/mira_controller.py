@@ -319,6 +319,16 @@ def _history_has_substantive_intent(history) -> bool:
     return any(any(i in _SUBSTANTIVE_INTENTS for i in (ex.get("intents") or [])) for ex in (history or []))
 
 
+class _SkipHeardExtraction(Exception):
+    """A8 — the heard-item extractor must not run on this turn.
+
+    A sentinel rather than a nested `if`, because the extractor sits inside a try/except that
+    already catches ImportError for the same block. Restructuring that block to hold a
+    conditional would put the skip and the import guard on different indentation levels and
+    make it easy for the next edit to reorder them. Raised and caught three lines apart.
+    """
+
+
 class MiraController(
     TasteContextMixin,
     ImageProcessingMixin,
@@ -821,6 +831,31 @@ class MiraController(
             asyncio.create_task(_run())
         except RuntimeError:
             pass  # No event loop (sync context)
+
+    def _subject_is_third_party(self) -> bool:
+        """Is the photo in play of someone OTHER than the person talking to her?
+
+        A8 (Phase E). Read off the held verdict's `perception.subjects.provenance`, which the
+        perception stage sets. Both wardrobe doors consult it -- the seen-item ingest in
+        `closet_ingest` and the heard-item extractor below -- so a garment on a stranger cannot
+        enter the wardrobe model by either route.
+
+        UNKNOWN IS NOT THIRD PARTY. The default is permissive on purpose and it matches the
+        ruling: a tripod shot of the user and a candid of a stranger look identical to the
+        model, and refusing on an unknown would quietly stop the closet learning from ordinary
+        photos. Only an explicit `third_party` refuses.
+
+        Never raises.
+        """
+        try:
+            verdict = getattr(self.state, "get_verdict", lambda: None)()
+            per = verdict.get("perception") if isinstance(verdict, dict) else None
+            subjects = per.get("subjects") if isinstance(per, dict) else None
+            if not isinstance(subjects, dict):
+                return False
+            return str(subjects.get("provenance") or "").lower() == "third_party"
+        except Exception:  # noqa: BLE001 — a provenance read must not cost the turn
+            return False
 
     def _evidence_is_pending(self) -> bool:
         """A photo has landed and no read for THAT photo has come back yet.
@@ -2164,6 +2199,21 @@ class MiraController(
                 try:
                     from services.memory.conversational_entry_service import extract_and_save_entries
 
+                    # A8 (Phase E) — THE SECOND DOOR. A garment named while he is showing her
+                    # SOMEONE ELSE is not his.
+                    #
+                    # This extractor reads `user_input` only, never her reply -- so the vector is
+                    # not her describing a stranger's clothes, it is HIM doing it: "I love this
+                    # jacket" over a celebrity shot files a jacket he has never owned as a heard
+                    # item, and heard items are what she hedges from three sessions later.
+                    #
+                    # Same permissive default as the image door: `unknown` still writes, because
+                    # refusing on an unknown would stop the wardrobe model learning from ordinary
+                    # conversation, and that is the failure mode worth avoiding.
+                    if self._subject_is_third_party():
+                        logger.info("[HEARD] skipped | reason=subject_is_not_the_user")
+                        raise _SkipHeardExtraction
+
                     self._pending_bg_tasks.append(
                         asyncio.create_task(
                             extract_and_save_entries(
@@ -2175,6 +2225,8 @@ class MiraController(
                             )
                         )
                     )
+                except _SkipHeardExtraction:
+                    pass  # A8 — a third party's garments are not his wardrobe
                 except (ImportError, ModuleNotFoundError):
                     pass  # Non-fatal if memory services not available
 

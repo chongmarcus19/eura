@@ -135,7 +135,13 @@ def _map_subjects(raw: Any) -> Subjects:
         count = 1
     count = max(1, min(count, 12))  # a frame with 12 outfits is a crowd shot, not a subject problem
     reading = _str(d.get("reading"))
-    return Subjects(count=count, reading=reading if count > 1 else "")
+    # A8 — UNKNOWN unless the model said one of the two things we can act on. Same argument as
+    # the count above: guessing here is worse than the defect, because a wrong "third_party"
+    # makes her ask a user who is standing in front of his own mirror whose photo it is.
+    prov = _str(d.get("provenance")).strip().lower()
+    if prov not in ("self", "third_party"):
+        prov = "unknown"
+    return Subjects(count=count, reading=reading if count > 1 else "", provenance=prov)
 
 
 def _map_perception(d: dict[str, Any]) -> PerceptionBlock:

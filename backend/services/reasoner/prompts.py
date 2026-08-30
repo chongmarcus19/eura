@@ -202,11 +202,19 @@ def _subject_summary(subject: SubjectBlock) -> str:
 # under an "observation" key while the standalone prompt keeps emitting it at top level. Same
 # reasoning as PERCEPTION_RULES: one copy, two prompts.
 _OBSERVATION_FIELDS = (
-    '  "subjects": {"count": int, "reading": str},\n'
+    '  "subjects": {"count": int, "reading": str, "provenance": "self|third_party|unknown"},\n'
     "        // how many PEOPLE are wearing outfits in this frame, and which one you read.\n"
     '        // count 1 -> reading is "". count 2+ -> name which one and how you told them apart\n'
     '        // ("the person on the left, in the navy button-up"). NEVER merge two people\'s\n'
     "        // clothes into one garment list.\n"
+    "        // provenance: is this the PERSON HOLDING THE PHONE, or someone they are showing\n"
+    '        //   you? "self" for a selfie, a mirror shot, a phone visible in hand, or\n'
+    '        //   arm\'s-length framing. "third_party" for editorial, a candid, a full-body\n'
+    '        //   shot from a distance, or a screenshot of another person. "unknown" WHEN YOU\n'
+    "        //   CANNOT TELL, and that is the right answer often -- a tripod shot of the user\n"
+    "        //   and a candid of a stranger look identical. Do not guess: unknown is acted on\n"
+    "        //   as if it were the user, so a wrong 'third_party' interrupts him to ask whose\n"
+    "        //   photo it is while he is standing in front of his own mirror.\n"
     '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
     '"description": str, "colors": [str], "colorway": str, "pattern": str|null, '
     '"fit_descriptors": [str], "material": str|null}],\n'
