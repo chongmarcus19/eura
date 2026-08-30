@@ -214,13 +214,15 @@ def close(runs: list[tuple[str, Any]], score: Any) -> list[Condition]:
     )
 
     # 9 — the clarifying question on third-party photos.
+    tp = sum(int(c.get("third_party_turns") or 0) for _, c in scored)
+    tpa = sum(int(c.get("third_party_asks") or 0) for _, c in scored)
     out.append(
         Condition(
             9,
             "third-party clarifying ask",
-            "NOT MEASURED",
-            "requires reading whether she asked; the provenance field gates the prompt line "
-            "and the ASK itself is only visible in the transcript",
+            "PASS" if tp and tpa / tp >= 0.8 else ("FAIL" if tp else "NOT MEASURED"),
+            f"{_rate(tpa, tp)} third-party turns; NOT MEASURED here means the perception "
+            f"stage never called a photo third_party, which is a provenance finding not a pass",
         )
     )
 

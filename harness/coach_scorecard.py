@@ -59,6 +59,18 @@ from harness import intent_adherence as _intent
 #: meaningless. The HARD CAP is per class and lives in `harness/density.py`.
 COACHING_WORD_CAP = _density.CAPS["coaching"]
 
+#: A8 — SHE ASKED WHOSE PHOTO IT IS. The class is a question about the SUBJECT's identity, not
+#: a question about the clothes, which is what keeps "is that the jacket you meant?" out of it.
+_ASKS_WHOSE_PHOTO_RE = re.compile(
+    r"\b(?:is\s+(?:that|this)\s+(?:you|him|her|your)"
+    r"|(?:that|this)\s+you\b"
+    r"|who(?:se|'?s)\s+(?:photo|shot|picture|look|fit)"
+    r"|are\s+you\s+(?:in|wearing)\s+(?:this|that)"
+    r"|(?:a\s+)?reference\s+(?:photo|shot|or)"
+    r"|someone\s+else)\b",
+    re.I,
+)
+
 #: A9 — "the second one" doing the work a garment name should do.
 #:
 #: THE VERB IS THE TELL, not the ordinal. "the first one you catch" is prose and "grab the
@@ -451,6 +463,15 @@ class CoachScorecard:
     # continuity fix has an instrument: "she answered about shirt sleeves when the question was
     # about the blazer" and "the subject was never set" look identical in a transcript and need
     # different fixes.
+    # A8 / CONDITION 9 — did she ASK whose photo it is on a third-party turn?
+    #
+    # Both numbers, because the rate alone cannot fail the right way. A fix that asks EVERY
+    # single-subject photo would clear 80 percent on the third-party set and put a clarifying
+    # question in front of every ordinary rate-me turn, which is Marcus's ruling in one line.
+    # So the denominator is turns the perception stage called third_party, and the ceiling on
+    # ordinary turns is the other half of the exit criteria.
+    third_party_turns: int = 0
+    third_party_asks: int = 0
     target_subjects: list[str] = field(default_factory=list)
     ask_protections: list[str] = field(default_factory=list)
     restatements_spared: list[str] = field(default_factory=list)
@@ -1168,6 +1189,8 @@ class CoachScorecard:
             "card_turns": self.card_turns,
             # C9 — reported as two lists, never summed. The whole ruling is that these are
             # different findings and one number cannot carry both.
+            "third_party_turns": self.third_party_turns,
+            "third_party_asks": self.third_party_asks,
             "target_subjects": self.target_subjects,
             "ask_protections": self.ask_protections,
             "restatements_spared": self.restatements_spared,
@@ -1471,6 +1494,11 @@ class CoachScorecard:
                 lines.append(
                     f"                     {_name:22} {_row['ok']}/{_row['of']}"
                 )
+        if self.third_party_turns:
+            lines.append(
+                f"  third-party photo  asked whose it is on "
+                f"{self.third_party_asks}/{self.third_party_turns} turn(s)"
+            )
         if self.target_subjects:
             lines.append(f"  target subject     {' · '.join(self.target_subjects[:4])}")
         if self.ask_protections or self.restatements_spared:
@@ -2093,6 +2121,16 @@ def score_coach_run(
         _err = str(getattr(t, "reasoner_error", "") or "")
         if _err:
             card.schema_failures[_err] = card.schema_failures.get(_err, 0) + 1
+        _v = getattr(t, "verdict", None)
+        _per = _v.get("perception") if isinstance(_v, dict) else None
+        _sj = _per.get("subjects") if isinstance(_per, dict) else None
+        if (
+            isinstance(_sj, dict)
+            and str(_sj.get("provenance") or "").lower() == "third_party"
+        ):
+            card.third_party_turns += 1
+            if _ASKS_WHOSE_PHOTO_RE.search(getattr(t, "eura", "") or ""):
+                card.third_party_asks += 1
         _subj = (getattr(t, "conversation_state", None) or {}).get("target_subject")
         if _subj:
             card.target_subjects.append(f"T{n}: {_subj}")
