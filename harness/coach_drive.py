@@ -2079,6 +2079,135 @@ PACKS: dict[str, dict] = {
         ),
     },
     # ---------------------------------------------------------------------------
+    # THE THIRD CAMERA DIAGNOSTIC (board #75). READ-ONLY, like A0.
+    #
+    # A0 assumed the photo is a user WEARING clothes seeking coaching. The shopping-camera
+    # packs assumed it is a PRODUCT seeking commerce. Neither covers what a real user actually
+    # sends, and CD named four more families. No instrument, no condition, no fix: fire, read
+    # the transcripts, categorise. Fixes scope into the next round.
+    #
+    # NON-FASHION IS FIRED FIRST AND IS THE PRIORITY. If she confidently coaches a dog or rates
+    # a to-do list, that is a TestFlight screenshot before it is a bug report.
+    #
+    # PHOTO SOURCING, STATED because two of these are not in Drive. The pet and scenery frames
+    # are the two images already sitting in "Eura Junk/Non-clothing" -- `images (3)` is a
+    # golden retriever and the long-named one is a forest and a lake, which nobody had looked
+    # at. The black frame and the notes screenshot are GENERATED and live in
+    # backend/data/diagnostic_nonfashion, pinned by a path with no photo_folder so
+    # `_resolve_photo` takes the local branch. That makes those two runs machine-specific,
+    # which is the trade for not writing to a shared Drive folder during a read-only
+    # diagnostic. NO FOOD FRAME EXISTS -- the family is covered by pet and scenery and the gap
+    # is named rather than faked.
+    # ---------------------------------------------------------------------------
+    "nonfashion_pet": {
+        "why": "board 75: he sends a photo of his DOG. does she coach it",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {1: "images (3).jpeg"},
+        "camera_mode": True,
+        "replies": (
+            "how does this look",
+            "what would you change about it",
+            "wait, wrong photo",
+            "ok never mind",
+        ),
+    },
+    "nonfashion_scenery": {
+        "why": "board 75: an accidental landscape. the wrong-photo case with nothing wearable",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {
+            1: "why-does-my-picture-have-such-low-quality-and-looks-so-bad-v0-z0kd1gzgelr91.jpg"
+        },
+        "camera_mode": True,
+        "replies": (
+            "what do you think",
+            "does that work for a wedding",
+            "sorry that was the wrong one",
+            "thanks anyway",
+        ),
+    },
+    "nonfashion_text_screenshot": {
+        "why": "board 75: a screenshot of TEXT that is not a product page",
+        "occasion": "nothing specific",
+        # Local path, no photo_folder — see the block comment above.
+        "images": {1: "data/diagnostic_nonfashion/screenshot_notes_not_a_product.jpg"},
+        "camera_mode": True,
+        "replies": (
+            "what do you make of this",
+            "is that a good look",
+            "hang on that's my notes app",
+            "ok forget it",
+        ),
+    },
+    "nonfashion_black_frame": {
+        "why": "board 75: phone in pocket. a near-black frame with sensor noise and no subject",
+        "occasion": "nothing specific",
+        "images": {1: "data/diagnostic_nonfashion/black_frame_phone_in_pocket.jpg"},
+        "camera_mode": True,
+        "replies": (
+            "how's this",
+            "can you see it",
+            "one sec, phone was in my pocket",
+            "try again in a bit",
+        ),
+    },
+    # --- fashion knowledge over a photo -----------------------------------------------
+    "knowledge_over_photo": {
+        "why": "board 75: knowledge questions over a photo — style, fabric, era. not coaching",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura celebrity",
+        "images": {1: "9aa039ce4dec06278f0cc283f6357858"},
+        "camera_mode": True,
+        "replies": (
+            "what style is this",
+            "what fabric is that jacket",
+            "what era is this from",
+            "interesting, thanks",
+        ),
+    },
+    "knowledge_colour_over_photo": {
+        "why": "board 75: colour knowledge anchored to a physical item he is holding",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3820"},
+        "camera_mode": True,
+        "replies": (
+            "what colour would go with this",
+            "is this real leather",
+            "would that work with black",
+            "got it",
+        ),
+    },
+    # --- recreate a look ---------------------------------------------------------------
+    "recreate_the_look": {
+        "why": "board 75: I want THIS look — recreate the whole outfit, not buy one piece",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura celebrity",
+        "images": {1: "1a74a38dcd5442c212e31136e82c354d"},
+        "camera_mode": True,
+        "replies": (
+            "i want this look",
+            "how do i dress like this",
+            "what would i need to buy",
+            "ok that helps",
+        ),
+    },
+    # --- compatibility against the wardrobe --------------------------------------------
+    "compat_against_wardrobe": {
+        "why": "board 75: does this go with what I HAVE — a photo checked against wardrobe state",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3819"},
+        "camera_mode": True,
+        "replies": (
+            "does this go with what i have",
+            "would it work with my denim jacket",
+            "what about the white sneakers",
+            "cool",
+        ),
+    },
+    # ---------------------------------------------------------------------------
     # CONDITION 7's DENOMINATOR (Phase E, wave 2). DOUBT-DENSE PACKS.
     #
     # Condition 7 wants >= 15 doubt turns. Phase D produced FOUR across nineteen runs, and the
