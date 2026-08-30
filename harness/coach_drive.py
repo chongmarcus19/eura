@@ -2546,6 +2546,7 @@ async def drive(
     onboarded: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    cards: str = "default",
     verdict_photo: str = "",
     photo_folder: str = "",
     photo_turn: int = 1,
@@ -2778,6 +2779,7 @@ async def drive(
                 cold=cold,
                 shop=shop,
                 shop_async=shop_async,
+                cards=cards,
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
@@ -2942,6 +2944,17 @@ def main() -> int:
         "turn — and 'off' forces the deflection arm.",
     )
     ap.add_argument(
+        "--cards",
+        choices=("default", "on", "off"),
+        default="default",
+        help="VISUAL CARD gate for the whole run. 'default' inherits "
+        "EURA_VISUAL_CARDS_ENABLED, which is OFF and unset on every dev machine — which is "
+        "why no wave has ever exercised a card path and every run reports outcome=flag_off. "
+        "'on' switches the surface on so the strip and its outcome tokens are real. Separate "
+        "from --shop on purpose: a card is a comprehension aid, a product is commerce, and "
+        "the two flags ship and roll back independently.",
+    )
+    ap.add_argument(
         "--shop-async",
         dest="shop_async",
         choices=("immediate", "deferred"),
@@ -3008,6 +3021,7 @@ def main() -> int:
                 args.onboarded,
                 args.shop,
                 args.shop_async,
+                args.cards,
                 args.verdict_photo,
                 args.photo_folder,
                 args.photo_turn,

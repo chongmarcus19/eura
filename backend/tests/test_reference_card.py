@@ -978,3 +978,43 @@ class TestEveryDeclineIsAttributable:
             Outcome.LOOK_FORBIDS_CLAIMS,
             Outcome.USER_PHOTO_PRIMARY,
         ) == ("shop_owns_surface", "look_forbids_claims", "user_photo_primary")
+
+
+class TestAShopRecommendationIsExemptFromPhotoSuppression:
+    """Marcus, ruling 1 (2026-08-30). The re-examination I flagged at the wave-0 boundary,
+    arriving one wave early off CD's question about which channel the wave-3 products came
+    through.
+
+    Same logic as the condition 9 narrowing that produced the gate: a card that REINFORCES A
+    RECOMMENDATION is the feature working. A shopping answer over a product photo is exactly
+    that, and suppressing it is the defect rather than the fix.
+
+    KEYED ON PRODUCTS IN PLAY, NOT ON THE INTENT, because the turn that most needs the exemption
+    is the FOLLOW-UP. "does anyone have it under two hundred" classifies as fashion_question and
+    is still about the five products she just returned -- and fashion_question is one of the
+    three handlers that actually reaches the card path, which shop_for_item is not.
+    """
+
+    def _probe(self, *, products):
+        probe = _PhotoProbe(verdict_hash="abc", frame_hash="abc")
+        probe.state.last_shop_products = products
+        return probe
+
+    @pytest.mark.asyncio
+    async def test_a_live_shop_recommendation_keeps_its_cards(self, on):
+        cards = await self._probe(products=[{"title": "Roamknit Hoodie"}])._maybe_reference_cards(
+            "A fitted tee and dark jeans.", "where can i get this"
+        )
+        assert cards, "a card reinforcing a shop recommendation was suppressed"
+
+    @pytest.mark.asyncio
+    async def test_an_ordinary_photo_turn_is_still_suppressed(self, on):
+        """The rule the exemption must not retire. She is coaching the fit he is wearing, and a
+        catalogue photo is a worse picture of his own jacket."""
+        cards = await self._probe(products=[])._maybe_reference_cards(
+            "A fitted tee and dark jeans.", "how does this look"
+        )
+        assert cards == []
+        from services.mart.reference_card import card_outcomes
+
+        assert any(o["outcome"] == "user_photo_primary" for o in card_outcomes())

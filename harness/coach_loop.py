@@ -721,6 +721,7 @@ async def run_coach_loop(
     seed_profile: bool = True,
     shop: str = "default",
     shop_async: str = "immediate",
+    cards: str = "default",
     images: dict[int, str] | None = None,
     photo_folder: str = "",
     fail_vision: bool = False,
@@ -894,7 +895,12 @@ async def run_coach_loop(
                 if camera_mode:
                     photo_args["camera_mode"] = True
             result = await mcp.send_message(
-                user_id, turn.said, shop=shop, shop_async=shop_async, **photo_args
+                user_id,
+                turn.said,
+                shop=shop,
+                shop_async=shop_async,
+                cards=cards,
+                **photo_args,
             )
             turn.eura = eura_text(result)
             if isinstance(result, dict):
@@ -913,8 +919,14 @@ async def run_coach_loop(
                 }
                 rewrite = result.get("rewrite")
                 turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
-                cards = result.get("reference_cards")
-                turn.reference_cards = cards if isinstance(cards, list) else []
+                # RENAMED FROM `cards` (2026-08-30). The card GATE is now a parameter of this
+                # function called `cards`, and this local reassigned it inside the same loop --
+                # so turn 1 would have sent the gate and every turn after it would have sent
+                # turn 1's reference-card LIST as the gate value. Caught by reading the grep
+                # output for the new parameter, not by a test, which is why the rename is here
+                # rather than a note.
+                ref_cards = result.get("reference_cards")
+                turn.reference_cards = ref_cards if isinstance(ref_cards, list) else []
                 outcomes = result.get("reference_card_outcomes")
                 turn.reference_card_outcomes = (
                     outcomes if isinstance(outcomes, list) else []

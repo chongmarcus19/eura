@@ -260,6 +260,15 @@ def _stash_shop_results(out: dict, products: list, data: dict) -> str:
 # user_uuid. Test-harness state only; the live controller path is untouched.
 _shop_override: dict[str, bool] = {}
 
+# The same gate for the VISUAL CARD surface. EURA_VISUAL_CARDS_ENABLED is DEFAULT OFF and unset on
+# every dev machine, which meant every card path in the harness reported outcome=flag_off and no
+# wave had ever exercised one. CD's wave-3 question -- did the shopping products arrive as cards or
+# only as narrated text -- was unanswerable for that reason: the channel had never been switched on
+# to be tested. Separate from the shop gate on purpose, exactly as the two flags are separate in
+# config: a card is a comprehension aid and a product is commerce, and they ship and roll back
+# independently.
+_cards_override: dict[str, bool] = {}
+
 # Is a phone listening on the sidecar? In prod this is `sessions.live_for_user(user_id) is not
 # None`, and when it's None her invoke goes nowhere and the screen stays black — bug #385. The sim
 # had no way to express "no phone", so that bug was structurally unreachable here and only a device
@@ -310,6 +319,26 @@ def _shop_config_override(enabled: bool | None):
         _cfg.EURA_SHOP_ENABLED = prev
 
 
+@contextlib.contextmanager
+def _cards_config_override(enabled: bool | None):
+    """Patch utils.config.EURA_VISUAL_CARDS_ENABLED for one turn (None = leave the default).
+
+    Same shape and same reason as the shop override above: the card gate reads the flag at CALL
+    TIME (`reference_card` re-reads it per resolve), so patching the module attribute reaches it.
+    """
+    if enabled is None:
+        yield
+        return
+    import utils.config as _cfg
+
+    prev = _cfg.EURA_VISUAL_CARDS_ENABLED
+    _cfg.EURA_VISUAL_CARDS_ENABLED = enabled
+    try:
+        yield
+    finally:
+        _cfg.EURA_VISUAL_CARDS_ENABLED = prev
+
+
 @mcp.tool()
 async def send_message(
     user_id: str,
@@ -317,6 +346,7 @@ async def send_message(
     modality: str = "voice",
     disable_knowledge: str = "off",
     shop: str = "default",
+    cards: str = "default",
     shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
     verdict_photo: str | None = None,
@@ -422,6 +452,12 @@ async def send_message(
     import utils.config as _shop_cfg
 
     shop_effective = shop_enabled if shop_enabled is not None else _shop_cfg.EURA_SHOP_ENABLED
+
+    # Build-loop CARD gate, same stickiness and same run-boundary reset as the shop gate.
+    if cards in ("on", "off"):
+        _cards_override[user_uuid] = cards == "on"
+    cards_enabled = _cards_override.get(user_uuid)
+    cards_effective = cards_enabled if cards_enabled is not None else _shop_cfg.EURA_VISUAL_CARDS_ENABLED
 
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
@@ -664,7 +700,11 @@ async def send_message(
         # disable-stub on a disabled turn (knowledge_fired == []) and both fully
         # revert before the next turn. Read cap.fired here — do NOT reintroduce a
         # drain-style take_*; it would read [] after the wrapper is removed.
-        with _shop_config_override(shop_enabled), diagnostics.knowledge_disabled(mode):
+        with (
+            _shop_config_override(shop_enabled),
+            _cards_config_override(cards_enabled),
+            diagnostics.knowledge_disabled(mode),
+        ):
             with diagnostics.knowledge_capture() as cap:
                 result = await controller.process_user_request(text, return_full_result=True, cv_context=_cv_context)
             knowledge_fired = cap.fired
@@ -747,6 +787,7 @@ async def send_message(
         "knowledge_fired": knowledge_fired,
         "disable_knowledge": mode,
         "shop_enabled": shop_effective,
+        "cards_enabled": cards_effective,
         "knowledge_layers_active": {
             "selector": mode == "off",
             "celebrity_floor": mode == "off",
@@ -1177,6 +1218,7 @@ def reset(user_id: str) -> dict:
     Also clears the sticky shop override → the next run starts from the env default (off)."""
     try:
         _shop_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the shop gate override
+        _cards_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the card gate too
         _phone_attached.pop(slug_to_uuid(user_id), None)  # and re-attach the phone for the next run
         _PENDING_CV_CONTEXT.pop(slug_to_uuid(user_id), None)  # drop a deferred cv_context read too
         return reset_profile(_db, _db_pool(), user_id)

@@ -24,17 +24,28 @@ logger = logging.getLogger(__name__)
 
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
-# APPROVED WORDING (board #492 asked for it to be brought rather than invented; ruled at #505).
+# APPROVED WORDING. board #492 asked for it to be BROUGHT rather than invented; ruled at #505;
+# REPLACED BY A RULING OF THE SAME WEIGHT (Phase E, A4). #492's requirement still governs — this
+# line was brought and approved, not written at a call site.
 #
-# What she says when reasoned coaching was engaged and the read did not come through. Written to
-# three constraints, all of which the ruling cited: (1) her register — short, warm, no apology
-# spiral, no jargon; (2) it must not imply the OUTFIT is the problem, because nothing was read;
-# (3) it has to leave the user somewhere to go, so it ends in the retry. It also does not reveal an
-# internal failure — "my end" is as much as she owes him.
+# THE LINE THIS REPLACES SAID: "That didn't come through on my end — send it again?"
+#
+# It asserted a TRANSMISSION failure for what is an ANALYSIS failure. The photo arrived, it was
+# legible, and the reasoner did not answer. Telling him it did not come through is false about
+# his phone and asks him to re-send a photo that was fine — and it is the register the model was
+# resampling when it improvised "Nothing's coming through on my end" and "The camera isn't on
+# from my end", neither of which exists anywhere in this codebase. A4 fixed the four states in
+# `look_state._REPAIRS` and could not touch this one, because #505 ruled it.
+#
+# The three constraints #505 cited all still hold, and the new line meets them: (1) her register —
+# short, warm, no apology spiral, no jargon; (2) it must not imply the OUTFIT is the problem,
+# because nothing was read; (3) it leaves him somewhere to go, so it ends in the retry. It adds
+# the one the old line failed: it does not claim the image failed to arrive, and it does not claim
+# the image was unreadable either — that is a DIFFERENT state with its own line.
 #
 # Lives here rather than at a call site because two paths need it: the synchronous text turn (#488)
 # and the narration-failure fallback (Y3, #497).
-FORK_READ_FAILED_LINE = "That didn't come through on my end — send it again?"
+FORK_READ_FAILED_LINE = "I got it, but my read didn't come together. Give me one more? [LOOK]"
 
 
 def _prod_disposition_from_score(score) -> str:

@@ -1879,11 +1879,24 @@ Top colors: {color_summary}.
             # A guard that cannot decline to fire has retired the rule beside it. Same family as
             # the J7 fix in A2, found the same way, one wave earlier.
             #
-            # FLAGGED FOR RE-EXAMINATION AT ROUND CLOSE, not settled. "How does this look" ->
-            # she recommends a garment -> no card is the highest purchase-intent turn in the
-            # product, and this is a measurement-driven suppression. It must not become the
-            # permanent commerce policy by default.
-            if state is not None:
+            # EXEMPT A SHOP RECOMMENDATION (Marcus, ruling 1, 2026-08-30). The
+            # re-examination flagged at the wave-0 boundary arrived one wave early, off CD's
+            # question about which channel the wave-3 products came through.
+            #
+            # Same logic as the condition 9 narrowing that produced this gate in the first
+            # place: a card that REINFORCES A RECOMMENDATION is the feature working. A shopping
+            # answer over a product photo is a recommendation reinforced by a card, and
+            # suppressing it is the defect rather than the fix. The gate stays for the case it
+            # was ruled for -- she is coaching the fit he is wearing and a catalogue photo is a
+            # worse picture of his own jacket.
+            #
+            # Keyed on products in play rather than on the intent, because the turn that most
+            # needs the exemption is the FOLLOW-UP -- "does anyone have it under two hundred"
+            # classifies as fashion_question and is still about the five products she just
+            # returned. `last_shop_products` is wiped at the start of every shop turn, so it
+            # means THIS conversation's live recommendation and not a stale one.
+            _shop_recommendation = bool(getattr(state, "last_shop_products", None))
+            if state is not None and not _shop_recommendation:
                 try:
                     _vh = getattr(state, "get_verdict_frame_hash", lambda: None)()
                     _fh = self._frame_hash() if hasattr(self, "_frame_hash") else None
