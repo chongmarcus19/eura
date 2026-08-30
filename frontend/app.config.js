@@ -271,6 +271,7 @@ export default {
       "expo-font",
       ["expo-audio", { enableBackgroundPlayback: false }],
       "expo-image",
+      "expo-video",
       ["expo-secure-store", { faceIDPermission: false }],
       "expo-web-browser",
       "expo-apple-authentication",

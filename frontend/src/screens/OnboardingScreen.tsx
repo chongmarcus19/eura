@@ -8,11 +8,12 @@ import Animated, { FadeIn } from "react-native-reanimated";
 import { ChevronLeft } from "lucide-react-native";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import * as AppleAuthentication from "expo-apple-authentication";
+import { StatusBar } from "expo-status-bar";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { GoogleLogo } from "../components/ui/GoogleLogo";
-import { MiraOrb } from "../components/MiraOrb";
+import { LoginVideoBackdrop } from "../components/onboarding/LoginVideoBackdrop";
 import { RootStackParamList } from "../types/navigation";
 import { useAuth } from "../contexts/AuthContext";
 import { authService } from "../services/api/auth.service";
@@ -606,27 +607,38 @@ export function OnboardingScreen() {
 
   return (
     <View className="flex-1" style={{ backgroundColor: colors.background }}>
+      <StatusBar style="light" />
+      <LoginVideoBackdrop />
       {/* No progress bar, deliberately. A completion indicator frames onboarding
           as a gate before the product rather than as the product itself. */}
       <SafeAreaView className="flex-1">
         <Animated.View entering={FadeIn.duration(300)} className="flex-1">
-          <View className="flex-1 items-center justify-center px-6">
-            <Animated.View entering={FadeIn.duration(800)} className="items-center mb-8">
-              <MiraOrb size="lg" state="idle" />
-            </Animated.View>
+          <View className="flex-1">
             <Text
-              style={{ color: colors.foreground }}
+              style={{
+                position: "absolute",
+                top: 80,
+                alignSelf: "center",
+                color: "#FFFFFF",
+                textShadowColor: "rgba(0, 0, 0, 0.28)",
+                textShadowOffset: { width: 0, height: 1 },
+                textShadowRadius: 8,
+              }}
               className="font-display text-4xl text-center mb-3"
               accessibilityRole="header"
             >
               Eura
             </Text>
-            <View className="w-full gap-3 mt-5">
+            <View className="absolute left-6 right-6 bottom-5 gap-3">
               {/* Social login buttons */}
               <Button
                 onPress={handleGoogleSignIn}
                 className="rounded-full h-12"
-                style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.96)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.72)",
+                }}
                 disabled={authLoading}
                 accessibilityLabel="Continue with Google"
               >
@@ -650,14 +662,20 @@ export function OnboardingScreen() {
 
               {/* Divider */}
               <View className="flex-row items-center my-1">
-                <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
+                <View
+                  className="flex-1 h-px"
+                  style={{ backgroundColor: "rgba(255, 255, 255, 0.5)" }}
+                />
                 <Text
-                  style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                  style={{ color: "rgba(255, 255, 255, 0.82)" }}
                   className="mx-4 text-sm"
                 >
                   or
                 </Text>
-                <View className="flex-1 h-px" style={{ backgroundColor: colors.border }} />
+                <View
+                  className="flex-1 h-px"
+                  style={{ backgroundColor: "rgba(255, 255, 255, 0.5)" }}
+                />
               </View>
 
               {/* Email auth buttons */}
@@ -681,11 +699,11 @@ export function OnboardingScreen() {
                 accessibilityLabel="Already have an account? Log In"
               >
                 <Text
-                  style={{ color: colors.mutedForeground, opacity: 0.7 }}
+                  style={{ color: "rgba(255, 255, 255, 0.88)" }}
                   className="text-center"
                 >
                   Already have an account?{" "}
-                  <Text style={{ color: colors.primary }} className="font-medium">
+                  <Text style={{ color: "#FFFFFF" }} className="font-semibold">
                     Log In
                   </Text>
                 </Text>
