@@ -456,13 +456,34 @@ def rewrite_capture() -> dict:
 #: THE ASK — a clause whose job is to get him to show her. Deliberately narrow: this is not
 #: "any imperative", it is the small family of sentences the repair copy and the scoping copy
 #: are actually built from, plus the marker itself.
+#:
+#: NARROW MEANS IT MUST BE KEPT IN SYNC WITH THE COPY, AND IT WAS NOT. Measured on the wave-3
+#: box run `photo_junk` T2, 2026-08-30: raw "I got that, but I couldn't read it. One more?
+#: [LOOK]" shipped as "I got that, but I couldn't read it." — the ask amputated, by
+#: `suppress_repeat_question`, INSIDE `protect_the_ask`, with `ask_protections` reporting ZERO.
+#:
+#: The marker is stripped before the chain runs, so `[LOOK]` cannot carry the match; and once it
+#: is gone, "One more?" matched none of the alternatives below. Two of the five A4 repair
+#: templates were invisible here — `INVALID_MODEL_OUTPUT` and `FORK_READ_FAILED_LINE`, the
+#: second being board-approved copy (#70/#85).
+#:
+#: This is one author's two mechanisms failing in the seam between them: the A4 copy and this
+#: guard were written in the same round, by me, and neither was checked against the other. The
+#: regex fix below closes today's case. `test_ask_invariant` closes the CLASS, by asserting
+#: EVERY repair template in `look_state._REPAIRS` plus the fork line is recognised here — so the
+#: next copy ruling fails a test instead of shipping a repair with no way out of it.
 _THE_ASK_RE = re.compile(
     r"\[LOOK\]"
     r"|\b(?:show|send|flash)\s+(?:me|it|them)\b"
     r"|\blet\s+me\s+(?:see|look|have\s+a\s+look)\b"
     r"|\b(?:turn|flip|switch|pop|open|point)\s+(?:the\s+)?camera\b"
     r"|\bgive\s+me\s+(?:one\s+)?more\s+look\b"
-    r"|\bshow\s+me\s+(?:again|the|how)\b",
+    r"|\bshow\s+me\s+(?:again|the|how)\b"
+    # "One more?" / "Give me one more?" — the interrogative shape, added 2026-08-30 because TWO
+    # OF THE FIVE A4 REPAIR TEMPLATES WERE INVISIBLE TO THIS PATTERN, one of them board-approved
+    # copy. Anchored on the question mark so it stays the ASK family and not any sentence
+    # containing "one more": "one more layer would help" is a suggestion, not a request to look.
+    r"|\bone\s+more(?:\s+\w+)?\s*\?",
     re.I,
 )
 

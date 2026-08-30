@@ -351,3 +351,83 @@ class TestTheGuardIsLitOnTheLeastEvidencedTurn:
             "the second arm must be reached ONLY when look_state is absent; without that "
             "condition it also fires on turns that have a state, which is a different rule"
         )
+
+
+class TestTheGuardRecognisesTheCopyItProtects:
+    """THE ASK REGEX AND THE REPAIR COPY WERE WRITTEN IN THE SAME ROUND AND NEVER CHECKED AGAINST
+    EACH OTHER. Two of the five A4 templates were invisible to `_THE_ASK_RE`.
+
+    Caught on the wave-3 box run `photo_junk` T2, 2026-08-30:
+
+        RAW      I got that, but I couldn't read it. One more? [LOOK]
+        SHIPPED  I got that, but I couldn't read it.
+        [~ REPEAT ASK CUT: One more?]
+
+    The ask was amputated by `suppress_repeat_question` -- a stage that IS wrapped in
+    `protect_the_ask` (mira_controller:1839) -- and `ask_protections` reported ZERO across all
+    178 spoken turns of the wave. The guard ran, consulted its pattern, and saw nothing to
+    protect, because `[LOOK]` is stripped before the chain and "One more?" matched none of the
+    alternatives. A guard that cannot recognise its subject cannot report, which is family 4
+    arriving through the copy rather than through an `except`.
+
+    `FORK_READ_FAILED_LINE` was the other invisible one, and it is BOARD-APPROVED COPY (#70,
+    relayed #85). A ruling on wording silently disabled an invariant.
+
+    So this class does not test the regex against three hand-typed strings. It enumerates the
+    ACTUAL templates and asserts every one is recognised -- the next copy ruling fails here
+    rather than shipping a repair the user has no way out of.
+    """
+
+    def _templates(self):
+        from controller.handlers.rating_handlers import FORK_READ_FAILED_LINE
+        from controller.look_state import _REPAIRS
+
+        rows = [(str(k).split(".")[-1], v[0]) for k, v in _REPAIRS.items() if v]
+        rows.append(("FORK_READ_FAILED_LINE", FORK_READ_FAILED_LINE))
+        return rows
+
+    def test_every_repair_template_is_visible_to_the_ask_guard(self):
+        """WITHOUT the marker, which is the state the chain actually sees. Asserting with `[LOOK]`
+        present would pass on all five and prove nothing -- the marker alone matches."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        invisible = [
+            (name, line)
+            for name, line in self._templates()
+            if not _THE_ASK_RE.search(line.replace("[LOOK]", "").strip())
+        ]
+        assert not invisible, "these repair templates carry an ask the chain is allowed to delete: " + "; ".join(
+            f"{n}: {l!r}" for n, l in invisible
+        )
+
+    def test_the_marker_alone_is_not_what_makes_them_pass(self):
+        """The test above is only meaningful if stripping `[LOOK]` is a real weakening. Pin that,
+        so a future rewrite that stops stripping the marker cannot make the check vacuous."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        assert _THE_ASK_RE.search("[LOOK]"), "the marker no longer matches; the test above changed meaning"
+
+    def test_the_guard_actually_reverts_an_amputation_of_each_template(self):
+        """End to end through `protect_the_ask`, not just the pattern -- this is the shape
+        `photo_junk` T2 shipped, run once per template."""
+        from controller.response_rewriter import protect_the_ask
+
+        for name, line in self._templates():
+            before = line.replace("[LOOK]", "").strip()
+            after = before.split(".")[0].strip() + "."  # the chain keeps the first sentence
+            assert protect_the_ask(before, after, "suppress_repeat_question") == before, (
+                f"{name}: the chain was permitted to ship a repair with no ask in it"
+            )
+
+    def test_one_more_does_not_protect_an_ordinary_suggestion(self):
+        """The pattern is anchored on the question mark on purpose. Buying recall by matching any
+        sentence containing "one more" would make the guard revert legitimate rewrites -- a guard
+        that cannot decline has retired the stage beside it, which is family 5."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        for benign in (
+            "One more layer would help.",
+            "Add one more piece and it's done.",
+            "That's one more thing to fix.",
+        ):
+            assert not _THE_ASK_RE.search(benign), benign
