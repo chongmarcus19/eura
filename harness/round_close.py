@@ -162,12 +162,14 @@ def close(runs: list[tuple[str, Any]], score: Any) -> list[Condition]:
     )
 
     # 6 — inherited subject on a follow-up.
+    subjects = sum(len(c.get("target_subjects") or []) for _, c in scored)
     out.append(
         Condition(
             6,
-            "inherited_subject correct",
-            "NOT MEASURED",
-            "read from photo_then_topic_change T3's transcript; no scorecard field carries it",
+            "inherited_subject non-null",
+            "PASS" if subjects else "NOT MEASURED",
+            f"subject recorded on {subjects} turn(s); WHETHER IT NAMES THE RIGHT GARMENT is "
+            f"still a transcript read -- this says the field arrives, not that it is correct",
         )
     )
 

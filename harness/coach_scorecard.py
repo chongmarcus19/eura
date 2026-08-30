@@ -447,6 +447,11 @@ class CoachScorecard:
     # `ask_protected` is a REFUSAL COUNT, not a defect count: it rises when the guard catches
     # an amputation, so a non-zero number means the invariant WORKED. Condition 2 asks that the
     # ask survived, and every row here is a turn where it did.
+    # A6 / CONDITION 6 — the subject the conversation was about, per turn. Recorded so the
+    # continuity fix has an instrument: "she answered about shirt sleeves when the question was
+    # about the blazer" and "the subject was never set" look identical in a transcript and need
+    # different fixes.
+    target_subjects: list[str] = field(default_factory=list)
     ask_protections: list[str] = field(default_factory=list)
     restatements_spared: list[str] = field(default_factory=list)
     comparison_ordinals: list[str] = field(default_factory=list)
@@ -1163,6 +1168,7 @@ class CoachScorecard:
             "card_turns": self.card_turns,
             # C9 — reported as two lists, never summed. The whole ruling is that these are
             # different findings and one number cannot carry both.
+            "target_subjects": self.target_subjects,
             "ask_protections": self.ask_protections,
             "restatements_spared": self.restatements_spared,
             "comparison_ordinals": self.comparison_ordinals,
@@ -1465,6 +1471,8 @@ class CoachScorecard:
                 lines.append(
                     f"                     {_name:22} {_row['ok']}/{_row['of']}"
                 )
+        if self.target_subjects:
+            lines.append(f"  target subject     {' · '.join(self.target_subjects[:4])}")
         if self.ask_protections or self.restatements_spared:
             lines.append(
                 f"  invariants held    ask protected {len(self.ask_protections)} · "
@@ -2085,6 +2093,9 @@ def score_coach_run(
         _err = str(getattr(t, "reasoner_error", "") or "")
         if _err:
             card.schema_failures[_err] = card.schema_failures.get(_err, 0) + 1
+        _subj = (getattr(t, "conversation_state", None) or {}).get("target_subject")
+        if _subj:
+            card.target_subjects.append(f"T{n}: {_subj}")
         for _ap in rw.get("ask_protected") or []:
             _stage = (_ap or {}).get("stage") if isinstance(_ap, dict) else None
             card.ask_protections.append(f"T{n}: {_stage or '?'}")
