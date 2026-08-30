@@ -385,6 +385,11 @@ def rewrite_snapshot() -> dict:
         "repeat_questions": [],
         "unassembled_endorsements": [],
         "restatements": [],
+        # A3 (Phase E) — DETECTED AND DELIBERATELY NOT CUT. Forwarded beside `restatements`
+        # rather than folded into it: "she restated and we removed it" and "she restated and we
+        # kept it because it also prescribed" are different facts about the turn, and the
+        # narrowing is only auditable if a reader can tell them apart.
+        "restatements_spared": [],
         # THREE FIELDS THIS FUNCTION DROPPED ON THE FLOOR (2026-08-25). See the block
         # comment above the return for what that cost. Declared here as well as there,
         # so a turn where the chain never ran reads as NOT-APPLICABLE across all
@@ -497,6 +502,7 @@ def rewrite_snapshot() -> dict:
             # A12 — an outfit she had already given, recited on a turn he did not ask
             # for it. Repaired when something else survived the turn; reported either way.
             "restatements": list(cap.get("restatements") or []),
+            "restatements_spared": list(cap.get("restatements_spared") or []),
             # A7 — she wished him well on an occasion that never reached `locked`.
             "unassembled_endorsements": list(cap.get("unassembled_endorsements") or []),
             # ---------------------------------------------------------------
