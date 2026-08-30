@@ -342,6 +342,36 @@ def _round(value: float | None) -> float | None:
     return None if value is None else round(value, 3)
 
 
+def _split_reasoner_failures(schema_failures: dict) -> dict[str, int]:
+    """Split the reasoner-failure signatures into the three kinds they have always been.
+
+    `schema_failures` is keyed on the EXACT error string on purpose (see the field comment), which
+    is what makes this derivable at read time rather than needing a fourth stored field — an offline
+    reader of a shipped `scorecard.json` gets the same split from the same data.
+
+    - **injected** — `fail_vision=True`, the harness breaking the call deliberately. Counting these
+      as defects inflates the rate by exactly as many injected-failure packs are in the wave.
+    - **refusal** — the model declined the frame. 2026-08-30: 6 of the round's 8 non-injected
+      failures were refusals on photos with no garment in them, and the reasoner reported every one
+      as a JSON error blamed on max_tokens until `message.refusal` was finally read.
+    - **schema** — everything else. This is the only one condition 14 is asking about.
+
+    Substring matching, deliberately: the strings are built by f-strings in `services/reasoner`
+    that carry a model name and a payload excerpt, so an equality table would rot on the next model
+    swap. The two markers matched here are literals in that module, not prose.
+    """
+    out = {"injected": 0, "refusal": 0, "schema": 0}
+    for sig, n in (schema_failures or {}).items():
+        low = str(sig).lower()
+        if "injected" in low:
+            out["injected"] += n
+        elif "declined the frame" in low:
+            out["refusal"] += n
+        else:
+            out["schema"] += n
+    return out
+
+
 def _pct(value: float | None) -> str:
     """Render a rate, or say plainly that there was nothing to measure."""
     return "n/a" if value is None else f"{value:.0%}"
@@ -1518,10 +1548,20 @@ class CoachScorecard:
             for _o in self.comparison_ordinals[:2]:
                 lines.append(f"                     {_o[:76]}")
         if self.reasoner_calls:
-            _fails = sum(self.schema_failures.values())
+            _kinds = _split_reasoner_failures(self.schema_failures)
+            _fails = sum(_kinds.values())
+            _real = _kinds["schema"]
             lines.append(
                 f"  reasoner calls     {self.reasoner_calls} photo call(s), {_fails} failed "
                 f"({_pct(_fails / self.reasoner_calls)})"
+            )
+            # THREE POPULATIONS, NEVER ONE NUMBER (R5). Measured 2026-08-30: an INJECTED failure is
+            # the harness doing its job, a REFUSAL is the model declining a frame with no garment in
+            # it, and only the third kind is the schema fragility condition 14 asks about. Summed
+            # together they produced a middle number that described none of them.
+            lines.append(
+                f"                     schema {_real} · refused {_kinds['refusal']} · "
+                f"injected {_kinds['injected']}"
             )
             for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[
                 :3
