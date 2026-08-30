@@ -743,27 +743,68 @@ def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:
 # where vision succeeds.
 # ---------------------------------------------------------------------------
 
-_REPAIRS: dict[LookState, str] = {
+# A4 (Phase E) — FIVE STATES, FIVE LINES, SELECTED BY SYSTEM STATE RATHER THAN GENERATED.
+#
+# Two of the five were conflated and one was empty, so the model improvised the difference and
+# improvised it wrongly. The round report has her saying "Nothing's coming through on my end"
+# and "The camera isn't on from my end" on turns where the photo ARRIVED and the REASONER
+# failed. Neither string exists anywhere in this codebase -- both are resampled from the
+# register of the approved fork-failure copy -- which is why a single transcript could miss it
+# and why board 5 got closed twice on one sample. A determinism problem, not a copy problem.
+#
+#   no image received       nothing arrived. Was "" -- the turn fell through to a free LLM call.
+#   image unreadable        it arrived and the pixels do not support a read.
+#   analysis failed         it arrived, it was legible, the pipeline did not answer.
+#   partial visibility      region-parameterised in repair_line below. Already working.
+#   stale frame             _phantom_recapture_repair in rating_handlers. Already working.
+#
+# THE FIRST THREE MUST NOT SHARE A STRING. "Can't see it yet" for an ANALYSIS failure tells him
+# to re-shoot a photo that was fine, and "I didn't receive a photo" for a low-quality one tells
+# him something false about his own phone.
+#
+# STILL OPEN, AND NOT FIXED HERE: `rating_handlers.FORK_READ_FAILED_LINE` says "That didn't come
+# through on my end" on a fork failure, which asserts a TRANSMISSION failure for an ANALYSIS
+# failure -- the same defect this table fixes, in copy ruled at board #505. Changing approved
+# wording is Marcus's lane. Named rather than quietly rewritten.
+_REPAIRS: dict[LookState, tuple[str, ...]] = {
     # RULED BY MARCUS, board #8 ruling 2. This is the line the audit itself produced, minus
     # its copy defect — it shipped as "Can't see it yet — turn the camera on me", which reads
     # as point the camera AT EURA. Seven words, already correct on the marker. The three
     # Codex drafts are retired.
-    LookState.LOW_QUALITY_IMAGE: "Can't see it yet — show me again. [LOOK]",
-    LookState.INVALID_MODEL_OUTPUT: "Can't see it yet — show me again. [LOOK]",
+    LookState.LOW_QUALITY_IMAGE: ("Can't see it yet — show me again. [LOOK]",),
+    # SPLIT FROM THE LINE ABOVE. It arrived and it was legible; the pipeline did not answer.
+    # Telling him to show it again implies his photo was the problem, and it was not.
+    LookState.INVALID_MODEL_OUTPUT: ("I got that, but I couldn't read it. One more? [LOOK]",),
     # Both stages saw the photo and read it differently, so it may be perfectly sharp.
     # "Can't see it" would be a guess about the one thing we know we cannot judge, so this
     # one asks without diagnosing.
-    LookState.STAGE_DISAGREEMENT: "I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",
-    LookState.NO_IMAGE: "",
+    LookState.STAGE_DISAGREEMENT: ("I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",),
+    # WAS EMPTY, so the turn fell through to `_coach_rating_blind` -- a free LLM call told it
+    # has no photo, which is precisely where the improvised false system states came from.
+    LookState.NO_IMAGE: ("I didn't get a photo. Send it when you're ready. [LOOK]",),
 }
 
 
-def repair_line(state: Any, *, region: str = "") -> str:
+def repair_line(state: Any, *, region: str = "", rotation: int = 0) -> str:
     """What she says when the look did not land. "" when no repair is owed.
 
     `region` names the part he asked about, for the partial and out-of-scope cases, so the
     line says WHAT it could not see rather than failing generically. A generic "I couldn't
     see it" on a question about the shoes is barely better than the wrong answer.
+
+    `rotation` PICKS AMONG VARIANTS FOR ONE STATE, DETERMINISTICALLY (A4, Phase E).
+
+    Workstream C exists because "have fun tonight" appeared in 12 of 12 runs, and these are the
+    lines a real user meets over and over on bad lighting and a slow network -- so five fixed
+    strings would become the next closing formula. The STATE SELECTION must be deterministic,
+    which is the whole reason this table exists; the SURFACE does not have to be.
+
+    Deterministic INDEXING, never sampling. A resampled surface is what A4 is fixing; a rotation
+    off a turn counter is reproducible, so a transcript can still be replayed exactly.
+
+    IT SHIPS WITH ONE VARIANT PER STATE, so behaviour is identical to before this parameter
+    existed. The mechanism is here so Marcus's second and third variants drop in as data without
+    a second commit to the selector.
     """
     try:
         st = LookState(state)
@@ -775,4 +816,10 @@ def repair_line(state: Any, *, region: str = "") -> str:
         if st is LookState.PARTIAL_OCCLUDED_VIEW:
             return f"The {region} are out of frame — tilt down and let me look once more? [LOOK]"
         return f"I can see this, but not the {region} — show me the whole fit? [LOOK]"
-    return _REPAIRS.get(st, "")
+    variants = _REPAIRS.get(st, ())
+    if not variants:
+        return ""
+    try:
+        return variants[int(rotation) % len(variants)]
+    except Exception:  # noqa: BLE001 — a bad counter must not cost the repair
+        return variants[0]
