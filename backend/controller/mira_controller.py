@@ -1069,6 +1069,30 @@ class MiraController(
             if _c is not None:
                 _c.last_call_ms = None
 
+        # A6 (Phase E) — ADVANCE THE TARGET SUBJECT ON EVERY TURN, WHATEVER IT ROUTES TO.
+        #
+        # F9 has not moved in two rounds and this is the mechanism. `last_garment_subject` had
+        # exactly one writer, inside `compose_follow_up_rule`, whose only callers are the two
+        # follow-up injections in `selection_handlers` -- so the subject was never advanced on
+        # any turn that routed elsewhere: every rate_outfit, analyze_outfit, fashion_question
+        # and shop_for_item turn. `photo_then_topic_change` T2 asks how a BLAZER should fit and
+        # classifies as a fashion_question, so it never reached the writer; T3 asks "and what
+        # about sleeve length", inherits an empty string, and she answers about SHIRT sleeves.
+        #
+        # STILL ONE WRITER, moved up rather than copied: the composer calls the same function.
+        # It is idempotent, which is what makes calling it twice on one turn safe -- see
+        # `advance_target_subject`.
+        #
+        # Here rather than inside the classifier because the subject is a property of the
+        # CONVERSATION, not of the intent, and putting it after routing is what created the
+        # hole. Wrapped: continuity must never cost a turn.
+        try:
+            from prompts.reasoner_advisor import advance_target_subject
+
+            advance_target_subject(user_input, self.state)
+        except Exception:  # noqa: BLE001 — continuity must never cost the turn
+            logger.debug("[TARGET] subject advance skipped", exc_info=True)
+
         # Check for duplicate request (within 5 seconds). This runs BEFORE
         # the consultation capture/gate so that network retransmits of the
         # same turn don't (a) get captured as the consultation response,

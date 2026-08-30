@@ -506,11 +506,7 @@ def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
     if state is None:
         return FOLLOW_UP_RULE
     try:
-        from controller.coaching_keywords import inherited_subject
-
-        previous = getattr(state, "last_garment_subject", None) or ""
-        subject = inherited_subject(user_input or "", previous)
-        state.last_garment_subject = subject or None
+        subject = advance_target_subject(user_input, state)
         # The line is only worth its words when the subject was INHERITED. If he named the
         # garment himself the model can already see it, and repeating it spends prompt on a
         # fact that is not in doubt.
@@ -519,6 +515,41 @@ def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
     except Exception:  # noqa: BLE001 — continuity must never cost the turn
         pass
     return FOLLOW_UP_RULE
+
+
+def advance_target_subject(user_input: str, state: Any) -> str:
+    """Move `last_garment_subject` to whatever this turn is about, and return it.
+
+    A6 (Phase E) — EXTRACTED SO IT CAN BE CALLED ON EVERY TURN, not only on the two that
+    happen to compose a follow-up rule.
+
+    F9 has not moved in two rounds and this is why. The advance lived inside
+    `compose_follow_up_rule`, whose only callers are the two follow-up injections in
+    `selection_handlers`, so the subject was NEVER advanced on any turn that routed elsewhere --
+    every rate_outfit, analyze_outfit, fashion_question and shop_for_item turn. The fixture's T2
+    is a fashion_question about blazer fit, so it never reached the writer, and T3 inherited an
+    empty string and answered about shirt sleeves.
+
+    STILL ONE WRITER. The composer's docstring argues that reading and writing in one place is
+    the only way the two cannot disagree, and that argument is right, so this is the same
+    function moved up rather than a second copy placed beside it. The composer now calls it too.
+
+    IDEMPOTENT, which is what makes calling it twice on one turn safe: a turn that names a
+    garment resolves to that garment whatever `previous` holds; a turn that names an aspect
+    resolves to `previous`, which the first call has already set to the same value; a turn that
+    names neither clears it both times.
+
+    Never raises.
+    """
+    try:
+        from controller.coaching_keywords import inherited_subject
+
+        previous = getattr(state, "last_garment_subject", None) or ""
+        subject = inherited_subject(user_input or "", previous)
+        state.last_garment_subject = subject or None
+        return subject or ""
+    except Exception:  # noqa: BLE001 — continuity must never cost the turn
+        return ""
 
 
 def _focal_of(text: str) -> str:
