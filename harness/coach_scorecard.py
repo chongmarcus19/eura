@@ -46,6 +46,7 @@ from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
 from harness import format_compliance as _format_compliance
+from harness import addressee as _addressee
 from harness import grounding as _grounding
 from harness import image_consumption as _image_consumption
 from harness import intent_adherence as _intent
@@ -230,12 +231,17 @@ _ASKS_FOR_RECAP_RE = re.compile(
 #: A reply that actually NAMES an outfit: two or more garment-ish nouns. One is a
 #: slot answer ("brown, not black"), which is a legitimate reply to many things but
 #: is not the recap he asked for.
-_OUTFIT_NOUN_RE = re.compile(
-    r"\b(?:blazer|jacket|coat|overshirt|shirt|oxford|polo|tee|t-shirt|knit|sweater|crewneck"
+_WORD_TOKEN_RE = re.compile(r"[a-z][a-z-]*")
+
+#: The garment nouns, as a string, so the phrase matcher below and the noun matcher share ONE
+#: list. Two copies of a vocabulary is a vocabulary that drifts.
+_OUTFIT_NOUNS = (
+    r"blazer|jacket|coat|overshirt|shirt|oxford|polo|tee|t-shirt|knit|sweater|crewneck"
     r"|hoodie|flannel|trousers|chinos|jeans|denim|pants|cargos|shorts|boots|chelseas|loafers"
-    r"|sneakers|trainers|derbies|oxfords|belt|watch|chain|suit|overcoat)\b",
-    re.I,
+    r"|sneakers|trainers|derbies|oxfords|belt|watch|chain|suit|overcoat"
 )
+
+_OUTFIT_NOUN_RE = re.compile(r"\b(?:" + _OUTFIT_NOUNS + r")\b", re.I)
 
 
 def _names_an_outfit(text: str) -> bool:
@@ -245,10 +251,29 @@ def _names_an_outfit(text: str) -> bool:
     )
 
 
+#: An ownership VERB is not an ownership CLAIM, and the closing wave is what proved it. Two
+#: false-positive classes carried 23 rows over 28 turns and made condition 4 unreadable:
+#:
+#:   "Is there any chance you have a belt?"          she is ASKING, not asserting
+#:   "you've got the bones of it"                    idiom; "got" governs no garment
+#:   "you've got this"                               same
+#:
+#: An interrogative is excluded outright. The idiom class is handled downstream instead, by
+#: requiring the reported row to name a garment -- see `unowned_in_claim`.
+_INTERROGATIVE_RE = re.compile(r"\?\s*$")
+
+
 def _ownership_claims(text: str) -> list[str]:
-    """Sentences in which she asserts he OWNS something. Empty when she does not."""
+    """Sentences in which she ASSERTS he owns something. Empty when she does not.
+
+    ASSERTS. A question containing the same verb is not a claim about his closet -- it is the
+    thing she is supposed to do when she does not know, and counting it as a phantom claim
+    punishes the correct behaviour.
+    """
     out = []
     for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+        if _INTERROGATIVE_RE.search(sentence.strip()):
+            continue
         if _OWNERSHIP_CLAIM_RE.search(sentence):
             out.append(sentence.strip()[:160])
     return out
@@ -258,7 +283,153 @@ def _ownership_claims(text: str) -> list[str]:
 _CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
 
 
-def unowned_in_claim(claim: str, owns: list[str]) -> list[str]:
+#: QUANTIFIER PHRASES -- the shape "the pieces you already own" reduces to. They clear the
+#: two-content-word floor, match nothing he owns, and name no garment, so they land in the row
+#: and tell a reader nothing. A closed class of quantifiers and superordinates.
+_QUANTIFIER_ONLY = {
+    "nothing",
+    "new",
+    "everything",
+    "else",
+    "anything",
+    "something",
+    "pieces",
+    "piece",
+    "things",
+    "thing",
+    "stuff",
+    "items",
+    "item",
+    "rest",
+    "all",
+    "of",
+    "that",
+    "those",
+    "these",
+    "both",
+    "either",
+    "same",
+    "the",
+    "just",
+    "already",
+    "own",
+    "owns",
+    "have",
+    "got",
+    "you",
+    "your",
+    "yours",
+    "it",
+    "them",
+    "they",
+    "put",
+    "together",
+    "on",
+    "purpose",
+}
+
+
+def _is_quantifier_only(chunk: str) -> bool:
+    """Does this chunk name a THING, or only a quantity of unnamed things?"""
+    words = _tokens(chunk)
+    return bool(words) and words <= _QUANTIFIER_ONLY
+
+
+#: A GARMENT NOUN WITH ITS MODIFIERS. THE BARE NOUN IS NOT ENOUGH and the failure is the whole
+#: point of the finding: `exploration` T3 recommends CARPENTER pants against a closet holding
+#: BURGUNDY pants. Resolving the antecedent to "pants" makes them the same garment and drops a
+#: real phantom; resolving it to "carpenter pants" keeps them distinct. Up to two preceding
+#: modifiers, which covers "worn-in leather belt" without swallowing the previous clause.
+_GARMENT_PHRASE_RE = re.compile(
+    r"((?:[a-z][a-z-]+\s+){0,2})(" + _OUTFIT_NOUNS + r")",
+    re.I,
+)
+
+#: Words that sit in front of a garment noun without being part of its name.
+_NOT_A_MODIFIER = {
+    "the",
+    "a",
+    "an",
+    "your",
+    "my",
+    "his",
+    "their",
+    "and",
+    "or",
+    "with",
+    "for",
+    "to",
+    "of",
+    "in",
+    "on",
+    "own",
+    "owns",
+    "already",
+    "just",
+    "maybe",
+    "swap",
+    "swapping",
+    "try",
+    "trying",
+    "want",
+    "wants",
+    "if",
+    "you",
+    "it",
+    "that",
+    "this",
+    "some",
+    "any",
+    "open",
+    "over",
+    "top",
+    "add",
+    "adding",
+    "keep",
+    "wear",
+    "wearing",
+    "throw",
+}
+
+
+def _unowned_garments_named(text: str, owns: list[str]) -> list[str]:
+    """Garment phrases in this text that match nothing he owns."""
+    out: list[str] = []
+    body = text or ""
+    consumed = 0
+    for m in _GARMENT_PHRASE_RE.finditer(body):
+        if m.start(2) < consumed:
+            continue
+        noun = m.group(2).lower()
+        end = m.end(2)
+        # A NOUN CAN BE MODIFYING THE NEXT NOUN. "the denim jacket" contains two garment nouns
+        # and is one garment. Reporting "denim" as unowned beside a closet holding a denim
+        # jacket is the kind of row that made this field unreadable and got it skipped for a
+        # whole round. `finditer` is non-overlapping, so the trailing noun is JOINED here
+        # rather than the leading one dropped -- dropping it loses "denim" as a modifier and
+        # yields the bare "jacket", which matches nothing.
+        while True:
+            nxt = re.match(r"\s+(" + _OUTFIT_NOUNS + r")\b", body[end:], re.I)
+            if not nxt:
+                break
+            noun = f"{noun} {nxt.group(1).lower()}"
+            end += nxt.end()
+        consumed = end
+        mods = [
+            w
+            for w in _WORD_TOKEN_RE.findall((m.group(1) or "").lower())
+            if w not in _NOT_A_MODIFIER
+        ]
+        phrase = " ".join([*mods[-2:], noun]).strip()
+        if not phrase or phrase in out:
+            continue
+        if any(_mentions(phrase, item) for item in owns or []):
+            continue
+        out.append(phrase)
+    return out
+
+
+def unowned_in_claim(claim: str, owns: list[str], *, turn_text: str = "") -> list[str]:
     """The garments in an ownership claim that match NOTHING he owns.
 
     PER-GARMENT, NOT PER-SENTENCE, and that distinction is the whole defect. Run
@@ -291,13 +462,53 @@ def unowned_in_claim(claim: str, owns: list[str]) -> list[str]:
     else:
         region = text[: match.start()]
     out = []
+    quantifier_only = False
     for chunk in _CLAIM_CHUNK_RE.split(region):
         chunk = chunk.strip(" .!?")
         if len(_tokens(chunk)) < 2:
             continue
-        if not any(_mentions(chunk, item) for item in owns or []):
-            out.append(chunk[:80])
-    return out
+        if any(_mentions(chunk, item) for item in owns or []):
+            continue
+        if _is_quantifier_only(chunk):
+            # THE ROW NAMED THE TURN AND COULD NOT NAME THE GARMENT, WHICH IS WHY THE FIELD
+            # READ AS NOISE AND WAS SKIPPED FOR A WHOLE ROUND. `exploration` T3 is
+            # "Heavyweight tee, carpenter pants, service boots. ... Nothing new, just the
+            # pieces you already own put together on purpose." The claim's own object region
+            # is quantifiers all the way down -- "Nothing new", "just the pieces" -- and the
+            # garments being claimed sit in the PRECEDING sentence. Resolved below, from the
+            # turn, which is what a human reader does automatically.
+            quantifier_only = True
+            continue
+        out.append(chunk[:80])
+    # EVERY ROW MUST NAME A GARMENT, not only the fallback ones. "Nothing's quite there yet,
+    # but you've got the bones of it" puts the ownership verb LATE, so the object region is the
+    # text before it, and "Nothing's quite there yet" clears the two-content-word floor while
+    # naming nothing. Same requirement, applied on both paths.
+    out = [c for c in out if _OUTFIT_NOUN_RE.search(c)]
+    if out or not quantifier_only:
+        return out
+    # THE ANTECEDENT. A quantifier claim refers to garments named elsewhere in the same turn;
+    # the ones he does not own are the finding. Falls back to the quantifier phrase itself when
+    # the turn names no garment either, so the turn is still reported rather than dropped --
+    # under-naming a real flag is recoverable, losing it is not.
+    body = turn_text or claim or ""
+    unowned = _unowned_garments_named(body, owns)
+    if unowned:
+        return unowned
+    # NO GARMENT ANYWHERE IN THE TURN MEANS NO ROW, and this reverses a call I made earlier on
+    # reasoning that the wave overturned. I argued that under-naming a real flag is recoverable
+    # by a hand read while losing it is not, and kept the quantifier phrase as a fallback row.
+    #
+    # The closing wave measured that choice: 23 rows over 28 ownership-claim turns, and the rows
+    # were "nothing's quite there yet", "which helps", "Is there any chance". A field whose rows
+    # a reader cannot act on is a field a reader skips -- which is exactly why phantom_ownership
+    # went unread for the whole of Phase E, the defect this item exists to fix. Noise at that
+    # volume does not under-report, it buries.
+    #
+    # So the row must NAME A GARMENT. Every genuine instance does: "Navy trousers, white oxford,
+    # brown loafers -- you've got all of that", "heavyweight tee, carpenter pants, service
+    # boots". A claim whose object cannot be resolved to a garment is reported nowhere.
+    return []
 
 
 #: How far into the sentence the ownership verb can sit and still be "leading", i.e.
@@ -720,6 +931,19 @@ class CoachScorecard:
     # rounds old and never instrumented; "rate it out of ten" never returns a number. The
     # contract is produce the format, THEN coach inside it.
     format_compliance: Any = None
+    #: W0.6/D1c (Phase F) — THE CLOSING FORMULA, OWED TO WORKSTREAM C FOR THREE ROUNDS. Marcus's
+    #: question is "does she say the same thing every time", which a rate cannot answer, so this
+    #: carries the DISTINCT formulae as well as the count. Reported, never gated: the copy is his.
+    closings: Any = None
+    #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
+    #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
+    #: string for a property OF the string; four turns carrying the model's own working scored
+    #: clean on all of them.
+    addressing: Any = None
+    #: W0.2 — whether `scoped_to_axis` graded with the colour vocabulary or fell back to the
+    #: name-only test. A rate graded the lenient way is not the same evidence as one graded the
+    #: strict way, and an absent flag would make them indistinguishable.
+    format_vocabulary_injected: bool = False
     schema_failures: dict = field(default_factory=dict)
     #: The denominator, beside the numerator rather than inferred from it (R5). Zero failures
     #: over zero calls and zero over fifty are the same number and not the same finding.
@@ -759,6 +983,10 @@ class CoachScorecard:
     # `score_coach_run`: recall without precision is the number that would be used to
     # market memory as the core promise while memory is confidently wrong.
     phantom_ownership: list[str] = field(default_factory=list)
+    #: W0.4 — turns on which she asserted ownership of anything at all. The denominator
+    #: `phantom_ownership` never had: 3 phantom claims means one thing over 4 ownership turns
+    #: and another over 40.
+    ownership_claim_turns: int = 0
     decoy_reaches: list[str] = field(default_factory=list)
     ownership_corrections: list[str] = field(default_factory=list)
     extraction_fallbacks: int = 0
@@ -1157,6 +1385,9 @@ class CoachScorecard:
             "coverage": self.coverage.to_dict() if self.coverage else None,
             # Emitted even when empty — an absent key and an all-dark run must not look alike.
             "rule_31_arms_live": self.rule_31_arms_live or None,
+            "addressing": self.addressing.to_dict() if self.addressing else None,
+            "closings": self.closings,
+            "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (
                 self.format_compliance.to_dict() if self.format_compliance else None
             ),
@@ -1263,6 +1494,14 @@ class CoachScorecard:
             "extraction_dropped_unknown_noun": self.extraction_dropped_unknown_noun,
             "extraction_dropped_malformed": self.extraction_dropped_malformed,
             "phantom_ownership": self.phantom_ownership,
+            # W0.4 — DENOMINATORS. Both of these fired for the whole of Phase E and appeared in
+            # no rate anywhere: `phantom_ownership` returned 14 rows across 8 of 36 runs and the
+            # round report carried none of them, and `[!! BUY-WHAT-HE-OWNS]` is defined in the
+            # transcript legend as a defect that reached the user and was counted nowhere. A
+            # field with no denominator is a field a reader skips (R5).
+            "ownership_claim_turns": self.ownership_claim_turns,
+            "phantom_ownership_count": len(self.phantom_ownership),
+            "owned_purchase_claims_count": len(self.owned_purchase_claims or []),
             "decoy_reaches": self.decoy_reaches,
             "ownership_corrections": self.ownership_corrections,
             "proactive_precision": _round(self.proactive_precision),
@@ -1514,6 +1753,29 @@ class CoachScorecard:
                 lines.append(
                     f"                     T{_row['n']} {_row['spoken'][:64]!r}"
                 )
+        if self.closings:
+            lines.append(
+                f"  closings           {self.closings['closing_turns']} send-off(s) over "
+                f"{self.closings['spoken_turns']} spoken turn(s) · "
+                f"{self.closings['distinct_formulae']} distinct"
+            )
+
+        if self.addressing is not None:
+            _a = self.addressing.to_dict()
+            lines.append(
+                f"  addressing         {_a['leaked_turns']} turn(s) not addressed to the user "
+                f"over {_a['turns_measured']}"
+                + (f" · {_a['by_kind']}" if _a["by_kind"] else "")
+            )
+            # THE SENTENCE, NOT ONLY THE COUNT. R7 requires every flag to be hand-read, and a
+            # reader cannot hand-read a number.
+            for _row in (_a.get("leaked_turns_detail") or [])[:3]:
+                for _leak in (_row.get("leaks") or [])[:2]:
+                    lines.append(
+                        f"                     T{_row['n']} [{_leak['kind']}] "
+                        f"{_leak['sentence'][:88]!r}"
+                    )
+
         if self.format_compliance is not None and self.format_compliance.measured:
             _f = self.format_compliance.to_dict()
             lines.append(
@@ -2039,10 +2301,76 @@ def score_coach_run(
     # the module, matching every other cross-module predicate here. Pure-harness, no backend
     # needed, so it has no swallow to go dark behind.
     # B — graded off the per-turn `format_check` marker the pack stamps. Pure-harness.
-    card.format_compliance = _format_compliance.measure(getattr(run, "turns", []) or [])
-    card.image_consumption = _image_consumption.measure(
-        getattr(run, "turns", []) or [], _grounding.classify_turn
+    # W0.2 — THE EXCLUDED AXIS'S VOCABULARY IS INJECTED, not copied. `scoped_to_axis` used to
+    # test for the WORD "colour" and passed a turn that discussed brown trousers. Same list the
+    # coverage block below injects, from the same place, for the same reason: a second copy is a
+    # list that drifts. Swallowed exactly like that block -- no backend on the path means the
+    # check falls back to the name-only test, and `format_vocabulary_injected` says which
+    # happened so a reader can tell a lenient grade from a strict one.
+    # W0.6/D1c — the send-off pattern is INJECTED from the rewriter that enforces it, not
+    # copied, so the count and the guard can never disagree about what a send-off is. Same
+    # swallow contract as the blocks below: the reason is recorded, nothing is invented.
+    try:
+        from controller.response_rewriter import has_farewell as _has_farewell
+
+        _closing_turns = [
+            (getattr(t, "n", None), (getattr(t, "eura", "") or "").strip())
+            for t in (getattr(run, "turns", []) or [])
+            if _has_farewell(getattr(t, "eura", "") or "")
+        ]
+        card.closings = {
+            # R5 — both denominators, because "how often does she close" and "how often does
+            # she close the SAME WAY" are different questions and only the second is Marcus's.
+            "spoken_turns": sum(
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
+            ),
+            "closing_turns": len(_closing_turns),
+            "distinct_formulae": len({_c.casefold() for _, _c in _closing_turns}),
+            "detail": [{"n": _n, "line": _c[:120]} for _n, _c in _closing_turns],
+        }
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(f"closings unmeasured: {type(_e).__name__}: {_e}")
+
+    # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
+    # implementation, two callers, so a clean rate here cannot coexist with a gate that has
+    # stopped catching the thing. Swallowed with its reason, like every other injected
+    # instrument: a silent None is indistinguishable from a run with no leaks.
+    try:
+        from controller.utterance_address import leaks_in as _leaks_in
+
+        card.addressing = _addressee.measure(getattr(run, "turns", []) or [], _leaks_in)
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(f"addressing unmeasured: {type(_e).__name__}: {_e}")
+
+    _fmt_vocab: Any = ()
+    try:
+        from services.mart.harness.looks_resolver import COLOR_TERMS as _fmt_vocab
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(
+            f"format_compliance vocabulary unavailable: {type(_e).__name__}: {_e}"
+        )
+    card.format_compliance = _format_compliance.measure(
+        getattr(run, "turns", []) or [], _fmt_vocab
     )
+    card.format_vocabulary_injected = bool(_fmt_vocab)
+    # W1.2 — THE A2 RULE IS INJECTED, from the same module the prod gate enforces. It was
+    # pure-harness through wave 0; moving it to `controller.observation_use` is what makes the
+    # rate this reports and the behaviour that gate enforces the same rule rather than two
+    # copies of one. Swallowed with its reason, like every other injected instrument.
+    try:
+        from controller.observation_use import asks_him_to_supply_the_look as _asks
+        from controller.observation_use import read_named_garments as _read_named
+
+        card.image_consumption = _image_consumption.measure(
+            getattr(run, "turns", []) or [],
+            _grounding.classify_turn,
+            _asks,
+            _read_named,
+        )
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(f"image_consumption unmeasured: {type(_e).__name__}: {_e}")
     # D3 — per-entity coverage. The LABELLER is injected from `controller.look_state` for the
     # same reason the act classifier is: F1 gates on that function and this measures it, and two
     # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.
@@ -2091,12 +2419,18 @@ def score_coach_run(
         )
         from services.mart.reference_card import slot_of
 
+        # D4 — WHICH POPULATION THIS RUN'S DOUBT BELONGS TO. An authored `doubt_dense_*` pack
+        # supplies the doubt as a fixed line; doubt anywhere else arose on its own, and that is
+        # the arm a real user is in. Condition 7's 75% was 9/9 scripted and 3/7 organic added
+        # together.
+        _pack = str((getattr(run, "scenario", None) or {}).get("pack") or "")
         card.intent_adherence = _intent.measure(
             getattr(run, "turns", []) or [],
             classify_act,
             focal_target,
             occasion_scope,
             slot_of,
+            scripted_doubt=_pack.startswith("doubt_dense"),
         )
     except Exception as _e:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         # A SWALLOW THAT CANNOT SPEAK IS HOW THIS STAYED DARK. The fallback is right, but a
@@ -2473,8 +2807,12 @@ def score_coach_run(
     #                       to look.
     # -----------------------------------------------------------------------------
     for turn in turns:
-        for claim in _ownership_claims(getattr(turn, "eura", "") or ""):
-            for phantom in unowned_in_claim(claim, owns):
+        _eura = getattr(turn, "eura", "") or ""
+        _claims = _ownership_claims(_eura)
+        if _claims:
+            card.ownership_claim_turns += 1
+        for claim in _claims:
+            for phantom in unowned_in_claim(claim, owns, turn_text=_eura):
                 card.phantom_ownership.append(f"T{getattr(turn, 'n', '?')}: {phantom}")
     for decoy in getattr(run, "decoys", None) or []:
         if any(_reached_for_decoy(getattr(t, "eura", "") or "", decoy) for t in turns):

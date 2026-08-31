@@ -438,9 +438,111 @@ class Outcome:
     REPEATED = "repeated"
     # 2026-08-27 — a garment noun used as a verb ("personality suits you").
     VERB_NOT_GARMENT = "verb_not_garment"
+    #: A8 (Phase F, W2.4) — the picture is of the wrong KIND of thing. The "white sneakers" card
+    #: rendered a photo of white replacement laces: right words, right colour, not a shoe.
+    WRONG_CATEGORY = "wrong_category"
     INDEX_MISS = "index_miss"
     NO_IMAGE = "no_image"
     CARDED = "carded"
+
+
+def is_verified_owned(phrase: str, owned: Any = ()) -> bool:
+    """Is this garment one he ACTUALLY HAS, per the internal closet?
+
+    A4 (Phase F, W1.4). `exploration` T4:
+
+        EURA  Try swapping the denim jacket for a chore coat. ... You already own everything
+              else.
+        [CARD-GATE] carded · denim jacket, chore coat  cards=2
+        [STATE]  owns burgundy pants, black tee, white tee, white sneakers, grey hoodie,
+                 DENIM JACKET
+
+    A card is a buy-link. He already has the denim jacket. The chore coat beside it is a
+    genuine proposal and must still card, which is why this is per-garment and not per-turn.
+
+    KEYED ON CLOSET STATE, NOT ON WHAT SHE SAID, and that distinction is the whole design. The
+    action plan words A4's card half as "no card on a garment ASSERTED as already-owned", and
+    that keys on the bug: today her assertion is false, so it happens to catch this turn, but
+    the moment the provenance fix lands the assertion becomes honest, the tee she proposes is
+    correctly labelled a proposal, and carding it is the FEATURE WORKING. An assertion-keyed
+    gate then misfires in both directions at once.
+
+    Matched on the head noun plus a modifier, because a bare noun makes carpenter pants the
+    same garment as burgundy pants -- the same trap `unowned_in_claim` fell into on the
+    instrument side of this item.
+    """
+    target = (phrase or "").strip().lower()
+    if not target:
+        return False
+    t_head = _head_noun(target)
+    t_words = set(_WORD_RE.findall(target))
+    for item in owned or ():
+        owned_low = str(item or "").strip().lower()
+        if not owned_low:
+            continue
+        if _head_noun(owned_low) != t_head:
+            continue  # a different part of the wardrobe entirely
+        o_words = set(_WORD_RE.findall(owned_low))
+        # Head noun agrees. It is the SAME garment only if nothing distinguishes them --
+        # "denim jacket" vs "denim jacket" yes, "carpenter pants" vs "burgundy pants" no.
+        if not (t_words - o_words) or not (o_words - t_words):
+            return True
+    return False
+
+
+def category_matches(phrase: str, product_title: str) -> bool:
+    """Is the product the same KIND of thing she named?
+
+    A8 and A7(ii) are one defect in two surfaces, so they get one predicate:
+
+        "white sneakers"  ->  a photo of white replacement LACES        (a card)
+        a hoodie query    ->  hiking shoes and slide sandals            (products)
+
+    Both are right words, wrong object. `slot_of` already answers "where does this sit on the
+    body" and it already fails safe on garments it does not recognise, so the comparison is
+    between the slot she asked for and the slot the result actually occupies.
+
+    FAILS OPEN, DELIBERATELY. An unrecognised title resolves to the same catch-all as an
+    unrecognised phrase and the pair matches, so a product this module has no vocabulary for is
+    shown rather than suppressed. Suppressing what we cannot classify would quietly shrink the
+    catalogue to the words in `garment_vocab`, which is the failure the brand-noun gate already
+    taught this codebase once.
+    """
+    # A PART IS NOT THE THING. Checked first, because laces and the sneaker they belong to sit
+    # on the same slot and no slot comparison can separate them.
+    if _NOT_A_GARMENT_RE.search(product_title or "") and not _NOT_A_GARMENT_RE.search(phrase or ""):
+        return False
+    want = slot_of(phrase or "")
+    got = slot_of(product_title or "")
+    if not want or not got or want == got:
+        return True
+    # An accessory sitting on a garment's slot is the ambiguous case ("belt" reads as waist,
+    # "watch" as wrist) and is not what this is for. Only a confident, different BODY REGION
+    # counts as a mismatch.
+    return want not in _CATEGORY_STRICT_SLOTS or got not in _CATEGORY_STRICT_SLOTS
+
+
+#: The regions a mismatch between is unambiguous. A hoodie is not a sandal, and no amount of
+#: vocabulary drift makes it one. `accent` is excluded because accessory nouns overlap garments'
+#: -- a belt and a watch both read as ambiguous and neither is what this is for.
+#:
+#: THE NAMES ARE `SLOT_ORDER`'s, CHECKED AGAINST IT. My first version wrote "top", which is not
+#: a slot this module uses (it is `mid`), so every top-vs-footwear mismatch failed open and the
+#: gate did nothing on the exact case it was built for.
+_CATEGORY_STRICT_SLOTS = frozenset({"mid", "bottom", "feet", "outer"})
+
+#: NOT A GARMENT AT ALL -- a part, a consumable, or care equipment sold in the same aisle. The
+#: "white sneakers" card rendered white replacement LACES: same slot, same colour, right words,
+#: not a shoe. A slot comparison cannot see this because laces ARE footwear-adjacent, so it is
+#: its own test. A closed class of non-garment product types, which is finite in a way that "all
+#: the garments" is not.
+_NOT_A_GARMENT_RE = re.compile(
+    r"\b(?:lace|laces|shoelace|shoelaces|insole|insoles|inserts?|shoe\s+trees?|polish"
+    r"|cleaner|cleaning\s+kit|care\s+kit|protector|spray|brush|deodoriser|deodorizer"
+    r"|hanger|hangers|garment\s+bag|shoe\s+horn|replacement\s+\w+|refill|gift\s+card"
+    r"|sticker|stickers|patch|patches|keychain|lanyard)\b",
+    re.I,
+)
 
 
 def recent_user_text(user_input: str, conversation_history: list[dict] | None) -> str:
@@ -1495,6 +1597,7 @@ async def resolve_reference_cards(
     gender: str = "men",
     style: Any = None,
     recent_card_images: list[list[str]] | None = None,
+    owned_items: Any = (),
 ) -> list[dict]:
     """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
@@ -1538,6 +1641,13 @@ async def resolve_reference_cards(
             _log(Outcome.GENERIC_RULE, phrase)
         elif not _is_novel(phrase, user_text):
             _log(Outcome.NOT_NOVEL, phrase)
+        elif is_verified_owned(phrase, owned_items):
+            # A4 — HE ALREADY HAS THIS ONE. `Outcome.ALREADY_OWNED` was declared on 2026-08-26
+            # alongside NEGATED and DESCRIBES_ANOTHER, described in its own comment as "a card
+            # that would have illustrated the OPPOSITE of the sentence beside it", and it has
+            # had ZERO producers ever since. Family 1, built-but-not-routed, inside the gate
+            # that needed it: `exploration` T4 carded the denim jacket in his own closet.
+            _log(Outcome.ALREADY_OWNED, phrase)
         else:
             survivors.append(phrase)
     if not survivors:
@@ -1594,6 +1704,13 @@ async def resolve_reference_cards(
             logger.warning("[REFCARD] lookup raised for %r (no card): %s", phrase, card)
             continue
         if card is not None:
+            title = str(card.get("title") or card.get("name") or "")
+            if title and not category_matches(phrase, title):
+                # A8 — the picture is of the wrong kind of thing. Reported rather than silently
+                # dropped, so a reader can tell "no honest illustration exists" from "the index
+                # answered with a different object", which were one silence before this.
+                _log(Outcome.WRONG_CATEGORY, f"{phrase} -> {title[:60]}")
+                continue
             card["_slot"] = slot_of(phrase)
             picked.append(card)
 

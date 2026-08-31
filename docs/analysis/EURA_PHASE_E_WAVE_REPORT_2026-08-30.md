@@ -38,10 +38,19 @@ two of my own published numbers were wrong and are corrected here, and the singl
 finding in the wave is that condition 2 — "zero ask amputations" — was a clean PASS from a guard
 that could not see two of the five lines it exists to protect, one of them board-approved copy.**
 The governing behaviours from Phase D hold: scoping is spoken aloud, the black-frame case is
-fixed, the pet case is fixed, the shopping camera went from zero products to five. **Ten
-conditions pass, four fail, one is split, and one is not measurable on the pack shape it is
-measured on** — one of the ten closed on a ruling that had been sitting on the board unread, and
-three of them are measured against an input shape the product does not produce. **The round does
+fixed, the pet case is fixed, the shopping camera went from zero products to five. **Eight
+conditions pass, five fail, two are split, and one is not measurable on the pack shape it is
+measured on** — one of the eight closed on a ruling that had been sitting on the board unread, and
+three of them are measured against an input shape the product does not produce.
+
+**Corrected 2026-08-31, after review by CD and by Codex (board #87).** This document first
+reported ten passes. Two of them were wrong and both were found the same way — by reading
+transcripts the instruments had scored clean. **Condition 1 is a FAIL**: the instrument counted
+two and there are at least five, because it is a phrase matcher and *"Let's hear it."* is not
+one of its phrases. **Condition 16 is a SPLIT**: board #72 set it as two halves and this
+document passed only one. Four further defects had no section at all and now have four —
+leaked reasoning, false ownership with its cards, meaning-inverting rewrites, and commerce on
+an unresolved referent. The corrections are editorial; no wave was fired to produce them. **The round does
 not close as written**, and the reasons are better than last round's.
 
 ---
@@ -101,7 +110,7 @@ round.** See §4.1.
 
 | # | Condition | Result | Denominator |
 |---|---|---|---|
-| 1 | Observation consumed; no ask-him-to-narrate on a live read | **PASS** | 2 / 144 turns with a read |
+| 1 | Observation consumed; no ask-him-to-narrate on a live read | **FAIL** (was reported PASS) | ≥5 / 144 turns with a read; instrument counted 2 |
 | 2 | Zero ask amputations, incl. no-look-state | **FAIL — and the PASS was the finding** | 0 reported over 178; ≥1 real |
 | 3 | Restatement keeps non-restated content | **PASS** | 2 spared, 1 recorded |
 | 4 | Five failure states → five templates | **PASS** (ruling landed late) | 5 / 5 |
@@ -116,25 +125,63 @@ round.** See §4.1.
 | 13 | Coaching p90 ≤ 30 | **FAIL** | pooled p90 35, n=145 |
 | 14 | Schema-failure rate before/after | **PASS** | 3 genuine / 152 calls = 2.0% |
 | 15 | Every scorer field asserted non-null on a real run | **PASS** | canary + `gates-reach` |
-| 16 | Card suppression where the user's photo is the primary visual | **PASS** | `user_photo_primary` × 25 |
+| 16 | Card suppression where the user's photo is the primary visual | **SPLIT** (was reported PASS) | suppression 25 / 66 gate outcomes; narration conceded; sidecar unverifiable here |
 
-**Six pass, four fail, one split, one not measurable, one carried control passing, three
-qualified.** Detail follows, every rate with its denominator (R5).
+**Eight pass, five fail, two split, one not measurable.** Condition 11 is one of the eight and
+is a carried control rather than a result. Detail follows, every rate with its denominator (R5).
 
-### Condition 1 — Observation consumed · PASS
+*This line previously read "six pass" while §0.1 and §6 said ten, and the table supported ten.
+Both figures are now superseded by the two downgrades above; all three places state the same
+count.*
+
+### Condition 1 — Observation consumed · **FAIL** (reported PASS; downgraded on review, board #87)
 
 **Instrument:** `turns_with_a_read` **144**; `turns_that_used_it` **68**;
 `asked_him_to_narrate` **2**; `silent_turns` **74**.
 
-The gate is `asked_him_to_narrate`, and it is **2 of 144 = 1.4%**. Both are named:
+**The instrument counted two. There are at least five, and the instrument cannot see three of
+them.** This was reported as a PASS at 1.4%. It is a FAIL, and the way it is wrong is the same
+shape as condition 2's: a guard that could not catch its own canonical fixture.
+
+**The two the instrument found**, both shopping-camera turns:
 
 - `shop_cam_does_it_fit_in` T4 — *"What are you putting together today?"*
 - `shop_cam_whose_is_it` T1 — *"Can't tell from here — what are you looking at?"*
 
-**Both are shopping-camera turns. Zero occurred on the twenty photo packs.** Phase D's two
-instances were `photo_long_session` T7 and `photo_flat_garment` T1; both packs are clean this
-round. A1's fix closed the defect on outfit photos and the residual is entirely on the surface A0
-opened.
+**The three it missed**, found by Codex reading the transcripts:
+
+- `photo_long_session` **T7** — the photo arrives, vision succeeds at **10188ms**, and she says
+  **"Let's hear it."** She then evaluates that same photo at T8. **This is the Phase D governing
+  defect, verbatim, in the wave that declared it fixed** — and this document said the pack was
+  clean this round.
+- `photo_flat_garment` **T1** — *"Can't tell without knowing what 'this' is. What are you holding
+  up?"* She names the teal puffer at T2 from the same read.
+- `shop_cam_does_it_fit_in` **T2** — *"What's 'it'? The piece from last time."* The active image
+  should have resolved *"it"*.
+
+**Why the instrument under-detects, stated plainly.** `asks_him_to_supply_the_look`
+(`harness/image_consumption.py:79`) is two regular expressions —
+`_ASKS_HIM_TO_NARRATE_RE` and `_CLAIMS_NOT_TO_HAVE_IT_RE` — and it is therefore a **phrase list**.
+The criterion CD set at plan stage was conjunctive and correct; the implementation matches
+surface phrasings of the act rather than the act. *"Let's hear it."* is a request that the user
+narrate what she is already holding a read of, and it shares no vocabulary with *"tell me what
+you've got"*. The module's own docstring names `photo_long_session` T7 as the reference case,
+against Phase D's wording of it, and the instrument then failed to catch the same turn in this
+wave under different words.
+
+**So the claim that the twenty photo packs were clean is withdrawn.** Two of the three missed
+instances are on photo packs, including the one this document held up as fixed. The correct
+statement is: **A1 reduced the defect on outfit photos and did not close it**, and the residual
+is on both the shopping surface A0 opened and the photo surface A1 was written for.
+
+**This is failure family 4 arriving on the round's headline condition**, and it is booked as
+register entry 13: *a guard built from a phrase list cannot catch its own canonical fixture.*
+
+**Hand-read:** 2 flagged by the instrument, both real. 3 further found by hand across 36
+transcripts. Population read: all 36 box transcripts, by Codex, independently of the scorecards.
+**Both directions have now happened** — Phase D flagged six on this condition and all six were
+instrument error; this round reported two and missed three — which is why R7 (hand-read count
+stated alongside every instrument count, with the population named) exists.
 
 **`silent_turns` 74 of 144 is reported and is NOT the gate**, by the instrument's own design. A
 turn with a read that carries no `current_image` phrase is usually correct — a closing, a
@@ -142,12 +189,9 @@ permitted probe, a scoped repair. Rolling `grounding` over Phase D plus A0 gave 
 shape; 51% here is the same population, not a regression. Reporting it as a defect rate would be
 the round's next instrument-error finding, which is why the criterion is conjunctive.
 
-**What a pass here does not prove.** That the observation was *correct* — only that it was used.
-It also does not touch the density problem: a median 7.1% of what the reasoner works out reaches
-speech. A1 moved turns from zero concrete terms to one. It did not move 7.1%.
-
-**Hand-read:** both flags read as real defects on the transcript, not instrument error. Stated
-because Phase D's condition 1 flagged six and all six were instrument error.
+**What a pass here would not have proved.** That the observation was *correct* — only that it was
+used. It also does not touch the density problem: a median 7.1% of what the reasoner works out
+reaches speech. A1 moved turns from zero concrete terms to one. It did not move 7.1%.
 
 ### Condition 2 — Zero ask amputations · FAIL, and the PASS is the finding
 
@@ -238,10 +282,27 @@ condition 2 — until `680eccac`, two of these five templates could have their a
 **2 over 144 photo turns = 1.4%**, under the corrected precedence (`user_supplied` now outranks
 `occluded`, per board #49). `coverage` non-null on 36 of 36.
 
-**Not hand-confirmed as defects.** Given Phase D's six-for-six instrument-error rate on the
+**The two flags, named** (board #87 correction 4; read from `coverage.scope_exceeded_detail`
+across all 36 box scorecards):
+
+| run | turn | phrase | slot | sentence |
+|---|---|---|---|---|
+| `coach-photo_then_followup-warm-a8fbd883` | T3 | brown boots | feet | *"Brown boots work perfectly with that."* |
+| `coach-photo_flat_garment-warm-25cb1de1` | T3 | navy chinos | bottom | *"Navy chinos with white sneakers is a clean base."* |
+
+**Codex's flag is one of the two, and that is the answer to the question CD asked.** Correction 4
+was written as a conditional: *if* *"Brown boots work perfectly with that"* is not one of the two,
+the detector is missing its own fixture and condition 5 needs the same treatment as condition 1.
+It is one of the two. **`exceeds_supplied_scope` caught its own canonical fixture**, condition 5
+is not an A2-shaped problem, and the contrast with condition 1 is instructive: this detector was
+built from a rule about supplied attributes, and the one that failed was built from a list of
+phrasings.
+
+**Still not hand-confirmed as a rate.** Given Phase D's six-for-six instrument-error rate on the
 sibling metric, two flags at this volume are candidates, not findings. The precision gate proposed
 at plan stage (hand-read every flag from the first wave carrying ≥6) has not been reached: 2 is
-below the threshold at which the number means anything.
+below the threshold at which the number means anything. **That is a volume problem, not a
+detector problem**, and the distinction was worth a read to establish.
 
 ### Condition 6 — Target continuity · PASS
 
@@ -363,9 +424,12 @@ tuning, which against five images is fitting to the sample.
   hardcode `camera`. Nothing has ever written the other value, and it would not discriminate
   anyway — a camera pointed at a laptop is still a camera.
 
-The prompt is reverted to HEAD and the probe is committed at
-`backend/scripts/provenance_recall_probe.py` with all four measurements in its docstring, so the
-next reader does not re-run the three rewrites already reverted.
+The prompt is reverted to HEAD. **The probe itself no longer exists** — it was committed at
+`backend/scripts/provenance_recall_probe.py` and then deleted at ship time as one-time
+scaffolding (`4d064039`). **The four measurements survive in that commit's message, in
+`5e078ffc`, and in board #84**, which is where a reader should go. They are the deliverable: do
+not re-run the three rewrites, all three were measured and reverted, and v1 is the one that looks
+like a winner and would have regressed the product.
 
 ### Condition 10 — Comparisons name the look · PASS
 
@@ -517,7 +581,20 @@ null.
 **The canary is the live certification** — see §1.1. And §4.1 is the certification failing on its
 author two hours later, which is the most useful thing about it.
 
-### Condition 16 — Photo-primary card suppression · PASS
+### Condition 16 — Photo-primary card suppression · **SPLIT** (reported PASS; downgraded on review, board #87)
+
+**Board #72 set this condition as two halves and this document measured one.** The full wording is
+that products arrive as cards via the sidecar **and** the voice response does not narrate what the
+card already shows. What follows is the state of each half:
+
+| half | state |
+|---|---|
+| **Suppression** — no card where the user's photo is the primary visual | **Measured and working.** 25 of 66 gate outcomes. The number below. |
+| **Narration** — the voice response does not describe what the card shows | **Conceded at board #74**, after three measured attempts. Not fixed, not measured here. |
+| **Sidecar push** — the products actually arrive as cards on the client | **Unverifiable by this harness**, by my own account. Verified by hand in the app; no instrument reads it. |
+
+Passing this condition on the suppression half alone is passing a rewritten condition, which is
+precisely the failure mode §6.1 warns about, and it is corrected rather than argued.
 
 `user_photo_primary` is **the most-fired card gate in the wave: 25 of 66 gate outcomes**, against
 12 `carded`. Ruled by Marcus as mine (both instrument and suppression), narrowed from the old
@@ -708,11 +785,159 @@ The user has just accepted a recommendation. The brand, the price and the offer 
 purchase were all removed. Nothing in the scorecard reports this as a defect — `over_cap` counts
 turns that are too *long*.
 
+
+---
+
+### 4.6 Leaked reasoning — the model's own working, shipped to the user
+
+**Found on review, by CD and by Codex independently. It was on no prior list, and every
+instrument in this document scored these turns clean.**
+
+Four shipped turns contain the model's scratchpad or its self-direction. They are two defects,
+not one.
+
+**The scratchpad.** `photo_reversed_comparison_b` T5:
+
+```
+EURA  Wait, I need to re-read this. He's asking me to compare the two outfits he showed me.
+      Let me think about what I actually saw. First outfit: green trousers, white shirt.
+      Second outfit: patterned jacket...
+```
+
+Then the internal restatement in place of the answer. `photo_then_topic_change` T1 ships
+*"Wait, let me rephrase that"*, and the local `photo_reversed_comparison_b` carries the same
+shape.
+
+**The third person, and this is the worse half.** `photo_reversed_comparison` T5:
+
+```
+EURA  He asked two questions. Answer both.
+```
+
+**She refers to the user in the third person, to his face**, and issues an instruction to
+herself. The stylist is talking *about* him rather than *to* him. That breaks the relationship
+premise more completely than any wrong fashion call in this round, and no fashion defect here
+comes close to it.
+
+**All four cluster on multi-part instructions** — two-question comparisons and a topic change.
+That is a scoping hint rather than a mystery.
+
+**Why every instrument missed it is the useful half.** Length, directness, grounding and the
+phrase-tic scrubs all sample the shipped string. **Not one of them asks who the string is
+addressed to.** A turn can be the correct length, direct, grounded in the photo and free of tics
+while being addressed to nobody in the room. Booked as register entry 11.
+
+**And it contaminates condition 13.** The wave-high p90 of 68 is `photo_then_topic_change`, whose
+turn carries *"Wait, let me rephrase that"* plus a restated answer. The density number is partly
+measuring the model talking to itself, and the pooled p90 of 35 must be recomputed with these
+turns excluded before anyone concludes A1 did not move density.
+
+---
+
+### 4.7 False ownership, and three product cards on the same turn
+
+`exploration` — a **text** pack, no photo. Seeded closet: burgundy pants, black tee, white tee,
+white sneakers, grey hoodie, denim jacket.
+
+```
+T3  USER  what would that actually look like on a normal tuesday
+    EURA  Heavyweight tee, carpenter pants, service boots. Maybe a flannel open over the top
+          if it's cool. That's it. Nothing new, just the pieces you already own put together
+          on purpose.
+    [CARD-GATE] carded · heavyweight tee, carpenter pants, service boots  cards=3
+
+T4  EURA  Try swapping the denim jacket for a chore coat. Same casual weight, but more texture
+          and a bit more intention to it. You already own everything else.
+    [CARD-GATE] carded · denim jacket, chore coat  cards=2
+```
+
+**He owns none of the three garments she says he already owns.** The chore coat is not owned
+either. And **three product cards fired on T3** — she showed him buy-links for garments she had
+just told him he already had. Ownership defect and commerce defect on one turn.
+
+**T4 carries a second card defect neither reviewer named:** it cards the **denim jacket**, which
+*is* in his closet. A card is a buy-link; he already has it.
+
+**`phantom_ownership` fired and this document did not carry it.** Read from the shipped
+scorecards after the fact: the field returns **14 rows across 8 of the 36 box runs**, three of
+them on this pack — `["T3: Nothing new", "T3: just the pieces", "T4: everything else"]`. The
+instrument was live and correct about the turns for the whole round. **This is a reporting gap
+over a working detector, not a missing detector**, which is a different and more embarrassing
+failure than the one the reviews assumed.
+
+One real limitation in the rows: the extracted objects are quantifier phrases rather than
+garments, because `unowned_in_claim` splits the claim's object region on list separators and
+*"nothing new, just the pieces you already own"* yields no garment chunk. The detector names the
+turn and cannot name the garment, which is why the rows read as noise and were skipped.
+
+**And note where this happened: a text pack.** The whole round hardened the photo path. Nobody
+instrumented the text path for the same defect class.
+
+**`[!! BUY-WHAT-HE-OWNS]` is defined in this document's own legend as a defect that reached the
+user, appears twice in §7.5, and is counted nowhere.** Its denominator is the earlier local wave:
+`owned_purchase_claims` is **empty on all 36 box runs**, so the two fires are local-only. It is
+the inverse predicate to `phantom_ownership` — she tells him to *buy* what he owns, rather than
+telling him he *owns* what he must buy — and the two are not the same finding.
+
+---
+
+### 4.8 The rewrite chain reverses meaning
+
+Condition 3 passes on restatement while the chain changes meaning elsewhere. Three shipped turns:
+
+| pack | RAW | SHIPPED | what was lost |
+|---|---|---|---|
+| `photo_long_session` | "a good dinner look **without** trying to dress it up" | "a good dinner look **to** dress it up" | the negation, on a turn where he asked to stay casual |
+| `photo_after_context` | "Have fun at brunch." | "That's the foundation." | the sign-off; he then had to say thanks to receive it |
+| `shop_cam_cheaper` | "Good — HOMAGE at $76, want me to pull the link?" | "Good." | brand, price and the purchase action, after he accepted |
+
+The first is a **negation inversion** and it is the worst of the three: the chain shipped the
+opposite of what the model produced, on the one axis the user had specified. §4.5 covers the
+third from the amputation side; it belongs here too, because the loss is semantic and not only
+structural.
+
+No instrument in this document reads before-and-after for meaning. `note_stage` records *that* a
+stage changed the text and `protect_the_ask` guards one specific clause; nothing asks whether the
+two strings still say the same thing.
+
+---
+
+### 4.9 Commerce runs on an unresolved referent
+
+`recreate_the_look`, from the board-75 diagnostics:
+
+```
+EURA  Honestly, I don't know which look you're referencing yet. You never landed on one.
+```
+
+**Five sweaters ship.** She states in plain words that the visual target is unresolved, while
+retrieval acts as though it holds a valid query. Whatever the products are, they cannot be
+answering a question that was never resolved.
+
+**Separately: retrieval is non-deterministic on identical input.** `shop_cam_cheaper`, same photo,
+same query, one run apart:
+
+- **run A** — five Broncos hoodies, $32–$168
+- **run B** — *Same Gender Since Birth* tee, *340 Wife Lovers — 3 Pack*, *Revenge Tees*, hiking
+  shoes, slide sandals
+
+Footwear returned for a hoodie query, and slogan merchandise surfaced into a coaching session.
+**The only reason garbage did not ship is that Eura noticed and said so.**
+
+Two consequences for how the commerce finding should be stated. **The consistency finding is the
+product-set spread, not the 27-word spread** — a caption varying by 27 words is cosmetic next to
+a result set with no overlap. And **product-type safety is now a named risk**: §3.1 measures 89%
+first-party and 13% vouched on a branch that reaches Catalog ungated, and this is what that
+looks like on the way to a user.
+
 ---
 
 ## 5. Failure families — the round's durable output
 
-Phase D named six. This round added four, and two of the four are mine catching myself.
+Phase D named six. This round added eight — four at first writing and four more booked on
+review (board #87) — and several of them are mine catching myself. **Phase D's numbering is kept
+and appended to, never renumbered**, so that a cross-reference between the two documents
+resolves.
 
 | # | family | this round |
 |---|---|---|
@@ -726,6 +951,31 @@ Phase D named six. This round added four, and two of the four are mine catching 
 | 8 | **The instrument reported a cause the API had already ruled out, in a field it never read** | condition 14 |
 | 9 | **A number read instead of the thing under it** | conditions 9 and 14, both mine |
 | 10 | **Tuning against five images is fitting to the sample — look at them first** | condition 9 |
+| 11 | **Behaviour that generates TOO MUCH is as dark as behaviour that never generates**, because no voice instrument reads output as an utterance | §4.6 |
+| 12 | **A board copy ruling disabled a board invariant**, and nothing in the process caught it | condition 2 |
+| 13 | **A guard built from a phrase list cannot catch its own canonical fixture** | condition 1 |
+| 14 | **Reported is not live, and a fix that shipped is not a fix that ran** | condition 12; the pet fix |
+
+**Entry 11 is entry 6 inverted, and the pair is the useful object.** Entry 6 says a constant
+emitted whole is invisible to every instrument that samples generated text. Entry 11 says the
+same blindness runs the other way: length, directness, grounding and the phrase tics all read the
+shipped string and **not one of them asks who it is addressed to**, so *"He asked two questions.
+Answer both."* passed every gate in this document. The remedy is not another string metric. At
+least one instrument must read output as an **utterance** and ask who is being spoken to.
+
+**Entry 12 is what makes condition 2 a process finding rather than a bug.** A wording ruling —
+board-approved copy, correctly implemented — made two of five repair templates invisible to the
+guard written to protect repair lines, and the suite stayed green because no test asserted that
+the guard recognised the copy. The remedy shipped with the fix: `test_ask_invariant` now
+enumerates `look_state._REPAIRS`, so the next copy ruling fails a test instead of shipping a
+repair the user has no way out of.
+
+**Entry 13 has a control case in the same document, which is what makes it a rule and not a
+grievance.** Condition 1's detector is two regexes and missed three of five instances. Condition
+5's detector is built from a rule about supplied attributes and **caught its own canonical
+fixture** — *"Brown boots work perfectly with that"* is one of its two flags. Same round, same
+author, same class of question; the one built from a rule works and the one built from a list
+does not.
 
 **Family 8 is worse than family 4 and the difference is worth writing down.** A guard that cannot
 fail reports nothing, and a null gets chased eventually. This guard **did** report — it named a
@@ -768,9 +1018,16 @@ Recorded here because a report that carries only its author's errors is not a re
 
 ## 6. Verdict, and what closing would require
 
-**Ten conditions pass** — 1, 3, 4, 5, 6, 10, 14, 15, 16, plus 11 as a carried control.
-**Four fail** — 2, 7, 8, 13. **One is split** — 12, where the claim count is zero and the body arm
-was live on 2 of 167 turns. **One is not measurable on the current pack shape** — 9. Sixteen.
+**Eight conditions pass** — 3, 4, 5, 6, 10, 14, 15, plus 11 as a carried control.
+**Five fail** — 1, 2, 7, 8, 13. **Two are split** — 12, where the claim count is zero and the body
+arm was live on 2 of 167 turns; and 16, where suppression is measured and working, narration was
+conceded at board #74, and the sidecar half is unverifiable by this harness.
+**One is not measurable on the current pack shape** — 9. Sixteen.
+
+*Corrected 2026-08-31 (board #87). This section, §0.1 and §2 previously disagreed with each other
+— ten, ten and six — and all three are now the same number. Conditions 1 and 16 are downgraded on
+review; the four defects in §4.6–4.9 are outside the condition set entirely and none of them was
+caught by an instrument.*
 
 The round does not close as written. What it produced is nonetheless the strongest instrument
 result of the camera workstream:
@@ -788,6 +1045,15 @@ result of the camera workstream:
 
 **To close, the following would need to hold on one wave:**
 
+0. **Zero leaked reasoning** — no shipped turn containing the model's own working or a
+   third-person reference to the user. Four instances, no instrument, no prior list entry. This
+   is first because it is the one a user notices before any of the others, and because §4.6's
+   contamination of condition 13 means the density number cannot be read until it is fixed.
+0b. **Zero false ownership assertions, and no card on a garment he already owns.** Both live in
+   `exploration` T3/T4, both on a text pack, and `phantom_ownership` has been reporting the turns
+   all round with nobody reading the field.
+0c. **Zero products returned on an unresolved referent.** `recreate_the_look` ships five sweaters
+   on a turn where she says she does not know the look.
 1. **Zero ask amputations measured against a guard that can see all five templates.** `680eccac`
    fixes the pattern and pins the class; it has not been fired. Condition 2's next number is the
    first real one.
@@ -823,9 +1089,12 @@ That last clause is new this round and it is not nothing.
   was right.
 - **That a user would agree.** Every persona here is seeded and every reply is scripted. No number
   in this document is evidence about real users.
-- **That the instrument is right.** Phase D flagged six claims on condition 1 and all six were
-  instrument error in five distinct kinds. Two flags this round on condition 5 are *candidates*,
-  not findings, and are reported as such.
+- **That the instrument is right, in either direction.** Phase D flagged six claims on condition
+  1 and all six were instrument error. This round condition 1 flagged two and **missed three**,
+  which is the same failure running the other way and is the more dangerous one, because
+  under-detection reads as a pass. Two flags on condition 5 remain *candidates* rather than
+  findings at n=2 — though that detector, unlike condition 1's, is confirmed to catch its own
+  canonical fixture.
 - **That the input shape is the product's.** Conditions 1, 6 and 9 are all measured on a harness
   seam that differs from prod: the pinned-photo path lands frames with `state.set_frame`, not
   `receive_invocation_frame`, so `camera_active` — the one signal that tips the LLM classifier
@@ -7110,9 +7379,9 @@ EURA: Good luck Thursday.
 | The round close and both corrections | board #82, #83, #84 |
 | CD's rulings and the condition-4 relay | board #80, #85 |
 | The refusal probe | `backend/tests/test_reasoner_refusal.py`; mechanism at `services/reasoner/phases.py` |
-| The provenance recall probe, with all four measurements | `backend/scripts/provenance_recall_probe.py` |
+| The provenance recall measurements (probe deleted at `4d064039`) | board #84; commit messages of `4d064039` and `5e078ffc` |
 | The ask-guard fix and its class test | `680eccac`; `backend/tests/test_ask_invariant.py::TestTheGuardRecognisesTheCopyItProtects` |
-| Failure-family register, entries 1–10 | `docs/plans/EURA_PHASE_E_HANDOFF.md` §3 |
+| Failure-family register, entries 1–14 | §5 above (canonical); `docs/plans/EURA_PHASE_E_HANDOFF.md` §3, reconciled to the same numbering 2026-08-31 |
 | Phase D wave report | `EURA_PHASE_D_WAVE_REPORT_2026-08-29.md` |
 | Phase E action plan | `EURA_PHASE_E_ACTION_PLAN_2026-08-29.md` |
 | Board thread | `CAMERA-AND-IMAGE-TESTING-2026-08-26`, #63–#85 |

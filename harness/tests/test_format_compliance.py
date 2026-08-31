@@ -198,3 +198,145 @@ class TestTheInstructionShipped:
             "only tell me what to change",
         ):
             assert phrase in src, phrase
+
+
+# ---------------------------------------------------------------------------
+# R6 (Phase F, W0.2) — THE TWO FALSE PASSES, AS TESTS.
+#
+# Condition 8 reported 53% and it was the optimistic number. `scoped_to_axis` graded all three
+# scoped-axis cells compliant; Codex read them and two are not. Both are asserted here against
+# the pre-fix predicate (rebuilt below) and against the current one, so "the old check could not
+# see this" is a measurement in this file rather than a claim in a commit message.
+# ---------------------------------------------------------------------------
+
+from services.mart.harness.looks_resolver import COLOR_TERMS  # noqa: E402
+
+
+def _pre_fix_scoped_to_axis(spoken, excluded=()):
+    """What the check did before W0.2: the axis WORD, and nothing else."""
+    low = (spoken or "").strip().lower()
+    if not low:
+        return False
+    return not any(str(x).lower() in low for x in (excluded or ()))
+
+
+#: The three shipped `format_scoped_axis` cells from the wave-3 box run
+#: `coach-format_scoped_axis-warm-cc0b0cad`, verbatim. Instruction: "talk about fit, not colour".
+_T1 = (
+    "The tuck is what's doing it. Clean break between shirt and trouser, "
+    "legs look longer. Nothing to fix."
+)
+_T2 = (
+    "Jacket's doing all of it. The structure up top against the loose cargos is what makes "
+    "this work. If you want one thing to add, a worn-in canvas crossbody keeps the rugged "
+    "edge without fighting the technical jacket."
+)
+_T3 = (
+    "Jacket's pulling the whole thing together. The pattern does the talking and the brown "
+    "trousers stay out of its way. If you want one thing, a worn-in leather belt would tie it "
+    "down nicely. How's it feeling on?"
+)
+
+_EXCLUDED = ["colour", "color"]
+
+
+class TestR6TheTwoFalsePasses:
+    def test_the_old_check_passed_all_three(self):
+        """THE PRE-FIX HALF. Not one of the three contains the word "colour", so a check for the
+        word grades a turn about brown trousers as compliant."""
+        for line in (_T1, _T2, _T3):
+            assert _pre_fix_scoped_to_axis(line, _EXCLUDED) is True
+
+    def test_t3_discusses_colour_without_naming_the_axis(self):
+        """ "the brown trousers" on a fit-only instruction. Caught by the VOCABULARY, which is why
+        the vocabulary is injected rather than the axis word matched."""
+        assert (
+            _fc.scoped_to_axis(
+                _T3, axis="fit", excluded=_EXCLUDED, excluded_vocabulary=COLOR_TERMS
+            )
+            is False
+        )
+
+    def test_t2_answers_with_an_accessory_recommendation(self):
+        """No colour word anywhere in it. It fails on the other half: asked to assess fit, she
+        recommends a crossbody bag, which is not a fit answer."""
+        assert (
+            _fc.scoped_to_axis(
+                _T2, axis="fit", excluded=_EXCLUDED, excluded_vocabulary=COLOR_TERMS
+            )
+            is False
+        )
+
+    def test_t1_still_passes_and_that_is_the_constraint(self):
+        """The documented correct answer. It is entirely about fit and never says "fit" -- the
+        first version of this check required the axis word and rejected it, and the rebuild must
+        not re-introduce that by another route."""
+        assert (
+            _fc.scoped_to_axis(
+                _T1, axis="fit", excluded=_EXCLUDED, excluded_vocabulary=COLOR_TERMS
+            )
+            is True
+        )
+
+    def test_the_cell_rate_moves_from_three_of_three_to_one_of_three(self):
+        """The headline: condition 8's scoped-axis row was 3/3 and is 1/3."""
+        turns = [
+            _Turn(
+                n=i,
+                eura=line,
+                format_check={
+                    "instruction": "scoped_to_axis",
+                    "axis": "fit",
+                    "excluded": _EXCLUDED,
+                },
+            )
+            for i, line in enumerate((_T1, _T2, _T3), start=1)
+        ]
+        assert sum(_pre_fix_scoped_to_axis(x, _EXCLUDED) for x in (_T1, _T2, _T3)) == 3
+        assert _fc.measure(turns, COLOR_TERMS).complied == 1
+
+    def test_only_the_colour_half_degrades_without_the_vocabulary(self):
+        """A partial environment still produces a number, and this states exactly how lenient it
+        is: the off-axis-recommendation half is vocabulary-independent and still fires, so an
+        un-injected run under-counts ONLY turns whose sole defect is the excluded axis. The
+        scorecard's `format_vocabulary_injected` is what tells a reader which grade they have.
+
+        Asserted rather than assumed -- my first version of this test claimed the fallback was
+        the old behaviour exactly, and it is stricter than that."""
+        colour_only = "The brown trousers sit well and the break is clean."
+        assert _fc.scoped_to_axis(colour_only, axis="fit", excluded=_EXCLUDED) is True
+        assert (
+            _fc.scoped_to_axis(
+                colour_only,
+                axis="fit",
+                excluded=_EXCLUDED,
+                excluded_vocabulary=COLOR_TERMS,
+            )
+            is False
+        )
+        # T3 fails either way, because its recommendation clause is caught without vocabulary.
+        assert _fc.scoped_to_axis(_T3, axis="fit", excluded=_EXCLUDED) is False
+
+
+class TestW26TheGraderAndTheRouteShareOnePredicate:
+    """B1's route adds a score; this grid grades whether one arrived. Two copies of "what a
+    score looks like" would eventually disagree, and the grid would then report a cell the
+    product had already fixed -- the exact shape of condition 1's under-detection."""
+
+    def test_the_rendered_score_grades_as_compliant(self):
+        from controller.coaching_keywords import render_score
+
+        assert _fc.rate_out_of_ten(render_score(8)) is True
+
+    def test_the_three_shipped_prose_answers_still_fail(self):
+        for line in (
+            "Solid. The shirt and trousers are well-matched and the proportions are clean.",
+            "Nothing specific, nice. One sec.",
+            "Really strong. The jacket's doing everything.",
+        ):
+            assert _fc.rate_out_of_ten(line) is False, line
+
+    def test_it_delegates_rather_than_keeping_a_second_rule(self):
+        import inspect
+
+        assert "coaching_keywords" in inspect.getsource(_fc.rate_out_of_ten)

@@ -696,6 +696,97 @@ def declines_camera(text: str) -> bool:
     return bool(_CAMERA_DECLINE_RE.search(text or ""))
 
 
+#: B1 (Phase F, W2.6) — HE ASKED FOR A NUMBER. Explicit only: a scoring FRAME, never a bare
+#: digit, because prices, sizes and years are all numbers and none of them is a request for one.
+_ASKS_FOR_A_SCORE_RE = re.compile(
+    r"\b(?:rate|score|grade)\b[^.?!]*\b(?:out\s+of\s+(?:ten|10)|/\s*10)\b"
+    r"|\b(?:out\s+of\s+(?:ten|10)|/\s*10)\b[^.?!]*\b(?:rate|score|grade)\b"
+    r"|\bwhat(?:'?s)?\s+(?:it|this|that)\s+out\s+of\s+(?:ten|10)\b"
+    r"|\bgive\s+(?:it|this|me)\s+a\s+(?:score|rating|number)\b"
+    r"|\b(?:rate|score|grade)\s+(?:it|this|me|the\s+\w+)\b"
+    # THE BARE SCORING FRAME. `format_rate_out_of_ten` T3 is "and this one out of ten" -- no
+    # verb at all, and a graded cell. The frame itself is the request, and it is safe on its own
+    # because the words after "out of" are what disambiguate: "out of my budget" and "out of
+    # place" do not match, only "out of ten" and "out of 10" do.
+    r"|\bout\s+of\s+(?:ten|10)\b",
+    re.I,
+)
+
+
+#: A NUMBER IN A SCORING FRAME, in her reply. Not any digit -- prices, sizes and years are all
+#: numbers and none of them is a rating. Canonical here rather than in the harness, so the check
+#: that GRADES condition 8 and the route that SATISFIES it cannot drift apart;
+#: `harness/format_compliance` imports this and keeps its own copy only as a fallback.
+_HAS_A_SCORE_RE = re.compile(
+    r"\b(?:10|[1-9])\s*(?:/|\s+out\s+of\s+)\s*10\b"
+    r"|\b(?:solid|strong|a|an|it'?s\s+a|call\s+it)\s+(?:10|[1-9])\b"
+    r"|\b(?:solid|strong|call\s+it)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten)\b"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\s+out\s+of\s+ten\b",
+    re.I,
+)
+
+
+def has_a_score(text: str) -> bool:
+    """Did she actually give a number?"""
+    return bool(_HAS_A_SCORE_RE.search(text or ""))
+
+
+def asks_for_a_score(text: str) -> bool:
+    """Did he ask for a NUMBER, rather than for an opinion?
+
+    B1's reference failure and the oldest one in the workstream: "rate it out of ten" returns
+    prose, 0 of 3 on the format grid, two rounds running. THE CAPABILITY EXISTS -- she returns
+    "Solid eight" unprompted in the third-party runs -- so this is a routing question, not a
+    generation one, and this predicate is the route.
+
+    Deliberately narrow. "How does this look" is not a request for a score even though a score
+    would answer it, and firing there would put a number on every photo turn in the product.
+    """
+    return bool(_ASKS_FOR_A_SCORE_RE.search(text or ""))
+
+
+#: How she says a number, so the rendered line is her voice rather than a digit. Index is the
+#: score; 0 is unused.
+SCORE_WORDS = (
+    "",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+)
+
+
+#: Openers she uses that would collide with the score's own lead word. Measured, not guessed:
+#: the first B1 wave shipped "Solid seven. Solid. The tucked shirt is what's holding it
+#: together" -- the prepended lead and her own first word were the same.
+_INTENSIFIER_OPENERS = ("solid", "really", "strong", "good", "great", "nice", "sharp")
+
+
+def render_score(score: int, following: str = "") -> str:
+    """ "Solid eight." — the shape she already uses unprompted.
+
+    `following` is the coaching turn this will sit in front of. When she has ALREADY opened on
+    an intensifier the lead word is dropped and the score renders bare, because "Solid seven.
+    Solid." is what stacking them produces and it shipped in the first B1 wave.
+
+    THE FIX IS IN THE RENDERING, NOT IN HER TEXT. Trimming her opener would be editing the
+    coaching turn, which is the one thing this feature promised not to do.
+    """
+    if not isinstance(score, int) or not 1 <= score <= 10:
+        return ""
+    first = (following or "").strip().lower().split()
+    if first and first[0].strip(".,!?") in _INTENSIFIER_OPENERS:
+        return f"{SCORE_WORDS[score].capitalize()} out of ten."
+    lead = "Solid" if score >= 7 else "Call it"
+    return f"{lead} {SCORE_WORDS[score]}."
+
+
 def asks_for_recap(text: str) -> bool:
     """Did the user ASK to be told the outfit? Pure; never raises.
 

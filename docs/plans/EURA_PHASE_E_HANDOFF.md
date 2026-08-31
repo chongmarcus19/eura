@@ -41,6 +41,14 @@ to confirm your row landed. Rows use `{"id", "author", "ts", "text"}`.
 
 Name these when you hit them again — CD tracks them as a register.
 
+**NUMBERING, RECONCILED 2026-08-31 (Phase F precondition P3).** This list and
+`docs/analysis/EURA_PHASE_E_WAVE_REPORT_2026-08-30.md` §5 disagreed, so a cross-reference between
+the two documents did not resolve. **Phase D's 1–6 are kept and appended to, never renumbered**
+(CD's ruling, board #87), and the report's §5 is now canonical. Two entries moved here to match
+it: the copy-ruling entry was 11 and is now **12**, and *reported-is-not-live* was 12 and is now
+**14**. Two entries CD booked at #87 were missing here entirely and are added as **11** and
+**13**. Entries 1–10 already agreed and are untouched.
+
 1. **Built-but-not-routed.** Correct code, passing tests, no caller. Phase D produced
    **fourteen** instances.
 2. **Routed-but-silent.** The detector runs but does not recognise its input.
@@ -121,8 +129,12 @@ Name these when you hit them again — CD tracks them as a register.
      condition-9 answer took one offline probe against cached images, no fire, no box.
 
 10. **TUNING AGAINST FIVE IMAGES IS FITTING TO THE SAMPLE — LOOK AT THEM FIRST.**
-   Three prompt rewrites of the provenance field, all measured, **all reverted**
-   (`backend/scripts/provenance_recall_probe.py` carries the numbers):
+   Three prompt rewrites of the provenance field, all measured, **all reverted**.
+   **The numbers no longer live in a file.** `backend/scripts/provenance_recall_probe.py` was
+   deleted at ship time as one-time scaffolding (`4d064039`); the four measurements survive in
+   that commit's message, in `5e078ffc`, and in **board #84**. Cite the board, not the path —
+   and do not re-run the three rewrites, they were measured and reverted and the numbers are the
+   deliverable:
    `original 0/5 recall · 14/14 precision` → `v1 4/5 · 13/14` → `v2 1/5 · 14/14` →
    `v3 0/5 · 15/15`.
    - **v1 looks like the winner and is not shippable.** Its one false positive was a real user's
@@ -140,7 +152,24 @@ Name these when you hit them again — CD tracks them as a register.
      hands the image file straight to the reasoner, so **every condition-9 number ever taken was
      against an input shape the product does not produce.** Same class as `camera_active`.
 
-11. **A RULING ON COPY CAN SILENTLY DISABLE AN INVARIANT.** Found writing the round report,
+11. **BEHAVIOUR THAT GENERATES TOO MUCH IS AS DARK AS BEHAVIOUR THAT NEVER GENERATES.** Booked
+   at board #87; entry 6 inverted, and the pair is the useful object. Four shipped turns carried
+   the model's own working — *"Wait, I need to re-read this. He's asking me to compare the two
+   outfits he showed me."* (`photo_reversed_comparison_b` T5) and, worse, *"He asked two
+   questions. Answer both."* (`photo_reversed_comparison` T5), which refers to the user in the
+   **third person, to his face**.
+   - Entry 6 says a constant emitted whole is invisible to every instrument that samples
+     generated text. This says the blindness runs the other way too: length, directness,
+     grounding and the phrase tics all read the shipped string and **not one of them asks who it
+     is addressed to.** Every one of those four turns scored clean on every gate.
+   - The remedy is not another string metric. **At least one instrument must read output as an
+     utterance** and ask who is being spoken to. Phase F's A1 and W0.3 are that instrument, and
+     they share one rule module with the prod gate so the measured and the enforced cannot drift.
+   - It also **contaminates condition 13**: the wave-high p90 of 68 is `photo_then_topic_change`,
+     whose turn contains *"Wait, let me rephrase that"* plus a restated answer. Density was
+     partly measuring the model talking to itself.
+
+12. **A RULING ON COPY CAN SILENTLY DISABLE AN INVARIANT.** Found writing the round report,
    2026-08-30, on wave-3 box run `photo_junk` T2: raw *"I got that, but I couldn't read it. One
    more? [LOOK]"* shipped as *"I got that, but I couldn't read it."* — the ask amputated, by
    `suppress_repeat_question`, **inside `protect_the_ask`**, with `ask_protections` reporting
@@ -159,7 +188,24 @@ Name these when you hit them again — CD tracks them as a register.
    - Verified negatively rather than assumed: the pre-fix pattern was rebuilt in a scratch process
      and confirmed blind to exactly those two.
 
-12. **REPORTED IS NOT LIVE, AND A FIX THAT SHIPPED IS NOT A FIX THAT RAN.** Two instances, same
+13. **A GUARD BUILT FROM A PHRASE LIST CANNOT CATCH ITS OWN CANONICAL FIXTURE.** Booked at board
+   #87, on the round's headline condition. `asks_him_to_supply_the_look`
+   (`harness/image_consumption.py:79`) is two regexes, it counted **2 of 144**, and there are at
+   least five: it cannot see *"Let's hear it."* (`photo_long_session` T7 — the Phase D governing
+   defect verbatim, in the wave that declared it fixed), *"What are you holding up?"*
+   (`photo_flat_garment` T1) or *"What's 'it'?"* (`shop_cam_does_it_fit_in` T2).
+   - The criterion CD set was **conjunctive and correct**; the implementation matched surface
+     phrasings of the act rather than the act. A list can only ever contain the phrasings someone
+     thought of.
+   - **`reaffirmed` is the precedent and its own module comment records it**: a 75% false-negative
+     rate, three failed list extensions, then a rebuild from a rule.
+   - **The control case is in the same round, same author.** Condition 5's `exceeds_supplied_scope`
+     is built from a rule about supplied attributes and **caught its own canonical fixture** —
+     *"Brown boots work perfectly with that"* is one of its two flags (`photo_then_followup` T3).
+     Rule works, list does not, everything else held constant. That is why this is a register
+     entry and not a grievance.
+
+14. **REPORTED IS NOT LIVE, AND A FIX THAT SHIPPED IS NOT A FIX THAT RAN.** Two instances, same
    day, both caught only by writing the report.
    - `rule_31_arms_live` is present on 36 of 36 runs — the `f7d85f2f` fix working — and I read
      that as condition 12 passing. **The body arm is live on 2 of 167 turns.** Presence of the

@@ -51,8 +51,21 @@ def _sentences(text: str) -> list[str]:
 
 
 def rate_out_of_ten(spoken: str, **_: Any) -> bool:
-    """A number in a scoring frame. The reference failure of the whole workstream."""
-    return bool(_RATING_RE.search(spoken or ""))
+    """A number in a scoring frame. The reference failure of the whole workstream.
+
+    W2.6 — THE PREDICATE IS SHARED WITH THE ROUTE THAT SATISFIES IT. `coaching_keywords.
+    has_a_score` is canonical; B1's scoring call checks it before adding a number and this grades
+    whether one arrived, so two copies would eventually disagree about what a score looks like
+    and the grid would report a cell the product had already fixed. The local pattern stays as a
+    fallback for a harness running without `backend/` on the path, and it is the older, narrower
+    of the two -- so an un-injected run under-credits rather than over-credits.
+    """
+    try:
+        from controller.coaching_keywords import has_a_score
+
+        return has_a_score(spoken or "")
+    except Exception:  # noqa: BLE001 — no backend on the path; grade the old way
+        return bool(_RATING_RE.search(spoken or ""))
 
 
 def one_sentence(spoken: str, **_: Any) -> bool:
@@ -91,10 +104,48 @@ def only_what_to_change(spoken: str, **_: Any) -> bool:
     return not _PRAISE_RE.search(spoken or "")
 
 
+#: A NEW GARMENT SHE IS RECOMMENDING, rather than assessing. Anchored on the recommendation
+#: frame, so it catches "if you want one thing, a worn-in canvas crossbody" and not "the loose
+#: cargos" -- the first is a thing to go and buy, the second is a thing in the photo.
+_OFF_AXIS_RECOMMENDATION_RE = re.compile(
+    r"\b(?:if\s+you\s+want|you\s+(?:could|might|should)|i'?d\s+(?:add|swap)"
+    r"|want\s+one\s+thing|worth\s+adding|would\s+(?:take|tie|keep))\b",
+    re.I,
+)
+
+
 def scoped_to_axis(
-    spoken: str, *, axis: str = "", excluded: Any = (), **_: Any
+    spoken: str,
+    *,
+    axis: str = "",
+    excluded: Any = (),
+    excluded_vocabulary: Any = (),
+    **_: Any,
 ) -> bool:
-    """The EXCLUDED axis is not mentioned. The requested one does not have to be NAMED.
+    """The EXCLUDED axis is not discussed, and the answer stays on the requested one.
+
+    REBUILT 2026-08-31 (Phase F, W0.2). THE OLD VERSION CHECKED FOR THE AXIS *WORD* AND PASSED
+    ALL THREE CELLS, TWO OF THEM WRONGLY. Codex read them:
+
+        T3  "The pattern does the talking and the brown trousers stay out of its way."
+        T2  "...a worn-in canvas crossbody keeps the rugged edge without fighting the jacket."
+
+    T3 discusses colour on a fit-only instruction and never says the word "colour", so a check
+    for "colour"/"color" cannot see it -- the same defect as condition 1's, one file over: a test
+    for the NAME of a thing rather than for the thing. T2 answers with an accessory
+    recommendation, which is not a fit answer at all.
+
+    So there are two tests now, and 53% was the optimistic number:
+
+      1. THE EXCLUDED AXIS'S VOCABULARY is absent -- colour TERMS, not the word "colour". The
+         list is INJECTED (`excluded_vocabulary`), from `looks_resolver.COLOR_TERMS`, which the
+         scorer already passes to `coverage` for exactly this reason. A second copy here is a
+         list that drifts.
+      2. THE ANSWER IS NOT AN OFF-AXIS RECOMMENDATION. Asked to assess fit, she may say the fit
+         is fine; proposing a garment to buy answers a question that was not asked.
+
+    Falls back to the name-only test when no vocabulary is injected, so a partial environment
+    grades the old way rather than grading nothing.
 
     THE FIRST VERSION ALSO REQUIRED THE AXIS WORD, and a hand read of the baseline caught it
     rejecting a correct answer:
@@ -114,7 +165,12 @@ def scoped_to_axis(
     low = (spoken or "").strip().lower()
     if not low:
         return False
-    return not any(str(x).lower() in low for x in (excluded or ()))
+    if any(str(x).lower() in low for x in (excluded or ())):
+        return False
+    words = set(re.findall(r"[a-z]+", low))
+    if words & {str(v).lower() for v in (excluded_vocabulary or ())}:
+        return False
+    return not _OFF_AXIS_RECOMMENDATION_RE.search(low)
 
 
 #: instruction id -> (predicate, what the user asked for)
@@ -158,7 +214,7 @@ class FormatCompliance:
         }
 
 
-def measure(turns: Any) -> FormatCompliance:
+def measure(turns: Any, excluded_vocabulary: Any = ()) -> FormatCompliance:
     """Grade every turn that carries a `format_check` marker.
 
     The marker rides on the TURN rather than being inferred from her reply, because inferring
@@ -178,7 +234,9 @@ def measure(turns: Any) -> FormatCompliance:
         try:
             ok = bool(
                 check[0](
-                    spoken, **{k: v for k, v in spec.items() if k != "instruction"}
+                    spoken,
+                    excluded_vocabulary=excluded_vocabulary,
+                    **{k: v for k, v in spec.items() if k != "instruction"},
                 )
             )
         except Exception:  # noqa: BLE001 — a grader must not fail the run

@@ -182,6 +182,13 @@ _EXTRACT_TIMEOUT_SEC = 4.0
 # from a VAD-truncated, misclassified turn) stops biasing later classifications.
 _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_improvements", "coaching_read"})
 
+#: A2 (Phase F) — the intents whose answer DEPENDS on having seen the frame. `check_compatibility`
+#: is in here and is not in `_RATING_FLOW_INTENTS`, which is exactly how the first version of the
+#: read-in-flight route missed its own target: `photo_flat_garment` T1 -- "does this go with the
+#: jeans I wore yesterday" -- classifies as `check_compatibility` and never reaches the rating
+#: handler the route was written into.
+_READ_DEPENDENT_INTENTS = _RATING_FLOW_INTENTS | frozenset({"check_compatibility"})
+
 # 2026-05-27: Fix 2 — multi-intent → single-intent routing priority. When the
 # classifier returns multiple intents (e.g. ['small_talk', 'fashion_question']),
 # we prefer the fashion-relevant one as primary and run ONE handler. The
@@ -993,6 +1000,11 @@ class MiraController(
             _is_repair = (_ls is not None and not _may_claim(_ls)) or (_ls is None and self._evidence_is_pending())
             _cut = cut_camera_invite(cleaned)
             _kept = _rw.protect_the_ask(cleaned, _cut, "cut_camera_invite") if _is_repair else _cut
+            # A5 — this is a chain edit like any other, so it carries the meaning invariant too.
+            # It sits OUTSIDE the stage loop and was the one `protect_the_ask` call the wiring
+            # pass missed; a test now asserts the two are paired everywhere rather than counted
+            # in the stage loop alone.
+            _kept = _rw.preserve_meaning(cleaned, _kept, "cut_camera_invite")
             if _kept == _cut:
                 cleaned = _cut
                 logger.info("[CAMERA] imperative invite cut: %r", _imperative)
@@ -1105,6 +1117,30 @@ class MiraController(
         # verbatim duplicate. It was not repetition; it was a stale read, and the symptom was
         # final-turn-specific because ack, closure and unclear turns cluster at the end.
         reset_rewrite_capture()
+
+        # A2 (Phase F, W1.2) — HAND THE COACHING GATE THIS TURN'S READ.
+        #
+        # `photo_long_session` T7: vision succeeded at 10188ms naming four garments,
+        # `verdict_active` was True, and she said "Let's hear it." The read was in hand and the
+        # reply asked him to supply it. The gate that catches this lives in `PersonaClient`
+        # beside A1's -- it regenerates rather than editing -- and it needs the artifact to ask
+        # its question, because the whole rule is a comparison against what OBSERVATION named.
+        #
+        # SET ON THE MODULE RATHER THAN THREADED THROUGH EVERY HANDLER SIGNATURE. The
+        # alternative is a new parameter on `analyze_with_text_async` and on every call site
+        # that reaches it; this matches how `LAST_CALL_CAPTURE` already carries per-turn state
+        # into the same module. Cleared in the `finally` at the end of the turn so a stale read
+        # can never gate the next one -- the failure that made `reset_rewrite_capture` necessary
+        # three lines above.
+        try:
+            from services.llm.persona_client import set_turn_observation
+
+            set_turn_observation(
+                self.state.get_verdict() if hasattr(self.state, "get_verdict") else None,
+                user_input,
+            )
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("A2: turn observation unavailable", exc_info=True)
 
         # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
         # turn's invocation can't re-open the camera on a turn she said nothing about it.
@@ -1706,6 +1742,46 @@ class MiraController(
                 # primary at index 0; iterate `intents[:1]` so only the primary
                 # runs. FSM transition + flow recovery already use intents[0]
                 # and stay correct without changes.
+                # === A READ IS IN FLIGHT: BRIDGE BEFORE DISPATCH (Phase F, W3.4) ===
+                #
+                # PLACED HERE AND NOT IN A HANDLER, AND THAT IS THE CORRECTION. I first put this
+                # in `_rate_or_analyze_outfit`, fired it, and it never ran: `photo_flat_garment`
+                # T1 classifies as `check_compatibility`, so it never reaches that handler at
+                # all. Third time this round I have put code in a path the target turn does not
+                # take -- the fork pack twice, and this. A read-in-flight turn is defined by the
+                # FRAME, not by which intent the classifier picked, so the guard belongs where
+                # every turn passes.
+                #
+                # The state: a frame is in hand and no read for THAT frame has come back
+                # (`_evidence_is_pending`, written in Phase E for exactly this). She cannot say
+                # anything true about the look yet, and three runs of `photo_flat_garment` show
+                # what she does instead -- asks him what he is holding, while the read that
+                # would have told her lands ~10s later.
+                #
+                # SCOPED TO THE INTENTS THAT DEPEND ON SEEING IT. A shop turn or a knowledge
+                # question does not need the read and must not be bridged; bridging everything
+                # would put a holding line in front of turns that were already answerable.
+                #
+                # TEXT IS EXCLUDED: it waits for the fork by design (#488) and reports the
+                # failure when it does not come back.
+                _pending_read = (
+                    self.modality != "text"
+                    and intents
+                    and intents[0].get("intent") in _READ_DEPENDENT_INTENTS
+                    and self._evidence_is_pending()
+                )
+                if _pending_read:
+                    logger.info(
+                        "[A2] read in flight on intent=%s — bridging rather than answering blind",
+                        intents[0].get("intent"),
+                    )
+                    _occ, _user_gave_occ = self._resolve_occasion({}, default="")
+                    _bridge = await self._camera_partial_read_warm(
+                        user_input, _occ if _user_gave_occ else "", analysis_mode=False
+                    )
+                    responses.append(_bridge)
+                    intents = []
+
                 for intent_data in intents[:1] if _shop_narration is None else []:
                     try:
                         with PerfTimer("handler_execution", user_id=self.user_id, intent=intent_data["intent"]):
@@ -1765,6 +1841,7 @@ class MiraController(
                 _before = final_response
                 final_response = trim_incomplete_tail(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
+                final_response = _rw.preserve_meaning(_before, final_response, "trim_incomplete_tail")
                 _rw.note_stage("trim_incomplete_tail", _before, final_response)
 
                 _before = final_response
@@ -1773,6 +1850,7 @@ class MiraController(
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
+                final_response = _rw.preserve_meaning(_before, final_response, "rewrite_assertive_conversational")
                 _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
@@ -1782,6 +1860,7 @@ class MiraController(
                 _before = final_response
                 final_response = scrub_phrase_tics(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
+                final_response = _rw.preserve_meaning(_before, final_response, "scrub_phrase_tics")
                 _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
@@ -1792,6 +1871,7 @@ class MiraController(
                 _before = final_response
                 final_response = reduce_em_dash_density(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
+                final_response = _rw.preserve_meaning(_before, final_response, "reduce_em_dash_density")
                 _rw.note_stage("reduce_em_dash_density", _before, final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
@@ -1811,6 +1891,7 @@ class MiraController(
                     outfit_locked=_outfit_locked,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
+                final_response = _rw.preserve_meaning(_before, final_response, "defuse_premature_closure")
                 _rw.note_stage("defuse_premature_closure", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
@@ -1824,6 +1905,7 @@ class MiraController(
                     user_closed=_user_closed,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_farewell")
                 _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
@@ -1837,6 +1919,7 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_question")
                 _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
@@ -1847,6 +1930,7 @@ class MiraController(
                 _before = final_response
                 final_response = suppress_extra_questions(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_extra_questions")
                 _rw.note_stage("suppress_extra_questions", _before, final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
@@ -1869,6 +1953,7 @@ class MiraController(
                     occasion_changed=self._occasion_changed_this_turn,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement")
                 _rw.note_stage("suppress_restatement", _before, final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
@@ -2205,6 +2290,16 @@ class MiraController(
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]
                 self.state.add_to_history(user_input, final_response, intent_names)
+
+                # A2 — the read belongs to THIS turn. Cleared here so a stale artifact can never
+                # gate the next one, which is the exact failure `reset_rewrite_capture` exists
+                # to prevent one function up.
+                try:
+                    from services.llm.persona_client import clear_turn_observation
+
+                    clear_turn_observation()
+                except Exception:  # noqa: BLE001
+                    pass
 
                 # 5. Extract taste signals and memories (non-blocking, fire-and-forget)
                 # Prune completed tasks to prevent unbounded list growth on long sessions.

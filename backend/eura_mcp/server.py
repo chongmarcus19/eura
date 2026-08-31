@@ -351,6 +351,7 @@ async def send_message(
     camera_result: str | list | dict | None = None,
     verdict_photo: str | None = None,
     fail_vision: bool = False,
+    fail_fork: bool = False,
     photo_folder: str | None = None,
     camera_mode: bool = False,
 ) -> dict:
@@ -462,6 +463,30 @@ async def send_message(
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
+
+        # INJECTED FORK FAILURE (Phase F, W1.6). The sibling of `fail_vision`, and it exists for
+        # the one repair template no run in this workstream has ever selected:
+        #
+        #   FORK_READ_FAILED_LINE = "I got it, but my read didn't come together. Give me one
+        #                            more? [LOOK]"
+        #
+        # That line is BOARD-APPROVED COPY (#70, relayed #85) and it is one of the two templates
+        # the pre-fix `_THE_ASK_RE` could not see. Condition 2 closed at four of five templates
+        # because nothing could produce the fifth.
+        #
+        # PATCHED ON THE CONTROLLER, NOT IN PROD. `fail_vision` raises inside the try below
+        # because that IS the prod call site; the fork failure is a FALSY RETURN from
+        # `_await_text_verdict` rather than a raise, so the equivalent is to make that method
+        # return False for this turn. Bound to the instance, so prod code carries no test hook
+        # and `rating_handlers:1759` runs its real branch -- which is the whole point: the
+        # repair, the guard and `protect_the_ask` are all the live path.
+        if fail_fork:
+
+            async def _no_fork_verdict(*_a, **_kw):
+                return False
+
+            controller._await_text_verdict = _no_fork_verdict  # type: ignore[method-assign]
+
         # Build-loop fixture: apply the seeded occasion to the live FSM, which
         # mira_controller reads (self.fsm.occasion) when assembling the coaching
         # context. The FSM only overwrites occasion on a freshly-parsed one, so a

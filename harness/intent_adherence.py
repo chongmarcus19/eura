@@ -463,13 +463,43 @@ class IntentAdherence:
     #: as a key that happens to be absent — the distinction that hid J4 for three rounds.
     doubt_subchecks: dict[str, int] = field(default_factory=dict)
     doubt_turns: int = 0
+    #: D4 (Phase F, W3.3) — THE TWO POPULATIONS, NEVER POOLED. Condition 7 reported 12 of 16 =
+    #: 75% and the real result is the split D12 pre-registered: SCRIPTED doubt 9 of 9 clean,
+    #: ORGANIC doubt 3 of 7. A 57-point gap, and the pooled number is a description of the pack
+    #: MIX rather than of the behaviour -- fire more authored doubt packs and the rate improves
+    #: while nothing about the product changes.
+    #:
+    #: Scripted = a turn from an authored `doubt_dense_*` pack, where the doubt is a fixed line.
+    #: Organic = doubt that arose anywhere else, which is the population a real user is in.
+    doubt_turns_scripted: int = 0
+    doubt_subchecks_scripted: dict[str, int] = field(default_factory=dict)
 
-    def record_doubt(self, checks: dict[str, bool]) -> None:
+    def record_doubt(self, checks: dict[str, bool], scripted: bool = False) -> None:
         self.doubt_turns += 1
+        if scripted:
+            self.doubt_turns_scripted += 1
         for name, fired in checks.items():
             self.doubt_subchecks[name] = self.doubt_subchecks.get(name, 0) + (
                 1 if fired else 0
             )
+            if scripted:
+                self.doubt_subchecks_scripted[name] = self.doubt_subchecks_scripted.get(
+                    name, 0
+                ) + (1 if fired else 0)
+
+    @property
+    def doubt_organic(self) -> dict[str, int]:
+        """The organic arm, derived rather than tallied twice. Reported ALONGSIDE the pooled
+        figure, never instead of it: both populations are real and only their sum is
+        meaningless."""
+        out = {
+            k: v - self.doubt_subchecks_scripted.get(k, 0)
+            for k, v in self.doubt_subchecks.items()
+        }
+        # `of` rather than `turns`, matching the pooled block's own key, so a reader comparing
+        # the two arms is not also translating between two shapes.
+        out["of"] = self.doubt_turns - self.doubt_turns_scripted
+        return out
 
     def record(self, act: str, ok: bool, said: str = "", spoken: str = "") -> None:
         hit, total = self.by_act.get(act, [0, 0])
@@ -503,6 +533,17 @@ class IntentAdherence:
             "misses": list(self.misses),
             # F4 — the doubt rubric's three named arms. `of` is carried so a zero from a run
             # with no doubt turns cannot read as three clean arms.
+            # D4 — BOTH POPULATIONS, ALWAYS, and the pooled figure kept beside them rather than
+            # replaced. A pooled doubt rate is a description of the pack MIX: fire more authored
+            # doubt packs and it improves while nothing about the product changes.
+            "doubt_turns_scripted": self.doubt_turns_scripted,
+            "doubt_turns_organic": self.doubt_turns - self.doubt_turns_scripted,
+            "doubt_subchecks_scripted": (
+                {"of": self.doubt_turns_scripted, **dict(self.doubt_subchecks_scripted)}
+                if self.doubt_turns_scripted
+                else None
+            ),
+            "doubt_subchecks_organic": self.doubt_organic,
             "doubt_subchecks": (
                 {
                     "of": self.doubt_turns,
@@ -527,6 +568,7 @@ def measure(
     focal_of: Any = None,
     occasion_of: Any = None,
     slot_of: Any = None,
+    scripted_doubt: bool = False,
 ) -> IntentAdherence:
     """Roll `addressed` over a run's turns.
 
@@ -557,7 +599,8 @@ def measure(
         )
         if act == "doubt":
             out.record_doubt(
-                doubt_checks(spoken, slot_of=slot_of, previous_spoken=previous_spoken)
+                doubt_checks(spoken, slot_of=slot_of, previous_spoken=previous_spoken),
+                scripted=scripted_doubt,
             )
         previous_spoken = spoken
         if ok is None:

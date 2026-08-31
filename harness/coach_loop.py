@@ -725,6 +725,7 @@ async def run_coach_loop(
     images: dict[int, str] | None = None,
     photo_folder: str = "",
     fail_vision: bool = False,
+    fail_fork: bool = False,
     camera_mode: bool = False,
     format_checks: dict | None = None,
     out_path: Path | None = None,
@@ -878,6 +879,13 @@ async def run_coach_loop(
                 turn.format_check = dict((format_checks or {})[i])
 
             photo_args: dict[str, Any] = {}
+            # W1.6 — THE FORK FAILURE IS A TEXT-TURN INJECTION, unlike `fail_vision`. The line
+            # it produces is returned from the TEXT sync path (`rating_handlers:1759`, a falsy
+            # `_await_text_verdict`), so it is set on every turn rather than only on photo turns
+            # -- a photo pack cannot reach that branch at all, which is why the first version of
+            # this pack was the wrong shape.
+            if fail_fork:
+                photo_args["fail_fork"] = True
             if i in images:
                 turn.verdict_photo = images[i]
                 photo_args["verdict_photo"] = images[i]

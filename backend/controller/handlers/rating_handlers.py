@@ -6,6 +6,7 @@ Covers photo-based and item-based outfit scoring.
 import asyncio
 import contextlib
 import hashlib
+import re
 import logging
 from datetime import datetime
 
@@ -956,7 +957,23 @@ def _look_repair(state) -> str:
         return ""
 
 
-def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False) -> str | None:
+def _is_refusal(exc: BaseException) -> bool:
+    """Did the model DECLINE the frame, rather than fail on it? Never raises.
+
+    `ReasonerRefusal` is a subclass of `ReasonerError`, so a caller that does not know about
+    refusals keeps the old behaviour and only this predicate separates them. Matched on the type
+    where it is importable and on the type NAME otherwise, because the reasoner package is
+    optional on some paths and a missing import must read as "not a refusal" rather than raise.
+    """
+    try:
+        from services.reasoner.phases import ReasonerRefusal
+
+        return isinstance(exc, ReasonerRefusal)
+    except Exception:  # noqa: BLE001
+        return type(exc).__name__ == "ReasonerRefusal"
+
+
+def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False, refused: bool = False) -> str | None:
     """W1 — stamp what the last look gave us onto the session. Never raises.
 
     THE ONE WRITER. Both the prewarm (which swallows reasoner failures) and the synchronous
@@ -971,9 +988,10 @@ def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False) -
             has_frame=bool(getattr(state, "current_frame", None)),
             artifact=artifact,
             reasoner_failed=reasoner_failed,
+            refused=refused,
         )
         state.look_state = st.value
-        logger.info("[LOOK_STATE] %s | reasoner_failed=%s", st.value, reasoner_failed)
+        logger.info("[LOOK_STATE] %s | reasoner_failed=%s | refused=%s", st.value, reasoner_failed, refused)
         return st.value
     except Exception:  # noqa: BLE001 — an observation about the look must not cost the turn
         logger.debug("[LOOK_STATE] not recorded", exc_info=True)
@@ -994,7 +1012,82 @@ class RatingHandlersMixin:
         """
         Handle: "Rate my outfit" — explicit numerical rating request.
         """
-        return await self._rate_or_analyze_outfit(params, user_input, analysis_mode=False)
+        result = await self._rate_or_analyze_outfit(params, user_input, analysis_mode=False)
+        return await self._render_score_if_asked(result, user_input)
+
+    #: B1 (Phase F, W2.6) — the scoring call. Small, constrained, and deliberately NOT the
+    #: coaching call: it returns a number and nothing else.
+    _SCORE_PROMPT = (
+        "You are scoring an outfit out of ten for a style coach. Here is the coach's own "
+        "assessment of it:\n\n{assessment}\n\nReply with ONE INTEGER from 1 to 10 and "
+        "nothing else. 7-8 is a good outfit that works. 9-10 is exceptional. 5-6 has a real "
+        "problem. Below 5 is broken. No words, no punctuation, just the number."
+    )
+
+    #: The first integer 1-10 in the reply. NO `response_format`, and that is not a style
+    #: choice: `PersonaClient` raises NotImplementedError for it on the anthropic provider,
+    #: which is where the coaching tasks route. My first version passed
+    #: `{"type": "json_object"}`, the call raised on every turn, my own except swallowed it at
+    #: DEBUG level, and the wave came back 0/3 with nothing in the log -- a silent failure
+    #: indistinguishable from the defect it was meant to fix. Constraining a one-token answer
+    #: in the prompt and parsing leniently needs no provider feature at all.
+    _SCORE_RE = re.compile(r"\b(10|[1-9])\b")
+
+    async def _render_score_if_asked(self, result: dict, user_input: str) -> dict:
+        """B1 — HE ASKED FOR A NUMBER, SO GIVE HIM ONE. Never raises.
+
+        `rate_out_of_ten` is 0 of 3 and has been for two rounds. It is not a capability gap --
+        she returns "Solid eight" unprompted in the third-party runs -- it is a routing gap, so
+        the fix is a route rather than a prompt exemplar or a rewriter.
+
+        STRUCTURED OUTPUT, NOT A REWRITE. The coaching turn is left exactly as generated and the
+        score is PREPENDED. A rewriter would have to find somewhere in her prose to insert a
+        digit, which is the A3 trap in a new costume; a second constrained call answers the
+        closed question he actually asked and the coaching still answers the open one.
+
+        SILENT ON FAILURE. If the call fails, times out or returns something that is not a score,
+        the coaching turn ships unchanged -- exactly what happens today. A format fix must never
+        be able to cost the answer.
+        """
+        try:
+            from controller.coaching_keywords import (
+                asks_for_a_score,
+                has_a_score,
+                render_score,
+            )
+
+            text = str((result or {}).get("response") or "")
+            if not text.strip() or not asks_for_a_score(user_input):
+                return result
+            if has_a_score(text):
+                return result  # she already gave one
+        except Exception:  # noqa: BLE001 — never cost the turn
+            return result
+        try:
+            scored = await self.persona_llm.analyze_with_text_async(
+                self._SCORE_PROMPT.format(assessment=text[:1200]),
+                max_tokens=8,
+                temperature=0.0,
+            )
+            raw = str((scored or {}).get("response") or "")
+            match = self._SCORE_RE.search(raw)
+            if not match:
+                logger.warning("[B1] scoring call returned no usable number: %r", raw[:80])
+                return result
+            score = int(match.group(1))
+            line = render_score(score, following=text)
+            if not line:
+                logger.warning("[B1] score %s is out of range, shipping unchanged", score)
+                return result
+            logger.info("[B1] scored %s for an explicit rating request", score)
+            return {**result, "response": f"{line} {text}".strip()}
+        except Exception as e:  # noqa: BLE001 — the coaching turn ships unchanged
+            # WARNING, NOT DEBUG. The first version logged this at debug, the call raised on
+            # every single turn, and the wave came back 0/3 looking exactly like the original
+            # defect. A gate that fails silently is indistinguishable from a gate that never
+            # ran, which is the thing this round has booked twice.
+            logger.warning("[B1] scoring call failed, coaching turn ships unchanged: %s", e)
+            return result
 
     def _frame_hash(self, frame_data: bytes | None = None) -> str | None:
         """MD5 of frame bytes for cache keying."""
@@ -1324,7 +1417,10 @@ class RatingHandlersMixin:
             # W1 — RECORD THE FAILURE AS A STATE, not only as a log line. The swallow below is
             # still right (a prewarm miss must not cost the voice path), but swallowing it
             # SILENTLY is what made a failed read indistinguishable from a slow one.
-            _record_look_state(self.state, reasoner_failed=True)
+            # A10 — A REFUSAL IS NOT A FAILURE, and the difference decides the copy. The model
+            # looked at a dog and correctly declined; "I couldn't read it, one more?" invites a
+            # second photo of the dog, which is what 7 of 7 not-clothing runs produced.
+            _record_look_state(self.state, reasoner_failed=True, refused=_is_refusal(e))
             logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; no claim may be made: {e}")
 
     async def _await_text_verdict(self, occasion: str | None, utterance: str, weather: str | None = None) -> bool:
@@ -1343,7 +1439,7 @@ class RatingHandlersMixin:
         try:
             return await self._compute_and_store_verdict(occasion, utterance, weather, stage="text_sync")
         except Exception as e:
-            _record_look_state(self.state, reasoner_failed=True)
+            _record_look_state(self.state, reasoner_failed=True, refused=_is_refusal(e))
             logger.warning(f"[REASONER_TEXT] stage=text_sync | FAILED; the turn reports the failure: {e}")
             return False
 
@@ -1725,6 +1821,54 @@ class RatingHandlersMixin:
                     logger.info("Parallel Case B: warm partial read (deep scoring in background)")
                     return await self._camera_partial_read_warm(user_input, occasion, analysis_mode)
 
+            # === A READ IS IN FLIGHT: BRIDGE, DO NOT GUESS (Phase F, W3.4) ===
+            #
+            # RULED BY MARCUS AT BOARD #94, and the causal chain was verified end to end before
+            # this was written rather than reasoned from the branch names:
+            #
+            #   photo_flat_garment has no camera_mode  -> camera_active is False
+            #   -> the parallel block above never runs -> no Case A, no Case B, no bridge
+            #   -> falls to the sequential path        -> modality defaults to "voice"
+            #   -> `_text_fork` is False               -> the turn does NOT wait for the read
+            #   -> she answers with nothing, and the read lands ~10s later
+            #
+            # Three independent runs of that pack: verdict_active False at prompt build,
+            # reasoner_ms ~10s, spoke ~7-10s. She is not ignoring the puffer jacket in the
+            # artifact; she has not been shown it yet. No prompt can fix a turn whose
+            # information is not in the prompt, which is what three prompt passes established.
+            #
+            # AND THIS IS PROD-SHAPED, NOT A HARNESS ARTIFACT. Voice is the product, and the
+            # voice branch is the one that does not wait.
+            #
+            # THE FIX IS ROUTING, NOT WAITING. Ten seconds of dead air bought to clean up a
+            # measurement would be a product regression. She already has the right move for
+            # this exact case -- `_camera_partial_read_warm`, a template bridge with no LLM
+            # call -- and it was simply unreachable without `camera_active`. So the bridge is
+            # reached on the state that actually matters: a frame is in hand and no read for
+            # THAT frame has come back. `_evidence_is_pending` is that predicate, written in
+            # Phase E for this distinction, and it costs two hash comparisons.
+            #
+            # SAFE TO RETURN EARLY BECAUSE THE READ IS ALREADY RUNNING. `_evidence_is_pending`
+            # is true only when a frame is in hand and unanswered; the reasoner that will
+            # answer it was started upstream, which is why `reasoner_ms` is populated on these
+            # very turns. The bridge hands the user a beat and the next turn delivers the read.
+            #
+            # THE TEXT DOOR IS UNTOUCHED. It waits by design (board #488) and reports the
+            # failure when the fork does not come back; bridging there would replace a real
+            # answer with a holding line.
+            if self.modality != "text" and self._read_is_in_flight():
+                logger.info("[A2] read in flight — bridging rather than answering blind")
+                if (
+                    not user_provided_occasion
+                    and self.fsm is not None
+                    and not self.fsm.in_session_state.get("rating_occasion_asked")
+                ):
+                    # Occasion unknown: ask about the OCCASION, which the photo cannot answer
+                    # and which is a legitimate question on any turn. Never about the garment.
+                    self.fsm.in_session_state["rating_occasion_asked"] = True
+                    return await self._ask_rating_occasion_gate(user_input, params, analysis_mode)
+                return await self._camera_partial_read_warm(user_input, occasion, analysis_mode)
+
             # === SEQUENTIAL FALLBACK (Voice Mode with frame, rare) + THE TEXT DOOR ===
             _prod_score = score_outfit_from_photo(
                 image_data=self._compress_frame_for_vision(),
@@ -1832,6 +1976,28 @@ class RatingHandlersMixin:
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
 
+    def _read_is_in_flight(self) -> bool:
+        """A frame is in hand and no read for THAT frame has come back yet. Never raises.
+
+        Delegates to `MiraController._evidence_is_pending`, which was written in Phase E for
+        exactly this distinction and is the one implementation of it. Falls back to the same two
+        hash comparisons when the controller method is unavailable, so a mixin used outside the
+        full controller still answers rather than raising.
+        """
+        try:
+            pending = getattr(self, "_evidence_is_pending", None)
+            if callable(pending):
+                return bool(pending())
+            state = getattr(self, "state", None)
+            if state is None or not getattr(state, "current_frame", None):
+                return False
+            verdict_hash = getattr(state, "get_verdict_frame_hash", lambda: None)()
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            return not (verdict_hash and frame_hash and verdict_hash == frame_hash)
+        except Exception:  # noqa: BLE001 — a routing predicate must not cost the turn
+            logger.debug("A2: read-in-flight check unavailable", exc_info=True)
+            return False
+
     async def _camera_partial_read_warm(self, user_input: str, occasion: str, analysis_mode: bool) -> dict:
         """Case B: occasion is known. Return a warm transition phrase
         immediately (~0ms). NO LLM call — this is a bridge, not a coaching
@@ -1845,12 +2011,24 @@ class RatingHandlersMixin:
         """
         import random
 
-        templates = [
-            f"Got it, {occasion}. Let me take a closer look.",
-            f"Okay, {occasion}. Give me a sec.",
-            f"Alright, {occasion} — let me look at this.",
-            f"{occasion.capitalize()}, nice. One sec.",
-        ]
+        # NEUTRAL SET WHEN THE OCCASION IS NOT HIS. `_resolve_occasion` falls back to "casual",
+        # which is NOT a user signal -- rendering it produces "Got it, casual." on a turn where
+        # he never said that, which is the bridge telling him something about himself that he
+        # did not say. The read-in-flight route reaches this on turns with no occasion at all.
+        if not occasion or occasion in ("casual", "nothing specific"):
+            templates = [
+                "Let me take a closer look.",
+                "One sec, looking at this now.",
+                "Give me a second with this.",
+                "Hang on — looking.",
+            ]
+        else:
+            templates = [
+                f"Got it, {occasion}. Let me take a closer look.",
+                f"Okay, {occasion}. Give me a sec.",
+                f"Alright, {occasion} — let me look at this.",
+                f"{occasion.capitalize()}, nice. One sec.",
+            ]
         response_text = random.choice(templates)
 
         self.state.set_flow(ConversationFlow.RATING)

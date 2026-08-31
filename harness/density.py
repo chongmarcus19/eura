@@ -68,6 +68,23 @@ CAPS: dict[str, int] = {
     # THE CAP DOES NOT ADDRESS THE ACTUAL FINDING. Commerce p90 ran 42, 47, 48, 52, 59 across
     # five runs of the same intent. A 17-word spread is a CONSISTENCY problem, not a length
     # one, and no cap fixes it. Open into Phase F.
+    #
+    # D2 (Phase F, W3.3) — RE-DERIVE OR RESTATE, and it is RESTATED. The plan asks for a
+    # re-derivation on >=20 commerce turns or an explicit statement that 50 remains provisional.
+    # The Phase E wave carried FOUR commerce turns and the Phase F waves have added a handful;
+    # there is no n=20 to re-derive on without firing a wave whose only purpose is this number,
+    # which is not worth a wave.
+    #
+    # So: 50 STANDS, STILL PROVISIONAL, STILL FITTED TO FIVE POINTS FROM ONE WAVE, and it has
+    # now been carried through two rounds on that basis. Nothing in Phase F depends on it: it is
+    # reported with its denominator and no condition gates on it.
+    #
+    # AND THE SPREAD IS THE FINDING, RESTATED CORRECTLY. Measured on the four commerce turns of
+    # the wave-3 box run it is 27 words, not 17, and 23 within `shop_cam_cheaper` alone --
+    # corrected at board #86 rather than repeated. Phase F went further: the real inconsistency
+    # is the PRODUCT SET, not the caption. Identical photo and query one run apart returned five
+    # Broncos hoodies in one run and slogan tees, hiking shoes and slide sandals in the other.
+    # A word cap says nothing about that, which is why A7 gates the category instead.
     "commerce": 50,
 }
 

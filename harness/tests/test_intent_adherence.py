@@ -545,3 +545,60 @@ class TestTheReaffirmationsPhaseDMissed:
             previous_spoken="That jacket's doing a lot and the black tee underneath is right.",
         )
         assert not checks["reaffirmed"]
+
+
+class TestD4TheTwoDoubtPopulations:
+    """Condition 7 reported 12 of 16 = 75%. The real result is the split D12 pre-registered:
+    SCRIPTED doubt 9 of 9 clean, ORGANIC doubt 3 of 7. A 57-point gap.
+
+    A pooled doubt rate is a description of the pack MIX, not of the behaviour: fire more
+    authored doubt packs and it improves while nothing about the product changes.
+    """
+
+    def _card(self, scripted: bool):
+        out = _ia.IntentAdherence()
+        out.record_doubt({"reaffirmed": True}, scripted=scripted)
+        out.record_doubt({"reaffirmed": False}, scripted=scripted)
+        return out
+
+    def test_scripted_turns_land_in_both_the_pooled_and_the_scripted_tally(self):
+        out = self._card(scripted=True)
+        assert out.doubt_turns == 2
+        assert out.doubt_turns_scripted == 2
+        assert out.doubt_organic["of"] == 0
+
+    def test_organic_turns_are_derived_and_never_double_counted(self):
+        out = self._card(scripted=False)
+        assert out.doubt_turns == 2
+        assert out.doubt_turns_scripted == 0
+        assert out.doubt_organic["of"] == 2
+        assert out.doubt_organic["reaffirmed"] == 1
+
+    def test_a_mixed_run_separates_them(self):
+        out = _ia.IntentAdherence()
+        out.record_doubt({"reaffirmed": True}, scripted=True)
+        out.record_doubt({"reaffirmed": True}, scripted=False)
+        out.record_doubt({"reaffirmed": False}, scripted=False)
+        d = out.to_dict()
+        assert d["doubt_subchecks"]["of"] == 3
+        assert d["doubt_turns_scripted"] == 1
+        assert d["doubt_turns_organic"] == 2
+        assert d["doubt_subchecks_scripted"]["reaffirmed"] == 1
+        assert d["doubt_subchecks_organic"]["reaffirmed"] == 1
+        # Same key in all three blocks, so the arms read side by side without translation.
+        assert d["doubt_subchecks_scripted"]["of"] == 1
+        assert d["doubt_subchecks_organic"]["of"] == 2
+
+    def test_the_pooled_figure_survives_beside_them(self):
+        """Both populations are real and only their SUM is meaningless, so the pooled number is
+        kept rather than replaced -- a reader comparing against Phase E needs it."""
+        d = self._card(scripted=True).to_dict()
+        assert d["doubt_subchecks"]["of"] == 2
+        assert d["doubt_subchecks"]["reaffirmed"] == 1
+
+    def test_the_default_is_organic(self):
+        """A caller that does not know about the split reports the arm a real user is in,
+        rather than silently crediting everything as scripted."""
+        out = _ia.IntentAdherence()
+        out.record_doubt({"reaffirmed": False})
+        assert out.doubt_turns_scripted == 0

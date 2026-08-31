@@ -101,18 +101,40 @@ class TestThePackContractForTheFlag:
             f"pack looks like it is testing the prod door when it is testing nothing"
         )
 
-    def test_the_phase_d_photo_packs_did_not_move(self):
-        """Named individually. A regression here invalidates the baseline, silently."""
+    def test_the_photo_packs_moved_to_the_prod_door_on_purpose(self):
+        """THE GUARD INVERTED BY RULING, NOT DELETED (Phase F, board #94).
+
+        This asserted the opposite until 2026-08-31: that no `photo_*` pack had moved to the
+        prod frame door, because every number they produced was measured on the other seam and
+        moving them mid-round would break the round's comparisons silently. Its own message said
+        the way out -- *if this is deliberate, say so at a wave boundary and re-baseline on
+        purpose*. That is what happened, so the ruling is recorded here rather than the guard
+        being removed.
+
+        MARCUS'S RULING: the closing wave measures behaviour through the door PROD uses. The
+        Phase D baseline was taken through a door TestFlight does not have, which makes it a
+        measurement artifact rather than a number worth preserving.
+
+        WHY IT MATTERED, and it is the finding that produced the ruling. `camera_active` gates
+        the entire parallel block in `_rate_or_analyze_outfit` -- Case A's occasion ask, Case B's
+        warm bridge, the whole thing. With the flag off, a photo turn falls to the sequential
+        path, `modality` defaults to voice, `_text_fork` is False, and the turn does not wait for
+        the read. Three runs of `photo_flat_garment`: `verdict_active` False at prompt build,
+        `reasoner_ms` ~10s, spoke ~7-10s. She answered before she had been shown anything, and
+        no prompt can fix that.
+
+        SO THE GUARD STILL GUARDS, in the other direction: a photo pack that quietly drops back
+        to the old seam is now the regression, and it would be just as invisible.
+        """
         baseline = [
             n for n, s in PACKS.items() if s.get("images") and n.startswith("photo_")
         ]
         assert baseline, (
             "no photo_* packs found — the guard is looking at the wrong thing"
         )
-        moved = [n for n in baseline if PACKS[n].get("camera_mode")]
-        assert not moved, (
-            f"these Phase D photo packs now use the prod frame door: {moved}. Every number "
-            f"they produced was measured on the other seam; moving them mid-round means the "
-            f"round's comparisons no longer hold. If this is deliberate, say so at a wave "
-            f"boundary and re-baseline on purpose."
+        stale = [n for n in baseline if not PACKS[n].get("camera_mode")]
+        assert not stale, (
+            f"these photo packs are still on the old frame door: {stale}. Ruled at board #94 — "
+            f"the closing wave measures behaviour through the door prod uses. A pack left on "
+            f"the seam measures the seam and the number will read as a behaviour result."
         )

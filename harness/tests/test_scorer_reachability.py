@@ -87,6 +87,14 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "behind -- registered because a NEW instrument that never joins this table is how the "
         "last two stayed invisible, not because this one is fragile in the same way.",
     ),
+    "addressing": (
+        (PHOTO, TEXT),
+        "W0.3 -- register entry 11's instrument, the only one that reads output as an utterance. "
+        "Pure-harness like image_consumption, so it has no import swallow to go dark behind, and "
+        "registered for the same reason that one is: a new instrument that never joins this "
+        "table is how the last two stayed invisible. TEXT as well as PHOTO, because the leak "
+        "shapes cluster on multi-part instructions and nothing makes those photo-only.",
+    ),
     "rule_31_arms_live": (
         (PHOTO,),
         "per-arm liveness for condition 12. Photo-class only: the text fixture predates the "
@@ -108,6 +116,7 @@ INSTRUMENT_ONLY: dict[str, tuple[str, str]] = {
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
+    "addressing": (TEXT, "turns_measured"),
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
@@ -364,6 +373,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             "grounding",
             "directness",
             "image_consumption",
+            # W0.3 — `addressing` renders its own block in `CoachScorecard.render`, including
+            # the leaking sentences themselves. A count alone would not be readable: the whole
+            # finding is WHAT was said and to whom, and a reader who cannot see the sentence
+            # cannot hand-read the flag, which R7 requires of every rate.
+            "addressing",
         }
         assert has_own_block or field_name in self.PROJECTED, (
             f"`{field_name}` is required non-null by this file and nothing here says whether a "

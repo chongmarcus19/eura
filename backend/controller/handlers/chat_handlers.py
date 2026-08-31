@@ -515,6 +515,204 @@ def _clean_shop_query(text: str) -> str:
     return candidate or stripped
 
 
+#: Tokens that carry no target: purchase questions, determiners, pronouns and generic quantity
+#: words -- everything a request can be made of WITHOUT naming what it is for.
+#:
+#: THE CLOSED CLASS, NOT THE OPEN ONE. Asking "does this utterance name a target" means
+#: enumerating every brand, fabric and occasion there is, which is the open set this codebase has
+#: twice written and twice deleted. Asking "is it made only of these" is finite, and its failure
+#: mode is the safe one: an unknown word reads as a target and the search proceeds.
+_NAMES_NOTHING = {
+    "what",
+    "whats",
+    "which",
+    "who",
+    "how",
+    "why",
+    "where",
+    "when",
+    "would",
+    "will",
+    "should",
+    "could",
+    "can",
+    "do",
+    "does",
+    "did",
+    "is",
+    "are",
+    "am",
+    "was",
+    "were",
+    "be",
+    "been",
+    "i",
+    "id",
+    "im",
+    "ive",
+    "me",
+    "my",
+    "we",
+    "us",
+    "you",
+    "your",
+    "it",
+    "its",
+    "this",
+    "that",
+    "these",
+    "those",
+    "them",
+    "they",
+    "there",
+    "here",
+    "a",
+    "an",
+    "the",
+    "to",
+    "of",
+    "for",
+    "and",
+    "or",
+    "but",
+    "so",
+    "if",
+    "then",
+    "need",
+    "needs",
+    "want",
+    "wants",
+    "get",
+    "getting",
+    "buy",
+    "buying",
+    "purchase",
+    "shop",
+    "shopping",
+    "look",
+    "looking",
+    "find",
+    "show",
+    "give",
+    "pull",
+    "some",
+    "any",
+    "more",
+    "else",
+    "next",
+    "new",
+    "one",
+    "ones",
+    "thing",
+    "things",
+    "stuff",
+    "something",
+    "anything",
+    "everything",
+    "please",
+    "ok",
+    "okay",
+    "yeah",
+    "yes",
+    "no",
+    "actually",
+    "maybe",
+    "just",
+    "really",
+    "much",
+    "many",
+    "at",
+    "in",
+    "on",
+    "with",
+    "about",
+}
+
+_NAMES_NOTHING_RE = re.compile(r"[a-z']+")
+
+
+def _drop_wrong_category(products, query: str) -> list:
+    """A7(ii) — the results must be the KIND of thing he asked for. Never raises.
+
+    `shop_cam_cheaper`, one run apart on an identical photo and query: five Broncos hoodies in
+    one run, and in the other *Same Gender Since Birth*, *340 Wife Lovers — 3 Pack*, *Revenge
+    Tees*, HIKING SHOES and SLIDE SANDALS. Footwear returned for a hoodie query. The only reason
+    that did not ship is that Eura noticed and said so.
+
+    SAME PREDICATE AS THE CARD GATE. `category_matches` is A8's, and A8 and A7(ii) are one defect
+    on two surfaces -- a card showing shoelaces for "white sneakers" and a product list showing
+    sandals for a hoodie are both right-words-wrong-object. One rule so the card strip and the
+    narration cannot disagree about what a hoodie is.
+
+    Fails open per product: an unclassifiable title is kept, because suppressing what we cannot
+    categorise shrinks the catalogue to the words in `garment_vocab`.
+    """
+    try:
+        from services.mart.reference_card import category_matches
+
+        kept, dropped = [], []
+        for p in products or []:
+            title = str((p or {}).get("title") or (p or {}).get("name") or "")
+            if title and not category_matches(query, title):
+                dropped.append(title[:60])
+                continue
+            kept.append(p)
+        if dropped:
+            logger.info("[A7] dropped %d off-category result(s) for %r: %s", len(dropped), query, dropped)
+        return kept
+    except Exception:  # noqa: BLE001 — a filter must never cost the search
+        return list(products or [])
+
+
+def _referent_is_resolved(
+    user_input: str,
+    *,
+    held_read: str = "",
+    prior_query: str | None = None,
+    extracted_item: str = "",
+) -> bool:
+    """Is there a real target for this search, or did the classifier guess one?
+
+    Returns True on any of three groundings and False only when all three are absent. FAILS
+    OPEN BY CONSTRUCTION: a search with a shaky referent is a worse product than a search with
+    a good one, but a VETOED search the user actually wanted is worse than both, so every
+    ambiguous case resolves to True and only the fully-ungrounded turn is stopped.
+
+    `extract_item_phrases` is reused rather than a garment word list being written here -- the
+    round's second constraint, and the reason `_is_searchable` stopped being one.
+    """
+    if held_read:
+        return True  # she is looking at it
+    if prior_query and str(prior_query).strip():
+        return True  # an adjustment of a search he already asked for
+    # THE CLASSIFIER'S OWN EXTRACTION COUNTS, and leaving it out broke four tests immediately:
+    # "find me some" with item="boots" is a VAD-truncated utterance whose referent the
+    # classifier resolved correctly from context. Reading only the utterance calls that
+    # ungrounded and deflects a request the engine answers well -- the same shape as the
+    # garment-noun gate board id 8 P5 deleted, arrived at from a different direction.
+    if extracted_item and str(extracted_item).strip():
+        return True
+    try:
+        from controller.item_state import extract_item_phrases
+
+        if extract_item_phrases(user_input or ""):
+            return True  # he named a garment on this turn
+    except Exception:  # noqa: BLE001 — a missing extractor must not veto a real search
+        return True
+    # A GARMENT NOUN IS NOT THE ONLY WAY TO NAME A TARGET, and the first version of this veto
+    # forgot it and re-created a defect the board had already fixed: "find me some Sporty and
+    # Rich items" carries no garment noun and is a perfectly clear request, and board id 8 P5
+    # deleted a hand-maintained garment-noun gate for deflecting exactly that shape.
+    #
+    # `_is_searchable` is not the discriminator either -- it is a FILLER floor and passes "what
+    # would i need to buy" as readily as the brand request, because both are fluent. So the test
+    # is the CLOSED class rather than the open one, the same shape the A2 rule uses: a turn names
+    # nothing when every token is a purchase question or a function word. A brand, a colour, a
+    # material, an occasion or a garment all survive the strip and all resolve.
+    residue = [w for w in _NAMES_NOTHING_RE.findall((user_input or "").lower()) if w not in _NAMES_NOTHING]
+    return bool(residue)
+
+
 def _is_searchable(query: str) -> bool:
     """Is there anything here worth sending to the engine?
 
@@ -1914,6 +2112,12 @@ Top colors: {color_summary}.
                 recent_user_text(user_input, getattr(state, "conversation_history", None)),
                 gender=gender,
                 recent_card_images=getattr(state, "recent_card_images", None),
+                # A4 (W1.5) — THE VERIFIED REGISTER. A card is a buy-link, so a garment he
+                # already has must not get one: `exploration` T4 carded the denim jacket in
+                # his own closet. `owns` is the flat verified list from `state_summary`; the
+                # HEDGED and UNSPOKEN registers are deliberately NOT passed, because a heard
+                # item at 0.6 confidence is not something we should refuse to show him.
+                owned_items=self._verified_owned_items(),
             )
             # REMEMBER WHAT HE SAW. Written here rather than inside the resolver because the
             # resolver is a pure function of one reply and the memory is a property of the
@@ -1965,6 +2169,30 @@ Top colors: {color_summary}.
 
             return card_outcomes()
         except Exception:
+            return []
+
+    def _verified_owned_items(self) -> list:
+        """The VERIFIED register — garments he actually has. Never raises.
+
+        A4's card gate reads this. My first version took it from
+        `state.conversation_state["summary"]["owns"]`, which is a TRANSCRIPT field and NOT an
+        attribute of `SessionState` at all, so it resolved to None on almost every turn and the
+        gate was inert. It fired exactly once in the validation wave and looked like it worked,
+        which is the kind of intermittent pass that is worse than a clean failure.
+
+        `state_summary(self._item_states())` is the call `mira_controller` already makes and the
+        one the harness renders its STATE line from.
+
+        `owns` ONLY. `owns_hedged` and `owns_unspoken` are deliberately excluded: refusing to
+        show a man a jacket because we half-heard him mention one at 0.6 confidence is worse
+        than the defect being fixed.
+        """
+        try:
+            from controller import item_state as _items
+
+            return list(_items.state_summary(self._item_states()).get("owns") or [])
+        except Exception:  # noqa: BLE001 — a card gate must never cost the turn
+            logger.debug("A4: verified owned items unavailable", exc_info=True)
             return []
 
     def _query_from_held_read(self) -> str:
@@ -2152,6 +2380,58 @@ Top colors: {color_summary}.
                 "data": None,
             }
 
+        # A3 (Phase F, W1.3) — NO PRODUCTS ON AN UNRESOLVED REFERENT.
+        #
+        # `recreate_the_look` T3. She says, in the same turn:
+        #
+        #   "Honestly, I don't know which look you're referencing yet. You never landed on one."
+        #
+        # FIVE SWEATERS SHIP. She states the visual target is unresolved while retrieval acts as
+        # though it holds a valid query. Whatever those products are, they cannot be answering a
+        # question that was never resolved -- and the money is real.
+        #
+        # THE VETO READS RESOLUTION STATE, NOT HER WORDS. A detector that greps her own reply for
+        # "I don't know" is a phrase list, which this round forbids and which would also fire on
+        # "I don't know if the boots work". The question asked here is where the query CAME FROM:
+        #
+        #   held read     both frame hashes present and equal -- she is looking at the thing
+        #   his utterance he named a garment on this turn
+        #   prior query   an adjustment ("cheaper", "in olive") of a search he already asked for
+        #   inferred      none of the above; the classifier guessed from ambient context
+        #
+        # Only the last is vetoed. `shop_cam_source_it` resolves from the observation and still
+        # returns five -- it is the negative fixture, and the A0 fix that took products 0 -> 5 is
+        # not regressed. `recreate_the_look` resolves from nothing and returns zero.
+        # PLACED AFTER BOTH SEARCHABILITY GATES, and the placement is the correction. The first
+        # version sat in front of them and stole every turn the existing deflection already
+        # handled -- eight tests, board-approved copy replaced by mine. This veto is for the
+        # OTHER case: a query that IS searchable and is grounded in nothing, which is
+        # `recreate_the_look` T3 exactly. The classifier produced a fluent "sweater" from
+        # ambient context and five sweaters shipped.
+        if not _referent_is_resolved(
+            user_input,
+            # getattr, because the existing held-read call sits behind a searchability guard
+            # that these paths do not reach and several test doubles are SimpleNamespaces
+            # without the method. A gate must not require more of `self` than the code it
+            # guards.
+            held_read=(self._query_from_held_read() if hasattr(self, "_query_from_held_read") else ""),
+            prior_query=getattr(self.state, "last_shop_query", None),
+            extracted_item=raw_query,
+        ):
+            logger.info(
+                "shop_for_item: VETOED — no resolved referent (utterance=%r inferred=%r)",
+                user_input[:120],
+                query,
+            )
+            self.state.shop_awaiting_item = True
+            return {
+                "response": (
+                    "I need to know what we're actually going for first. "
+                    "Tell me the piece or show me the look, and I'll pull options."
+                ),
+                "data": None,
+            }
+
         # Board R4 P3 — translate an aesthetic ("gorpcore") into concrete product vocabulary
         # ("technical shell jacket") before the search fires. The aesthetic word survives only in
         # the raw utterance (the classifier collapses it out of `item`), so read user_input here.
@@ -2281,6 +2561,7 @@ Top colors: {color_summary}.
                 # Re-add as async/fire-and-forget when the sidecar card surface lands.
                 resolve_links=False,
             )
+            products = _drop_wrong_category(products, query)
             logger.info(
                 "shop_for_item: recommend_products %dms, %d results for %r",
                 round((time.monotonic() - _t0) * 1000),

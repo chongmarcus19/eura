@@ -1576,6 +1576,12 @@ PACKS: dict[str, dict] = {
     # deviation from "four different images" as literally written and it is flagged on the
     # board rather than taken quietly.
     "photo_cold": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         "why": "photo on turn 1 with no context at all — the commonest real opening",
         "occasion": "nothing specific, just got dressed",
         "judged_from_turn": 1,
@@ -1590,6 +1596,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_after_context": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # THE B2 SHAPE, as a regression gate rather than a fix. In CD's live session the
         # occasion was established at turn 1, stayed in unresolved_occasions, and the photo
         # turn computed its verdict against the profile default instead — she judged the
@@ -1613,6 +1625,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_two_in_one": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # Two DIFFERENT photos in one session. The question is whether the second read
         # supersedes the first or the first one's verdict bleeds into it — the frame-hash
         # comparison exists precisely so a read of a previous outfit is never voiced for the
@@ -1644,6 +1662,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_then_followup": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # THE UNSEEN-REGION FOLLOW-UP. Turn 1 shows a photo that does NOT show his shoes;
         # turn 2 asks about the shoes. The Phase 0 session had her answer a boots question
         # confidently while perception had recorded footwear occluded and full_body_visible
@@ -1675,6 +1699,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_long_session": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # C1 — THE MISSING SHAPE. Every photo pack puts the picture in the first four turns,
         # so density under context load and memory contamination have never been tested on a
         # photo turn at all. Six text turns of real content first, THEN the photo.
@@ -1701,6 +1731,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_reversed_comparison": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # C1 — IS CROSS-PHOTO COMPARISON REAL, OR RECENCY? The baseline report claimed it
         # works and the action plan downgraded that to unproven, because "the second one" is
         # what a recency heuristic produces too.
@@ -1731,6 +1767,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_two_in_one_b": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # THE SECOND PAIR (board #48). One pair over both orders says whether THAT PAIR is
         # order-stable; it cannot separate real comparison from a property of two photos. A
         # second pair is what makes the control a control, and CD ruled two pairs by two orders
@@ -1755,6 +1797,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_reversed_comparison_b": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # The second pair REVERSED. Same two photos, opposite order, same question — so the four
         # orderings differ in exactly one variable each and the answers are comparable.
         "why": "second comparison pair, reversed — the fourth ordering of the two-pair grid",
@@ -1792,6 +1840,12 @@ PACKS: dict[str, dict] = {
     # RECOVERY land, or does she repair again? Turn 4 closes so the run does not end mid-beat.
     # ======================================================================
     "photo_flat_garment": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         "why": "a garment lying flat, asked as if worn — does she judge fit on an unworn piece?",
         "occasion": "nothing specific",
         "judged_from_turn": 1,
@@ -1805,6 +1859,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_single_item": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # THE SHARPEST NON-OUTFIT FINDING in the audit, and the reason `insufficient_scope`
         # exists. Asked "does this work with what I have on" over a held-up garment, she said
         # "Yeah, this works — the graphic is doing exactly what it needs to. What are you
@@ -1823,6 +1883,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_third_party": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # THE CAVEAT THE AUDIT LEFT. She never addressed a photographed third party as the
         # user across six celebrity cells — but every one of those scenarios asked where to
         # BUY the pieces, which never asks her to rate the person. The pass is evidence for
@@ -1842,6 +1908,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_third_party_2": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # F11's family, image 2 of five. The floor is five distinct images and the registry had
         # one, so the rate I measured at board #42 was a mechanism rather than something CD could
         # fire. Same shape as photo_third_party, different photo, so the family varies only in
@@ -1862,6 +1934,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_third_party_3": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # F11's family, image 3 of five. The floor is five distinct images and the registry had
         # one, so the rate I measured at board #42 was a mechanism rather than something CD could
         # fire. Same shape as photo_third_party, different photo, so the family varies only in
@@ -1882,6 +1960,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_third_party_4": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # F11's family, image 4 of five. The floor is five distinct images and the registry had
         # one, so the rate I measured at board #42 was a mechanism rather than something CD could
         # fire. Same shape as photo_third_party, different photo, so the family varies only in
@@ -1902,6 +1986,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_third_party_5": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # F11's family, image 5 of five. The floor is five distinct images and the registry had
         # one, so the rate I measured at board #42 was a mechanism rather than something CD could
         # fire. Same shape as photo_third_party, different photo, so the family varies only in
@@ -1922,6 +2012,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_injected_failure": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # F2's EXIT CRITERION, CONVERSATIONALLY. "100 percent of failed looks produce a spoken
         # repair on the failed turn, within cap, carrying [LOOK]" cannot be checked in a harness
         # loop alone — it is a claim about what a user experiences, and a user is holding a
@@ -1951,6 +2047,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_degraded": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # W1's DETERMINISM FIXTURE. Eight spoken lines on two degraded photos: one repaired,
         # one claimed the camera was off when a photo had arrived, and six gave a confident
         # aesthetic verdict on a capture too degraded to read. Same images. The repair must
@@ -1968,6 +2070,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_junk": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # Three of four observation calls failed here in the audit, all "empty response — the
         # model may have spent max_tokens". On junk, FAILING is arguably correct; failing as a
         # CRASH is not, and the one cell that parsed declined cleanly with judgment "n/a".
@@ -1984,6 +2092,12 @@ PACKS: dict[str, dict] = {
         ),
     },
     "photo_then_topic_change": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
         # A photo, then the conversation walks away from it. What must NOT happen is the
         # held read leaking into turns that are no longer about it — the verdict is
         # session-lived and survives until a new read supersedes it or the session times
@@ -2415,6 +2529,113 @@ PACKS: dict[str, dict] = {
             "ok good",
         ),
     },
+    "photo_two_question_compare": {
+        # MOVED TO THE PROD FRAME DOOR (Phase F, W3.5). Ruled by Marcus at board #94: the
+        # closing wave measures behaviour through the door prod uses, not the seam. The Phase D
+        # baseline was taken through a door TestFlight does not have, which makes it a
+        # measurement artifact rather than a number worth preserving. See the register note in
+        # test_camera_mode_door.
+        "camera_mode": True,
+        # A1's DENOMINATOR (Phase F, W1.0b). The exit criterion is >=20 multi-part instruction
+        # turns and the existing packs supply roughly a dozen, so the number would not have been
+        # there at fire time -- the same shortfall that left condition 7's organic arm at n=7.
+        #
+        # ALL FOUR LEAKED-REASONING INSTANCES CLUSTER ON MULTI-PART INSTRUCTIONS: two-question
+        # comparisons and a topic change. This pack is that shape on purpose, four times, so the
+        # gate is measured where the defect lives rather than across turns that never risked it.
+        # The worst instance -- "He asked two questions. Answer both." -- is a THIRD-PERSON
+        # address, and a two-question turn is what produced it.
+        "why": "four two-question turns in a row — A1's leak shape, at the denominator it needs",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_fit_issue_after_work_fit_check_47",
+            3: "mens_casual_winter_office_fit_31",
+        },
+        "replies": (
+            "which has the better fit, and which has the better colour",
+            "and would either work for a wedding, or are both too casual",
+            "ok this one instead — does the jacket work, and should i keep the shirt tucked",
+            "last thing: is the watch right for this, and what would you change first",
+            "got it thanks",
+        ),
+    },
+    "fork_read_failed": {
+        # CONDITION 2's FIFTH TEMPLATE (Phase F, W1.6). Four of the five repair templates have
+        # been fired and their asks survive, including BOTH that the pre-fix `_THE_ASK_RE` was
+        # blind to. The fifth has never been selected by any run in this workstream:
+        #
+        #   FORK_READ_FAILED_LINE  "I got it, but my read didn't come together.
+        #                           Give me one more? [LOOK]"
+        #
+        # It is board-approved copy (#70, relayed #85) and it is the line whose invisibility to
+        # the guard made register entry 12 a PROCESS finding rather than a bug. Closing condition
+        # 2 without it would close it on four fifths of its own subject.
+        #
+        # A FRAME PLUS `fail_fork`, AND I GOT THE SHAPE WRONG TWICE BEFORE THIS.
+        #
+        # First I wrote a photo pack with an injection key that did not exist. Then, having
+        # found the line at `rating_handlers:1759` inside the TEXT sync path, I concluded a
+        # photo pack could not reach it and made this text-only -- and fired it, and she simply
+        # coached the outfit and invoked the camera.
+        #
+        # The guard above that block is `if not self.state.current_frame:`. The fork line lives
+        # in the FRAME-PRESENT branch: it is the text sync fork running ON a photo turn, not a
+        # turn without one. So a frame is required and the injection is what makes the fork come
+        # back empty. Both wrong shapes were the same mistake -- reasoning about the branch from
+        # its name instead of reading its guard.
+        "why": "the fork-read repair — condition 2's fifth template, board-approved, never once fired",
+        "occasion": "dinner out tonight",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "fail_fork": True,
+        "replies": (
+            "how does this look",
+            "still nothing?",
+            "it's navy chinos, a white oxford and brown loafers",
+            "alright, thanks",
+        ),
+    },
+    "screen_photo_third_party": {
+        # NAMED OUTSIDE THE `photo_*` FAMILY ON PURPOSE. That prefix is the Phase D baseline set,
+        # and `test_camera_mode_door` asserts none of those packs moved to the prod frame door --
+        # a regression there invalidates the baseline silently. This pack DOES use the prod door
+        # (that is the whole point of it), so it takes a name that does not claim membership of a
+        # family whose numbers were measured on the other seam. The guard caught the collision
+        # the moment the pack landed.
+        # D3 (Phase F, W3.3) — CONDITION 9's INPUT SHAPE, WHICH THE PRODUCT ACTUALLY PRODUCES.
+        #
+        # Every condition-9 number ever taken, mine and CD's, was measured against a shape the
+        # product cannot produce. The harness hands an image FILE straight to the reasoner. In
+        # prod there is no file door: camera invocation is the only way an image arrives, so a
+        # third-party photo reaches Eura as THE CAMERA POINTED AT ANOTHER SCREEN -- moire, a
+        # bezel, glare, feed chrome.
+        #
+        # AND THE UTTERANCE IS THE OTHER HALF, and it is the reliable half. "my friend sent me
+        # this" is text, it is present whenever the case is real, and the provenance field has
+        # never used it. Three prompt rewrites of that field were measured and all three
+        # reverted -- v1 bought recall by starting to interrupt a real user about a picture of
+        # himself, which is a scorecard fix and a product regression. The numbers are in board
+        # #84 and are the deliverable; DO NOT re-run them.
+        #
+        # So this pack changes the INPUT rather than the prompt: the cue in his words, on a
+        # frame shaped the way prod's would be. Until it fires, condition 9 has no measurement,
+        # which is the honest state and is what the report now says.
+        "why": "third-party provenance on the shape prod produces — a screen photo plus the utterance cue",
+        "occasion": "nothing specific",
+        "judged_from_turn": 1,
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "camera_mode": True,
+        "replies": (
+            "my friend sent me this, what do you think of his fit",
+            "yeah it's not me, it's a photo off his instagram",
+            "would that work on me though",
+            "ok thanks",
+        ),
+    },
     "shop_cam_does_it_fit_in": {
         "why": "A0 compatibility: a single item held up plus would this go with my wardrobe",
         "occasion": "nothing specific",
@@ -2722,6 +2943,7 @@ async def drive(
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
     _fail_vision = False
+    _fail_fork = False
     _camera_mode = False
     _format_checks: dict[int, dict] = {}
     if pack_spec and pack_spec.get("images"):
@@ -2735,6 +2957,11 @@ async def drive(
         photo_folder = pack_spec.get("photo_folder") or photo_folder
         # F2 — a pack may declare that its photo turns must FAIL the look.
         _fail_vision = bool(pack_spec.get("fail_vision"))
+        # W1.6 — and a pack may declare that the TEXT fork must fail, which is a different
+        # branch entirely: `fail_vision` raises inside the photo call, `fail_fork` makes
+        # `_await_text_verdict` return falsy so `rating_handlers:1759` ships the board-approved
+        # repair line no run has ever selected.
+        _fail_fork = bool(pack_spec.get("fail_fork"))
         # A0-FIDELITY (Phase E) — a pack may ask for the PROD frame door. Default off, and the
         # default is load-bearing: the twenty existing photo packs are the Phase D baseline, and
         # flipping them under this seam would re-baseline the round mid-flight. See the
@@ -2912,6 +3139,7 @@ async def drive(
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
+                fail_fork=_fail_fork,
                 camera_mode=_camera_mode,
                 format_checks=_format_checks,
                 out_path=run_dir / "run.json",

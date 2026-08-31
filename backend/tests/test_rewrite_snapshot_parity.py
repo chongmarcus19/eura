@@ -51,6 +51,12 @@ _SNAPSHOT_ONLY = frozenset(
         # `_blank_capture()` is correct.
         "llm_cache_read",
         "llm_cache_write",
+        # A1/A2 (Phase F) — the gate's own counters, read off `persona_client` rather than off
+        # the rewriter chain, so their absence from `_blank_capture()` is correct for the same
+        # reason the five above are. Added because they had NO reader at all until the closing
+        # wave shipped four leaked-reasoning turns and I could not tell whether the gate never
+        # fired or fired and lost.
+        "leak_gate",
     }
 )
 

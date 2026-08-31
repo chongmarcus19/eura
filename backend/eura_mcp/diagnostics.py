@@ -198,6 +198,16 @@ def _user_msg_signals() -> dict:
     return out
 
 
+def _leak_gate_stats() -> dict:
+    """A1/A2 gate counters for the turn's process. Never raises."""
+    try:
+        from services.llm.persona_client import leak_gate_stats
+
+        return leak_gate_stats()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def prompt_snapshot() -> dict:
     """Read-only snapshot of the last assembled coaching prompt (Step 0 + Step 2a).
 
@@ -381,6 +391,14 @@ def rewrite_snapshot() -> dict:
         "ask_protected": [],
         "floor_superlatives": [],
         "owned_purchase_claims": [],
+        # A5 (W2.1) — the meaning invariant's interventions, with the stage that caused each.
+        # Forwarded here because the snapshot-parity gate exists for exactly the failure of
+        # forgetting to: A3 shipped a capture key nothing read and came back n=0 on all 80 reps,
+        # which reads as a fact about caching and is a fact about plumbing.
+        "meaning_preserved": [],
+        # Declared in the DEFAULT as well as the success path — a key present in one and not the
+        # other is exactly the A3 bug this file's parity gate exists to catch.
+        "leak_gate": {},
         "mirrored_phrases": [],
         "repeat_questions": [],
         "unassembled_endorsements": [],
@@ -493,6 +511,15 @@ def rewrite_snapshot() -> dict:
             # A6 — she told him to buy a piece he had told her he owns. The only gate
             # here that is a function of STATE as well as of text.
             "owned_purchase_claims": list(cap.get("owned_purchase_claims") or []),
+            "meaning_preserved": list(cap.get("meaning_preserved") or []),
+            # A1/A2 — THE GATE'S OWN COUNTERS. Family 1, and mine: `leak_gate_stats()` was
+            # written to answer "report the regeneration rate", which the plan requires, and had
+            # NO READER outside its own test. The closing wave then shipped four
+            # leaked-reasoning turns and I could not tell whether the gate never fired or fired
+            # and lost -- the exact question these counters answer, unanswerable because nothing
+            # carried them. Snapshot-only, like the cache pair: read off the LLM call, not off
+            # the rewriter chain.
+            "leak_gate": _leak_gate_stats(),
             # A13 — a phrase of HIS, quoted back for the second time.
             "mirrored_phrases": list(cap.get("mirrored_phrases") or []),
             # A12/6c — a question this conversation had already asked, cut before it shipped.

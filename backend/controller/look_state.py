@@ -75,6 +75,17 @@ class LookState(str, Enum):
     NO_IMAGE = "no_image"
     #: The reasoner raised — non-JSON, empty response, missing keys. The baseline failure.
     INVALID_MODEL_OUTPUT = "invalid_model_output"
+    #: A10 (Phase F, W3.1) — THE FRAME IS FINE AND IT IS NOT CLOTHING. A dog, a forest, a
+    #: screenshot, a dark room. Distinct from every failure above it: nothing went wrong, the
+    #: model looked and correctly declined, and telling the user "I couldn't read it. One more?"
+    #: invites him to re-send a photo of his dog.
+    #:
+    #: 7 of 7 not-clothing frames failed against 1 of 98 clothing frames. That is a structural
+    #: absence wearing a rate's clothes -- no turn in any run has ever NAMED what it was looking
+    #: at -- and it stayed invisible because the refusal arrived as a ten-token empty string and
+    #: was blamed on max_tokens. `ReasonerRefusal` now carries the signal; this carries the
+    #: state.
+    NOT_CLOTHING = "not_clothing"
     #: A photo arrived and nothing readable came back from it. The degraded family.
     LOW_QUALITY_IMAGE = "low_quality_image"
     #: OBSERVATION and THE READ disagree about whether there is a garment in frame.
@@ -96,6 +107,8 @@ class LookState(str, Enum):
 CLAIMS: dict[LookState, bool] = {
     LookState.NO_IMAGE: False,
     LookState.INVALID_MODEL_OUTPUT: False,
+    #: She may not claim an outfit she was never shown one of.
+    LookState.NOT_CLOTHING: False,
     LookState.LOW_QUALITY_IMAGE: False,
     LookState.STAGE_DISAGREEMENT: False,
     LookState.PARTIAL_OCCLUDED_VIEW: True,
@@ -117,6 +130,8 @@ CLAIMS: dict[LookState, bool] = {
 WRITES: dict[LookState, bool] = {
     LookState.NO_IMAGE: False,
     LookState.INVALID_MODEL_OUTPUT: True,
+    #: A repair is owed: he pointed a camera and got nothing back.
+    LookState.NOT_CLOTHING: True,
     LookState.LOW_QUALITY_IMAGE: False,
     LookState.STAGE_DISAGREEMENT: True,
     LookState.PARTIAL_OCCLUDED_VIEW: True,
@@ -213,14 +228,24 @@ def classify_look(
     has_frame: bool,
     artifact: Any = None,
     reasoner_failed: bool = False,
+    refused: bool = False,
 ) -> LookState:
     """What this frame gave us. Ordered most-certain first; never raises.
 
     `reasoner_failed` is the exception the pipeline swallowed — the caller knows it raised,
     and that fact is otherwise indistinguishable from "still running".
+
+    `refused` narrows that: the model looked and DECLINED, which is what a photo of a dog
+    produces. It is a strict subset of `reasoner_failed` and is checked first, so a caller that
+    does not know about refusals keeps the old behaviour exactly.
     """
     if not has_frame:
         return LookState.NO_IMAGE
+    if refused:
+        # A10 — ORDERED ABOVE THE GENERIC FAILURE, because a refusal IS a failed read and would
+        # otherwise be swallowed by it. That ordering is the whole fix: the signal existed, the
+        # state did not, so every dog and every forest came out as "I couldn't read it."
+        return LookState.NOT_CLOTHING
     if reasoner_failed:
         return LookState.INVALID_MODEL_OUTPUT
     if not isinstance(artifact, dict) or not artifact:
@@ -779,6 +804,31 @@ _REPAIRS: dict[LookState, tuple[str, ...]] = {
     # "Can't see it" would be a guess about the one thing we know we cannot judge, so this
     # one asks without diagnosing.
     LookState.STAGE_DISAGREEMENT: ("I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",),
+    # A10 (Phase F, W3.1) — NOT CLOTHING. PLACEHOLDER COPY, AND IT IS MARKED AS SUCH BECAUSE THE
+    # COPY IS MARCUS'S (workstream C). Every other line in this table is board-ruled; this one is
+    # a slot with something honest in it so the STATE and the ROUTE can ship and be measured
+    # while the wording is decided.
+    #
+    # What it must not do is what the four lines above do -- ask him to send it again. His photo
+    # was fine. She looked at a dog. Telling him "I couldn't read it, one more?" invites a second
+    # photo of the dog, which is 7 of 7 of the not-clothing runs in Phase E.
+    #
+    # IT CARRIES [LOOK], and my first draft did not. I reasoned that there is nothing to
+    # re-look at, so a camera invite here would be the defect -- and `test_ask_invariant`'s
+    # enumeration of this table failed the moment the line landed, which is register entry 12's
+    # guard doing precisely the job it was built for.
+    #
+    # The guard was right and I was wrong. "Point it at what you're wearing" IS a camera invite:
+    # she is not asking for the dog again, she is asking for the outfit, which is a different
+    # frame and the one the product wants. So the ask is real, the marker belongs on it, and
+    # `protect_the_ask` protects it like every other repair.
+    # AND THE WORDING FOLLOWS THE GUARD RATHER THAN THE GUARD FOLLOWING THE WORDING. My draft
+    # said "point it at what you're wearing", which `_THE_ASK_RE` does not recognise -- it has no
+    # "camera" and no "show". I could have widened the pattern; instead the line uses "show me",
+    # which is her established idiom and the one `LOW_QUALITY_IMAGE` already uses. Register 12
+    # is a warning about copy and guards drifting apart, and the cheapest way not to drift is to
+    # write copy the guard already knows.
+    LookState.NOT_CLOTHING: ("That's not an outfit — show me what you've got on. [LOOK]",),
     # WAS EMPTY, so the turn fell through to `_coach_rating_blind` -- a free LLM call told it
     # has no photo, which is precisely where the improvised false system states came from.
     LookState.NO_IMAGE: ("I didn't get a photo. Send it when you're ready. [LOOK]",),

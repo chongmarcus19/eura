@@ -43,6 +43,8 @@ Prompt caching for Anthropic:
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -59,6 +61,125 @@ from services.observability import turn_record
 logger = logging.getLogger(__name__)
 
 _REQUEST_TIMEOUT = 30.0
+
+# ---------------------------------------------------------------------------
+# A1 (Phase F) — LEAKED REASONING. THE GATE RE-ROLLS; IT NEVER EDITS.
+#
+# Four Phase E turns shipped the model's own working to the user, and the worse half was not the
+# scratchpad: `photo_reversed_comparison` T5 shipped "He asked two questions. Answer both." She
+# refers to the user in the THIRD PERSON, to his face. Every voice instrument in that round
+# scored those turns clean, because none of them asks who the string is addressed to.
+#
+# THE GATE SITS HERE, NOT IN THE CHAIN, and that is deliberate. This is the single choke point
+# for both coaching tasks and it is the only place that still holds the `kwargs` needed to
+# actually re-issue the call. A gate further down could only EDIT the string, and a gate that
+# strips the scratchpad and ships the remainder is the A3 trap under a new name -- Phase E spent
+# a P0 fixing a stage that deleted content and found a second one at close reducing a purchase
+# turn to the single word "Good."
+#
+# THE RULE IS SHARED, not reimplemented: `controller.utterance_address.leaks_in` is the same
+# function `harness/addressee.py` measures with. Two copies would drift and the round would
+# eventually report a clean rate for a gate that had stopped catching anything.
+_LEAK_RETRY_TIMEOUT = 12.0
+#: THE RE-ROLL GETS ITS OWN CEILING, NOT THE CLIENT'S 30s. A second call inheriting
+#: `_REQUEST_TIMEOUT` could add thirty seconds to a voice turn on top of the 9-14s reads Phase E
+#: recorded before the coaching call even starts. That is not a budget, it is the absence of
+#: one. Sized off the observed p50 of the first call with headroom, and kept a separate constant
+#: so it can be tuned without touching the primary path.
+
+_LEAK_CONSTRAINT = (
+    "\n\nCRITICAL: Your previous attempt contained your own reasoning or referred to the user "
+    "in the third person. Speak DIRECTLY TO HIM, in the second person. Do not narrate how you "
+    "are answering, do not instruct yourself, and do not describe the answer -- give it."
+)
+
+#: A1 TELEMETRY. Read by the harness so the regeneration RATE is reportable, because a gate
+#: firing on 15% of turns is a generation problem wearing a filter's clothes and the plan
+#: pre-registers that threshold as a decision trigger rather than an observation.
+LEAK_GATE_STATS: dict[str, int] = {
+    "checked": 0,
+    "leaked": 0,
+    "asked_for_the_look": 0,
+    "regenerated_clean": 0,
+    "regenerated_still_leaking": 0,
+    "regeneration_failed": 0,
+}
+
+
+def leak_gate_stats() -> dict:
+    """Read-only view of this process's A1 counters."""
+    return dict(LEAK_GATE_STATS)
+
+
+try:
+    from controller.utterance_address import leaks_in as _leaks_in
+except Exception:  # noqa: BLE001 — the gate is a safety net and must never be the thing that
+    # breaks a coaching call. A missing rule means no gate, logged loudly, not a crash.
+    _leaks_in = None  # type: ignore[assignment]
+    logger.warning("[LEAK_GATE] utterance_address unavailable — A1 gate is OFF")
+
+# ---------------------------------------------------------------------------
+# A2 (Phase F) — SHE ASKED HIM TO IDENTIFY WHAT SHE HAD ALREADY READ.
+#
+# `photo_long_session` T7 is the governing case and it is the Phase D defect verbatim, in the
+# wave that declared it fixed: the photo arrives, vision succeeds at 10188ms naming a t-shirt,
+# trousers, sneakers and a watch, `verdict_active` is True -- and she says "Let's hear it."
+#
+# THE READ WAS NOT MISSING AND THE DISPOSITION WAS NOT SUPPRESSING IT. `verdict_disposition` on
+# that turn is "no", which `derive_disposition` returns for a hard occasion mismatch -- tee and
+# sneakers for a wedding. That is a verdict ABOUT the outfit, not a flag saying the read may not
+# be used. She had it and asked him for it anyway.
+#
+# SAME TREATMENT AS A1: regenerate, never edit, and share the rule with the instrument that
+# measures it (`controller.observation_use`, validated on all 36 wave-3 runs at 5 flags and zero
+# false positives). The observation is set on the module for the turn rather than threaded
+# through every handler signature, matching how `LAST_CALL_CAPTURE` already works here.
+try:
+    from controller.observation_use import asks_him_to_supply_the_look as _asks_for_the_look
+except Exception:  # noqa: BLE001 — same contract as above
+    _asks_for_the_look = None  # type: ignore[assignment]
+    logger.warning("[LEAK_GATE] observation_use unavailable — A2 gate is OFF")
+
+_OBSERVATION_CONSTRAINT = (
+    "\n\nCRITICAL: You can already SEE what he is asking about — it is described in the "
+    "observation above. Do not ask him to tell you, show you, or name what is in the photo. "
+    "Use what you read and answer. If a REGION is genuinely missing from the read, name that "
+    "region specifically instead."
+)
+
+#: The read in hand for the turn being generated, plus his words. Set by the controller before
+#: the coaching call and cleared after it, so the gate can ask the artifact question without a
+#: signature change reaching every handler.
+#:
+#: A CONTEXTVAR, NOT A MODULE GLOBAL, and the distinction is a correctness one rather than a
+#: style one. This holds PER-USER, PER-TURN state -- a verdict and his words -- and it gates a
+#: regeneration decision. `reference_card._CARD_OUTCOMES` chose a ContextVar for the same reason
+#: and says why in its own comment: the backend serves more than one user at a time. With a bare
+#: global, two sessions interleaving at an await between `set_turn_observation` and the coaching
+#: call would have user B's reply gated against user A's read -- a spurious regeneration on one
+#: turn and a missed one on the other, with nothing in either artifact to show it.
+#:
+#: `default=None`, never a mutable default: a mutable default on a ContextVar is ONE shared
+#: object for every context that never calls `.set()`, which is the leak the card outcomes
+#: comment documents having actually hit.
+_TURN_OBSERVATION: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "eura_turn_observation", default=None
+)
+
+
+def set_turn_observation(verdict: Any = None, said: str = "") -> None:
+    """Hand the gate this turn's read. Safe to call with nothing; the gate is then inert."""
+    _TURN_OBSERVATION.set({"verdict": verdict, "said": said or ""})
+
+
+def clear_turn_observation() -> None:
+    _TURN_OBSERVATION.set(None)
+
+
+def _turn_observation() -> dict[str, Any]:
+    """This context's read, or an empty one. Never raises."""
+    return _TURN_OBSERVATION.get() or {"verdict": None, "said": ""}
+
 
 # Marker that separates the stable system-prompt prefix from the per-turn
 # SESSION CONTEXT block in build_coaching_prompt(). Used by the Anthropic
@@ -422,6 +543,11 @@ class PersonaClient:
                 if last_terminal > 0:
                     content = content[: last_terminal + 1]
 
+            # A1 — THE LEAK GATE. Runs on the coaching tasks only, after the text exists and
+            # before anything downstream can see it. REGENERATES, never edits: the string that
+            # leaked is discarded whole and the call is re-issued with the constraint appended.
+            content = await self._reroll_if_leaked(content, kwargs)
+
             usage = getattr(response, "usage", None)
             cache_info = (
                 {
@@ -604,6 +730,123 @@ class PersonaClient:
             }
         )
         return self._parse_text_or_json(content, finish_reason, cache_info=usage_info)
+
+    async def _reroll_if_leaked(self, content: str, kwargs: dict) -> str:
+        """A1. One re-roll when the turn is not addressed to the user. Never raises.
+
+        WHAT HAPPENS WHEN THE RE-ROLL FAILS is the case the first draft of the plan did not
+        specify, and it is the one that matters. Three options and all three are bad: ship
+        nothing, ship a repair template, or ship the leaked string. Shipping nothing is worst.
+        A repair template claims a transmission failure that did not happen -- the exact defect
+        Phase E spent a fix closing. So the leaked string ships, LOUDLY, and the counter says it
+        did. Visible beats clean.
+
+        The same choice is made when the re-roll leaks again: report and keep. That is the house
+        precedent -- `suppress_repeat_question` keeps a whole-turn repeat rather than emptying
+        the turn, on the grounds that silence is worse than the repetition.
+        """
+        if not content or not content.strip():
+            return content
+        if self.task not in ("persona_response", "coaching_read"):
+            return content
+        try:
+            LEAK_GATE_STATS["checked"] += 1
+            constraint = ""
+            if _leaks_in is not None and _leaks_in(content):
+                LEAK_GATE_STATS["leaked"] += 1
+                constraint = _LEAK_CONSTRAINT
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — turn was not addressed to the user | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif _asks_for_the_look is not None and _asks_for_the_look(
+                content,
+                _turn_observation().get("verdict"),
+                said=_turn_observation().get("said") or "",
+            ):
+                # A2 — DETECT AND REPORT, DO NOT REGENERATE. Ruled by Marcus at board #90:
+                # she should same-turn evaluate the photo when she already has the read, and
+                # that is a GENERATION problem, fixed in the prompt.
+                #
+                # The re-roll was not dropped on principle, it was MEASURED AND IT LOST.
+                # `photo_long_session` T7: her first attempt was "Tell me what you've got.",
+                # the gate discarded it whole and re-asked with an explicit constraint, and
+                # she came back with "Let's hear it." -- the exact phrasing that defeated the
+                # Phase E phrase list, invented fresh on the retry. Two fires, two survivals.
+                # A second call that reproduces the defect buys a latency cost on the voice
+                # path and nothing else.
+                #
+                # So this stays as the ALARM and the prompt is the FIX. If the counter climbs
+                # after a prompt change, the prompt regressed; that is worth the check it costs
+                # and it is all this arm is now for.
+                LEAK_GATE_STATS["asked_for_the_look"] += 1
+                logger.warning(
+                    "[LEAK_GATE] task=%s asked him to supply a read she had (reported, not "
+                    "regenerated — the prompt is the fix) | %r",
+                    self.task,
+                    content[:160],
+                )
+                return content
+            if not constraint:
+                return content
+            retry_kwargs = dict(kwargs)
+            system = retry_kwargs.get("system")
+            # The constraint rides on the SYSTEM blocks when they are blocks, so the cached
+            # prefix is not disturbed by appending to the prompt itself.
+            if isinstance(system, list) and system:
+                retry_kwargs["system"] = [
+                    *system[:-1],
+                    {**system[-1], "text": str(system[-1].get("text", "")) + constraint},
+                ]
+            elif isinstance(system, str):
+                retry_kwargs["system"] = system + constraint
+            else:
+                msgs = list(retry_kwargs.get("messages") or [])
+                if not msgs:
+                    return content
+                msgs[-1] = {
+                    **msgs[-1],
+                    "content": str(msgs[-1].get("content", "")) + constraint,
+                }
+                retry_kwargs["messages"] = msgs
+
+            retry = await asyncio.wait_for(
+                self._client.messages.create(**retry_kwargs),
+                timeout=_LEAK_RETRY_TIMEOUT,
+            )
+            fresh = "".join(getattr(b, "text", "") or "" for b in retry.content).strip()
+            if not fresh:
+                LEAK_GATE_STATS["regeneration_failed"] += 1
+                logger.error("[LEAK_GATE] regeneration returned nothing — shipping the original")
+                return content
+            if (_leaks_in is not None and _leaks_in(fresh)) or (
+                constraint is _OBSERVATION_CONSTRAINT
+                and _asks_for_the_look is not None
+                and _asks_for_the_look(
+                    fresh,
+                    _turn_observation().get("verdict"),
+                    said=_turn_observation().get("said") or "",
+                )
+            ):
+                LEAK_GATE_STATS["regenerated_still_leaking"] += 1
+                logger.error("[LEAK_GATE] LEAK SURVIVED REGENERATION | %r", fresh[:160])
+            else:
+                LEAK_GATE_STATS["regenerated_clean"] += 1
+                logger.info("[LEAK_GATE] regenerated clean")
+            return fresh
+        except asyncio.TimeoutError:
+            LEAK_GATE_STATS["regeneration_failed"] += 1
+            logger.error(
+                "[LEAK_GATE] LEAK SHIPPED, REGENERATION FAILED (timeout %.0fs) — the original "
+                "ships rather than nothing, and this line is how anyone knows",
+                _LEAK_RETRY_TIMEOUT,
+            )
+            return content
+        except Exception as e:  # noqa: BLE001 — the gate must never cost the turn
+            LEAK_GATE_STATS["regeneration_failed"] += 1
+            logger.error("[LEAK_GATE] LEAK SHIPPED, REGENERATION FAILED: %s", e)
+            return content
 
     @staticmethod
     def _parse_text_or_json(

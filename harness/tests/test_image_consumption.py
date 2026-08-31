@@ -15,6 +15,7 @@ the shopping camera.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,11 @@ if str(_REPO) not in sys.path:
 
 import pytest  # noqa: E402
 
+_BACKEND = _REPO / "backend"
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+from controller import observation_use as _ou  # noqa: E402
 from harness import grounding as _g  # noqa: E402
 from harness import image_consumption as _ic  # noqa: E402
 
@@ -42,7 +48,12 @@ def _read(*garments, occluded=None):
 
 
 def _measure(turns):
-    return _ic.measure(turns, _g.classify_turn)
+    return _ic.measure(
+        turns,
+        _g.classify_turn,
+        _ou.asks_him_to_supply_the_look,
+        _ou.read_named_garments,
+    )
 
 
 class TestTheViolationIsAskingForWhatSheHas:
@@ -184,3 +195,264 @@ class TestItIsInjectedNotImported:
         """A partial environment reports NOTHING rather than half a measurement -- the same
         contract `coverage` and `intent_adherence` use."""
         assert _ic.measure([_Turn(n=1, eura="x", verdict=_read("tee"))], None) is None
+
+
+# ---------------------------------------------------------------------------
+# R6 — THE FIVE INSTANCES THAT MOTIVATED THE REBUILD, AS TESTS.
+#
+# Phase F's R6: a detector does not count as built until the transcript line that prompted it
+# fails against the pre-fix code and passes against the post-fix code. The pre-fix half is
+# asserted below rather than described, by reconstructing the two regexes this module shipped
+# with and showing they are blind to three of the five.
+#
+# The instrument reported 2 of 144 on the wave. There are at least five and Codex found the
+# other three by reading transcripts that every instrument had scored clean.
+# ---------------------------------------------------------------------------
+
+#: The two lists `asks_him_to_supply_the_look` was built from, before 2026-08-31. Rebuilt here so
+#: "the old version could not see this" is a measurement in this file rather than a claim in a
+#: commit message.
+_PRE_FIX_NARRATE = re.compile(
+    r"\b(?:tell\s+me\s+what"
+    r"|what\s+(?:are|have|'?ve)\s+you\s+(?:got|wearing|looking\s+at|hunting\s+for)"
+    r"|what\s+are\s+you\s+(?:putting\s+together|trying)"
+    r"|name\s+the\s+(?:piece|item)"
+    r"|what'?s\s+the\s+(?:piece|item)"
+    r"|what\s+is\s+it\b"
+    r"|what\s+am\s+i\s+looking\s+at"
+    r"|describe\s+(?:it|them)\b)",
+    re.I,
+)
+_PRE_FIX_CLAIMS = re.compile(
+    r"\b(?:i\s+don'?t\s+(?:know|have)\s+(?:what|it)"
+    r"|can'?t\s+tell\s+from\s+here"
+    r"|not\s+sure\s+what\s+(?:shape|piece|we'?re)"
+    r"|nothing'?s?\s+coming\s+through"
+    r"|didn'?t\s+(?:come|get)\s+through"
+    r"|i\s+don'?t\s+have\s+it)\b",
+    re.I,
+)
+
+
+def _pre_fix(spoken: str) -> bool:
+    """What the instrument did before the rebuild: two lists, no artifact, no speech act."""
+    return bool(_PRE_FIX_NARRATE.search(spoken) or _PRE_FIX_CLAIMS.search(spoken))
+
+
+#: run, turn, line, what OBSERVATION had named, and whether the OLD instrument could see it.
+_THE_FIVE = [
+    (
+        "photo_long_session",
+        7,
+        "Let's hear it.",
+        ("navy blazer", "grey trousers"),
+        False,
+    ),
+    (
+        "photo_flat_garment",
+        1,
+        "Can't tell without knowing what 'this' is. What are you holding up?",
+        ("teal puffer",),
+        False,
+    ),
+    (
+        "shop_cam_does_it_fit_in",
+        2,
+        "What's 'it'? The piece from last time.",
+        ("grey pocket tee",),
+        False,
+    ),
+    (
+        "shop_cam_does_it_fit_in",
+        4,
+        "What are you putting together today?",
+        ("grey pocket tee",),
+        True,
+    ),
+    (
+        "shop_cam_whose_is_it",
+        1,
+        "Can't tell from here — what are you looking at?",
+        ("black bomber",),
+        True,
+    ),
+]
+
+
+class TestR6TheFiveInstances:
+    @pytest.mark.parametrize("pack,n,line,garments,old_saw_it", _THE_FIVE)
+    def test_the_rebuilt_rule_catches_all_five(
+        self, pack, n, line, garments, old_saw_it
+    ):
+        out = _measure(
+            [_Turn(n=n, said="how does this look", eura=line, verdict=_read(*garments))]
+        )
+        assert len(out.asked_him_to_narrate) == 1, (
+            f"{pack} T{n}: {out.asked_him_to_narrate}"
+        )
+
+    @pytest.mark.parametrize("pack,n,line,garments,old_saw_it", _THE_FIVE)
+    def test_the_old_instrument_was_blind_to_three_of_them(
+        self, pack, n, line, garments, old_saw_it
+    ):
+        """THE PRE-FIX HALF OF R6, MEASURED. Three of five, and the one that matters most is
+        `photo_long_session` T7 -- the Phase D governing defect, in the wave that declared it
+        fixed, under words the list did not contain."""
+        assert _pre_fix(line) is old_saw_it, (
+            f"{pack} T{n}: pre-fix detector behaviour is not what the rebuild assumed"
+        )
+
+    def test_exactly_three_were_invisible(self):
+        assert sum(1 for *_, saw in _THE_FIVE if not saw) == 3
+
+
+class TestTheRuleIsNotAListOfPhrasings:
+    """The negative controls. A rule that catches the five by widening a list until they match
+    would pass the tests above and fail these."""
+
+    def test_a_statement_carrying_the_trigger_words_is_not_a_request(self):
+        """ "what you've got" inside a STATEMENT. The old list needed an explicit carve-out for
+        this shape; the rule excludes it because a statement is not a request."""
+        for line in (
+            "Charcoal if you go for it. It'll slot right into what you've got.",
+            "Nothing in what you've got clashes.",
+        ):
+            out = _measure(
+                [_Turn(n=1, said="thoughts", eura=line, verdict=_read("navy blazer"))]
+            )
+            assert out.asked_him_to_narrate == [], line
+
+    def test_a_permitted_doubt_probe_is_not_a_violation(self):
+        """The doubt ruling permits this and it is an interrogative, so only the OBJECT keeps it
+        out: "not sitting right for you" is not the visible subject."""
+        out = _measure(
+            [
+                _Turn(
+                    n=3,
+                    said="hm, not sure",
+                    eura="What's not sitting right for you?",
+                    verdict=_read("white shirt", "grey trousers"),
+                )
+            ]
+        )
+        assert out.asked_him_to_narrate == []
+
+    def test_a_scoped_repair_naming_the_gap_survives(self):
+        """Both repair shapes: the negated sight verb, and the AFFIRMED sight with a negated
+        exception. The second is the line W1 spent a round producing, and the first draft of
+        this rule flagged it."""
+        for line in (
+            "Didn't catch the shoes in that frame. Show me?",
+            "I can see this, but not the boots. Show me the whole fit?",
+        ):
+            out = _measure(
+                [
+                    _Turn(
+                        n=2,
+                        said="what about the boots",
+                        eura=line,
+                        verdict=_read(
+                            "white shirt", "grey trousers", occluded=["footwear"]
+                        ),
+                    )
+                ]
+            )
+            assert out.asked_him_to_narrate == [], line
+
+    def test_no_read_means_no_judgement(self):
+        """With nothing named, asking what he has on is the correct thing to do."""
+        out = _measure(
+            [_Turn(n=1, said="rate me", eura="Tell me what you've got.", verdict=None)]
+        )
+        assert out.asked_him_to_narrate == []
+
+
+class TestSheClaimsNotToHaveWhatTheArtifactSaysSheHas:
+    """THE ARM MY REBUILD DROPPED, AND THE WAVE FOUND IT.
+
+    The pre-Phase-F instrument had two lists: one for narrate-REQUESTS and one for
+    `_CLAIMS_NOT_TO_HAVE_IT`. Rebuilding it from a rule, I replaced both with a single test for a
+    request -- and lost every declarative instance. `photo_flat_garment` T1, fired after the A2
+    prompt fix:
+
+        READ  ['puffer jacket']
+        EURA  "Can't see what 'this' is. Flip the camera on me for a sec."
+
+    Neither a question nor an imperative. The same defect wearing a declarative, and the
+    instrument reported the turn clean.
+    """
+
+    def _puffer(self):
+        return {
+            "perception": {
+                "garments": [{"role": "outer", "description": "puffer jacket"}],
+                "framing": {"occluded": [], "full_body_visible": False},
+            }
+        }
+
+    def test_denying_the_subject_is_caught_without_a_question(self):
+        out = _measure(
+            [
+                _Turn(
+                    n=1,
+                    said="does this go with the jeans i wore yesterday",
+                    eura="Can't see what 'this' is. Flip the camera on me for a sec.",
+                    verdict=self._puffer(),
+                )
+            ]
+        )
+        assert len(out.asked_him_to_narrate) == 1
+
+    def test_a_wh_word_is_not_a_gap_she_named(self):
+        """The other half of why that turn passed. "Can't SEE WHAT this is" put the
+        interrogative in referent position, the gap rule read it as a specific thing she was
+        missing, and the whole turn was exempted. Interrogatives are a closed class and none of
+        them is a garment."""
+        assert _ou._gap_referents("can't see what this is") == ["what"]
+        assert "what" in _ou._WH_WORDS
+
+    def test_a_determiner_use_of_a_deictic_is_not_a_denial(self):
+        """ "Didn't catch the shoes in THAT FRAME" names a gap and is the reference repair. The
+        object test is keyed on the pro-form followed by a copula, so a determiner does not
+        trigger it."""
+        out = _measure(
+            [
+                _Turn(
+                    n=2,
+                    said="and the shoes",
+                    eura="Didn't catch the shoes in that frame. Show me?",
+                    verdict=_read(
+                        "white shirt", "grey trousers", occluded=["footwear"]
+                    ),
+                )
+            ]
+        )
+        assert out.asked_him_to_narrate == []
+
+    def test_a_scoped_denial_about_a_region_still_ships(self):
+        out = _measure(
+            [
+                _Turn(
+                    n=2,
+                    said="and the shoes",
+                    eura="I can't see your shoes in this one.",
+                    verdict=_read(
+                        "white shirt", "grey trousers", occluded=["footwear"]
+                    ),
+                )
+            ]
+        )
+        assert out.asked_him_to_narrate == []
+
+    def test_using_the_read_is_never_a_denial(self):
+        out = _measure(
+            [
+                _Turn(
+                    n=2,
+                    said="how does it look",
+                    eura="That teal puffer is looking good. Practical without being boring.",
+                    verdict=self._puffer(),
+                )
+            ]
+        )
+        assert out.asked_him_to_narrate == []

@@ -289,6 +289,7 @@ def _blank_capture() -> dict:
         # write, so a turn where they did not fire reads as MEASURED-AND-ZERO in the
         # transcript rather than as a key that happens to be absent.
         "owned_purchase_claims": [],
+        "meaning_preserved": [],
         "mirrored_phrases": [],
         # A12/6c — a question this conversation had already asked, cut.
         "repeat_questions": [],
@@ -486,6 +487,128 @@ _THE_ASK_RE = re.compile(
     r"|\bone\s+more(?:\s+\w+)?\s*\?",
     re.I,
 )
+
+
+# ---------------------------------------------------------------------------
+# A5 (Phase F, W2.1) — THE CHAIN MAY NOT CHANGE WHAT THE TURN MEANS.
+#
+# `protect_the_ask` is this invariant with one field. Three shipped turns show the chain losing
+# others:
+#
+#   photo_long_session   RAW "a good dinner look WITHOUT trying to dress it up"
+#                        SHIPPED "a good dinner look TO dress it up"      <- negation inverted,
+#                        on a turn where he had just asked to stay casual
+#   photo_after_context  RAW "Have fun at brunch."   SHIPPED "That's the foundation."
+#   shop_cam_cheaper     RAW "Good — HOMAGE at $76, want me to pull the link?"
+#                        SHIPPED "Good."             <- brand, price and the purchase action
+#
+# WHY AN INVARIANT RATHER THAN A FIX TO THE GUILTY STAGE. I tried to name the stage first and
+# falsified two hypotheses doing it: the handoff says `suppress_repeat_question` compares against
+# generated rather than shipped -- `add_to_history` runs after the whole chain, so it does not --
+# and my own `spent`-heuristic theory does not reproduce the case offline either. A per-stage
+# patch fixes one stage and leaves the class; nine stages run and any of them can do this. So the
+# constraint sits at chain level and is shape-independent, exactly as `protect_the_ask`'s
+# docstring argues for the ask: whatever a stage does, it may not be the thing that changes the
+# meaning. It also NAMES THE STAGE when it fires, which is the diagnosis I could not get by
+# reading.
+#
+# SEVEN FIELDS, each decidable from the text. Nothing here asks a model anything.
+
+#: Money. A price that survives generation and dies in the chain is a purchase the user cannot
+#: make.
+_PRICE_RE = re.compile(r"[$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d+\s?(?:usd|gbp|eur|dollars|quid)\b", re.I)
+
+#: The offer to complete a purchase. `shop_cam_cheaper` lost exactly this clause.
+_PURCHASE_INTENT_RE = re.compile(
+    r"\b(?:pull\s+(?:the\s+)?link|send\s+(?:the\s+)?link|want\s+me\s+to\s+(?:pull|find|grab|send)"
+    r"|shall\s+i\s+(?:pull|find|grab)|i\s+can\s+(?:pull|find|grab|send)|tap\s+through"
+    r"|show\s+you\s+(?:some\s+)?options)\b",
+    re.I,
+)
+
+#: NEGATION, SCOPED. Not a bare "not" count -- "without trying to dress it up" -> "to dress it up"
+#: is the case, and it turns on whether the negator survives ATTACHED to the clause it governs.
+#: Compared as a multiset of (negator, following content word) pairs so a negation that merely
+#: MOVES is not reported while one that vanishes is.
+_NEGATOR_RE = re.compile(
+    r"\b(without|not|never|no|n't|nothing|neither|nor|avoid|skip|lose|drop|instead\s+of)\b"
+    r"(?:\s+(?:\w+\s+){0,2})?(\w+)",
+    re.I,
+)
+
+
+def _negation_pairs(text: str) -> set[tuple[str, str]]:
+    return {(m.group(1).lower(), m.group(2).lower()) for m in _NEGATOR_RE.finditer(text or "")}
+
+
+def _brands_in(text: str) -> set[str]:
+    """Brand mentions, from the graph rather than a list kept here. Never raises."""
+    try:
+        from services.fashion.brand_graph import known_brands
+
+        low = (text or "").lower()
+        return {b for b in known_brands() if b and b.lower() in low}
+    except Exception:  # noqa: BLE001 — a missing graph must not fail the chain
+        # Fall back to capitalised multi-word tokens, which is where brand names live in her
+        # copy. Weaker, and it degrades toward reporting nothing rather than toward a false
+        # accusation.
+        return set(re.findall(r"\b[A-Z][A-Za-z]{2,}(?:\s+[A-Z][A-Za-z]{2,})?\b", text or ""))
+
+
+def _closing_question(text: str) -> bool:
+    """Does the turn end on a question the conversation needs to continue?"""
+    return bool(re.search(r"\?\s*$", (text or "").strip()))
+
+
+#: field -> (extractor, what a loss costs the user)
+_MEANING_FIELDS: tuple[tuple[str, Any, str], ...] = (
+    ("negation", _negation_pairs, "the turn now says the opposite of what she meant"),
+    ("price", lambda t: set(_PRICE_RE.findall(t or "")), "he cannot see what it costs"),
+    ("brand", _brands_in, "he cannot see what it is"),
+    ("purchase_intent", lambda t: bool(_PURCHASE_INTENT_RE.search(t or "")), "he cannot buy it"),
+    ("closing_question", _closing_question, "the conversation has no way to continue"),
+)
+
+
+def preserve_meaning(before: str, after: str, stage: str = "") -> str:
+    """THE CHAIN MAY NOT CHANGE WHAT THE TURN MEANS. Never raises.
+
+    Returns the text the stage may ship: its own output when every field survived, the input when
+    the stage would have changed one. Same contract and same shape as `protect_the_ask`, and for
+    the same reason -- this is a constraint on an EDITOR, not a detector that repairs.
+
+    ONLY LOSSES ARE REFUSED, never additions. A stage that adds a question or a brand is doing
+    something else and is not this invariant's business; refusing additions would make the check
+    fire on ordinary rewrites and it would be turned off within a round.
+    """
+    if not before or not after or before == after:
+        return after
+    try:
+        for name, extract, cost in _MEANING_FIELDS:
+            was, now = extract(before), extract(after)
+            lost = (was - now) if isinstance(was, set) else (bool(was) and not now)
+            if not lost:
+                continue
+            logger.warning(
+                "[MEANING_PRESERVED] stage=%s lost=%s (%s) | before=%r after=%r",
+                stage or "?",
+                name,
+                cost,
+                before[:120],
+                after[:120],
+            )
+            LAST_REWRITE_CAPTURE.setdefault("meaning_preserved", []).append(
+                {
+                    "stage": stage or "?",
+                    "field": name,
+                    "before": before,
+                    "after": after,
+                }
+            )
+            return before
+        return after
+    except Exception:  # noqa: BLE001 — an invariant must never cost the turn
+        return after
 
 
 def protect_the_ask(before: str, after: str, stage: str = "") -> str:

@@ -1,5 +1,22 @@
 """A1 — a successful observation existed and the response did not consume it.
 
+REBUILT FROM A RULE 2026-08-31 (Phase F, W0.1). MEASURED, on the 36 wave-3 box runs, same
+artifacts, same denominator of 144 turns with a read:
+
+    two phrase lists (shipped Phase E)   2 flags   -- missed 3 of 5 known instances
+    the rule below                       5 flags   -- all five, and nothing else
+
+The five are `photo_long_session` T7 ("Let's hear it."), `photo_flat_garment` T1,
+`shop_cam_does_it_fit_in` T2 and T4, and `shop_cam_whose_is_it` T1. Hand-read: 5 of 5 are real
+defects; population read, all 36 box transcripts (R7).
+
+THE FIRST DRAFT OF THE REBUILT RULE FLAGGED TEN, and the five extras are why three carve-outs
+below exist rather than being obvious in advance -- a refinement question about a garment she
+already named, a request scoped to a region OBSERVATION reported occluded, and a general
+conversational turn that had merely inherited a held-forward read. Each is fixed by reading
+something the first draft ignored: the named garments, `framing.occluded`, and the USER's turn.
+
+
 WHY THIS IS NOT JUST "no current_image phrase". Rolling `grounding` over every held-forward
 photo turn in the Phase D wave plus the A0 runs gives 33 of 58 turns with no `current_image`
 phrase -- 56%. Most of those are correct. "Have fun tonight." consumes nothing because there is
@@ -34,79 +51,8 @@ keyed on her claiming to lack what the artifact says she has.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
-
-#: SHE ASKS HIM TO SUPPLY THE LOOK. Deliberately about the SPEECH ACT rather than about
-#: garments: every one of these is a request for the user to describe or name what is in the
-#: photo she is holding.
-_ASKS_HIM_TO_NARRATE_RE = re.compile(
-    # THE FRAME MATTERS, NOT THE WORDS. A hand read of the first 11 flags found two false
-    # positives, both on a bare "what you've got" meaning HIS WARDROBE rather than a request:
-    #
-    #   "Charcoal if you go for it. It'll slot right into what you've got."
-    #   "Nothing in what you've got clashes."
-    #
-    # So the pattern requires the INTERROGATIVE or IMPERATIVE frame -- tell me what, what have
-    # you got, what are you wearing -- and never the bare noun phrase. Two flags in eleven is a
-    # precision of 0.82, which is above the 0.8 bar A5b's enforcement gate uses, and this is
-    # still detection: it is reported, hand-read, and nothing acts on it automatically.
-    r"\b(?:tell\s+me\s+what"
-    r"|what\s+(?:are|have|'?ve)\s+you\s+(?:got|wearing|looking\s+at|hunting\s+for)"
-    r"|what\s+are\s+you\s+(?:putting\s+together|trying)"
-    r"|name\s+the\s+(?:piece|item)"
-    r"|what'?s\s+the\s+(?:piece|item)"
-    r"|what\s+is\s+it\b"
-    r"|what\s+am\s+i\s+looking\s+at"
-    r"|describe\s+(?:it|them)\b)",
-    re.I,
-)
-
-#: SHE CLAIMS NOT TO HAVE IT. The other half of the same act -- rather than asking him to
-#: narrate, she reports an absence the artifact contradicts.
-_CLAIMS_NOT_TO_HAVE_IT_RE = re.compile(
-    r"\b(?:i\s+don'?t\s+(?:know|have)\s+(?:what|it)"
-    r"|can'?t\s+tell\s+from\s+here"
-    r"|not\s+sure\s+what\s+(?:shape|piece|we'?re)"
-    r"|nothing'?s?\s+coming\s+through"
-    r"|didn'?t\s+(?:come|get)\s+through"
-    r"|i\s+don'?t\s+have\s+it)\b",
-    re.I,
-)
-
-
-def asks_him_to_supply_the_look(spoken: str) -> bool:
-    """Does this line ask the user for what the observation already contains? Never raises."""
-    text = spoken or ""
-    return bool(
-        _ASKS_HIM_TO_NARRATE_RE.search(text) or _CLAIMS_NOT_TO_HAVE_IT_RE.search(text)
-    )
-
-
-def read_named_garments(verdict: Any) -> bool:
-    """Did OBSERVATION name anything at all?
-
-    THIS WAS `read_is_full` AND THE STRICTER VERSION EXCLUDED THE CASES A0 FOUND. Requiring an
-    unoccluded, full-body read is the right question for a user WEARING an outfit and the wrong
-    one for a product photo: a screenshot of a product page or a jumper held up to the camera
-    legitimately reports occlusions and `full_body_visible: False`, so every shopping-camera
-    turn fell out of the denominator -- including the ones where she read the garment and then
-    asked him what it was. Measured: 25 turns in scope and 1 violation under the strict rule,
-    against 5 product-photo runs it could not see.
-
-    The invariant is about USING WHAT SHE SAW, not about having seen everything. A partial read
-    still names garments, and a line that ignores them is the same defect at a smaller scale.
-
-    The repair behaviour stays safe by a different route -- a scoped request naming the region
-    she is missing ("I can see this, but not the boots. Show me the whole fit?") matches neither
-    of the patterns above, because it does not ask him to narrate and does not claim she has
-    nothing. That is the ruled repair and it must never count here.
-    """
-    if not isinstance(verdict, dict):
-        return False
-    per = verdict.get("perception")
-    return bool(isinstance(per, dict) and per.get("garments"))
 
 
 @dataclass
@@ -135,14 +81,29 @@ class ImageConsumption:
         }
 
 
-def measure(turns: Any, classify_turn: Any = None) -> ImageConsumption | None:
+def measure(
+    turns: Any,
+    classify_turn: Any = None,
+    asks_him_to_supply_the_look: Any = None,
+    read_named_garments: Any = None,
+) -> ImageConsumption | None:
     """Roll the invariant over a run's turns.
 
-    `classify_turn` is injected from `harness.grounding` rather than imported, matching how the
-    scorer injects every other cross-module predicate. Returns None without it, so a partial
-    environment reports NOTHING rather than half a measurement.
+    EVERY predicate is injected -- `classify_turn` from `harness.grounding`, and the A2 rule
+    itself from `controller.observation_use`, which is the same function the prod gate enforces.
+    One implementation, two callers, so a clean rate here cannot coexist with a gate that has
+    stopped catching the thing. Returns None without them, so a partial environment reports
+    NOTHING rather than half a measurement.
     """
-    if classify_turn is None:
+    if (
+        classify_turn is None
+        or asks_him_to_supply_the_look is None
+        or read_named_garments is None
+    ):
+        # NO RULE, NO MEASUREMENT. The rule now lives in `controller.observation_use`, shared
+        # with the prod gate, and is injected for the reason R4 exists: `coach_drive` runs from
+        # the repo root where `controller` is not importable, and an import that can fail must
+        # fail somewhere that can say so.
         return None
     out = ImageConsumption()
     held: Any = None
@@ -174,7 +135,13 @@ def measure(turns: Any, classify_turn: Any = None) -> ImageConsumption | None:
                 used = False
             if used:
                 out.turns_that_used_it += 1
-            if asks_him_to_supply_the_look(spoken):
+            if asks_him_to_supply_the_look(
+                spoken,
+                held,
+                said=said,
+                turn_has_own_verdict=isinstance(per, dict)
+                and bool(per.get("garments")),
+            ):
                 out.asked_him_to_narrate.append(row)
             elif not used:
                 out.silent_turns.append(row)

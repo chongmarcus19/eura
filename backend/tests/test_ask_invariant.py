@@ -115,20 +115,28 @@ class TestTheChainCanAttributeItsOwnEdits:
 
         Order is asserted per stage rather than by a global count, because a count passes
         happily while one site is backwards.
+
+        TWO GUARDS NOW, NOT ONE (Phase F, W2.1). `preserve_meaning` joined `protect_the_ask` at
+        every site -- the ask is one field of the meaning invariant and the other six arrived
+        later. So the requirement is unchanged in substance and looser in shape: `note_stage`
+        must come after ALL guards for its stage, and no guard may follow it. Asserting literal
+        adjacency to one named guard would have failed the moment a second was added, which is
+        what happened.
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         lines = [line for line in src.splitlines() if not line.lstrip().startswith("#")]
+        guards = ("_rw.protect_the_ask(", "_rw.preserve_meaning(")
         backwards = []
         for i, line in enumerate(lines):
             if "_rw.note_stage(" not in line:
                 continue
             stage = line.split('"')[1]
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            prev = lines[i - 1] if i else ""
-            if f'_rw.protect_the_ask(_before, final_response, "{stage}")' in nxt:
+            after = "\n".join(lines[i + 1 : i + 3])
+            before = "\n".join(lines[max(0, i - 3) : i])
+            if any(f'{g}_before, final_response, "{stage}")' in after for g in guards):
                 backwards.append(stage)
-            elif f'_rw.protect_the_ask(_before, final_response, "{stage}")' not in prev:
-                backwards.append(f"{stage} (no adjacent guard)")
+            elif not all(f'{g}_before, final_response, "{stage}")' in before for g in guards):
+                backwards.append(f"{stage} (a guard is missing before it)")
         assert not backwards, (
             f"these stages record before the guard runs, so `stages` can carry a string that "
             f"was never shipped: {backwards}"

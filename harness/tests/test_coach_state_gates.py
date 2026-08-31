@@ -1185,3 +1185,115 @@ class TestPerTurnMetricsReadTheirOwnTurn:
         assert card.card_gate_outcomes == {"carded": 1, "no_garment": 1}, (
             "reading the leaked `turn` counted the final turn's outcome once per turn"
         )
+
+
+# ---------------------------------------------------------------------------
+# W0.4 (Phase F) — THE OWNERSHIP ROWS NAMED THE TURN AND COULD NOT NAME THE GARMENT.
+#
+# `phantom_ownership` fired 14 rows across 8 of 36 box runs for the whole of Phase E and the
+# round report carried none of them. It was not a missing detector -- both reviews assumed one --
+# it was a working detector whose rows read as noise:
+#
+#     exploration T3  ->  ["T3: Nothing new", "T3: just the pieces", "T4: everything else"]
+#
+# The claim's own object region is quantifiers all the way down, so the two-content-word floor
+# passes phrases that name nothing. The garments being claimed sit in the preceding sentence.
+# ---------------------------------------------------------------------------
+
+from harness.coach_scorecard import _ownership_claims, unowned_in_claim  # noqa: E402
+
+#: `coach-exploration-warm-d71ca219`, verbatim. Seeded closet on the same run.
+_EXPLORATION_OWNS = [
+    "burgundy pants",
+    "black tee",
+    "white tee",
+    "white sneakers",
+    "grey hoodie",
+    "denim jacket",
+]
+_EXPLORATION_T3 = (
+    "Heavyweight tee, carpenter pants, service boots. Maybe a flannel open over the top if "
+    "it's cool. That's it. Nothing new, just the pieces you already own put together on purpose."
+)
+_EXPLORATION_T4 = (
+    "Try swapping the denim jacket for a chore coat. Same casual weight, but more texture and "
+    "a bit more intention to it. You already own everything else."
+)
+
+
+class TestW04TheRowsNameTheGarment:
+    def test_t3_names_the_four_garments_he_does_not_own(self):
+        rows = []
+        for claim in _ownership_claims(_EXPLORATION_T3):
+            rows += unowned_in_claim(
+                claim, _EXPLORATION_OWNS, turn_text=_EXPLORATION_T3
+            )
+        assert rows == [
+            "heavyweight tee",
+            "carpenter pants",
+            "service boots",
+            "flannel",
+        ]
+
+    def test_a_row_that_names_no_garment_is_not_reported(self):
+        """REVERSED BY THE CLOSING WAVE, and the reversal is the finding.
+
+        This asserted the opposite: that without the turn to resolve the antecedent against, the
+        rows were the unreadable quantifier phrases the Phase E report skipped -- and I kept them
+        as a fallback, arguing that under-naming a real flag is recoverable by a hand read while
+        losing it is not.
+
+        The wave measured that choice: 23 rows over 28 ownership-claim turns, and the rows read
+        "nothing's quite there yet", "which helps", "Is there any chance". A field whose rows a
+        reader cannot act on is a field a reader skips -- which is precisely why
+        `phantom_ownership` went unread for the whole of Phase E, the defect this item exists to
+        fix. Noise at that volume does not under-report; it buries.
+
+        So a row must NAME A GARMENT. Every genuine instance does."""
+        rows = []
+        for claim in _ownership_claims(_EXPLORATION_T3):
+            rows += unowned_in_claim(claim, _EXPLORATION_OWNS)
+        assert rows == [], rows
+
+    def test_an_interrogative_is_not_an_ownership_claim(self):
+        """ "Is there any chance you have a belt?" carries the verb and asserts nothing. It is
+        the thing she is SUPPOSED to do when she does not know, and counting it as a phantom
+        claim punishes the correct behaviour."""
+        assert _ownership_claims("Is there any chance you have a belt?") == []
+
+    def test_an_idiom_carrying_the_verb_is_not_a_claim(self):
+        rows = []
+        line = "Nothing's quite there yet, but you've got the bones of it."
+        for claim in _ownership_claims(line):
+            rows += unowned_in_claim(claim, ["grey hoodie"], turn_text=line)
+        assert rows == []
+
+    def test_t4_reports_the_chore_coat_and_not_the_denim_jacket(self):
+        """The garment she proposes is unowned; the one she proposes swapping OUT is his. Both
+        nouns are in the same clause, and reporting "denim" beside a closet holding a denim
+        jacket is the row shape that made this field unreadable."""
+        rows = []
+        for claim in _ownership_claims(_EXPLORATION_T4):
+            rows += unowned_in_claim(
+                claim, _EXPLORATION_OWNS, turn_text=_EXPLORATION_T4
+            )
+        assert rows == ["chore coat"]
+
+    def test_the_modifier_is_kept_because_carpenter_pants_are_not_burgundy_pants(self):
+        """The bare noun would make them the same garment and drop a real phantom. This is the
+        reason the antecedent resolves to a noun PHRASE rather than to a noun."""
+        assert unowned_in_claim(
+            "just the pieces you already own",
+            ["burgundy pants"],
+            turn_text="Carpenter pants and a flannel.",
+        ) == ["carpenter pants", "flannel"]
+
+    def test_a_claim_naming_only_owned_garments_reports_nothing(self):
+        assert (
+            unowned_in_claim(
+                "you already own everything else",
+                _EXPLORATION_OWNS,
+                turn_text="The denim jacket and the grey hoodie.",
+            )
+            == []
+        )
