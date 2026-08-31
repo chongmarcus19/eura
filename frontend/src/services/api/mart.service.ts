@@ -3,6 +3,7 @@
  * Handles all Mira Mart shopping feed operations
  */
 
+import { Image } from "react-native";
 import { http } from "./client";
 import {
   MartProduct,
@@ -129,19 +130,48 @@ export async function getBookmarks(): Promise<MartProduct[]> {
  * Call once after auth so images are ready before the user opens Mart.
  */
 let _prefetched = false;
+let _prefetchPromise: Promise<void> | null = null;
+let _prefetchEpoch = 0;
 export function resetPrefetch(): void {
+  _prefetchEpoch += 1;
   _prefetched = false;
+  _prefetchPromise = null;
   _pageOneInFlight = null;
 }
 export async function prefetchFeed(): Promise<void> {
   if (_prefetched) return;
-  _prefetched = true;
-  try {
-    await getFeed(3, 1);
-  } catch (e) {
-    console.warn("[Mart] prefetchFeed failed:", e);
-    _prefetched = false; // allow retry on next app foreground
-  }
+  if (_prefetchPromise) return _prefetchPromise;
+
+  const prefetchEpoch = _prefetchEpoch;
+  const request = (async () => {
+    try {
+      const response = await getFeed(3, 1);
+      const urls = [
+        ...response.items.map((item) => item.image_url),
+        ...(response.looks ?? []).flatMap((look) => look.items.map((item) => item.image_url)),
+      ]
+        .filter(Boolean)
+        .filter((url, index, all) => all.indexOf(url) === index)
+        .slice(0, 12);
+
+      // The feed request warms the backend/drop cache; these requests warm the
+      // device image cache so Mart cards do not arrive as empty rectangles.
+      await Promise.allSettled(urls.map((url) => Image.prefetch(url)));
+      if (prefetchEpoch === _prefetchEpoch) _prefetched = true;
+    } catch (e) {
+      console.warn("[Mart] prefetchFeed failed:", e);
+      if (prefetchEpoch === _prefetchEpoch) {
+        _prefetched = false; // allow retry on next app foreground
+      }
+    }
+  })();
+
+  _prefetchPromise = request;
+  const clearRequest = () => {
+    if (_prefetchPromise === request) _prefetchPromise = null;
+  };
+  request.then(clearRequest, clearRequest);
+  return request;
 }
 
 export const martService = {

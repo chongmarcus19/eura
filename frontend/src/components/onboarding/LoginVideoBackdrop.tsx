@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { AccessibilityInfo, AppState, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { markOnboardingVisualReady } from "../../services/startupWarmup";
 
 const LOGIN_VIDEO = require("../../../assets/login-video/eura-login-loop.mp4");
 
@@ -70,6 +71,7 @@ export function LoginVideoBackdrop() {
         contentFit="cover"
         nativeControls={false}
         allowsVideoFrameAnalysis={false}
+        onFirstFrameRender={markOnboardingVisualReady}
       />
       <LinearGradient
         colors={["rgba(8, 12, 10, 0.2)", "rgba(8, 12, 10, 0.32)", "rgba(8, 12, 10, 0.72)"]}

@@ -1,5 +1,5 @@
 import './global.css';
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BricolageGrotesque_200ExtraLight,
   BricolageGrotesque_300Light,
@@ -12,16 +12,30 @@ import {
 } from '@expo-google-fonts/bricolage-grotesque';
 import { Righteous_400Regular } from '@expo-google-fonts/righteous';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
 import { NavigationContainer } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Linking, Alert } from 'react-native';
 import * as Sentry from '@sentry/react-native';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
-import { AuthProvider } from './src/contexts/AuthContext';
+import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import * as pinterestService from './src/services/api/pinterest.service';
+import {
+  warmOnboardingAssets,
+  warmStartupSurface,
+} from './src/services/startupWarmup';
+import { waitWithinStartupBudget } from './src/services/startupWarmupBudget';
 
+// Keep the native Eura launch screen in place while fonts and the saved session
+// are restored. Calling this at module scope prevents a blank frame before React
+// is ready to render the correct signed-in or signed-out route.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({
+  duration: 250,
+  fade: true,
+});
 
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN;
 if (SENTRY_DSN) {
@@ -37,6 +51,23 @@ if (SENTRY_DSN) {
 
 function AppContent() {
   const { colorScheme } = useTheme();
+  const { isAuthenticated, isBootstrapping, hasCompletedOnboarding } = useAuth();
+  const [navigationReady, setNavigationReady] = useState(false);
+  const startupWarmupStarted = useRef(false);
+  const handleNavigationReady = useCallback(() => setNavigationReady(true), []);
+
+  useEffect(() => {
+    if (isBootstrapping || !navigationReady || startupWarmupStarted.current) return;
+    startupWarmupStarted.current = true;
+
+    // By this point the correct navigation tree is mounted beneath the native
+    // splash. Give it a small, bounded window to prepare its first visual and,
+    // for returning users, start the Mart feed/image cache.
+    const returningUser = isAuthenticated && hasCompletedOnboarding;
+    void waitWithinStartupBudget(warmStartupSurface(returningUser)).finally(() => {
+      void SplashScreen.hideAsync().catch(() => {});
+    });
+  }, [hasCompletedOnboarding, isAuthenticated, isBootstrapping, navigationReady]);
 
   // Handle deep linking for Pinterest OAuth callback
   useEffect(() => {
@@ -83,7 +114,7 @@ function AppContent() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <NavigationContainer>
+      <NavigationContainer onReady={handleNavigationReady}>
         <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
         <RootNavigator />
       </NavigationContainer>
@@ -92,7 +123,7 @@ function AppContent() {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     BricolageGrotesque_200ExtraLight,
     BricolageGrotesque_300Light,
     BricolageGrotesque_400Regular,
@@ -103,7 +134,15 @@ export default function App() {
     Righteous_400Regular,
   });
 
-  if (!fontsLoaded) return null;
+  // The bundled login video is cheap to prepare and can overlap font/session
+  // restoration. If this is a returning user, the work is harmless and local.
+  useEffect(() => {
+    void warmOnboardingAssets();
+  }, []);
+
+  // Fall back to the system font if a font asset fails instead of leaving the
+  // user stuck on the splash screen indefinitely.
+  if (!fontsLoaded && !fontError) return null;
 
   return (
     <ErrorBoundary>

@@ -72,11 +72,6 @@ export default {
     icon: "./assets/icon.png",
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
-    splash: {
-      image: "./assets/splash-icon.png",
-      resizeMode: "contain",
-      backgroundColor: "#E8E0CB",
-    },
     scheme: "mira",
     ios: {
       supportsTablet: false,
@@ -267,6 +262,15 @@ export default {
       favicon: "./assets/favicon.png",
     },
     plugins: [
+      [
+        "expo-splash-screen",
+        {
+          image: "./assets/splash-wordmark.png",
+          imageWidth: 240,
+          resizeMode: "contain",
+          backgroundColor: "#E8E0CB",
+        },
+      ],
       "expo-camera",
       "expo-font",
       ["expo-audio", { enableBackgroundPlayback: false }],
