@@ -76,6 +76,27 @@ function extractPcmFromWavBase64(wavBase64: string): string {
   throw new Error("Recorded opener WAV has no PCM data chunk");
 }
 
+function measurePcm16Level(base64Audio: string): number {
+  try {
+    const pcm = globalThis.atob(base64Audio);
+    let sum = 0;
+    let count = 0;
+    // Sampling every eighth frame is plenty for a visual envelope and keeps the
+    // microphone callback focused on forwarding audio to Hume.
+    for (let i = 0; i + 1 < pcm.length; i += 16) {
+      let sample = pcm.charCodeAt(i) | (pcm.charCodeAt(i + 1) << 8);
+      if (sample >= 0x8000) sample -= 0x10000;
+      const normalized = sample / 32768;
+      sum += normalized * normalized;
+      count += 1;
+    }
+    const rms = Math.sqrt(sum / Math.max(1, count));
+    return Math.max(0, Math.min(1, (rms - 0.008) * 6));
+  } catch {
+    return 0;
+  }
+}
+
 interface UseHumeEVIReturn {
   connectionStatus: ConnectionStatus;
   error: string | null;
@@ -84,6 +105,7 @@ interface UseHumeEVIReturn {
   agentTranscript: string;
   userTranscript: string;
   agentAudioLevel: SharedValue<number>;
+  userAudioLevel: SharedValue<number>;
 
   isAudioEnabled: boolean;
   toggleAudio: () => void;
@@ -154,6 +176,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
   const [isMicPermissionDenied, setIsMicPermissionDenied] = useState(false);
   const agentAudioLevel = useSharedValue(0);
+  const userAudioLevel = useSharedValue(0);
   const envelopeCursorRef = useRef(0);
   const envelopeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
@@ -537,6 +560,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
       audioListenerRef.current = NativeAudio.addListener(
         "onAudioInput",
         ({ base64EncodedAudio }: AudioEventPayload) => {
+          const level = measurePcm16Level(base64EncodedAudio);
+          const smoothing = level > userAudioLevel.value ? 0.52 : 0.18;
+          userAudioLevel.value += (level - userAudioLevel.value) * smoothing;
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(
               JSON.stringify({
@@ -588,6 +614,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     applyMicState,
     clearOutputEnvelope,
     agentAudioLevel,
+    userAudioLevel,
   ]);
 
   // Drop the Hume socket and release the mic. Shared by disconnect (the user hung up) and suspend
@@ -813,6 +840,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     agentTranscript,
     userTranscript,
     agentAudioLevel,
+    userAudioLevel,
     isAudioEnabled,
     toggleAudio,
     setMicPaused,

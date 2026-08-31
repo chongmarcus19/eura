@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
-import Svg, { Circle, G, Path } from "react-native-svg";
+import Svg, { Circle, G, Line, Path } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeContext";
 
 type ConstellationVariant = "live" | "textChat" | "martHeader" | "profileHero";
@@ -114,6 +114,55 @@ export function ConstellationBackdrop({ variant, onSolid = false }: Constellatio
           {composition.points.map((point, index) => (
             <Circle key={`${variant}-point-${index}`} {...point} />
           ))}
+        </G>
+      </Svg>
+    </View>
+  );
+}
+
+/**
+ * Sparse garment-construction lines for the main voice screen. Unlike the
+ * constellation compositions, this has no points, orbits, glow, or motion—the
+ * curves are cropped like marks on an oversized pattern piece.
+ */
+export function AtelierBackdrop() {
+  const { colors, colorScheme } = useTheme();
+  const baseOpacity = colorScheme === "dark" ? 0.1 : 0.075;
+  const detailOpacity = colorScheme === "dark" ? 0.14 : 0.1;
+
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={StyleSheet.absoluteFillObject}
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 390 760" preserveAspectRatio="xMidYMid slice">
+        <G
+          fill="none"
+          stroke={colors.mutedForeground}
+          strokeWidth={1.1}
+          strokeOpacity={baseOpacity}
+          strokeLinecap="round"
+        >
+          <Path d="M-38 210 C74 132 146 142 218 220 C281 288 337 304 430 254" />
+          <Path d="M48 802 C38 628 70 471 157 351 C226 257 300 206 434 189" />
+          <Path d="M272 -34 C256 76 271 144 329 206" />
+        </G>
+        <G
+          fill="none"
+          stroke={colors.primary}
+          strokeWidth={1.1}
+          strokeOpacity={detailOpacity}
+          strokeLinecap="round"
+        >
+          <Path
+            d="M-20 532 C82 436 164 386 290 392 C350 395 392 419 438 462"
+            strokeDasharray="8 9"
+          />
+          <Line x1={93} y1={447} x2={103} y2={437} />
+          <Line x1={292} y1={391} x2={305} y2={391} />
+          <Line x1={154} y1={351} x2={163} y2={360} />
         </G>
       </Svg>
     </View>

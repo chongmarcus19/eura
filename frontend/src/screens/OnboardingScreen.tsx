@@ -644,7 +644,7 @@ export function OnboardingScreen() {
               >
                 <View className="flex-row items-center gap-3">
                   <GoogleLogo size={20} />
-                  <Text style={{ color: colors.foreground }} className="font-semibold text-base">
+                  <Text style={{ color: "#000000" }} className="font-semibold text-base">
                     Continue with Google
                   </Text>
                 </View>

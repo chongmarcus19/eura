@@ -45,7 +45,7 @@ import { useEuraSidecar, type CameraFeedback } from "../hooks/useEuraSidecar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
 import { CameraInvocationSheet } from "../components/live/CameraInvocationSheet";
-import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
+import { AtelierBackdrop, ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
@@ -67,6 +67,16 @@ import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
  * in the transcript as the user's line — which is honest, since they did just show her something.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
+
+const IDLE_VOICE_PROMPTS = [
+  "Tap Eura to talk",
+  "Shop with Eura",
+  "Create an outfit",
+  "Get fashion advice",
+  "Plan what to wear",
+] as const;
+const IDLE_VOICE_PROMPT_HOLD_MS = 5500;
+const IDLE_VOICE_PROMPT_FADE_MS = 900;
 
 export function LiveScreen() {
   const { colors } = useTheme();
@@ -140,6 +150,7 @@ export function LiveScreen() {
     agentTranscript,
     userTranscript,
     agentAudioLevel,
+    userAudioLevel,
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
@@ -283,7 +294,7 @@ export function LiveScreen() {
   const artifactSequenceRef = useRef(0);
   const lastArtifactSignatureRef = useRef<string | null>(null);
   const wasSessionActiveRef = useRef(false);
-  const audioLevel = agentAudioLevel;
+  const audioLevel = agentState === "listening" ? userAudioLevel : agentAudioLevel;
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
   } | null>(null); // TODO: re-implement if needed
@@ -473,6 +484,8 @@ export function LiveScreen() {
   }, [activeArtifact?.kind, dismissReferenceCards, userTranscript]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
+  const [idleVoicePromptIndex, setIdleVoicePromptIndex] = useState(0);
+  const idleVoicePromptOpacity = useSharedValue(1);
   useEffect(() => {
     if (agentState === "speaking" && agentTranscript) {
       setVoiceSubtitle(agentTranscript);
@@ -493,12 +506,54 @@ export function LiveScreen() {
     return `…${firstSpace >= 0 ? tail.slice(firstSpace + 1) : tail}`;
   }, [voiceSubtitle]);
 
+  const isIdleVoicePrompt =
+    connectionStatus === "disconnected" && !isSessionActive && !isShowingEura;
+  useEffect(() => {
+    if (!isIdleVoicePrompt) {
+      setIdleVoicePromptIndex(0);
+      idleVoicePromptOpacity.value = 1;
+      return;
+    }
+
+    const fadeDuration = reduceMotion ? 1 : IDLE_VOICE_PROMPT_FADE_MS;
+    const easing = Easing.inOut(Easing.cubic);
+    let cancelled = false;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    let swapTimer: ReturnType<typeof setTimeout> | undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const scheduleNextPrompt = () => {
+      holdTimer = setTimeout(() => {
+        if (cancelled) return;
+        idleVoicePromptOpacity.value = withTiming(0, { duration: fadeDuration, easing });
+
+        swapTimer = setTimeout(() => {
+          if (cancelled) return;
+          setIdleVoicePromptIndex((current) => (current + 1) % IDLE_VOICE_PROMPTS.length);
+          idleVoicePromptOpacity.value = withTiming(1, { duration: fadeDuration, easing });
+          settleTimer = setTimeout(scheduleNextPrompt, fadeDuration);
+        }, fadeDuration);
+      }, IDLE_VOICE_PROMPT_HOLD_MS);
+    };
+
+    scheduleNextPrompt();
+    return () => {
+      cancelled = true;
+      if (holdTimer) clearTimeout(holdTimer);
+      if (swapTimer) clearTimeout(swapTimer);
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [idleVoicePromptOpacity, isIdleVoicePrompt, reduceMotion]);
+  const idleVoicePromptStyle = useAnimatedStyle(() => ({
+    opacity: idleVoicePromptOpacity.value,
+  }));
+
   const voiceStatusText = isShowingEura
     ? "Eura's looking..."
     : connectionStatus === "error"
       ? "Tap the orb to try again"
       : connectionStatus === "disconnected" && !isSessionActive
-        ? "Tap the orb to talk to Eura"
+        ? IDLE_VOICE_PROMPTS[idleVoicePromptIndex]
         : connectionStatus === "connecting"
           ? "Eura is getting ready..."
           : isVoiceSuspended && !isAudioEnabled
@@ -870,7 +925,7 @@ export function LiveScreen() {
               backgroundColor: colors.background,
             }}
           >
-            {interactionMode === "voice" && <ConstellationBackdrop variant="live" />}
+            {interactionMode === "voice" && <AtelierBackdrop />}
 
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
             {!isOnboardingExperienceActive && (
@@ -1204,7 +1259,7 @@ export function LiveScreen() {
                     marginTop: activeArtifact ? 18 : 22,
                   }}
                   pointerEvents="none"
-                  accessibilityLiveRegion="polite"
+                  accessibilityLiveRegion={isIdleVoicePrompt ? "none" : "polite"}
                 >
                   {(isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle) ? (
                     <Animated.View
@@ -1231,25 +1286,70 @@ export function LiveScreen() {
                       </Text>
                     </Animated.View>
                   ) : !isHandoffBeatActive ? (
-                    <Animated.View entering={FadeIn.duration(160)} style={{ alignItems: "center" }}>
-                      {(connectionStatus === "connecting" || isShowingEura || isOutfitLoading) && (
-                        <HangerLoader
-                          size={18}
-                          color={colors.primary}
-                          style={{ marginBottom: 8 }}
-                        />
-                      )}
-                      <Text
+                    isIdleVoicePrompt ? (
+                      <View
                         style={{
-                          color: colors.mutedForeground,
+                          width: 300,
+                          height: 20,
+                          justifyContent: "center",
                           opacity: 0.8,
-                          fontSize: 14,
-                          textAlign: "center",
                         }}
+                        accessibilityLabel={voiceStatusText}
                       >
-                        {voiceStatusText}
-                      </Text>
-                    </Animated.View>
+                        <Animated.View
+                          style={[
+                            {
+                              position: "absolute",
+                              left: 0,
+                              right: 0,
+                              alignItems: "center",
+                            },
+                            idleVoicePromptStyle,
+                          ]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: colors.mutedForeground,
+                              fontSize: 14,
+                              textAlign: "center",
+                            }}
+                          >
+                            {IDLE_VOICE_PROMPTS[idleVoicePromptIndex]}
+                          </Text>
+                        </Animated.View>
+                      </View>
+                    ) : (
+                      <Animated.View
+                        key={voiceStatusText}
+                        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
+                        exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
+                        style={{ alignItems: "center", width: "100%" }}
+                      >
+                        {(connectionStatus === "connecting" ||
+                          isShowingEura ||
+                          isOutfitLoading) && (
+                          <HangerLoader
+                            size={18}
+                            color={colors.primary}
+                            style={{ marginBottom: 8 }}
+                          />
+                        )}
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
+                          style={{
+                            color: colors.mutedForeground,
+                            opacity: 0.8,
+                            fontSize: 14,
+                            textAlign: "center",
+                          }}
+                        >
+                          {voiceStatusText}
+                        </Text>
+                      </Animated.View>
+                    )
                   ) : null}
                 </View>
 

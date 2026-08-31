@@ -94,6 +94,8 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   const rotation = useSharedValue(0);
   const rippleScale = useSharedValue(1);
   const rippleOpacity = useSharedValue(0);
+  const ambientHaloScale = useSharedValue(1);
+  const ambientHaloOpacity = useSharedValue(0);
   const numericAudioLevel = useSharedValue(typeof audioLevel === "number" ? audioLevel : 0);
   const outputLevel = typeof audioLevel === "number" ? numericAudioLevel : audioLevel;
   const hasReactiveAudioLevel = typeof audioLevel !== "number";
@@ -131,18 +133,36 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
     // "listening" is deliberately the QUIETEST of the three. It is the one state
     // the onboarding beats never render — they only ever pass speaking/idle/thinking
     // — so it was the only thing making the first live session look like a different
-    // orb than the intro the user had just watched. It used to sit at 1.15/1000ms,
-    // louder and faster than either neighbour. Pulled to 1.08/1600ms it reads as the
-    // same instrument at a lower volume: still clearly not idle, no longer a
-    // different animation. See the ripple below, which carried the other half.
-    const scaleRange =
-      state === "listening" ? [1, 1.08, 1] : state === "speaking" ? [1, 1.12, 1] : [1, 1.05, 1];
-    const opacityRange =
-      state === "listening" ? [1, 0.7, 1] : state === "speaking" ? [1, 0.75, 1] : [0.8, 1, 0.8];
-    const duration = state === "listening" ? LISTENING_CYCLE_MS : state === "speaking" ? 700 : 2000;
+    // orb than the intro the user had just watched. Its measured microphone level
+    // now supplies the expressiveness, while this small baseline motion keeps
+    // silence from looking frozen. See the ripple below for the other half.
+    const targetScale =
+      state === "listening"
+        ? 1.04
+        : state === "thinking"
+          ? 0.965
+          : state === "speaking"
+            ? 1.1
+            : 1.035;
+    const targetOpacity =
+      state === "listening"
+        ? 0.78
+        : state === "thinking"
+          ? 0.72
+          : state === "speaking"
+            ? 0.78
+            : 0.95;
+    const duration =
+      state === "listening"
+        ? LISTENING_CYCLE_MS
+        : state === "thinking"
+          ? 1800
+          : state === "speaking"
+            ? 800
+            : 4000;
 
     pulseScale.value = withRepeat(
-      withTiming(scaleRange[1], {
+      withTiming(targetScale, {
         duration: duration / 2,
         easing: Easing.inOut(Easing.ease),
       }),
@@ -151,7 +171,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
     );
 
     pulseOpacity.value = withRepeat(
-      withTiming(opacityRange[1], {
+      withTiming(targetOpacity, {
         duration: duration / 2,
         easing: Easing.inOut(Easing.ease),
       }),
@@ -159,6 +179,31 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       true,
     );
   }, [hasReactiveAudioLevel, isFocused, pulseOpacity, pulseScale, state]);
+
+  // Keep the idle energy local to Eura instead of animating the decorative
+  // background. This moves slowly enough to read as breath, not loading.
+  useEffect(() => {
+    cancelAnimation(ambientHaloScale);
+    cancelAnimation(ambientHaloOpacity);
+    if (!isFocused || state !== "idle") {
+      ambientHaloScale.value = 1;
+      ambientHaloOpacity.value = 0;
+      return;
+    }
+
+    ambientHaloScale.value = 1.02;
+    ambientHaloOpacity.value = 0.14;
+    ambientHaloScale.value = withRepeat(
+      withTiming(1.18, { duration: 2200, easing: Easing.inOut(Easing.cubic) }),
+      -1,
+      true,
+    );
+    ambientHaloOpacity.value = withRepeat(
+      withTiming(0.04, { duration: 2200, easing: Easing.inOut(Easing.cubic) }),
+      -1,
+      true,
+    );
+  }, [ambientHaloOpacity, ambientHaloScale, isFocused, state]);
 
   // Rotation animation
   useEffect(() => {
@@ -191,12 +236,16 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   // clearly expanding. Tempo matches the listening pulse above so the two breathe
   // together instead of beating against each other at 1500 vs 1600ms.
   useEffect(() => {
-    if (!isFocused) {
-      cancelAnimation(rippleScale);
-      cancelAnimation(rippleOpacity);
+    cancelAnimation(rippleScale);
+    cancelAnimation(rippleOpacity);
+    if (!isFocused || (state !== "listening" && state !== "thinking")) {
+      rippleScale.value = 1;
+      rippleOpacity.value = 0;
       return;
     }
     if (state === "listening") {
+      rippleScale.value = 1;
+      rippleOpacity.value = 0.65;
       rippleScale.value = withRepeat(
         withTiming(1.25, {
           duration: LISTENING_CYCLE_MS,
@@ -213,7 +262,23 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
         -1,
         false,
       );
+      return;
     }
+
+    // Thinking reverses the listening gesture: the ring gathers toward Eura
+    // instead of broadcasting outward.
+    rippleScale.value = 1.18;
+    rippleOpacity.value = 0.5;
+    rippleScale.value = withRepeat(
+      withTiming(0.78, { duration: 1400, easing: Easing.inOut(Easing.cubic) }),
+      -1,
+      false,
+    );
+    rippleOpacity.value = withRepeat(
+      withTiming(0, { duration: 1400, easing: Easing.in(Easing.cubic) }),
+      -1,
+      false,
+    );
   }, [isFocused, rippleOpacity, rippleScale, state]);
 
   // Keep numeric callers compatible; sampled output uses a SharedValue and
@@ -224,14 +289,36 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   const outerGlowStyle = useAnimatedStyle(() => ({
     transform: [
-      { scale: pulseScale.value * (state === "speaking" ? 1 + outputLevel.value * 0.14 : 1) },
+      {
+        scale:
+          pulseScale.value *
+          (state === "speaking"
+            ? 1 + outputLevel.value * 0.14
+            : state === "listening"
+              ? 1 + outputLevel.value * 0.1
+              : 1),
+      },
     ],
-    opacity: pulseOpacity.value * (state === "speaking" ? 0.4 + outputLevel.value * 0.25 : 0.4),
+    opacity:
+      pulseOpacity.value *
+      (state === "speaking"
+        ? 0.38 + outputLevel.value * 0.28
+        : state === "listening"
+          ? 0.34 + outputLevel.value * 0.22
+          : 0.4),
   }));
 
   const middleRingStyle = useAnimatedStyle(() => ({
     transform: [
-      { scale: pulseScale.value * (state === "speaking" ? 1 + outputLevel.value * 0.1 : 1) },
+      {
+        scale:
+          pulseScale.value *
+          (state === "speaking"
+            ? 1 + outputLevel.value * 0.1
+            : state === "listening"
+              ? 1 + outputLevel.value * 0.065
+              : 1),
+      },
     ],
     opacity: pulseOpacity.value * 0.6,
   }));
@@ -244,7 +331,12 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
     transform: [{ scale: rippleScale.value }],
     // 0.45, down from 0.8. A shorter ring at full strength just reads as a
     // thick band; the softer peak is what makes it a breath rather than a pulse.
-    opacity: rippleOpacity.value * 0.45,
+    opacity: rippleOpacity.value * (state === "thinking" ? 0.34 : 0.45),
+  }));
+
+  const ambientHaloStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: ambientHaloScale.value }],
+    opacity: ambientHaloOpacity.value,
   }));
 
   const pressScale = useSharedValue(1);
@@ -253,16 +345,17 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   }));
 
   const handlePressIn = () => {
-    pressScale.value = withSpring(0.95, {
-      damping: 15,
-      stiffness: 150,
+    pressScale.value = withTiming(0.94, {
+      duration: 90,
+      easing: Easing.out(Easing.cubic),
     });
   };
 
   const handlePressOut = () => {
     pressScale.value = withSpring(1, {
-      damping: 15,
-      stiffness: 150,
+      damping: 17,
+      stiffness: 240,
+      mass: 0.7,
     });
   };
 
@@ -283,10 +376,10 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   return (
     <Pressable
       onPress={onPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+      onPressIn={onPress ? handlePressIn : undefined}
+      onPressOut={onPress ? handlePressOut : undefined}
       style={{ width: orbSize, height: orbSize }}
-      accessibilityRole="button"
+      accessibilityRole={onPress ? "button" : "image"}
       accessibilityLabel={orbStateLabel}
       accessibilityHint={orbHint}
     >
@@ -300,6 +393,26 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
           pressStyle,
         ]}
       >
+        {/* A faint, self-contained breath; the background remains independent. */}
+        {state === "idle" && (
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                width: orbSize,
+                height: orbSize,
+                borderRadius: orbSize / 2,
+                borderWidth: 1,
+                borderColor: colors.primary,
+                shadowColor: colors.primary,
+                shadowOpacity: 0.3,
+                shadowRadius: 12,
+              },
+              ambientHaloStyle,
+            ]}
+          />
+        )}
+
         {/* Outer glow ring — evergreen anchors the assistant's active state. */}
         <Animated.View
           style={[
@@ -370,8 +483,8 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
           }}
         />
 
-        {/* Listening ripple effect */}
-        {state === "listening" && (
+        {/* Listening travels outward; thinking gathers inward. */}
+        {(state === "listening" || state === "thinking") && (
           <Animated.View
             style={[
               {
@@ -380,7 +493,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
                 height: orbSize,
                 borderRadius: orbSize / 2,
                 borderWidth: 2,
-                borderColor: colors.southernGold,
+                borderColor: state === "thinking" ? colors.primary : colors.southernGold,
               },
               rippleStyle,
             ]}
