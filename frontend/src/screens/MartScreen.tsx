@@ -213,14 +213,6 @@ export function MartScreen() {
     transform: [{ scale: 1 + feedbackSuccessPulse.value * 0.02 }],
   }));
 
-  // The Mart launcher stays visually idle so it cannot be mistaken for an
-  // active voice control. It only responds to the user's touch.
-  const feedbackLauncherPress = useSharedValue(0);
-  const feedbackLauncherOrbStyle = useAnimatedStyle(() => ({
-    opacity: 1 - feedbackLauncherPress.value * 0.12,
-    transform: [{ scale: 1 - feedbackLauncherPress.value * 0.06 }],
-  }));
-
   const feedbackSheetProgress = useSharedValue(0);
   const feedbackBackdropStyle = useAnimatedStyle(() => ({
     opacity: feedbackSheetProgress.value,
@@ -1113,18 +1105,6 @@ export function MartScreen() {
           </Text>
           <Pressable
             onPress={() => setShowFeedbackComposer(true)}
-            onPressIn={() => {
-              feedbackLauncherPress.value = withTiming(1, {
-                duration: 90,
-                easing: Easing.out(Easing.quad),
-              });
-            }}
-            onPressOut={() => {
-              feedbackLauncherPress.value = withTiming(0, {
-                duration: 150,
-                easing: Easing.out(Easing.quad),
-              });
-            }}
             accessibilityRole="button"
             accessibilityLabel="Guide Eura's next picks"
             accessibilityHint="Opens written feedback for your Mart"
@@ -1137,11 +1117,8 @@ export function MartScreen() {
               borderWidth: 1,
               borderRadius: 12,
             })}
-            className="flex-row items-center px-3 gap-3"
+            className="flex-row items-center px-3"
           >
-            <Animated.View style={feedbackLauncherOrbStyle}>
-              <EuraOrbMark size={26} />
-            </Animated.View>
             <Text style={{ color: colors.foreground }} className="flex-1 text-sm font-semibold">
               Guide Eura&apos;s next picks
             </Text>
@@ -1170,8 +1147,6 @@ export function MartScreen() {
       filters,
       filteredItems.length,
       items.length,
-      feedbackLauncherOrbStyle,
-      feedbackLauncherPress,
       isPullingToRefresh,
       isRefreshing,
     ],
