@@ -241,6 +241,7 @@ function MainNavigator() {
   const [activeScreen, setActiveScreen] = useState("Live");
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
   const [beatsActive, setBeatsActive] = useState(false);
+  const [horizontalArtifactActive, setHorizontalArtifactActive] = useState(false);
 
   // Memoised because this value reaches every screen at once.
   //
@@ -262,8 +263,10 @@ function MainNavigator() {
       setMartGap,
       beatsActive,
       setBeatsActive,
+      horizontalArtifactActive,
+      setHorizontalArtifactActive,
     }),
-    [activeScreen, martGap, beatsActive],
+    [activeScreen, martGap, beatsActive, horizontalArtifactActive],
   );
 
   return (
@@ -285,7 +288,12 @@ function MainNavigator() {
             //
             // beatsActive is mirrored from LiveScreen's areBeatsActive. The
             // first conversation now happens on the normal Eura page.
-            swipeEnabled: !beatsActive,
+            // A horizontal artifact carousel sits inside this pager. At either
+            // end, iOS can hand its overscroll drag to the parent pager and pull
+            // Mart/Profile onscreen. Keep navigation available through the tab
+            // bar, but let the artifact exclusively own horizontal gestures
+            // while it is visible on Live.
+            swipeEnabled: !beatsActive && !(activeScreen === "Live" && horizontalArtifactActive),
             // Match a tab press to the pager's native horizontal swipe transition.
             animationEnabled: true,
             lazy: true,

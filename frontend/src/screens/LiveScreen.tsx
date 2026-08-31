@@ -386,6 +386,16 @@ export function LiveScreen() {
       ? (sessionArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? null)
       : null;
 
+  // Product, reference, and outfit artifacts all contain horizontal scrollers.
+  // Disable the surrounding tab pager while one is visible so overscrolling a
+  // carousel edge cannot transfer the same drag to Mart or Profile.
+  const hasHorizontalArtifact = activeArtifact != null && activeArtifact.kind !== "visualization";
+  const { setHorizontalArtifactActive } = sidebarContext;
+  useEffect(() => {
+    setHorizontalArtifactActive(hasHorizontalArtifact);
+    return () => setHorizontalArtifactActive(false);
+  }, [hasHorizontalArtifact, setHorizontalArtifactActive]);
+
   const recordArtifact = useCallback((artifact: SessionArtifact) => {
     if (lastArtifactSignatureRef.current === artifact.signature) return;
     lastArtifactSignatureRef.current = artifact.signature;

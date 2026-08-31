@@ -15,6 +15,13 @@ export interface SidebarContextType {
    */
   beatsActive: boolean;
   setBeatsActive: (active: boolean) => void;
+  /**
+   * True while Live is showing an artifact with horizontal content. The inner
+   * carousel must own sideways drags, including the overscroll at either end,
+   * so the outer tab pager is temporarily disabled.
+   */
+  horizontalArtifactActive: boolean;
+  setHorizontalArtifactActive: (active: boolean) => void;
 }
 
 export const SidebarContext = createContext<SidebarContextType>({
@@ -27,6 +34,8 @@ export const SidebarContext = createContext<SidebarContextType>({
   setMartGap: () => {},
   beatsActive: false,
   setBeatsActive: () => {},
+  horizontalArtifactActive: false,
+  setHorizontalArtifactActive: () => {},
 });
 
 export const useSidebar = () => useContext(SidebarContext);
