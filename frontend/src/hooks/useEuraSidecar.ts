@@ -55,6 +55,20 @@ export interface OutfitGroup {
  * - "superseded"   — a newer invocation replaced this one.
  * - "not_connected"— sidecar socket wasn't open; the frame never left the phone.
  */
+/** A shop search that is still running. `beat` is Eura's authored progress copy from the
+ *  backend's bank — the phone speaks her words, it does not write them. */
+export interface ShopPending {
+  query: string;
+  beat: string;
+  at: number;
+}
+
+/** One line for the phone to speak on her behalf, stamped so a stale one is never re-spoken. */
+export interface SpokenBeat {
+  beat: string;
+  at: number;
+}
+
 export type InvocationAck = "ready" | "timeout" | "superseded" | "not_connected";
 
 /** What the phone knows about the camera and Eura can't see for herself. */
@@ -101,8 +115,14 @@ interface UseEuraSidecarReturn {
   // "she found nothing" and "commerce is switched off" both render as no cards rather than an
   // empty container or a spinner with nothing coming.
   shopProducts: ShopProduct[] | null;
+  /** The same strip with retailer links resolved. Separate state so it patches, not duplicates. */
+  shopProductsResolved: ShopProduct[] | null;
   /** The search behind `shopProducts` ("Uniqlo shirts"), for the strip header. Null pre-label. */
   shopProductsLabel: string | null;
+  /** A search is running and she has already said her bridge line. Null once it terminates. */
+  shopPending: ShopPending | null;
+  /** One authored line to speak when the cards land, so the payoff is not silent. */
+  shopDoneBeat: SpokenBeat | null;
   dismissShopProducts: () => void;
 
   // The coaching turn's reference cards — the pieces she NAMED, not shop picks. A list because
@@ -192,7 +212,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   // Shop products — the picks from the shop turn Eura is narrating right now.
   const [shopProducts, setShopProducts] = useState<ShopProduct[] | null>(null);
+  const [shopProductsResolved, setShopProductsResolved] = useState<ShopProduct[] | null>(null);
   const [shopProductsLabel, setShopProductsLabel] = useState<string | null>(null);
+  const [shopPending, setShopPending] = useState<ShopPending | null>(null);
+  const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
   // Visualization
@@ -343,6 +366,48 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
               pendingItemsRef.current = [];
             }
           }
+          break;
+        }
+
+        case "shop_pending": {
+          // THE SEARCH IS STILL RUNNING AND SHE HAS STOPPED TALKING. A cold SerpAPI query is
+          // 7-9s; after the bridge line ("Let me pull a few options. One sec.") she was silent
+          // until the results arrived, which on device reads as a freeze rather than a search.
+          // LiveScreen speaks the carried beat once, gated on her not being mid-utterance.
+          //
+          // `beat` is Eura's authored copy from the backend's progress bank — the phone speaks
+          // her words, it does not write them.
+          setShopPending({
+            query: typeof msg.query === "string" ? msg.query : "",
+            beat: typeof msg.beat === "string" ? msg.beat : "",
+            at: Date.now(),
+          });
+          break;
+        }
+
+        case "shop_done": {
+          // TERMINAL, and it arrives on EVERY exit — cards, empty, or failed. Without that
+          // guarantee a search that dies leaves the pending flag latched and the beat firing into
+          // an empty session, which is worse than the silence it replaced.
+          console.log("[Sidecar] Shop done:", msg.count, "failed:", msg.failed);
+          setShopPending(null);
+          if (typeof msg.beat === "string" && msg.beat.trim()) {
+            setShopDoneBeat({ beat: msg.beat.trim(), at: Date.now() });
+          }
+          break;
+        }
+
+        case "shop_products_update": {
+          // The SAME cards with their retailer links now resolved (EURA_SHOP_DEFER_LINKS).
+          //
+          // Kept in its OWN state, not folded back into `shopProducts`. Writing it there re-runs
+          // the artifact effect with rewritten URLs, and until the signature stopped keying on
+          // `product_url` that registered a second card strip for the same five shirts — the exact
+          // duplicate a separate message type was supposed to prevent. The separate type alone
+          // never prevented it; both handlers funnelled into one piece of state. LiveScreen patches
+          // the artifact already on screen from here instead.
+          const updated: ShopProduct[] = Array.isArray(msg.products) ? msg.products : [];
+          if (updated.length > 0) setShopProductsResolved(updated);
           break;
         }
 
@@ -499,7 +564,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     // hanging up and starting a new call can republish the prior session's
     // outfit/visualization as soon as LiveScreen mounts its artifact observers.
     setShopProducts(null);
+    setShopProductsResolved(null);
     setShopProductsLabel(null);
+    setShopPending(null);
     setReferenceCards(null);
     setCurrentOutfit(null);
     setOutfitGroups(null);
@@ -528,7 +595,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   const dismissShopProducts = useCallback(() => {
     setShopProducts(null);
+    setShopProductsResolved(null);
     setShopProductsLabel(null);
+    setShopPending(null);
   }, []);
 
   const dismissReferenceCards = useCallback(() => {
@@ -629,7 +698,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setActiveOutfitIndex,
     isMultiOutfit: (outfitGroups?.length ?? 0) > 1,
     shopProducts,
+    shopProductsResolved,
     shopProductsLabel,
+    shopPending,
+    shopDoneBeat,
     dismissShopProducts,
     referenceCards,
     dismissReferenceCards,

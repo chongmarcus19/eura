@@ -1302,7 +1302,22 @@ OUTCOME_PROMPTS = [
     "Feeling this one or should I mix it up?",
 ]
 
+# SHOP — the category this bank was missing, added 2026-08-31 when the runtime that speaks these
+# came back. A cold SerpAPI query is genuinely 7-9s (utils/config.py measures it), the bridge line
+# lands almost immediately, and without a second beat she is silent from there until the results
+# arrive. On device that reads as a freeze rather than a search.
+#
+# Deliberately shorter and vaguer than the other banks: these are spoken through Hume's
+# assistant_input from the phone, they enter the EVI transcript as real assistant turns, and they
+# may be cut off mid-word if the user starts talking. A line that promises something specific is a
+# line that reads badly when it is the last thing she said.
 _PROGRESS_MESSAGES = {
+    "shop": [
+        "Still looking.",
+        "Give me one more second.",
+        "Almost there.",
+        "Just pulling these together.",
+    ],
     "generation": [
         "Let me pull some pieces together for you.",
         "I have a few ideas already \u2014 give me a sec to narrow it down.",
@@ -1352,6 +1367,10 @@ _PROGRESS_MESSAGES = {
 # Mid-tier messages (tier 2): describe what Eura is doing, not when she'll finish.
 # Avoid "almost" language — users tolerate waiting when they understand the work.
 _MID_PROGRESS_MESSAGES = {
+    "shop": [
+        "Still working on it.",
+        "Narrowing it down.",
+    ],
     "generation": [
         "Looking through your closet for the right pieces.",
         "Comparing a few combinations.",
@@ -1375,6 +1394,10 @@ _MID_PROGRESS_MESSAGES = {
 
 # Third-tier messages for long operations (>8-9s)
 _EXTENDED_PROGRESS_MESSAGES = {
+    "shop": [
+        "Taking a bit longer than usual — hang tight.",
+        "Still hunting. Bear with me.",
+    ],
     "generation": [
         "Still refining — I want to get the styling right.",
         "Comparing a few more options to find the best combo.",

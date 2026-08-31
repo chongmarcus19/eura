@@ -2909,6 +2909,18 @@ Top colors: {color_summary}.
         #
         # Stated as facts about the SEARCH, not as instructions about tone: she already knows how
         # to be honest in her own voice, she just had nothing to be honest about.
+        # THEY ARE ALREADY ON HIS SCREEN. Stated as a fact about the turn, in the same shape as
+        # the miss block below, because "Found a few" is an arrival announcement and the arrival
+        # already happened — possibly a minute ago (EURA_SHOP_PENDING_TTL_SEC is 120s).
+        already_shown_block = ""
+        if getattr(self.state, "shop_cards_already_shown", False):
+            already_shown_block = (
+                "\n\nTHESE ARE ALREADY ON HIS SCREEN — they went up when the search finished, "
+                "which may have been a while ago. Refer BACK to them; do not announce them as "
+                'arriving now. Not "Found a few" or "Here are some" — talk about the ones '
+                "he is looking at."
+            )
+
         miss_block = ""
         misses = getattr(self.state, "shop_result_misses", None) or {}
         if misses:
@@ -2950,6 +2962,7 @@ Top colors: {color_summary}.
             "You ran a live product search and these came back (brand: item (price)):\n"
             f"{picks_summary}\n\n"
             f'User\'s exact phrasing: "{user_input[:400]}"\n'
+            f"{already_shown_block}"
             f"{miss_block}\n\n"
             f"{count_instruction}"
         )

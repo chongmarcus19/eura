@@ -531,6 +531,15 @@ class MiraController(
         # yet, so their signals (preferences, items, rejections) never reach
         # the distilled summary.
         self._pending_bg_tasks: list = []
+        # HOW A FINISHED BACKGROUND SEARCH REACHES THE PHONE. Injected by whoever owns a live
+        # handset — `api/routes/hume._get_or_create_controller` in prod, a fake in tests, and
+        # nothing at all on the text door or in the harness, where None means "no phone, narrate
+        # on the next turn exactly as before". See controller/shop_transport.
+        #
+        # The controller is cached per USER and outlives any individual websocket (Hume mints a
+        # fresh chatId on every reconnect), so the closure must resolve the live session when it
+        # is CALLED, never capture one at injection.
+        self._shop_deliver = None
         # Strong refs to an in-flight session end scheduled by the non-blocking
         # entry point. asyncio holds only a WEAK ref to a bare create_task
         # result, so without this the GC can cancel the session end mid-flight
@@ -3253,6 +3262,32 @@ class MiraController(
                 "shop_async_search_ms=%d for %r (%d results)", round((time.monotonic() - fired_at) * 1000), query, n
             )
 
+            # DELIVER, don't just stash. Until this line the callback ended here — it wrote the
+            # products onto `_pending_shop` and told nobody, so the cards reached the phone only
+            # when the user next spoke. Prod measured 33 seconds of blank screen after a search
+            # that had finished. See controller/shop_transport for the whole trail.
+            #
+            # Scheduled rather than awaited: a done-callback is sync and cannot await. Held in
+            # `_pending_bg_tasks` because asyncio keeps only a weak reference to a bare
+            # create_task and the GC will cancel it mid-flight otherwise — the same hazard
+            # `_session_end_tasks` exists for.
+            try:
+                import utils.config as _cfg
+
+                if getattr(_cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False):
+                    from controller.shop_transport import deliver_shop_result
+
+                    self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
+                    self._pending_bg_tasks.append(
+                        asyncio.create_task(
+                            deliver_shop_result(
+                                getattr(self, "_shop_deliver", None), pending, log_tag=self.state.session_id
+                            )
+                        )
+                    )
+            except Exception:  # noqa: BLE001 — delivery must never cost the results
+                logger.warning("shop_async: deliver scheduling failed", exc_info=True)
+
         task.add_done_callback(_done)
 
     async def await_pending_shop(self, timeout: float = 20.0) -> list:
@@ -3445,11 +3480,27 @@ class MiraController(
         # than apologising after the picks.
         self.state.shop_result_misses = _report.get("misses") or {}
         self.state.shop_result_unverified = _report.get("unverified") or {}
+        # ALREADY ON SCREEN? THEN SHE IS TALKING ABOUT SOMETHING HE CAN SEE.
+        #
+        # With EURA_SHOP_PUSH_ON_COMPLETE the cards arrive the moment the search finishes, so by
+        # the time this narration runs he may have been looking at them for a while — up to
+        # EURA_SHOP_PENDING_TTL_SEC. Opening with "Found a few" describes an arrival that already
+        # happened. Told as a fact about the turn rather than as a tone instruction; she knows how
+        # to refer back to something in her own voice.
+        _already_up = bool(pending.get("cards_delivered"))
+        if _already_up:
+            self.state.shop_cards_already_shown = True
         narrated = await self._narrate_shop_products(
             query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
         )
         if isinstance(narrated.get("data"), dict):
             narrated["data"]["shop_narrated"] = True
+            # DO NOT PUSH THEM TWICE. `generate_live_response` pushes whatever is in
+            # data["products"], and the delivery above already put these exact cards on screen.
+            # Dropping the key here rather than filtering at the door keeps the "who owns the
+            # push" question answered in one place.
+            if _already_up:
+                narrated["data"].pop("products", None)
         return narrated
 
     # Recent within-session turns to surface to the coaching LLM. conversation_history

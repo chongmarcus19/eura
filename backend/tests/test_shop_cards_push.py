@@ -221,7 +221,6 @@ async def test_a_failing_push_never_costs_her_the_turn(wired):
     [
         (None, "a plain coaching turn"),
         ({"products": []}, "a search that came back empty"),
-        ({"shop_pending": True, "query": "boots"}, "the async bridge turn, results not in yet"),
     ],
 )
 @pytest.mark.asyncio
@@ -235,6 +234,49 @@ async def test_no_products_means_no_message(wired, data, case):
     await _drain(hume.generate_live_response([{"role": "user", "content": "i need a jacket"}], "sidecar-1"))
 
     assert ws.sent == [], f"{case} put something on the wire: {ws.sent}"
+
+
+@pytest.mark.asyncio
+async def test_a_pending_search_signals_without_sending_cards(wired, monkeypatch):
+    """THE BRIDGE TURN NOW SPEAKS TWICE, so it has to say so on the wire.
+
+    This case used to be part of the parametrize above, asserting the pending turn put NOTHING on
+    the wire — correct when the phone had nothing to do with the information. It does now: a cold
+    SerpAPI query is 7-9s, and after the bridge line ("Let me pull a few options. One sec.") she
+    was silent until the results arrived, which reads as a freeze. The phone speaks one progress
+    beat, and it needs to be told the search is still running to start it.
+
+    Still NO cards, which is the part the original test was protecting.
+    """
+    import utils.config as cfg
+
+    # Gated on the DELIVERY flag, deliberately: only `deliver_shop_result` sends the `shop_done`
+    # that stops the beat, so announcing "pending" with delivery off latches the flag forever.
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
+    set_result, ws, _ = wired
+    set_result({"response": "Let me pull a few options. One sec.", "data": {"shop_pending": True, "query": "boots"}})
+
+    await _drain(hume.generate_live_response([{"role": "user", "content": "i need boots"}], "sidecar-1"))
+
+    assert [m["type"] for m in ws.sent] == ["shop_pending"], f"{ws.sent}"
+    assert ws.sent[0]["query"] == "boots"
+    assert ws.sent[0]["beat"], "the phone speaks HER authored copy, not a string it invented"
+
+
+@pytest.mark.asyncio
+async def test_no_pending_signal_when_delivery_is_off(wired, monkeypatch):
+    """THE STUCK FLAG. The phone starts a spoken beat on `shop_pending` and stops it on
+    `shop_done` — and only `deliver_shop_result` sends that, behind EURA_SHOP_PUSH_ON_COMPLETE.
+    Signalling pending while its terminator is switched off is the exact failure the terminal
+    frame was built to prevent, so the two are gated together."""
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False)
+    set_result, ws, _ = wired
+    set_result({"response": "One sec.", "data": {"shop_pending": True, "query": "boots"}})
+
+    await _drain(hume.generate_live_response([{"role": "user", "content": "i need boots"}], "sidecar-1"))
+    assert ws.sent == [], f"a beat with nothing to stop it: {ws.sent}"
 
 
 @pytest.mark.asyncio

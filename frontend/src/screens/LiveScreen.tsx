@@ -57,7 +57,14 @@ import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { OnboardingBeats } from "../components/onboarding/OnboardingBeats";
 import { LiveArtifactStage } from "../components/live/LiveArtifactStage";
-import { appendSessionArtifact, type SessionArtifact } from "../components/live/sessionArtifacts";
+import {
+  appendSessionArtifact,
+  patchShopArtifactProducts,
+  shopArtifactSignature,
+  type SessionArtifact,
+} from "../components/live/sessionArtifacts";
+import { shouldExpireReferenceArtifact } from "../components/live/referenceExpiry";
+import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
 import * as Haptics from "expo-haptics";
 import { EURA_AUDIO } from "../assets/euraAudio";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
@@ -191,6 +198,7 @@ export function LiveScreen() {
     connectionStatus,
     error,
     agentState,
+    userTurnId,
     agentTranscript,
     userTranscript,
     agentAudioLevel,
@@ -204,6 +212,7 @@ export function LiveScreen() {
     connect: connectVoice,
     disconnect: disconnectVoice,
     sendUserInput,
+    sendAssistantInput,
     prepareBundledPcmWav,
     playBundledPcmWav,
     chatId,
@@ -323,7 +332,10 @@ export function LiveScreen() {
     activeOutfitIndex,
     isMultiOutfit,
     shopProducts,
+    shopProductsResolved,
     shopProductsLabel,
+    shopPending,
+    shopDoneBeat,
     referenceCards,
     visualizationResult,
     dismissReferenceCards,
@@ -476,9 +488,9 @@ export function LiveScreen() {
     if (!shopProducts?.length) return;
     recordArtifact({
       id: nextArtifactId("shop"),
-      signature: `shop:${shopProducts
-        .map((product) => product.product_url || `${product.brand}:${product.title}`)
-        .join("|")}`,
+      // Brand + title, NOT product_url — deferred link resolution rewrites the URLs a second
+      // later and a URL-keyed signature made that update a duplicate strip.
+      signature: shopArtifactSignature(shopProducts),
       kind: "shop",
       // NAME THE PILE. "5 I'd look at" says how many she picked and nothing about what they are,
       // and once two shop turns stack in the artifact history the control offers "2" and "3" with
@@ -496,6 +508,19 @@ export function LiveScreen() {
     });
   }, [nextArtifactId, recordArtifact, shopProducts, shopProductsLabel]);
 
+  // The resolved retailer links for a strip that is already on screen. Patched in place: the
+  // signature deliberately does not move when a URL does, so the append path would refuse this.
+  useEffect(() => {
+    if (!shopProductsResolved?.length) return;
+    setSessionArtifacts((current) =>
+      patchShopArtifactProducts(
+        current,
+        shopArtifactSignature(shopProductsResolved),
+        shopProductsResolved,
+      ),
+    );
+  }, [shopProductsResolved]);
+
   useEffect(() => {
     if (!referenceCards?.length) return;
     recordArtifact({
@@ -507,8 +532,11 @@ export function LiveScreen() {
       title: referenceCards.length === 1 ? "What I mean" : "Visual references",
       cards: [...referenceCards],
       createdAt: Date.now(),
+      // WHICH TURN THESE BELONG TO. The expiry below compares against this instead of against the
+      // transcript string, because the transcript moves for reasons that are not a new user turn.
+      turnId: userTurnId,
     });
-  }, [nextArtifactId, recordArtifact, referenceCards]);
+  }, [nextArtifactId, recordArtifact, referenceCards, userTurnId]);
 
   useEffect(() => {
     if (!visualizationResult?.success || !visualizationResult.image) return;
@@ -537,16 +565,28 @@ export function LiveScreen() {
 
   // Reference cards belong to the turn that produced them. The backend pushes them only on the
   // turns that card, so without this a card from four turns ago sits on screen while she talks
-  // about something else — a picture of the wrong thing is worse than no picture. The user
-  // starting a new turn is the expiry signal; a fresh card for the new turn simply replaces it.
-  const lastClearedTranscript = useRef("");
+  // about something else — a picture of the wrong thing is worse than no picture.
+  //
+  // KEYED ON THE TURN, NOT THE TRANSCRIPT STRING. The old rule expired on any change to
+  // `userTranscript`, which moves for three reasons that are not a new user turn — interims, our
+  // own injected prompts, and (because the mic stays open while she speaks) a cough mid-answer
+  // arriving as a genuine final. The result was that her own cards vanished while she was still
+  // describing them, and the stage showed "Show 3 artifacts" instead. See referenceExpiry for why
+  // the `speaking` clause is the part that actually closes it.
   useEffect(() => {
-    if (userTranscript && userTranscript !== lastClearedTranscript.current) {
-      lastClearedTranscript.current = userTranscript;
-      dismissReferenceCards();
-      if (activeArtifact?.kind === "reference") setActiveArtifactId(null);
+    if (activeArtifact?.kind !== "reference") return;
+    if (
+      !shouldExpireReferenceArtifact({
+        artifactTurnId: activeArtifact.turnId,
+        currentTurnId: userTurnId,
+        agentIsSpeaking: agentState === "speaking",
+      })
+    ) {
+      return;
     }
-  }, [activeArtifact?.kind, dismissReferenceCards, userTranscript]);
+    dismissReferenceCards();
+    setActiveArtifactId(null);
+  }, [activeArtifact, agentState, dismissReferenceCards, userTurnId]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
   const [idleVoicePromptIndex, setIdleVoicePromptIndex] = useState(0);
@@ -719,6 +759,75 @@ export function LiveScreen() {
   useEffect(() => {
     setAudioOutputSuppressed(areBeatsActive);
   }, [areBeatsActive, setAudioOutputSuppressed]);
+
+  // SHE KEEPS TALKING WHILE THE SEARCH RUNS.
+  //
+  // A cold SerpAPI query is 7-9s. She says her bridge line and then goes quiet until the results
+  // land, which reads as a freeze rather than a search. The backend cannot fill that gap — Hume
+  // concatenates a whole CLM stream into one utterance — so the phone speaks HER authored copy
+  // (carried on the shop_pending frame) through sendAssistantInput, which is the only frame that
+  // speaks our text without a CLM round-trip.
+  //
+  // ONE beat, not a loop: every beat is another chance to talk over the user, and repeated filler
+  // reads as nervous. See components/live/spokenBeat for what each gate condition protects.
+  const lastUserSpokeAtRef = useRef(0);
+  useEffect(() => {
+    lastUserSpokeAtRef.current = Date.now();
+  }, [userTranscript]);
+
+  const spokenBeatForRef = useRef<number>(0);
+  useEffect(() => {
+    if (!shopPending?.beat) return;
+    if (spokenBeatForRef.current === shopPending.at) return;
+
+    const timer = setTimeout(() => {
+      const ok = canSpeakBeat({
+        agentState,
+        isConnected: connectionStatus === "connected",
+        // Suspension drops the Hume socket, so connectionStatus already covers it; passing it
+        // explicitly keeps the gate readable next to its own documentation.
+        isSuspended: connectionStatus !== "connected",
+        // `areBeatsActive` IS the suppression flag: setAudioOutputSuppressed(areBeatsActive)
+        // below is its only writer, and useHumeEVI exposes the setter but not the value. A beat
+        // sent while suppressed is dropped on the floor, not queued.
+        audioSuppressed: areBeatsActive,
+        msSinceUserSpoke: Date.now() - lastUserSpokeAtRef.current,
+        alreadySpoken: spokenBeatForRef.current === shopPending.at,
+      });
+      if (!ok) return;
+      spokenBeatForRef.current = shopPending.at;
+      sendAssistantInput(shopPending.beat);
+    }, BEAT_DELAY_MS);
+
+    return () => clearTimeout(timer);
+    // agentState is deliberately NOT a dependency: re-arming the timer every time she starts or
+    // stops speaking would push the beat further and further out and it would never fire. It is
+    // read inside the timeout, which is the moment that matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopPending, areBeatsActive, connectionStatus, sendAssistantInput]);
+
+  // AND LAND THE PAYOFF OUT LOUD. Without this both spoken beats are about waiting and nothing
+  // lands on the result — the cards appear in silence and she stays mute until spoken to, which
+  // for a voice-first stylist reduces her to a search panel with a voice wrapper.
+  const spokenDoneAtRef = useRef<number>(0);
+  useEffect(() => {
+    if (!shopDoneBeat?.beat) return;
+    if (spokenDoneAtRef.current === shopDoneBeat.at) return;
+    if (
+      !canSpeakBeat({
+        agentState,
+        isConnected: connectionStatus === "connected",
+        isSuspended: connectionStatus !== "connected",
+        audioSuppressed: areBeatsActive,
+        msSinceUserSpoke: Date.now() - lastUserSpokeAtRef.current,
+        alreadySpoken: false,
+      })
+    ) {
+      return;
+    }
+    spokenDoneAtRef.current = shopDoneBeat.at;
+    sendAssistantInput(shopDoneBeat.beat);
+  }, [shopDoneBeat, agentState, areBeatsActive, connectionStatus, sendAssistantInput]);
 
   /**
    * "The mic is live now" — a haptic and a short chime the instant the session connects.

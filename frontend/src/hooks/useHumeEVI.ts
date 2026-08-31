@@ -104,6 +104,8 @@ interface UseHumeEVIReturn {
   agentState: AgentState;
   agentTranscript: string;
   userTranscript: string;
+  /** Monotonic count of REAL user turns — interims and injected prompts excluded. */
+  userTurnId: number;
   agentAudioLevel: SharedValue<number>;
   userAudioLevel: SharedValue<number>;
 
@@ -170,6 +172,17 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [agentState, setAgentState] = useState<AgentState>("idle");
   const [agentTranscript, setAgentTranscript] = useState("");
   const [userTranscript, setUserTranscript] = useState("");
+  // A COUNTER FOR REAL USER TURNS, which "the transcript changed" is not.
+  //
+  // Interims arrive many times per utterance (Hume's default), `sendUserInput` prompts arrive as
+  // user messages, and — because the mic stays open while Eura speaks — a cough mid-answer arrives
+  // as a genuine FINAL. All three moved `userTranscript`, and the reference-card expiry keyed on
+  // that, so her own cards were expired while she was still describing them.
+  //
+  // This filters the first two. The third cannot be filtered here (a backchannel final is
+  // indistinguishable from a real one at this layer) and is handled by the consumer refusing to
+  // expire anything while `agentState === "speaking"` — see components/live/referenceExpiry.
+  const [userTurnId, setUserTurnId] = useState(0);
   const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [userEmotions, setUserEmotions] = useState<Record<string, number> | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -349,6 +362,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
           turnRef.current = { askedAt: Date.now(), textAt: null, logged: false };
           if (message.message?.content) {
             setUserTranscript(message.message.content);
+          }
+          // `fromText` is our own injected prompt (see sendUserInput) — a turn for Hume's purposes
+          // but not a moment the user did anything, so it must not expire what is on screen.
+          if (message.interim !== true && message.fromText !== true) {
+            setUserTurnId((n) => n + 1);
           }
           // Extract emotion scores from prosody
           const prosody = message.models?.prosody?.scores;
@@ -839,6 +857,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     agentState,
     agentTranscript,
     userTranscript,
+    userTurnId,
     agentAudioLevel,
     userAudioLevel,
     isAudioEnabled,

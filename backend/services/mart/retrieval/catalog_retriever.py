@@ -83,11 +83,22 @@ class CatalogRetriever:
         client: Any = None,
         serpapi: Any = None,
         graph: Any = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ):
         self.fallback_enabled = fallback_enabled
         self._client = client
         self._serpapi = serpapi
         self._graph = graph
+        # FORWARDED TO THE SERPAPI LEG, which this retriever falls back to constantly. They used
+        # to stop at `factory.get_retriever` — it passed them on the `serpapi` branch and dropped
+        # them here — so `EURA_SHOP_SERPAPI_TIMEOUT` was dead config on the hybrid engine prod
+        # actually runs, and the voice path silently used SearchService's 15s/2 env defaults.
+        # 15s x 3 attempts + 1.8s backoff is 46.8s against a 25s EURA_SHOP_SEARCH_TIMEOUT ceiling:
+        # a genuinely slow query was cancelled mid-retry and the whole shop turn was lost with no
+        # results and no explanation.
+        self._timeout = timeout
+        self._max_retries = max_retries
         self.stats: Counter[str] = Counter()
 
     # --- lazily built collaborators, so an offline import costs nothing --------------------
@@ -102,7 +113,7 @@ class CatalogRetriever:
         if self._serpapi is None:
             from services.mart.retrieval.serpapi_retriever import SerpApiRetriever
 
-            self._serpapi = SerpApiRetriever()
+            self._serpapi = SerpApiRetriever(timeout=self._timeout, max_retries=self._max_retries)
         return self._serpapi
 
     def _serp(self, query, brands, max_results, start, max_price, need_category, reason, *, count: bool = True):

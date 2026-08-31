@@ -118,6 +118,13 @@ class SessionState:
     at the top of each turn; session-only, so it does not persist across sessions (a standing
     "don't sell to me" belongs in the Taste Ledger, not here — see the plan's deferred item)."""
 
+    shop_cards_already_shown: bool = False
+    """The picks reached the phone before she narrated them (EURA_SHOP_PUSH_ON_COMPLETE).
+
+    A cold search can finish long before the user speaks again, so by narration time he may have
+    been looking at the cards for a minute. "Found a few" describes an arrival that already
+    happened; this flag lets the narration refer BACK to them instead. Session-only."""
+
     shop_result_unverified: dict = field(default_factory=dict)
     """Stated measurements the returned listings did not state (Phase 6). "I could not confirm a
     5-inch inseam from these listings" — a fact about the LISTINGS, kept separate from

@@ -64,9 +64,21 @@ def format_for_voice(entry: dict[str, Any]) -> str:
 
     conditions = entry.get("conditions") or {}
     if isinstance(conditions, dict) and conditions:
+        # "Applies when" QUALIFIES THE ENTRY, NOT THE TURN — and rendered as a bare condition list
+        # it reads as the second thing.
+        #
+        # Prod 2026-08-31, a gym turn: all three selected entries were stamped
+        # `occasion=[casual, smart-casual, business-casual]`, and that list was the ONLY occasion
+        # signal anywhere in the assembled prompt. Under a header reading RELEVANT STYLING
+        # KNOWLEDGE, three conditions that pointedly excluded gym is a fair thing to read as "gym
+        # is not covered here" — and she declined the turn. Nobody had authored a gym limitation;
+        # the docs say the opposite (there is an Athleisure / Elevated Gym archetype).
+        #
+        # The selector is doing its job: these are the closest entries it has. Saying so plainly
+        # costs one clause and stops a coverage gap being read as a scope fence.
         cond_parts = [f"{k}={v}" for k, v in conditions.items()]
         if cond_parts:
-            lines.append(f"  Applies when: {', '.join(cond_parts)}")
+            lines.append(f"  Written for: {', '.join(cond_parts)} (adapt it; this is not a limit on what you cover)")
 
     exceptions = entry.get("exceptions") or []
     if isinstance(exceptions, list) and exceptions:

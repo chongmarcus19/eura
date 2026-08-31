@@ -220,8 +220,25 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
 # needs to fit the 2-5s spoken-response budget because EURA_SHOP_ASYNC (default ON) runs
 # the search as a BACKGROUND task after the canned bridge is already spoken; the 25s
 # EURA_SHOP_SEARCH_TIMEOUT outer ceiling still bounds the fire-and-forget task.
-EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "12"))
-EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "2"))
+#
+# 2026-08-31 — THE ARITHMETIC NOW HAS TO CLOSE, because until this commit these two never reached
+# the request at all on the hybrid engine prod runs (factory.get_retriever forwarded them only on
+# the serpapi branch), so the voice path used SearchService's 15s/2 env defaults. Forwarding them
+# at 12s/2 would have been a half-fix: 3 attempts x 12s + 1.8s backoff is 37.8s, still past the
+# 25s EURA_SHOP_SEARCH_TIMEOUT ceiling that CANCELS the task and loses the turn's results
+# entirely. And 12s barely clears the >10s cold tail measured above, so ANY retry guarantees a
+# blown ceiling.
+#
+# So: ONE retry, and a timeout that leaves room for it. 2 attempts x 11s + 0.6s backoff = 22.6s,
+# under 25s with margin. A retry only ever fires on a transport exception (search_service returns
+# an EMPTY result without retrying), which is the case worth one more try; a cold query that needs
+# more than 11s was going to miss the peek window regardless, and the background delivery now
+# carries it.
+#
+# The invariant is asserted in tests/test_retrieval_factory.py — change either number and the test
+# recomputes it against EURA_SHOP_SEARCH_TIMEOUT rather than trusting the comment.
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "11"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
 
 # EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate +
 # brand-match-floor) on the VOICE path. DEFAULT ON (board commerce P2/P6): the requery
@@ -256,11 +273,46 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
 # A cold query (>8s) still bridges and narrates on the next turn via _narrate_pending_shop
 # — the peek is non-consuming, so the background result survives. 0 disables the peek =>
 # exact current async bridge behavior (instant rollback). Call-time read (monkeypatchable).
-# Default 8.0 (board R3 P2 follow-up): cold SerpAPI queries land at ~4.5-7s, so a 4s window
-# caught almost none; 8s captures the majority of cold queries while staying under the voice
-# budget ceiling. Stopgap until affiliate-feed ingestion (Intent A) removes SerpAPI from the
-# critical path for vouched-brand queries.
-EURA_SHOP_INFLIGHT_AWAIT_SEC = float(os.getenv("EURA_SHOP_INFLIGHT_AWAIT_SEC", "8.0"))
+# EURA_SHOP_PUSH_ON_COMPLETE: deliver a finished background shop search to the phone immediately,
+# instead of when the user next happens to speak.
+#
+# Prod 2026-08-31: the search for "h and m shirts" finished at 10.6s and the cards reached the
+# screen 33 SECONDS LATER, when the user gave up waiting and said "Hello." `_fire_shop_search`'s
+# done-callback stashed the products on `_pending_shop` and notified nobody, and
+# `_narrate_pending_shop` has exactly one production caller — inside `process_user_request`.
+#
+# Cards only; there is no backend path to make Hume speak outside a CLM turn. She still narrates on
+# the next turn (as a back-reference once the cards are already up). Default OFF.
+EURA_SHOP_PUSH_ON_COMPLETE = os.getenv("EURA_SHOP_PUSH_ON_COMPLETE", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# 2026-08-31 — THE DEFAULT IS DERIVED FROM THE FLAG ABOVE, and that is the whole point.
+#
+# The 8s window existed because the peek was the ONLY way a cold query ever got narrated: miss it
+# and the products sat in memory until the user happened to speak again (measured at 33 seconds of
+# blank screen). Cutting it to 2s is correct ONLY once EURA_SHOP_PUSH_ON_COMPLETE is delivering
+# those cards independently.
+#
+# Cut it while the push is off and you make the reported bug MORE frequent, not less: every query
+# in the 2-8s band stops narrating inline and starts bridging, and with nothing to deliver it, each
+# one waits for the user's next utterance. That is the 33-second freeze, on more turns. Pinning the
+# two together here means the pair cannot be half-enabled by a rollback of one flag — which is
+# exactly what a rollback of one flag is for.
+#
+# With the push ON, 2s is right for three reasons: the peek only has to catch WARM queries (the
+# note above measures them sub-100ms); an 8s hold was itself part of what the freeze felt like,
+# since she said nothing for eight seconds on a turn whose whole purpose was "one sec"; and
+# `user_message` holds the phone in `thinking` for as long as the CLM turn is open, so an 8s hold
+# gated out the 6s progress beat every single time, silently, with no ack to say why.
+#
+# An explicit env var still wins over both.
+EURA_SHOP_INFLIGHT_AWAIT_SEC = float(
+    os.getenv("EURA_SHOP_INFLIGHT_AWAIT_SEC", "2.0" if EURA_SHOP_PUSH_ON_COMPLETE else "8.0")
+)
 
 # EURA_SHOP_TASTE_REORDER (board P7): apply the mart feed's taste reorder to the
 # conversational shop path too. Without it, taste only ranks which brands enter the
@@ -838,3 +890,12 @@ EURA_CATALOG_TAXONOMY_PARENT_RETRY = os.getenv("EURA_CATALOG_TAXONOMY_PARENT_RET
     "yes",
     "on",
 )
+
+
+# EURA_SHOP_DEFER_LINKS: return shop cards before resolving their retailer links.
+#
+# `resolve_retailer_links` costs one extra SerpAPI call PER CARD — ~2.3s of the 10.6s measured
+# above — and it only affects where a TAP goes. Narration needs brand, title and price, none of
+# which it touches. Deferring it puts the cards on screen ~2.3s sooner at the cost of a brief
+# window where tapping opens Google's interstitial rather than the retailer. Default OFF.
+EURA_SHOP_DEFER_LINKS = os.getenv("EURA_SHOP_DEFER_LINKS", "").strip().lower() in ("1", "true", "yes", "on")

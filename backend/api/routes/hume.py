@@ -434,6 +434,26 @@ async def push_shop_products(session: Optional[Session], products: list, label: 
     return await session.send(payload)
 
 
+class _SkipPendingPush(Exception):
+    """Control-flow marker: the delivery flag is off, so there is nothing to terminate a beat."""
+
+
+async def push_frame(session: Optional[Session], frame: dict) -> bool:
+    """Send one raw frame to a live handset. Returns whether it left; never raises.
+
+    The small-payload sibling of `push_shop_products` / `push_reference_cards`, for signals that
+    carry no card list — `shop_pending` and its terminal partner. Same `Optional[Session]` posture
+    and for the same reason: the honest answer to "is there a phone attached?" is often no.
+    """
+    if session is None or not isinstance(frame, dict):
+        return False
+    try:
+        return await session.send(frame)
+    except Exception:  # noqa: BLE001 — a signal must never cost the turn
+        logger.debug("push_frame failed for %r", frame.get("type"), exc_info=True)
+        return False
+
+
 async def push_reference_cards(session: Optional[Session], cards: list | None) -> bool:
     """Push a coaching turn's reference cards. Returns whether they left; never raises.
 
@@ -742,6 +762,24 @@ def _get_or_create_controller(user_id: str, session_id: str | None = None):
         modality="voice",
     )
     controller.init_fsm()
+
+    # HOW A FINISHED BACKGROUND SHOP SEARCH REACHES THE PHONE (controller/shop_transport).
+    #
+    # Attached here because this is the one place that holds both the user_id and the controller.
+    # RESOLVES THE SESSION AT CALL TIME, never captures one: this controller is cached per user
+    # and outlives every websocket attached to it — Hume mints a fresh chatId on each reconnect,
+    # so a captured Session would be dead by the second connection.
+    #
+    # `live_for_user`, NOT the CLM's own Session. That one is keyed by the controller's UUID and
+    # carries no websocket; sending on it drops the message on the floor, which is exactly the bug
+    # that shipped for camera_invoke.
+    async def _deliver_shop(frame: dict) -> bool:
+        live = sessions.live_for_user(user_id)
+        if live is None:
+            return False
+        return await live.send(frame)
+
+    controller._shop_deliver = _deliver_shop
     _controllers[user_id] = controller
     return controller
 
@@ -1342,6 +1380,42 @@ async def generate_live_response(
     # `data` is None on every non-shop turn, and on a shop turn with EURA_SHOP_ENABLED off (the
     # handler deflects with data=None, no search). So the phone is sent nothing at all rather than an
     # empty list — off degrades to "no cards", never to an empty container.
+    # THE SEARCH IS STILL RUNNING AND SHE HAS STOPPED TALKING. `_handle_shop_for_item` returns
+    # `shop_pending` when its bounded peek times out and it falls back to the canned bridge line —
+    # after which, until this frame existed, the phone had no idea anything was still happening. A
+    # cold SerpAPI query is 7-9s, so that silence reads as a freeze.
+    #
+    # The BEAT COPY travels with the signal so the phone speaks Eura's authored words (the shop
+    # bank in eura_persona) rather than inventing its own. Speaking it is the phone's job — Hume
+    # concatenates a whole CLM stream into one utterance, so a second spoken beat cannot come from
+    # here. See useEuraSidecar's shop_pending case.
+    #
+    # GATED ON THE SAME FLAG AS THE DELIVERY, and that coupling is load-bearing rather than tidy:
+    # the phone starts a spoken beat on this frame and stops it on `shop_done`, which only
+    # `deliver_shop_result` sends. Announcing "pending" while the thing that terminates it is
+    # switched off is the stuck-flag failure the terminal frame exists to prevent — she would beat
+    # once and the flag would latch for the rest of the session.
+    if isinstance(result_data, dict) and result_data.get("shop_pending"):
+        try:
+            import utils.config as _cfg
+
+            if not getattr(_cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False):
+                raise _SkipPendingPush
+            from controller.eura_persona import get_progress_message
+
+            await push_frame(
+                sessions.live_for_user(user_id),
+                {
+                    "type": "shop_pending",
+                    "query": result_data.get("query") or "",
+                    "beat": get_progress_message("shop"),
+                },
+            )
+        except _SkipPendingPush:
+            pass
+        except Exception:  # noqa: BLE001 — a progress beat must never cost the turn
+            logger.debug(f"[{session_id}] shop_pending push failed", exc_info=True)
+
     products = result_data.get("products") if isinstance(result_data, dict) else None
     if products:
         try:

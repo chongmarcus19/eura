@@ -68,7 +68,12 @@ def test_voice_format_includes_conditions_when_present():
         "conditions": {"occasion": ["casual"], "taste_direction": ["minimalist"]},
     }
     out = format_for_voice(entry)
-    assert "Applies when:" in out
+    # "Written for", not "Applies when". The old wording read as a scope fence: on a gym turn all
+    # three selected entries were stamped occasion=[casual, smart-casual, business-casual], that
+    # list was the only occasion signal in the prompt, and she declined the turn ("gym outfit's a
+    # bit outside my lane") against a documented product decision that gym IS covered.
+    assert "Written for:" in out
+    assert "not a limit on what you cover" in out, "the qualifier is the whole point of the rename"
     assert "occasion=['casual']" in out
     assert "taste_direction=['minimalist']" in out
 

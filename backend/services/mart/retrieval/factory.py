@@ -25,7 +25,7 @@ _HYBRID = "hybrid"
 #
 # Keyed by the ENGINE VALUE, not memoised outright, so a flag flip still takes effect on the
 # next call. That is the rollback requirement: no code change, no redeploy.
-_CATALOG_RETRIEVERS: dict[str, Retriever] = {}
+_CATALOG_RETRIEVERS: dict[tuple, Retriever] = {}
 
 
 def reset_cache() -> None:
@@ -45,13 +45,18 @@ def get_retriever(*, timeout: float | None = None, max_retries: int | None = Non
     engine = (getattr(cfg, "EURA_RETRIEVAL_ENGINE", ENGINE_SERPAPI) or ENGINE_SERPAPI).strip().lower()
 
     if engine in (ENGINE_CATALOG, _HYBRID):
-        cached = _CATALOG_RETRIEVERS.get(engine)
+        # Keyed on the SETTINGS as well as the engine. Caching on `engine` alone meant the first
+        # caller's timeout/retries silently became everyone's — the feed and the voice path do not
+        # want the same ones, and a cached retriever built before the config was forwarded would
+        # keep the old behaviour for the life of the process.
+        cache_key = (engine, timeout, max_retries)
+        cached = _CATALOG_RETRIEVERS.get(cache_key)
         if cached is not None:
             return cached
         from services.mart.retrieval.catalog_retriever import CatalogRetriever
 
-        retriever = CatalogRetriever(fallback_enabled=(engine == _HYBRID))
-        _CATALOG_RETRIEVERS[engine] = retriever
+        retriever = CatalogRetriever(fallback_enabled=(engine == _HYBRID), timeout=timeout, max_retries=max_retries)
+        _CATALOG_RETRIEVERS[cache_key] = retriever
         return retriever
 
     if engine != ENGINE_SERPAPI:

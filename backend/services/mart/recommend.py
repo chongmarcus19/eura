@@ -1629,10 +1629,42 @@ async def recommend_products(
     for c in cards:
         if not c.get("category"):
             c["category"] = category
-    if resolve_links:
+    # LINK RESOLUTION IS ~2.3s OF A 10.6s SEARCH, and all it changes is where a TAP goes.
+    #
+    # `resolve_retailer_links` makes one extra SerpAPI call PER CARD to rewrite Google's
+    # interstitial into the real retailer URL. Narration reads brand, title and price — none of
+    # which it touches — so under EURA_SHOP_DEFER_LINKS the cards are returned unresolved and the
+    # caller resolves them afterwards, putting them on screen ~2.3s sooner. The cost is a brief
+    # window where a tap lands on the interstitial; Marcus took that trade over 2.3s on every
+    # branded shop turn.
+    #
+    # `immersive_token` is deliberately LEFT ON the cards when deferring — it is the input
+    # resolution needs. The caller strips it after resolving (see `resolve_cards_in_place`).
+    import utils.config as _cfg2
+
+    if resolve_links and not getattr(_cfg2, "EURA_SHOP_DEFER_LINKS", False):
+        await resolve_cards_in_place(cards, link_resolver)
+    elif not resolve_links:
+        for c in cards:
+            c.pop("immersive_token", None)
+    return cards
+
+
+async def resolve_cards_in_place(cards: list[dict[str, Any]], link_resolver: Any = None) -> None:
+    """Repoint each card's URL from Google's interstitial to the real retailer. Never raises.
+
+    Extracted so the deferred path can run exactly what the inline path runs — a second
+    implementation would drift, and the difference between them would be invisible until someone
+    tapped a card.
+    """
+    if not cards:
+        return
+    try:
         from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
 
         await resolve_retailer_links(cards, resolver=link_resolver or default_link_resolver())
-    for c in cards:
-        c.pop("immersive_token", None)
-    return cards
+    except Exception:  # noqa: BLE001 — a card with a Google link beats no card
+        logger.warning("[SHOP] link_resolution_failed cards=%d", len(cards), exc_info=True)
+    finally:
+        for c in cards:
+            c.pop("immersive_token", None)
