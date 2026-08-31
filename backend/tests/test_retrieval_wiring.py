@@ -174,7 +174,14 @@ def test_the_retrievers_own_branch_b_pre_empts_the_engine_requery(monkeypatch):
     counters: dict = {}
     out = run_spec_through_engine(_trouser_spec(), "brand_gate_filtered", search_fn, counters=counters)
 
-    assert calls == ["gated", "ungated"], f"retriever should broaden internally: {calls}"
+    # SHAPE, NOT COUNT. The invariant is "the retriever broadens internally, so the engine never
+    # requeries" — gated attempts first, then exactly one ungated broaden. The number of gated
+    # attempts is not the claim: a zero under a LEAF taxonomy filter is now retried at the parent
+    # before broadening (EURA_CATALOG_TAXONOMY_PARENT_RETRY), because Champion's own shop returns
+    # 0 for ['aa-1-13-14'] and 10 for ['aa-1-13'] and was being lost to the ungated merch lane.
+    assert calls[-1] == "ungated", f"retriever should broaden internally: {calls}"
+    assert set(calls[:-1]) <= {"gated"}, f"only gated attempts precede the broaden: {calls}"
+    assert calls.count("ungated") == 1, f"broadening happens once: {calls}"
     assert "gate_open_fallback" not in counters, "a full pool must not trigger the engine requery"
     assert retriever.stats["widening_calls"] == 0
     assert out and all(p.catalog_tier == 2 for p in out)
@@ -195,9 +202,15 @@ def test_widening_reaches_ungated_shopify_through_the_real_engine_factory_retrie
 
         def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
             calls.append({"shops": "gated" if shops else "ungated", "taxonomy_ids": taxonomy_ids})
-            # Calls 1 (gated) and 2 (the retriever's own Branch B tier 2) come back empty, so the
-            # need genuinely exhausts. Call 3 is the engine's widening pull.
-            return _tier2_rows(4) if len(calls) >= 3 else []
+            # KEYED ON THE LANE, NOT THE CALL INDEX. Every gated attempt is empty (so the need
+            # genuinely exhausts) and the FIRST ungated call — the retriever's own Branch B tier 2
+            # — is empty too; the second ungated call is the engine's widening pull, which is the
+            # one this test is about. Indexing on len(calls) coupled the fake to how many gated
+            # attempts the retriever makes, and the taxonomy parent retry added one.
+            if shops:
+                return []
+            ungated = sum(1 for c in calls if c["shops"] == "ungated")
+            return _tier2_rows(4) if ungated >= 2 else []
 
     class _Serp:
         def __init__(self):
@@ -214,8 +227,11 @@ def test_widening_reaches_ungated_shopify_through_the_real_engine_factory_retrie
 
     assert counters.get("brand_gate", {}).get("selected"), "the gate must steer or no requery can fire"
     assert counters["gate_open_fallback"]["requeried"] is True
-    assert [c["shops"] for c in calls] == ["gated", "ungated", "ungated"], f"{calls}"
-    assert calls[2]["taxonomy_ids"], "THE BUG: the widening call reached Catalog with no taxonomy filter"
+    lanes = [c["shops"] for c in calls]
+    assert lanes.count("ungated") == 2, f"tier 2 then the widening pull: {calls}"
+    assert set(lanes[: lanes.index("ungated")]) <= {"gated"}, f"gated attempts come first: {calls}"
+    widening = [c for c in calls if c["shops"] == "ungated"][-1]
+    assert widening["taxonomy_ids"], "THE BUG: the widening call reached Catalog with no taxonomy filter"
     assert serp.n == 1, "SerpAPI is reached once, on the need's own exhausted Branch B — not by the widening pull"
     assert out and all(p.catalog_tier == 2 for p in out)
 
@@ -308,7 +324,9 @@ def test_a_womens_account_reaches_the_catalog_client_as_female(monkeypatch):
     )
 
     mens, _ = _run("men")
-    assert [c["shops"] for c in mens] == ["gated", "ungated"], f"a men's account still gets tier 1: {mens}"
+    mens_lanes = [c["shops"] for c in mens]
+    assert "gated" in mens_lanes, f"a men's account still gets tier 1: {mens}"
+    assert mens_lanes[-1] == "ungated", f"and still broadens after it: {mens}"
     assert {c["gender"] for c in mens} == {"men"}
 
 

@@ -78,6 +78,50 @@ const IDLE_VOICE_PROMPTS = [
 const IDLE_VOICE_PROMPT_HOLD_MS = 5500;
 const IDLE_VOICE_PROMPT_FADE_MS = 900;
 
+// Roughly three lines at 16px on a phone — the height the subtitle may occupy before it starts
+// pushing the artifact stage down the screen. Sentences are dropped from the FRONT to stay under
+// it, so this bounds the caption without ever cutting a word.
+const SUBTITLE_MAX_CHARS = 180;
+
+// Sentence boundaries, scanned rather than regexed, because the two things that must NOT split are
+// both things Eura says constantly:
+//
+//   "J. Press Oxford Cloth shirt"     an initial — a lone capital before the period
+//   "the UNTUCKit version is $99.50"  a decimal — no space after the period
+//
+// A regex that split on every ".!?" produced "…$185. 50 and cuts cleaner for that." from a real
+// reply. So a period ends a sentence only when whitespace and a new sentence follow it, and the
+// word it attaches to is not a single letter.
+function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (!".!?".includes(text[i])) continue;
+    // Run past "?!" and "..." so the whole cluster stays with the sentence it closes.
+    let end = i;
+    while (end + 1 < text.length && ".!?".includes(text[end + 1])) end += 1;
+    const after = text.slice(end + 1);
+    // End of string is a boundary; otherwise require whitespace then something that opens a
+    // sentence. A lowercase continuation ("e.g. this") is not a boundary.
+    if (after.length && !/^\s+["'\u201c\u2018([]?[A-Z0-9]/.test(after)) {
+      i = end;
+      continue;
+    }
+    // "J." / "U." — an initial, not a full stop.
+    const before = text.slice(start, i).trimEnd();
+    if (/(?:^|\s)[A-Za-z]$/.test(before)) {
+      i = end;
+      continue;
+    }
+    out.push(text.slice(start, end + 1));
+    start = end + 1;
+    i = end;
+  }
+  const tail = text.slice(start);
+  if (tail.trim()) out.push(tail);
+  return out.length ? out : [text];
+}
+
 export function LiveScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -279,6 +323,7 @@ export function LiveScreen() {
     activeOutfitIndex,
     isMultiOutfit,
     shopProducts,
+    shopProductsLabel,
     referenceCards,
     visualizationResult,
     dismissReferenceCards,
@@ -435,11 +480,21 @@ export function LiveScreen() {
         .map((product) => product.product_url || `${product.brand}:${product.title}`)
         .join("|")}`,
       kind: "shop",
-      title: shopProducts.length === 1 ? "What I found" : `${shopProducts.length} I'd look at`,
+      // NAME THE PILE. "5 I'd look at" says how many she picked and nothing about what they are,
+      // and once two shop turns stack in the artifact history the control offers "2" and "3" with
+      // no way to tell which is which. The backend sends the normalised search ("Uniqlo shirts");
+      // the count line stays as the fallback for an older backend that sends no label.
+      // Sentence case only — never title case. The label carries brand casing the backend
+      // resolved ("H&M shirts", "UNTUCKit shirts"), and capitalising every word would break it.
+      title: shopProductsLabel
+        ? shopProductsLabel.charAt(0).toUpperCase() + shopProductsLabel.slice(1)
+        : shopProducts.length === 1
+          ? "What I found"
+          : `${shopProducts.length} I'd look at`,
       products: [...shopProducts],
       createdAt: Date.now(),
     });
-  }, [nextArtifactId, recordArtifact, shopProducts]);
+  }, [nextArtifactId, recordArtifact, shopProducts, shopProductsLabel]);
 
   useEffect(() => {
     if (!referenceCards?.length) return;
@@ -509,9 +564,33 @@ export function LiveScreen() {
   // Hume's assistant transcript grows for the entire turn. A subtitle should
   // follow the words being spoken, not quietly become a transcript card that
   // pushes the artifact stage down the screen.
+  //
+  // WINDOWED BY SENTENCE, NOT BY CHARACTER. The previous version kept the last 100 characters and
+  // prefixed "…", so the moment a reply passed 100 chars the subtitle jumped to a mid-word tail:
+  //
+  //   "…you want. $23, breathable, and the oversized cut fits the minimalist direction"
+  //   "…untucked and a bit more relaxed, the UNTUCKit Performance version is $99"
+  //
+  // Both of those are real screenshots. The reader never saw the opening of the thought and the
+  // clause boundaries were arbitrary, which reads as broken rather than as a caption. Keeping the
+  // last two COMPLETE sentences bounds the height just as well — that was the whole point of the
+  // cap — while every window starts where Eura started a sentence, so her phrasing survives.
   const rollingVoiceSubtitle = useMemo(() => {
-    if (!voiceSubtitle || voiceSubtitle.length <= 100) return voiceSubtitle;
-    const tail = voiceSubtitle.slice(-100);
+    if (!voiceSubtitle) return voiceSubtitle;
+    const text = voiceSubtitle.trim();
+    if (text.length <= SUBTITLE_MAX_CHARS) return text;
+
+    const sentences = splitSentences(text);
+    for (let start = Math.max(0, sentences.length - 2); start < sentences.length; start += 1) {
+      const window = sentences.slice(start).join("").trim();
+      if (window.length <= SUBTITLE_MAX_CHARS) return window;
+    }
+
+    // A single sentence longer than the cap — rare, but a caption still cannot run off the
+    // screen. Trim to a WORD boundary and mark it, so the ellipsis means "mid-sentence" rather
+    // than being the default state.
+    const last = sentences[sentences.length - 1].trim();
+    const tail = last.slice(-SUBTITLE_MAX_CHARS);
     const firstSpace = tail.indexOf(" ");
     return `…${firstSpace >= 0 ? tail.slice(firstSpace + 1) : tail}`;
   }, [voiceSubtitle]);

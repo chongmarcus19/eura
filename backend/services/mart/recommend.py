@@ -110,6 +110,64 @@ def _get_search_fn() -> Any:
     return _search_fn
 
 
+# Seller-tier sort order. Unknown sits ABOVE resale and below a recognised seller: "I cannot tell
+# who this is" is not the same claim as "I can tell, and it is a reseller", and only the second
+# earns a demotion it can be dropped for.
+_SELLER_TIER_RANK = {
+    "brand_direct": 0,
+    "authorized_retailer": 1,
+    None: 2,
+    "unverified_or_resale": 3,
+}
+
+
+def _rank_by_seller_tier(products: list[Any], query: str) -> list[Any]:
+    """Rank a named-brand result by WHO IS SELLING IT, and drop resale when better rows exist.
+
+    Never empties the list: the drop is guarded on there being survivors. Logs one line per shop
+    turn so the tier mix is a number rather than an argument.
+    """
+    from services.mart import first_party as _fp
+
+    records = _fp.brand_records(query)
+    if not records:
+        return products
+
+    tiers = [(p, _fp.seller_tier(_seller_row(p), records)) for p in products]
+    counts: dict[str, int] = {}
+    for _p, tier in tiers:
+        counts[str(tier)] = counts.get(str(tier), 0) + 1
+
+    keepable = [p for p, tier in tiers if tier != _fp.UNVERIFIED]
+    dropped = len(products) - len(keepable)
+    if keepable and dropped:
+        tiers = [(p, t) for p, t in tiers if t != _fp.UNVERIFIED]
+    else:
+        dropped = 0
+
+    logger.info(
+        "[SHOP] seller_tier query=%r direct=%d authorized=%d unknown=%d resale=%d dropped=%d",
+        query,
+        counts.get("brand_direct", 0),
+        counts.get("authorized_retailer", 0),
+        counts.get("None", 0),
+        counts.get("unverified_or_resale", 0),
+        dropped,
+    )
+    return [p for p, _t in sorted(tiers, key=lambda pt: _SELLER_TIER_RANK.get(pt[1], 2))]
+
+
+def _seller_row(p: Any) -> dict[str, Any]:
+    """The seller-bearing fields of a Product, as the dict `first_party` reads."""
+    return {
+        "source": getattr(p, "source", "") or "",
+        "seller_domain": getattr(p, "seller_domain", "") or "",
+        "product_url": getattr(p, "product_url", "") or "",
+        "engine": getattr(p, "engine", "") or "",
+        "catalog_tier": getattr(p, "catalog_tier", None),
+    }
+
+
 def _card(p: Any) -> dict[str, Any]:
     """Trim a normalized engine Product to the fields a coaching card needs.
 
@@ -165,6 +223,12 @@ def _card(p: Any) -> dict[str, Any]:
         # phone. It reaches the harness, the stash and the report, which is where the question
         # gets asked.
         "engine": getattr(p, "engine", "") or "",
+        # WHO SOLD IT. Same standing as `engine` above and added for the same reason: a brand
+        # claim is only worth what the seller behind it is worth, and by the time a product
+        # reached a card that fact had been thrown away — which is how five H&M-titled cards from
+        # five different resellers shipped as H&M. Also NOT in `card_contract.SHOP_CARD_FIELDS`,
+        # so nothing new crosses to the phone; the harness, the stash and the report can see it.
+        "seller_domain": getattr(p, "seller_domain", "") or "",
     }
 
 
@@ -610,6 +674,99 @@ def _lossy_subtype(query: str) -> str:
     return "" if cell == plural else noun
 
 
+# MEASUREMENTS THE USER SAID OUT LOUD. Prod 2026-08-31: "Can you find me shorts that are five
+# inches in seam?" -> retrieval reduced the need to `shorts`, nothing checked an inseam, and she
+# answered "Two Champion options worth looking at" with no hedge at all.
+#
+# The word-number map is REQUIRED, not a nicety: the utterance was "five inches in seam", because
+# ASR spells numbers out and splits "inseam" in half.
+_SPOKEN_NUMBERS: dict[str, float] = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "eighteen": 18,
+    "twenty": 20,
+}
+
+# Canonical dimension <- the spellings people actually say. "in seam" is the ASR split of
+# "inseam" and is the exact form the prod turn arrived in.
+_DIMENSIONS: dict[str, str] = {
+    "inseam": "inseam",
+    "in seam": "inseam",
+    "seam": "inseam",
+    "sleeve": "sleeve",
+    "sleeves": "sleeve",
+    "rise": "rise",
+    "waist": "waist",
+    "chest": "chest",
+    "length": "length",
+}
+
+_NUM = r"(?:\d+(?:\.\d+)?|" + "|".join(_SPOKEN_NUMBERS) + r")"
+_UNIT = r"(?:\s*(?:inch(?:es)?|in\b|\"|''|cm))?"
+_DIM = "|".join(sorted(_DIMENSIONS, key=len, reverse=True))
+# Both orders, because both are said: "five inches in seam" and "inseam of 5"."
+_MEASUREMENT_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"({_NUM}){_UNIT}\s*(?:-|\s)?\s*({_DIM})\b", re.I),
+    re.compile(rf"({_DIM})\s*(?:of|is|:)?\s*({_NUM}){_UNIT}", re.I),
+)
+
+
+def _as_number(token: str) -> float | None:
+    token = token.strip().lower()
+    if token in _SPOKEN_NUMBERS:
+        return _SPOKEN_NUMBERS[token]
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+def _query_measurements(query: str) -> dict[str, float]:
+    """{"inseam": 5.0} from "shorts that are five inches in seam". {} when none was stated."""
+    text = (query or "").lower()
+    out: dict[str, float] = {}
+    for i, pattern in enumerate(_MEASUREMENT_RES):
+        for m in pattern.finditer(text):
+            raw_num, raw_dim = (m.group(1), m.group(2)) if i == 0 else (m.group(2), m.group(1))
+            value = _as_number(raw_num)
+            dim = _DIMENSIONS.get(raw_dim.strip().lower())
+            if value is not None and dim and dim not in out:
+                out[dim] = value
+    return out
+
+
+def _title_states_measurement(title: str, dim: str, value: float) -> bool | None:
+    """Does this title state `dim`? True/False when it does, None when it says nothing.
+
+    "Unverifiable by construction" is only about 80% true — short titles routinely carry it
+    ("Baggies 5\"", "7-Inch Chino Short"), and exploiting that is the difference between ranking
+    a verified match first and shrugging at the whole class.
+    """
+    found = _query_measurements(title or "")
+    if dim not in found:
+        # A bare inches number next to nothing ("Chino Short 7\"") still states the dimension the
+        # user asked about when only one dimension is in play.
+        bare = re.search(r"(\d+(?:\.\d+)?)\s*(?:\"|''|-?\s*inch(?:es)?|in\b)", title or "", re.I)
+        if not bare:
+            return None
+        return abs(float(bare.group(1)) - value) < 0.51
+    return abs(found[dim] - value) < 0.51
+
+
 def _query_constraints(query: str) -> dict[str, Any]:
     """What the user said that a product can CONTRADICT, read off the raw query.
 
@@ -675,6 +832,132 @@ def _apply_constraints(products: list[Any], cons: dict[str, Any]) -> tuple[list[
         kept = matched
 
     return kept, misses
+
+
+_GRAPH_SELLER_HOSTS: set[str] | None = None
+
+
+def _graph_seller_hosts() -> set[str]:
+    """Every brand's own storefront host, from `brand_graph.jsonl`'s `url` field (152 of 156 rows).
+
+    Memoized like `_steerable_cells`. Read-only: the curated data is never written from here.
+    """
+    global _GRAPH_SELLER_HOSTS
+    if _GRAPH_SELLER_HOSTS is None:
+        hosts: set[str] = set()
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+            from services.mart.harness.domains import domain_of
+
+            for record in get_brand_graph().brands.values():
+                host = domain_of(str(record.get("url") or ""))
+                if host:
+                    hosts.add(host)
+        except Exception:  # pragma: no cover - defensive
+            logger.debug("merchant_trust: brand graph unavailable", exc_info=True)
+        _GRAPH_SELLER_HOSTS = hosts
+    return _GRAPH_SELLER_HOSTS
+
+
+def _is_known_merchant(p: Any) -> bool:
+    """Has anyone heard of this seller?
+
+    THREE SOURCES, OR'D. `classify_source` returning anything but `unclassified` means some tier
+    already recognises the merchant ("known" and "good" are different questions — `_retailer_rank`
+    answers the second). The brand-graph host index covers brand-direct stores. And a seller host
+    that matches the row's own resolved brand is a brand-direct store BY CONSTRUCTION, which is
+    what rescues an off-graph maker like Hanks Belts without anyone authoring a row for it.
+    """
+    from services.mart.harness.domains import classify_source, domain_of
+
+    source = getattr(p, "source", "") or ""
+    seller = domain_of(getattr(p, "seller_domain", "") or "")
+    if classify_source(source, getattr(p, "product_url", "") or "", "", "") != "unclassified":
+        return True
+    if seller and seller in _graph_seller_hosts():
+        return True
+
+    # THE BRAND-DIRECT RESCUE. When the seller IS the row's own brand, this is a brand-direct
+    # store by construction, off-graph or not — Dixxon Flannel Co., King Ranch Saddle Shop. The
+    # locale suffix has to come off first or "Original Penguin US" fails to match its own store,
+    # which is how the first run of this instrument reported a brand's own shop as unknown.
+    def _slug(text: str) -> str:
+        norm = (text or "").strip().lower()
+        for suffix in (" us", " usa", " uk", " eu", " official", " store", " online store", " co", " co."):
+            if norm.endswith(suffix):
+                norm = norm[: -len(suffix)].strip()
+        return re.sub(r"[^a-z0-9]", "", norm)
+
+    brand_slug = _slug(getattr(p, "brand", "") or "")
+    if not brand_slug:
+        return False
+    if seller and brand_slug in _slug(seller):
+        return True
+    # SerpAPI rows have a useless seller_domain, so the display NAME is the only seller signal.
+    return brand_slug == _slug(source)
+
+
+def _log_merchant_trust(products: list[Any], query: str) -> None:
+    """COUNT ONLY. No ranking, no drop, no flag — see the note below.
+
+    `domains.py:594` records that an allowlist of this shape was tried and REJECTED, because "not
+    first-party and not a known retailer and not on the graph" is the definition of every good
+    off-graph brand-direct store. That objection is still live, and there is a second one measured
+    nowhere: ~150 allowlisted domains against an ungated ~2M-merchant tier-2 lane may well mean
+    most cards on most queries read `unknown`, at which point a demotion is unknown-vs-unknown and
+    any floor fires every time — a no-op with a log line attached.
+
+    So the instrument ships and the mechanism does not. Read `merchant_trust` over a real shop
+    corpus, then decide whether the rank tier earns its complexity. Instrument before optimizing.
+    """
+    if not products:
+        return
+    known = sum(1 for p in products if _is_known_merchant(p))
+    logger.info(
+        "[SHOP] merchant_trust query=%r known=%d unknown=%d of=%d",
+        query,
+        known,
+        len(products) - known,
+        len(products),
+    )
+
+
+def _apply_measurements(products: list[Any], wanted: dict[str, float]) -> tuple[list[Any], dict[str, float]]:
+    """Rank by stated measurement; report what could not be verified. Returns (ranked, unverified).
+
+    THREE STATES PER PRODUCT, and the middle one is why this is not just a filter:
+      verified match     -> keep, rank first
+      verified mismatch  -> drop, but ONLY if a verified match exists (the "drop only when we have
+                            something better" rule) — otherwise a 7" short is still the closest
+                            thing to a 5" ask that anyone is selling
+      unknown            -> keep, ranked behind matches, order otherwise untouched
+
+    `unverified` is deliberately NOT folded into `misses`. `misses["colour"]` means *nothing is
+    red*; this means *I cannot tell from the listing*. Two different sentences, so two different
+    report keys — see the narration block in chat_handlers.
+    """
+    unverified: dict[str, float] = {}
+    ranked = list(products)
+    for dim, value in (wanted or {}).items():
+        states = [(p, _title_states_measurement(getattr(p, "title", "") or "", dim, value)) for p in ranked]
+        matches = [p for p, v in states if v is True]
+        unknown = [p for p, v in states if v is None]
+        mismatches = [p for p, v in states if v is False]
+        if not matches:
+            # Nothing states it. Change nothing and record that we could not confirm it.
+            unverified[dim] = value
+            logger.info("[SHOP] measurement_unverified %s=%s of %d", dim, value, len(ranked))
+            continue
+        ranked = matches + unknown if mismatches else matches + unknown + mismatches
+        logger.info(
+            "[SHOP] measurement %s=%s verified=%d unknown=%d dropped=%d",
+            dim,
+            value,
+            len(matches),
+            len(unknown),
+            len(mismatches),
+        )
+    return ranked, unverified
 
 
 # --- brand fidelity: did we actually reach the brand they NAMED? ------------------------------
@@ -1287,10 +1570,47 @@ async def recommend_products(
                 _unreachable = _verify[0]
                 products = []
 
+        # SELLER IDENTITY — the second half of the brand question, and the half that was missing.
+        #
+        # `_brand_match` above searches brand + source + TITLE, so a Goodwill listing titled "H&M
+        # Men's Origami Print Shirt" reads as on-brand. Prod 2026-08-31 shipped five such cards,
+        # every one branded H&M and every one sold by somebody else: Leigh's Locker, Bundl
+        # Clothing, The Consignery, My Magic Marketplace, Wear Forward Resale.
+        #
+        # A STABLE PARTITION, AND A DROP ONLY WHEN THERE IS SOMETHING BETTER. The order is
+        # brand-direct, then authorised retailers (SSENSE, END., Nordstrom — a stylist links to
+        # these constantly and a boolean "seller must BE the brand" would have suppressed all of
+        # them), then unknown, then resale. Resale is dropped only if the pool still has picks
+        # without it, so a brand that genuinely only exists secondhand still returns something.
+        if products and getattr(_cfg, "EURA_SHOP_SELLER_FIDELITY", False):
+            products = _rank_by_seller_tier(products, query)
+
+    _unverified: dict[str, float] = {}
     if products and getattr(_cfg, "EURA_SHOP_CONSTRAINT_ENFORCEMENT", False):
         products, _misses = _apply_constraints(products, _query_constraints(query))
 
+    # MEASUREMENTS ARE READ ON THEIR OWN, NOT OFF `_query_constraints`.
+    #
+    # An earlier cut hoisted the whole `_query_constraints` call above this flag so both could
+    # share it — which quietly put slot_of / detected_color / _lossy_subtype on the hot path of
+    # every shop turn. That is the exact thing the note below warns about: those have never
+    # executed against live traffic, and a raise in any of them would kill a working commerce
+    # turn to compute a constraint we were not going to enforce. `_query_measurements` is a
+    # self-contained regex pass over the query string, so it carries none of that.
+    #
+    # SEPARATE FLAG, AND DEFAULT ON, because this pass cannot make a result worse: it ranks and
+    # reports, and only drops a mismatch when a verified match exists to drop toward.
+    # EURA_SHOP_CONSTRAINT_ENFORCEMENT is default-OFF *and unset in prod*, so reaching
+    # measurements through it would switch on colour, material and slot DROPS in the same flip.
+    if products and getattr(_cfg, "EURA_SHOP_MEASUREMENT_REPORT", True):
+        _wanted = _query_measurements(query)
+        if _wanted:
+            products, _unverified = _apply_measurements(products, _wanted)
+
+    _log_merchant_trust(products, query)
+
     if report is not None:
+        report["unverified"] = _unverified
         report["misses"] = _misses
         report["brand_unreachable"] = _unreachable
         report["named_brands"] = _verify

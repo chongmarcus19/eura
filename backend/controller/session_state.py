@@ -105,6 +105,24 @@ class SessionState:
     Gates the one-turn TTL across the async narration gap — the pending item is only fired or
     dropped on the first user turn AFTER the offer is actually spoken. Session-only."""
 
+    social_cooldown_turns: int = 0
+    """Turns remaining on which Eura must NOT offer to find anything (Phase 3, social mode).
+
+    Set when the user makes a social bid or declines a live shop offer. The proactive-offer
+    mandate in `commerce_active` renders on EVERY coaching turn — prod 2026-08-31: "I love you"
+    got "Love you too, now let's find you some shorts", "No." got shorts again, and it took a
+    third turn ("No, I want to talk to you a little") to be heard, while the affect stream had
+    been reading uncomfortable the whole time.
+
+    A COUNTER, not a flag, because one turn is not enough: the real sequence needed two. Decays
+    at the top of each turn; session-only, so it does not persist across sessions (a standing
+    "don't sell to me" belongs in the Taste Ledger, not here — see the plan's deferred item)."""
+
+    shop_result_unverified: dict = field(default_factory=dict)
+    """Stated measurements the returned listings did not state (Phase 6). "I could not confirm a
+    5-inch inseam from these listings" — a fact about the LISTINGS, kept separate from
+    `shop_result_misses`, which is a fact about the shelf ("nothing is red")."""
+
     shop_awaiting_item: bool = False
     """She just asked "what are you hunting for?" and is waiting for the answer (board id 8 P5).
 
@@ -867,6 +885,9 @@ class SessionState:
         # Clear the awaiting-answer flag (board id 8 P5) so a new session can't read a stale
         # utterance as the answer to a question asked before it expired.
         self.shop_awaiting_item = False
+        # A social cooldown is about the last few turns, not about the person — a new session
+        # opens with commerce available again.
+        self.social_cooldown_turns = 0
         # Clear the shown-products stash (board Problem 7) so a fresh session can't route a
         # purchase-intent utterance against stale picks or read them back.
         self.last_shop_products = []

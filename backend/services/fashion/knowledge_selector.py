@@ -330,6 +330,14 @@ _SHOPPING_KEYWORDS: frozenset[str] = frozenset(
 # Intent name string constants (mirror controller/intent_classifier.py taxonomy).
 _OUTFIT_CHECK_INTENTS: frozenset[str] = frozenset({"analyze_outfit", "rate_outfit"})
 _SHOPPING_INTENTS: frozenset[str] = frozenset({"find_complementary", "check_compatibility"})
+# `shop_for_item` is a LIVE product search, and it was the one shopping turn this set did not
+# name. Prod 2026-08-31, every single shop turn: `knowledge_select ... skipped=non_fashion_intent`.
+# Eura picked between a J. Press oxford and an UNTUCKit with the fashion knowledge layer — the
+# thing CLAUDE.md calls the product's center of gravity — switched off, which is exactly the turn
+# it exists for. Selection is a ~274-entry in-memory scan (no LLM, no network, latency_ms=2), so
+# the gate was never buying cost; it buys precision, and precision is not what a shop turn needs
+# less of than a styling question.
+_LIVE_SHOP_INTENTS: frozenset[str] = frozenset({"shop_for_item"})
 _STYLE_EXPLORATION_INTENTS: frozenset[str] = frozenset(
     {
         "fashion_question",
@@ -349,6 +357,7 @@ _STYLE_EXPLORATION_INTENTS: frozenset[str] = frozenset(
 _KNOWLEDGE_INTENTS: frozenset[str] = (
     _OUTFIT_CHECK_INTENTS
     | _SHOPPING_INTENTS
+    | _LIVE_SHOP_INTENTS
     | _STYLE_EXPLORATION_INTENTS
     | frozenset({"suggest_improvements", "coaching_read", "brand_preference"})
 )

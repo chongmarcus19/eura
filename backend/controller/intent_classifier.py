@@ -160,6 +160,32 @@ _REGEX_INTENTS = {
                 r"what\s+goes\s+with|what\s+matches|what\s+works\s+with)\b",
                 re.I,
             ),
+            # BUILD ME AN OUTFIT. Prod 2026-08-31: "Make me an outfit." and "Can you make me a
+            # outfit for going on a trail run?" both classified `unclear`, because the prompt
+            # above used to instruct exactly that. `unclear` then two-hopped to this same handler
+            # via `_handle_unclear_request` Mode 1 — but `_primary_intent` stayed "unclear", which
+            # is in neither `_KNOWLEDGE_INTENTS` nor the telemetry's idea of a fashion turn. So the
+            # single most natural voice request reached the coaching prompt with the fashion
+            # knowledge layer switched off. Both turns logged
+            # `knowledge_select ... skipped=non_fashion_intent`.
+            #
+            # Here in the fast path as well as in the prompt: this phrasing is unambiguous, and a
+            # regex hit skips the classifier call entirely.
+            # `(?!.*\blike\b)` on both: "dress me like Zendaya" and "make me an outfit like
+            # Kendrick's" are celebrity_style requests, and a fast path that answered them as
+            # generic styling would drop the name the whole turn is about. Anything with "like"
+            # in it falls through to the classifier, which is where that distinction already
+            # lives — the cost is one LLM call on a phrasing that pays for one today anyway.
+            re.compile(
+                r"^(?!.*\blike\b)(?:hey\s+|ok(?:ay)?\s+|so\s+)?"
+                r"(?:can|could|would)?\s*(?:you\s+)?"
+                r"(?:please\s+)?"
+                r"(?:make|build|put\s+together|create|come\s+up\s+with|throw\s+together|give)\s+"
+                r"(?:me\s+)?(?:a|an|some)?\s*"
+                r"(?:outfit|fit|look|ensemble)\b",
+                re.I,
+            ),
+            re.compile(r"^(?!.*\blike\b)\s*(?:style|dress)\s+me\b", re.I),
         ],
     },
     "analyze_outfit": {
@@ -828,7 +854,8 @@ IMPORTANT (general):
   * "more put-together", "a bit more polished", "cleaner", "tighter" (as a reaction to coaching) -> suggest_improvements
   * "don't suggest X", "I told you about X", "not X" (referencing a stated preference) -> suggest_improvements (preference reassertion)
   * "good to go?", "am I good?", "is this right?", "does this work now?", "what would help" -> analyze_outfit (continuation of the current coaching read)
-  * Outfit generation, refinement, and rejection routing are not part of the current taxonomy. Treat any "change the top", "build me an outfit", "another option" follow-ups as suggest_improvements or analyze_outfit. If the request is unmistakably "create an outfit from scratch", route to unclear so the handler can redirect the user to coaching mode.
+  * Outfit generation, refinement, and rejection routing are not part of the current taxonomy. Treat any "change the top", "build me an outfit", "another option" follow-ups as suggest_improvements or analyze_outfit.
+- BUILD-ME-AN-OUTFIT IS A STYLING QUESTION, NOT AN UNCLEAR ONE. "make me an outfit", "build me a fit", "put together a look", "style me", "what should I wear", "an outfit for a trail run" -> fashion_question. She cannot GENERATE an outfit as a visual artifact, but talking someone through what to wear is the core of the job, and it is never unclear what they are asking for.
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
 - EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. Examples:
   * "feeling nervous about tomorrow's interview" → small_talk

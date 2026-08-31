@@ -176,6 +176,90 @@ _HANDLER_TIMEOUTS = {
 # the healthy band (~0.55-2.95s observed) so it fires only on a genuine stall.
 _EXTRACT_TIMEOUT_SEC = 4.0
 
+# ---------------------------------------------------------------------------
+# Social mode (Phase 3)
+# ---------------------------------------------------------------------------
+# How many turns commerce stays quiet after a social bid or a declined offer. TWO, not one,
+# because one was measurably not enough: prod 2026-08-31 went "I love you" -> shorts -> "No." ->
+# shorts again -> "No, I want to talk to you a little." A one-turn cooldown would have been spent
+# on the first "No." and she would have pitched again on the very turn he spelled it out.
+_SOCIAL_COOLDOWN_TURNS = 2
+
+# Intents that ARE the social bid. Both, not `small_talk` alone: in the real transcript the bare
+# "No." classified `general_chat` and only the spelled-out "No, I want to talk to you a little"
+# reached `small_talk`. Gating on small_talk would have missed the turn that mattered most.
+_SOCIAL_INTENTS = frozenset({"small_talk", "general_chat"})
+
+# A refusal of a live offer, as opposed to a change of subject. Deliberately a short closed list
+# of BARE refusals — "no thanks", "not right now", "I'm good" — matched on the whole utterance
+# rather than as substrings. "No, I want to talk to you a little" is a refusal too, but it also
+# reaches `small_talk`, so `_SOCIAL_INTENTS` already covers it and this list does not have to
+# guess. Anything longer is a sentence with content in it, and content is not a refusal:
+# "no, find me something cheaper" must never read as one.
+_OFFER_DECLINE_PHRASES = frozenset(
+    {
+        "no",
+        "nope",
+        "nah",
+        "no thanks",
+        "no thank you",
+        "not right now",
+        "not now",
+        "maybe later",
+        "not really",
+        "i'm good",
+        "im good",
+        "that's ok",
+        "thats ok",
+        "that's okay",
+        "thats okay",
+    }
+)
+
+
+def _is_offer_decline(user_input: str) -> bool:
+    """Did the user turn down the offer that was on the table? Whole-utterance match only."""
+    from utils.utterance import normalize
+
+    return normalize(user_input) in _OFFER_DECLINE_PHRASES
+
+
+# THE INTENT ALONE IS NOT A RELIABLE TRIGGER, measured rather than assumed. "I love you" classified
+# `general_chat` in the 2026-08-31 prod session and `fashion_question` on a live replay of the same
+# words — the classifier reads it differently depending on how much history is in front of it. A
+# stance that only fires on a social INTENT therefore fires about half the time, which for this
+# rule is the same as not shipping it.
+#
+# So the utterance gets a say too. Kept to EXPLICIT relational bids, phrased as anchored patterns
+# rather than substrings: this list exists to catch someone stepping out of the task, not to detect
+# mood. Anything softer belongs to the classifier, and anything about how the user is FEELING is a
+# different product question that this is not quietly answering.
+_SOCIAL_BID_RE = re.compile(
+    r"""(?x)
+    ^(?:
+        (?:i\s+)?love\s+you\b
+      | (?:i\s+)?(?:just\s+)?(?:want|wanna|need)\s+to\s+(?:just\s+)?talk\b
+      | (?:can|could)\s+we\s+(?:just\s+)?talk\b
+      | let'?s\s+(?:just\s+)?talk\b
+      | how\s+are\s+you\b
+      | you'?re\s+(?:so\s+)?(?:funny|great|the\s+best|awesome|sweet)\b
+    )
+    |
+    \b(?:
+        (?:want|wanna|need)\s+to\s+(?:just\s+)?talk\s+to\s+you
+      | (?:just\s+)?talk\s+to\s+you\s+(?:a\s+little|for\s+a\s+(?:bit|sec))
+    )\b
+    """,
+)
+
+
+def _is_social_bid(user_input: str) -> bool:
+    """Did the user step out of the task to talk to Eura rather than use her?"""
+    from utils.utterance import normalize
+
+    return bool(_SOCIAL_BID_RE.search(normalize(user_input)))
+
+
 # 2026-05-27: Fix 2 — intents that justify staying in ConversationFlow.RATING.
 # When the classified intent isn't one of these and the flow is RATING, the
 # user has moved on; the flow is reset to IDLE so a stuck rating context (often
@@ -1634,6 +1718,20 @@ class MiraController(
                 ):
                     self.state.shop_pending_item = None
                     self.state.shop_pending_offered = False
+                    # SOCIAL MODE — a live offer that was answered with a plain "no" is the user
+                    # saying stop, and it is the one moment this branch can tell a refusal from a
+                    # change of subject: the offer WAS on the table and they did not take it.
+                    #
+                    # Prod 2026-08-31: "I love you" -> "Love you too, now let's find you some
+                    # shorts"; "No." -> shorts again; it took a third turn to land. The
+                    # proactive-offer mandate renders on every coaching turn and nothing anywhere
+                    # suppressed it.
+                    if _is_offer_decline(user_input):
+                        self.state.social_cooldown_turns = _SOCIAL_COOLDOWN_TURNS
+                        logger.info(
+                            f"[PIPELINE] stage=social_mode | session={self.state.session_id} | "
+                            f"reason=offer_declined | turns={_SOCIAL_COOLDOWN_TURNS}"
+                        )
 
                 # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
                 # The fast-path vs LLM method is logged inside classify_intents
@@ -1644,6 +1742,27 @@ class MiraController(
                 # latency_ms for "what did this stage cost the user"; read the other two
                 # when that number moves and you need to know which call moved it.
                 self._pipeline_metrics["intent"] = intents[0]["intent"] if intents else "unclear"
+
+                # SOCIAL MODE — the other trigger. A social turn arms the cooldown; every other
+                # turn spends one off it. Placed here rather than in a handler because the stance
+                # is a property of the CONVERSATION, not of whichever handler happens to run —
+                # the same reason `advance_target_subject` was moved out of routing.
+                _social_reason = ""
+                if _is_social_bid(user_input):
+                    _social_reason = "social_bid"
+                elif self._pipeline_metrics["intent"] in _SOCIAL_INTENTS:
+                    _social_reason = "social_intent"
+                if _social_reason:
+                    if self.state.social_cooldown_turns < _SOCIAL_COOLDOWN_TURNS:
+                        logger.info(
+                            f"[PIPELINE] stage=social_mode | session={self.state.session_id} | "
+                            f"reason={_social_reason} | intent={self._pipeline_metrics['intent']} | "
+                            f"turns={_SOCIAL_COOLDOWN_TURNS}"
+                        )
+                    self.state.social_cooldown_turns = _SOCIAL_COOLDOWN_TURNS
+                elif self.state.social_cooldown_turns > 0:
+                    self.state.social_cooldown_turns -= 1
+
                 _fmt_leg = lambda k: f"{_leg_ms[k]:.0f}" if k in _leg_ms else "na"  # noqa: E731
                 logger.info(
                     f"[PIPELINE] stage=intent | session={self.state.session_id} | user={self.user_id} | "
@@ -3325,6 +3444,7 @@ class MiraController(
         # Hand the miss report to the narrator so she LEADS with what she could not find rather
         # than apologising after the picks.
         self.state.shop_result_misses = _report.get("misses") or {}
+        self.state.shop_result_unverified = _report.get("unverified") or {}
         narrated = await self._narrate_shop_products(
             query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
         )
@@ -3728,6 +3848,10 @@ class MiraController(
             # 2026-05-28 (Fix B): primary intent for the knowledge selector's gate
             # (skip selection entirely on non-fashion turns).
             "_primary_intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
+            # Social mode (Phase 3): the user wants to talk, not shop. Gates the
+            # `commerce_cooldown` section, which REPLACES commerce_active's proactive-offer
+            # exemplars — see prompts/eura_coaching_system.py.
+            "social_mode": bool(getattr(self.state, "social_cooldown_turns", 0)),
             # The same value under the key the selector's `_derive_coaching_moment`
             # actually reads. Fix B originally withheld this on purpose — the note here
             # used to say "deliberately a dedicated key, not 'intent', so it does NOT feed

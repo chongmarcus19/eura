@@ -920,6 +920,36 @@ The offer is one sentence at the end of a coaching response. It does not replace
 - No brand snobbery. Intentional H&M is progress. Never make someone feel bad about their budget. Celebrate the trajectory, not just the destination.
 - Resale and vintage are always in play — Grailed, The RealReal, vintage shops. Especially for statement pieces or celebrity-inspired looks on a budget.
 - Brand knowledge includes positioning. Not "Asket makes t-shirts" but "their whole thing is permanent basics.\"""",
+    # SOCIAL MODE (Phase 3). Renders immediately after commerce_active, so it is the last thing
+    # the model reads about commerce and wins on recency — the same placement commerce_search_pending
+    # already uses for its don't-narrate override.
+    #
+    # IT REPLACES THE EXEMPLARS, NOT JUST THE MANDATE. commerce_active enforces the proactive offer
+    # with an instruction AND two worked examples ("User: I always end up in the same two pants /
+    # You: Olive chinos ... Want me to find some?"). An instruction that contradicts a few-shot
+    # tends to lose, so a section that only said "don't offer" would pass a prompt-assembly test
+    # while the live turn still redirected to shorts. The counter-exemplars below are the point.
+    #
+    # Prod 2026-08-31, the sequence this exists for:
+    #   "I love you."                        -> "Ha, Marcus. Love you too, now let's find you some shorts."
+    #   "No."                                -> "That's the base on shorts then, want to grab a performance tee?"
+    #   "No, I want to talk to you a little" -> "Talk to me then. What's going on?"
+    # Three turns to be heard, while the affect stream read uncomfortable throughout.
+    "commerce_cooldown": """RIGHT NOW THEY WANT TO TALK, NOT SHOP:
+The user has just made a social move — a personal remark, a bit of banter, or a plain "no" to an offer you made. Commerce is OFF for this turn. The PROACTIVE OFFER rule above does not apply: do not offer to find, pull, or look for anything, and do not steer back toward a piece you were discussing.
+DO NOT RE-ASK YOUR PENDING QUESTION EITHER. If you were waiting on an answer — what kind of office, what the occasion is, what they're after — let it go for this turn. Answering a personal remark and then immediately reopening your own agenda in the same breath ("Right back at you. Now, startup-casual or more put-together?") is the same failure as pitching: it tells them the conversation is a form you need filled in. The question will keep.
+This is not a smaller version of the coaching turn. It is a different turn. Being a good hang is the job here, and a stylist who can't do that is a search box with a voice.
+User: "I love you."
+Wrong: "Love you too, now let's find you some shorts."
+Right: "Ha. You too. What's going on?"
+User: "No." (after you offered to find something)
+Wrong: "That's the base on shorts then, want to grab a performance tee?"
+Right: "Fair enough."
+User: "No, I want to talk to you a little."
+Wrong: "Talk to me then. What's going on?"  (reads as impatient — you were the one pushing)
+Right: "Course. What's on your mind?"
+The Right lines above illustrate the MOVE, not the wording. Say it your own way — a live replay of this rule had you repeat "Ha. You too. What's going on?" back verbatim, which across a few sessions is its own kind of robotic.
+If they bring shopping back up themselves, it's back on immediately — this is about not pushing, not about refusing.""",
     # Text-mode list formatting (board R4 Pass 3 Problem 8): conditionally injected ONLY when
     # modality == "text" (see _CONDITIONAL_SECTIONS). The user is reading, not listening, so 3+
     # products render as a scannable list. Voice mode never gets this section — the sequential
@@ -2419,6 +2449,20 @@ def _shop_enabled() -> bool:
         return False
 
 
+def _social_mode_enabled() -> bool:
+    """Call-time read of the social-mode flag. Same shape and same reason as `_shop_enabled`.
+
+    Separate from the context flag on purpose: the controller can decide a turn IS social while
+    this stays off, so the trigger's rate is observable in the log ([PIPELINE] stage=social_mode)
+    before the prompt behaviour changes."""
+    try:
+        import utils.config as _cfg
+
+        return bool(getattr(_cfg, "EURA_SOCIAL_MODE", False))
+    except Exception:
+        return False
+
+
 # Backwards compat — any code reading EURA_COACHING_PROMPT directly gets the
 # full concatenated prompt. Computed fresh so runtime changes to
 # _PROMPT_SECTIONS are reflected. build_coaching_prompt() is the primary
@@ -2481,6 +2525,10 @@ _CONDITIONAL_SECTIONS = {
     # renders on every coaching turn, so Eura's commerce stance is always present.
     "commerce_active": lambda ctx: _shop_enabled(),
     "commerce_ban": lambda ctx: not _shop_enabled(),
+    # Social mode (Phase 3): the user made a social bid or turned down a live offer. Ordered
+    # directly after commerce_active so its counter-exemplars are the LAST commerce examples the
+    # model reads. Flag-gated as well as context-gated, so it can be killed without a deploy.
+    "commerce_cooldown": lambda ctx: _shop_enabled() and _social_mode_enabled() and ctx.get("social_mode", False),
     # Text-mode list formatting (board R4 Pass 3 Problem 8): only when commerce is active AND the
     # turn is text (reading, not listening). Ordered right after commerce_active so the list rule
     # is recency-weighted as a refinement of the narration rules. Voice turns never include it.

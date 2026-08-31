@@ -101,6 +101,8 @@ interface UseEuraSidecarReturn {
   // "she found nothing" and "commerce is switched off" both render as no cards rather than an
   // empty container or a spinner with nothing coming.
   shopProducts: ShopProduct[] | null;
+  /** The search behind `shopProducts` ("Uniqlo shirts"), for the strip header. Null pre-label. */
+  shopProductsLabel: string | null;
   dismissShopProducts: () => void;
 
   // The coaching turn's reference cards — the pieces she NAMED, not shop picks. A list because
@@ -190,6 +192,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   // Shop products — the picks from the shop turn Eura is narrating right now.
   const [shopProducts, setShopProducts] = useState<ShopProduct[] | null>(null);
+  const [shopProductsLabel, setShopProductsLabel] = useState<string | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
   // Visualization
@@ -348,7 +351,15 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           // assembly. It either arrives complete or it never arrives, so there is no partial
           // state here that could leave a card container half-drawn.
           const products: ShopProduct[] = Array.isArray(msg.products) ? msg.products : [];
-          console.log("[Sidecar] Shop products:", products.length);
+          // WHAT THIS SEARCH WAS, from the backend (api/routes/hume.push_shop_products). The
+          // strip header used to read "5 I'd look at", which says how many she picked and nothing
+          // about what they are — and once two shop turns are stacked in the artifact history the
+          // control offers "2" and "3" with no way to tell which pile is which. Optional: an
+          // older backend sends no label and the count line still renders.
+          setShopProductsLabel(
+            typeof msg.label === "string" && msg.label.trim() ? msg.label.trim() : null,
+          );
+          console.log("[Sidecar] Shop products:", products.length, msg.label ?? "");
           // A zero-length list would render an empty strip. The backend doesn't send one, but
           // treat it as "no cards" rather than trusting that from the other side of a socket.
           setShopProducts(products.length > 0 ? products : null);
@@ -488,6 +499,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     // hanging up and starting a new call can republish the prior session's
     // outfit/visualization as soon as LiveScreen mounts its artifact observers.
     setShopProducts(null);
+    setShopProductsLabel(null);
     setReferenceCards(null);
     setCurrentOutfit(null);
     setOutfitGroups(null);
@@ -516,6 +528,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   const dismissShopProducts = useCallback(() => {
     setShopProducts(null);
+    setShopProductsLabel(null);
   }, []);
 
   const dismissReferenceCards = useCallback(() => {
@@ -616,6 +629,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setActiveOutfitIndex,
     isMultiOutfit: (outfitGroups?.length ?? 0) > 1,
     shopProducts,
+    shopProductsLabel,
     dismissShopProducts,
     referenceCards,
     dismissReferenceCards,

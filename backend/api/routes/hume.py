@@ -399,7 +399,7 @@ from services.mart.reference_card import MAX_REFERENCE_CARDS as _MAX_REFERENCE_C
 from services.mart.reference_card import REFERENCE_CARD_FIELDS as _REFERENCE_CARD_FIELDS  # noqa: E402
 
 
-async def push_shop_products(session: Optional[Session], products: list) -> bool:
+async def push_shop_products(session: Optional[Session], products: list, label: str = "") -> bool:
     """Push a shop turn's picks to the phone as ONE message. Returns whether it left; never raises.
 
     `session` is Optional because the honest answer to "is there a phone attached?" is often no —
@@ -423,7 +423,15 @@ async def push_shop_products(session: Optional[Session], products: list) -> bool
     ]
     if not cards:
         return False
-    return await session.send({"type": "shop_products", "products": cards})
+    # WHAT THIS SEARCH WAS. The strip renders "5 I'd look at", which tells the user how many she
+    # picked and nothing about what they are — and after two shop turns in a row, the history
+    # control offers "2" and "3" with no way to tell which pile is which. The label is the
+    # normalised search ("Uniqlo shirts"), so the strip can say what it is showing.
+    # Additive: an older client ignores an unknown key.
+    payload: dict = {"type": "shop_products", "products": cards}
+    if label:
+        payload["label"] = label
+    return await session.send(payload)
 
 
 async def push_reference_cards(session: Optional[Session], cards: list | None) -> bool:
@@ -513,6 +521,112 @@ _controllers: dict = {}
 # distillation mid-flight. Tasks self-remove via add_done_callback.
 _session_end_tasks: set = set()
 
+# ---------------------------------------------------------------------------
+# Revised-transcript detection (detect-only)
+# ---------------------------------------------------------------------------
+#
+# Hume re-sends one spoken utterance as several CLM POSTs while ASR finalises, and today every
+# one of them is answered. Prod 2026-08-31: "...so it's going to be like." was answered with a
+# weather reading, then the finished sentence was answered again; a repunctuated question got
+# "Already gave you the rundown last turn" — a scold for a transport artifact. See
+# `utils/utterance` for the full evidence.
+#
+# KEYED BY user_id, NOT session_id, because `_controllers` is (see `_get_or_create_controller`) —
+# the shared thing a later serialization step has to protect is the per-USER controller, and a
+# per-session key would not cover the two POSTs that share one. Hume also mints a fresh chatId on
+# every reconnect, so a session key would forget across exactly the reconnect this exists for.
+#
+# THIS SHIPS DARK. Nothing below acts on the verdict; it only records what it WOULD have done, so
+# the window and the similarity floor get set from counted false positives instead of my judgement.
+# `EURA_TURN_SUPERSESSION` gates the behaviour, in a later commit.
+_last_utterance: dict = {}
+
+# How long a prior utterance stays eligible to be revised. Generous on purpose for the detect-only
+# pass — the observed pairs land 3-7s apart, and a wide window here surfaces near-misses in the log
+# rather than hiding them. Narrow it from the data, not from taste.
+_REVISION_WINDOW_SEC = 20.0
+
+# One lock per user, NOT per session — `_controllers` is keyed by user_id, so the controller two
+# overlapping POSTs share is the per-user one. There was no lock anywhere before this: two turns
+# for the same user interleaved at every `await` inside `process_user_request`, which is how a
+# revision could reach the FSM while the utterance it revises was still being answered.
+#
+# WE SERIALIZE, WE DO NOT CANCEL. Cancelling a turn mid-flight is not clean: `asyncio.to_thread`
+# is uncancellable (the worker thread finishes and its DB writes land regardless), a cancelled
+# turn may already have transitioned the FSM, and a surviving `_pending_shop` task would narrate
+# the superseded query a turn later — reproducing the exact bug this exists to kill. Waiting for
+# the in-flight turn and THEN superseding costs latency on a rare path and has no torn state.
+_user_locks: dict = {}
+
+
+def _lock_for(user_id: str):
+    lock = _user_locks.get(user_id)
+    if lock is None:
+        lock = _user_locks[user_id] = asyncio.Lock()
+    return lock
+
+
+def _note_utterance(
+    user_id: str,
+    id_source: str,
+    user_text: str,
+    message_count: int,
+    session_id: str | None,
+) -> tuple[str, str]:
+    """Record this turn's utterance and report whether it revises the previous one. Never raises.
+
+    Returns ``(kind, superseded_text)`` — ``("", "")`` when this is a fresh turn, otherwise
+    ``exact`` / ``prefix`` / ``similar`` alongside the utterance being revised. The caller needs
+    that text to find the stale exchange in `conversation_history`; matching on it rather than
+    popping blind is what keeps a concurrent turn's entry from being thrown away.
+
+    TWO CONDITIONS, AND THE FIRST IS STRUCTURAL. A revision is only declared when Hume's `messages`
+    array did NOT grow AND the text reads as the same utterance. The count is the strong half: a
+    genuinely new turn always appends (that session ran 2 -> 5 -> 8 -> 21), while all four observed
+    revision pairs held their count exactly (43/43, 117/117, 114/114, 8/8). The text leg alone
+    over-fires on short openers — "Yes." prefixes "Yes, find me some options." — which is why it is
+    never consulted on its own.
+
+    A non-authoritative identity is refused outright. `test-user` is a bucket several unresolved
+    people share; comparing one person's utterance against another's and calling it a revision is
+    how a detector becomes a dropped-speech bug the moment it grows teeth.
+    """
+    try:
+        from utils.utterance import classify_revision
+
+        now = time.monotonic()
+        previous = _last_utterance.get(user_id)
+        _last_utterance[user_id] = {"text": user_text, "messages": message_count, "at": now}
+
+        if id_source not in AUTHORITATIVE_ID_SOURCES:
+            if previous is not None:
+                logger.info(
+                    f"[SUPERSEDE] skipped=unauthoritative_identity | id_source={id_source} | session={session_id}"
+                )
+            return "", ""
+        if previous is None:
+            return "", ""
+
+        age = now - previous["at"]
+        if age > _REVISION_WINDOW_SEC:
+            return "", ""
+
+        kind, similarity = classify_revision(previous["text"], user_text)
+        if not kind:
+            return "", ""
+
+        same_count = previous["messages"] == message_count
+        logger.info(
+            f"[SUPERSEDE] candidate={same_count} kind={kind} sim={similarity:.2f} age_s={age:.1f} "
+            f"| messages={previous['messages']}->{message_count} | session={session_id} "
+            f"| prev={previous['text'][:60]!r} | curr={user_text[:60]!r}"
+        )
+        return (kind, previous["text"]) if same_count else ("", "")
+    except Exception:  # noqa: BLE001 — a detector must never cost the turn
+        logger.debug("[SUPERSEDE] detector skipped", exc_info=True)
+        return "", ""
+
+
 # Bounded so a hung/slow distillation LLM call can't leak the per-user controller.
 _SESSION_END_TIMEOUT_SEC = 30.0
 
@@ -584,6 +698,13 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         )
     finally:
         _controllers.pop(user_id, None)
+        # Same lifetime as the controller they describe. Both are keyed by user_id and neither
+        # had an eviction point, so on a long-running Railway process they would grow one entry
+        # per user forever — a slow leak, and a stale last-utterance could in principle be
+        # compared against a turn from a session hours later (the 20s window makes that
+        # harmless in practice, but the dict growth is not).
+        _last_utterance.pop(user_id, None)
+        _user_locks.pop(user_id, None)
 
 
 def _get_mira_controller_class():
@@ -664,9 +785,7 @@ _HUME_GREETING_PATTERNS = (
 # it through the same reliable native voice path as every later response, while
 # bypassing the controller so it cannot reinterpret or rephrase Q1.
 _FIRST_SESSION_OPENER_MARKER = "[[eura:first-session-opener]]"
-_FIRST_SESSION_OPENER_TEXT = (
-    "Let's get to know your style a little better. What do you usually throw on most days?"
-)
+_FIRST_SESSION_OPENER_TEXT = "Let's get to know your style a little better. What do you usually throw on most days?"
 
 
 def _client_owns_opener(query_params) -> bool:
@@ -772,7 +891,31 @@ def _log_turn_latency(
 
 
 def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> str:
-    """Which user does this CLM turn belong to? (audit SEC-1)
+    """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order.
+
+    Thin wrapper, kept because every existing caller wants only the id. Anything that must know
+    HOW the id was reached — supersession, which may not act on a guessed identity — calls the
+    two-value form instead.
+    """
+    return _resolve_turn_user_id_with_source(token, custom_session_id)[0]
+
+
+# Resolution sources, in descending trust. Only `token` and `session` identify a specific human;
+# `borrow` is an educated guess and `fallback` is a shared bucket that several unresolved users
+# can land in at once.
+AUTHORITATIVE_ID_SOURCES = frozenset({"token", "session"})
+
+
+def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str | None) -> tuple[str, str]:
+    """Which user does this CLM turn belong to, and how sure are we? (audit SEC-1)
+
+    Returns ``(user_id, source)`` where source is ``token`` | ``session`` | ``borrow`` |
+    ``fallback``. The source is the load-bearing half for anything that CANCELS work: the borrow
+    is a guess, and the dev fallback is a bucket — with two unresolved users live, both land on
+    the same `test-user` and a supersession keyed on that id would let one person's utterance
+    cancel another's. Today that collision is a memory-contamination bug; acting on it would make
+    it a dropped-speech bug. Callers that mutate or discard a turn must require
+    `source in AUTHORITATIVE_ID_SOURCES`.
 
     The answer is load-bearing far beyond the reply: heard-item extraction and
     session distillation run on every turn and WRITE under this user_id, so a
@@ -796,7 +939,7 @@ def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> s
             payload = decode_token(token)
             token_user = payload.get("sub") or payload.get("user_id")
             if token_user:
-                return token_user
+                return token_user, "token"
             logger.warning("[SEC1] CLM token valid but carries no user claim — falling through to session match")
         except Exception as e:
             # Never log the token itself. HTTPException from decode_token lands here too.
@@ -805,7 +948,7 @@ def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> s
     if custom_session_id:
         matching = sessions.get(custom_session_id)
         if matching and matching.user_id:
-            return matching.user_id
+            return matching.user_id, "session"
 
     # Borrow, guarded. Hume mints a fresh chatId on reconnect before the sidecar
     # re-registers, so an unresolved turn mid-session is routine — with ONE user
@@ -823,7 +966,7 @@ def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> s
             f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) — "
             f"borrowing the only live sidecar user {borrowed}"
         )
-        return borrowed
+        return borrowed, "borrow"
     if len(live_users) > 1:
         logger.error(
             f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) and "
@@ -833,7 +976,7 @@ def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> s
 
     fallback = os.getenv("DEV_USER_ID") or "test-user"
     logger.warning(f"No authenticated user_id — using fallback '{fallback}'")
-    return fallback
+    return fallback, "fallback"
 
 
 async def generate_live_response(
@@ -944,7 +1087,14 @@ async def generate_live_response(
 
     # Resolve user_id first — token, then sidecar session match, then borrow.
     # See _resolve_turn_user_id for the order and why it matters (SEC-1).
-    user_id = _resolve_turn_user_id(token, custom_session_id)
+    user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id)
+
+    # REVISED-TRANSCRIPT DETECTION.
+    #
+    # Placed AFTER the greeting strip so the text compared is what the person said, and after
+    # identity resolution so the key is the same user_id `_controllers` uses. The detector runs
+    # unconditionally and logs; only the ACTION below is flag-gated. See `_last_utterance`.
+    _revision, _superseded_text = _note_utterance(user_id, _id_source, user_text, len(messages), custom_session_id)
 
     # The voice path was the ONLY route family with no limiter — auth, bridge_tts,
     # color_analysis, conversation and onboarding all have one. Every turn here is a
@@ -1007,6 +1157,52 @@ async def generate_live_response(
     controller_status = "reused" if cached is not None else "new"
     controller = _get_or_create_controller(user_id, session_id)
 
+    # SUPERSEDE A REVISED TRANSCRIPT. Two shapes, because they are two different mistakes.
+    #
+    # EXACT — Hume re-sent the same sentence, repunctuated. She has already said her answer out
+    # loud; saying it again is the bug. Return an empty stream, which is protocol-shaped here (the
+    # greeting suppression above returns exactly this) and reaches the user as silence, not as a
+    # second utterance. This is also what killed "Already gave you the rundown last turn": the
+    # model was reacting to a duplicate it had no way to know was a transport artifact.
+    #
+    # PREFIX / SIMILAR — the user FINISHED a sentence she already answered half of. The answer she
+    # gave is now wrong ("...so it's going to be like." -> a weather reading), and leaving it in
+    # history is what let the next answer inherit its 95-degree assumption. Drop that exchange and
+    # answer the completed thought. Guarded on the recorded `user` text matching, the same guard
+    # `resolve_pending_shop_for_harness` uses before rewriting a history entry.
+    # Read at CALL time, not import time, so the flag can be flipped in a test or a shell without
+    # a reimport — the same discipline `_shop_enabled()` uses in the coaching prompt.
+    import utils.config as _cfg
+
+    if _revision and getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+        _history = getattr(controller.state, "conversation_history", None) or []
+        if _revision == "exact":
+            logger.info(f"[SUPERSEDE] action=silence kind=exact | session={session_id}")
+            _t_first_chunk = time.monotonic()
+            yield make_chunk("", finish_reason="stop")
+            yield "data: [DONE]\n\n"
+            _log_turn_latency(
+                session_id=session_id,
+                path="superseded_exact",
+                t_start=_t_start,
+                t_controller=None,
+                t_first_chunk=_t_first_chunk,
+                words=0,
+            )
+            # THE TURN RECORD IS ALREADY OPEN. `begin_turn` ran above, and every other exit from
+            # this generator reaches `persist_in_background(_record)` at the bottom — returning
+            # without it would drop the record on the floor for exactly the turn class this
+            # feature exists to measure. Noted as its own path so a superseded turn is
+            # distinguishable in the table from a turn that simply said nothing.
+            turn_record.note(superseded="exact")
+            persist_in_background(_record)
+            return
+        if _history and _history[-1].get("user") == _superseded_text:
+            _history.pop()
+            logger.info(f"[SUPERSEDE] action=dropped_stale_exchange kind={_revision} | session={session_id}")
+        else:
+            logger.info(f"[SUPERSEDE] action=none kind={_revision} reason=history_moved_on | session={session_id}")
+
     # Proactive ambient context (board #319 item 6 / audit Cluster A). Resolves
     # weather + calendar_season into state.context so the coaching rules that READ
     # them (mira_controller.py outfit scoring + coaching prompt) stop seeing the
@@ -1055,10 +1251,27 @@ async def generate_live_response(
         # shop turn) was being thrown away before hume.py ever saw it. Every return site of
         # process_user_request yields {"response": ..., "data": ...} under this flag, and the
         # isinstance check below already handled both shapes.
-        result = await asyncio.wait_for(
-            controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
-            timeout=30.0,
-        )
+        # SERIALIZED PER USER, under the same flag as supersession above.
+        #
+        # There was no lock anywhere on this path: `_controllers` hands two concurrent POSTs the
+        # same `MiraController`, and they interleave at every `await` inside — FSM transitions,
+        # history appends, `_pending_shop`. A revised transcript arriving while the utterance it
+        # revises is still being answered is exactly that race, so the fix has to hold both ends.
+        #
+        # NO YIELD INSIDE THE LOCK. An async generator that yields while holding a lock leaks it
+        # when the consumer walks away; everything between acquire and release here is awaits, and
+        # `wait_for` bounds the hold at 30s regardless.
+        if getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+            async with _lock_for(user_id):
+                result = await asyncio.wait_for(
+                    controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
+                    timeout=30.0,
+                )
+        else:
+            result = await asyncio.wait_for(
+                controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
+                timeout=30.0,
+            )
     except asyncio.TimeoutError:
         result = "Sorry, I'm taking too long. Can you try again?"
         # A turn the user experienced as a 30s wait and a non-answer is the single
@@ -1133,7 +1346,8 @@ async def generate_live_response(
     if products:
         try:
             _t0 = time.monotonic()
-            pushed = await push_shop_products(sessions.live_for_user(user_id), products)
+            _label = result_data.get("query") if isinstance(result_data, dict) else ""
+            pushed = await push_shop_products(sessions.live_for_user(user_id), products, label=_label or "")
             logger.info(
                 f"[PIPELINE] stage=shop_cards | session={session_id} | products={len(products)} | "
                 f"pushed={pushed} | push_ms={round((time.monotonic() - _t0) * 1000, 2)}"

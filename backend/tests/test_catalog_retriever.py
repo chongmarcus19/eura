@@ -403,3 +403,102 @@ def test_dual_call_dedupes_against_the_gated_rows(monkeypatch):
     assert r.stats["dual_call_deduped"] == 1
     assert r.stats["dual_call_widened"] == 0
     assert len(out) == 1
+
+
+# ---------------------------------------------------------------------------
+# The taxonomy parent retry
+# ---------------------------------------------------------------------------
+
+
+class TestTaxonomyParentRetry:
+    """A leaf taxonomy filter can zero out a shop that has the goods one level up.
+
+    MEASURED against Champion's own Shopify shop, 2026-08-31:
+
+        taxonomy_ids=['aa-1-13-14']  (Sweatshirts — the leaf we ask for)  ->  0 rows
+        taxonomy_ids=['aa-1-13']     (Tops — its parent)                  -> 10 rows
+        taxonomy_ids=[]              (no filter)                          -> 10 rows
+
+    The ten are "Powerblend Crewneck Sweatshirt, C Logo" and siblings — real Champion sweatshirts,
+    in Champion's store, invisible to a query for sweatshirts because the merchant tagged at Tops
+    and never went deeper. The cost was not a thin result but the WRONG LANE: Branch B read the
+    zero as "no stock here" and broadened to ungated tier 2, which for "champion sweatshirt" is
+    university bookstores and licensed-merch printers. Five of them shipped as cards.
+    """
+
+    def test_parent_ids_climb_one_level(self):
+        from services.mart.retrieval.catalog_retriever import _parent_taxonomy_ids
+
+        assert _parent_taxonomy_ids(["aa-1-13-14"]) == ["aa-1-13"]
+        assert _parent_taxonomy_ids(["aa-1-13-14", "aa-1-13-13"]) == ["aa-1-13"]
+        assert _parent_taxonomy_ids(["aa"]) == []
+        assert _parent_taxonomy_ids([]) == []
+
+    def test_a_zero_under_the_leaf_is_retried_at_the_parent(self, monkeypatch):
+        import utils.config as cfg
+        from services.mart.retrieval.catalog_retriever import CatalogRetriever
+
+        seen: list = []
+
+        class _Client:
+            throttled = 0
+
+            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+                seen.append(list(taxonomy_ids or []))
+                # The Champion shape: nothing at the leaf, real products at the parent.
+                if taxonomy_ids == ["aa-1-13"]:
+                    return [_product(f"Powerblend Crewneck Sweatshirt {i}") for i in range(3)]
+                return []
+
+        monkeypatch.setattr(cfg, "EURA_CATALOG_TAXONOMY_PARENT_RETRY", True, raising=False)
+        r = CatalogRetriever(client=_Client(), serpapi=_Serp())
+        monkeypatch.setattr("services.mart.retrieval.catalog_retriever.taxonomy_ids_for", lambda cell: ["aa-1-13-14"])
+        out = r.search("champion sweatshirt", ["champion"], 10, 0, need_category="sweatshirts")
+
+        assert ["aa-1-13-14"] in seen, "the leaf must still be tried first"
+        assert ["aa-1-13"] in seen, "a zero under the leaf must be retried at the parent"
+        assert out, "the parent retry must be able to serve the need"
+        assert r.stats["taxonomy_parent_rescued"] == 1
+
+    def test_a_non_empty_leaf_is_never_retried(self, monkeypatch):
+        """It can only fire when the alternative is losing the shop — it must not add a call
+        to a working query."""
+        import utils.config as cfg
+        from services.mart.retrieval.catalog_retriever import CatalogRetriever
+
+        seen: list = []
+
+        class _Client:
+            throttled = 0
+
+            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+                seen.append(list(taxonomy_ids or []))
+                return [_product("Reverse Weave Hoodie")]
+
+        monkeypatch.setattr(cfg, "EURA_CATALOG_TAXONOMY_PARENT_RETRY", True, raising=False)
+        monkeypatch.setattr("services.mart.retrieval.catalog_retriever.taxonomy_ids_for", lambda cell: ["aa-1-13-14"])
+        r = CatalogRetriever(client=_Client(), serpapi=_Serp())
+        r.search("champion hoodie", ["champion"], 10, 0, need_category="hoodies")
+
+        assert seen.count(["aa-1-13"]) == 0, f"no retry on a non-empty leaf: {seen}"
+        assert r.stats["taxonomy_parent_rescued"] == 0
+
+    def test_the_flag_off_is_todays_behaviour(self, monkeypatch):
+        import utils.config as cfg
+        from services.mart.retrieval.catalog_retriever import CatalogRetriever
+
+        seen: list = []
+
+        class _Client:
+            throttled = 0
+
+            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+                seen.append(list(taxonomy_ids or []))
+                return []
+
+        monkeypatch.setattr(cfg, "EURA_CATALOG_TAXONOMY_PARENT_RETRY", False, raising=False)
+        monkeypatch.setattr("services.mart.retrieval.catalog_retriever.taxonomy_ids_for", lambda cell: ["aa-1-13-14"])
+        r = CatalogRetriever(client=_Client(), serpapi=_Serp())
+        r.search("champion sweatshirt", ["champion"], 10, 0, need_category="sweatshirts")
+
+        assert ["aa-1-13"] not in seen

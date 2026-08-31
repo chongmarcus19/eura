@@ -808,13 +808,183 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
     if brand:
         if brand.lower() in prior.lower():
             return prior
-        return _cap_query_words(f"{brand} {prior}")
+        return _cap_query_words(f"{brand} {_accountable_terms(prior)}")
 
     # Budget / general re-search: reuse prior verbatim.
     if _ADJ_BUDGET_RE.search(text) or _ADJ_GENERAL_RE.search(text):
         return prior
 
     return None
+
+
+# SILHOUETTE AND FIT WORDS — a real gap in `services/mart/garment_vocab`, which knows colours,
+# materials, weights, patterns and garment nouns but nothing about SHAPE. Without these,
+# `_accountable_terms` below reads "wide leg trousers" the same way it reads "uni cloth shirts":
+# two unknown tokens in front of a garment noun. One of those is ASR residue and the other is the
+# whole point of the request.
+#
+# Local rather than in garment_vocab on purpose, for now: that module is imported by the feed, the
+# looks resolver and the harness, and a defect-repair commit is the wrong place to widen a
+# vocabulary four subsystems read. It belongs there eventually.
+_SILHOUETTE_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "wide",
+        "leg",
+        "slim",
+        "skinny",
+        "straight",
+        "relaxed",
+        "loose",
+        "baggy",
+        "oversized",
+        "boxy",
+        "tapered",
+        "cropped",
+        "crop",
+        "fitted",
+        "slouchy",
+        "roomy",
+        "tailored",
+        "high",
+        "low",
+        "mid",
+        "rise",
+        "waisted",
+        "long",
+        "short",
+        "longline",
+        "sleeve",
+        "sleeved",
+        "sleeveless",
+        "neck",
+        "crew",
+        "vneck",
+        "v-neck",
+        "turtleneck",
+        "button",
+        "down",
+        "zip",
+        "quarter",
+        "half",
+        "full",
+        "pleated",
+        "flat",
+        "front",
+        "double",
+        "single",
+        "breasted",
+        "regular",
+        "classic",
+        "slimfit",
+        "athletic",
+        "boot",
+        "bootcut",
+        "flare",
+        "flared",
+    }
+)
+
+# Seasons and occasions, for the same reason: "lightweight jacket for spring" is fully specified
+# and none of it is residue. Function words are excluded from the residue test entirely rather
+# than listed as accountable — "for" carries no request, but it is not noise either.
+_CONTEXT_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "spring",
+        "summer",
+        "fall",
+        "autumn",
+        "winter",
+        "work",
+        "office",
+        "wedding",
+        "interview",
+        "date",
+        "party",
+        "dinner",
+        "travel",
+        "casual",
+        "formal",
+        "smart",
+        "business",
+        "gym",
+        "running",
+        "hiking",
+        "beach",
+        "everyday",
+        "weekend",
+        "evening",
+        "night",
+        "day",
+    }
+)
+
+_FUNCTION_WORDS: frozenset[str] = frozenset(
+    {"a", "an", "the", "for", "with", "in", "of", "and", "or", "to", "my", "some", "that", "this"}
+)
+
+
+def _accountable_terms(prior: str) -> str:
+    """The prior query, minus anything no vocabulary can account for.
+
+    THE DEFECT (prod 2026-08-31). Turn 1: "Can you just find me uni cloth shirts?" — ASR for
+    "Uniqlo", and `_clean_shop_query` kept it verbatim because "shirts" is a garment noun and
+    "uni cloth" rode along as modifiers. Turn 2: "Can you just find me some H and M items?" —
+    "items" is not a garment noun, so the fresh-request bail above did not fire, the brand branch
+    took over, and the search that ran was:
+
+        H&M uni cloth shirts
+
+    A mis-heard brand from one turn ago, welded to the brand the user had just named instead.
+
+    THE STEER IS RIGHT; WHAT IT CARRIES WAS WRONG. "Some H&M items" after two turns about shirts
+    really does mean H&M shirts, and returning None here would have deflected with "what are you
+    hunting for?" on a turn where the answer was plain. So the branch keeps its job and the prior
+    is filtered to terms the system can actually name: a garment noun, a colour, a material, or a
+    weight. Everything else is unparsed residue, and residue is exactly what ASR errors look like.
+
+        "uni cloth shirts"    -> "shirts"              (uni, cloth: no vocabulary knows them)
+        "bomber jacket"       -> "bomber jacket"       (both garment nouns — the steer's real case)
+        "navy linen shirt"    -> "navy linen shirt"
+        "wide leg trousers"   -> "wide leg trousers"   (via _SILHOUETTE_MODIFIERS)
+
+    THE TRADEOFF, STATED. "uni cloth" and "wide leg" are lexically the same shape — two unknown
+    tokens in front of a garment noun — and only one of them is noise. No vocabulary can separate
+    them, so the silhouette set above is what keeps the common case whole, and a genuinely novel
+    modifier ("gorpcore trousers") will still be dropped on a brand pivot. That is the losing side
+    of the trade and it is worth it: "Zara trousers" is a good search, and "H&M uni cloth shirts"
+    is not a search at all. It only ever applies when the user PIVOTS TO A DIFFERENT BRAND, which
+    is already a re-specification of the request.
+
+    Falls back to the head noun, then to the prior unchanged, so this can never return empty and
+    turn a working search into a blank one.
+    """
+    from services.mart.garment_vocab import WEIGHT_MODIFIERS
+
+    def _accountable(word: str) -> bool:
+        w = word.lower().strip("-,.")
+        return (
+            w in COLOR_MODIFIERS
+            or w in MATERIAL_MODIFIERS
+            or w in WEIGHT_MODIFIERS
+            or w in _SILHOUETTE_MODIFIERS
+            or w in _CONTEXT_MODIFIERS
+            or has_garment_noun(w)
+        )
+
+    words = prior.split()
+    # NOTHING UNACCOUNTABLE -> RETURN THE PRIOR UNTOUCHED. Filtering a query that has no residue
+    # in it can only lose word order and connectors ("lightweight jacket for spring" would come
+    # back as "lightweight jacket spring"), and there is nothing to gain by rewriting a query that
+    # was already fine. Function words are exempt from the test: "for" carries no request, but it
+    # is not noise either.
+    residue = [w for w in words if w.lower().strip("-,.") not in _FUNCTION_WORDS and not _accountable(w)]
+    if not residue:
+        return prior
+
+    kept = [w for w in words if _accountable(w)]
+    if kept:
+        return " ".join(kept)
+    return first_garment_noun(prior) or prior
 
 
 def _detect_shop_brand(text: str) -> str:
@@ -2296,6 +2466,7 @@ Top colors: {color_summary}.
         # Same fire-time reset for the miss report and the brand verdict. A stale miss would make
         # her open THIS turn apologising for the PREVIOUS search.
         self.state.shop_result_misses = {}
+        self.state.shop_result_unverified = {}
         self.state.shop_brand_unreachable = None
         # Board id 8 P5 — we are searching, so nothing is awaiting an answer any more.
         self.state.shop_awaiting_item = False
@@ -2519,6 +2690,7 @@ Top colors: {color_summary}.
                 }
             if products:
                 self.state.shop_result_misses = _peek_report.get("misses") or {}
+                self.state.shop_result_unverified = _peek_report.get("unverified") or {}
                 try:
                     # Same-turn narration via the SHARED narrator — so the P5 second-item auto-offer
                     # (reads self.state.shop_pending_item) and the last_shop_products stash both fire
@@ -2598,6 +2770,7 @@ Top colors: {color_summary}.
             }
 
         self.state.shop_result_misses = _report.get("misses") or {}
+        self.state.shop_result_unverified = _report.get("unverified") or {}
         return await self._narrate_shop_products(
             query, budget_max, products, user_input, count=requested_count, over_cap=shop_over_cap
         )
@@ -2753,6 +2926,24 @@ Top colors: {color_summary}.
                     "in ONE short clause before your first pick — do not apologise for it after, "
                     "and do not pretend it did not happen. Then recommend as normal."
                 )
+
+        # "I CANNOT TELL" IS NOT "THERE IS NONE", and that is why this is a second block rather
+        # than another bullet in the one above. `misses["colour"]` means nothing is red — a fact
+        # about the shelf. An unverified measurement is a fact about the LISTINGS: the inseam may
+        # well be five inches, nobody wrote it down. Saying "none of these are 5 inches" would be
+        # a claim we cannot support, and it is the opposite error to the one that shipped.
+        #
+        # Prod 2026-08-31: "Can you find me shorts that are five inches in seam?" -> "Two Champion
+        # options worth looking at", no hedge, no inseam anywhere in the data.
+        unverified = getattr(self.state, "shop_result_unverified", None) or {}
+        if unverified:
+            _dims = ", ".join(f"{v:g}-inch {k}" for k, v in unverified.items())
+            miss_block += (
+                f"\n\nWHAT YOU COULD NOT VERIFY: none of these listings state a {_dims}. "
+                "Say in ONE short clause that you could not confirm it from the listings — NOT "
+                "that they lack it, which you do not know — and point them at the product page. "
+                "Then recommend as normal."
+            )
 
         user_msg = (
             f'The user asked you to find: "{query}".{budget_note}\n'

@@ -31,6 +31,35 @@ from services.mart.retrieval.taxonomy import taxonomy_ids_for
 logger = logging.getLogger(__name__)
 
 
+# THE LEAF IS NOT WHERE MERCHANTS TAG. Measured against Champion's own Shopify shop, 2026-08-31:
+#
+#     taxonomy_ids=['aa-1-13-14']  (Sweatshirts, the leaf we ask for)   ->  0 rows
+#     taxonomy_ids=['aa-1-13']     (Tops, its parent)                   -> 10 rows
+#     taxonomy_ids=[]              (no filter)                          -> 10 rows
+#
+# The ten are "Powerblend Crewneck Sweatshirt, C Logo" and its siblings — real Champion
+# sweatshirts, in Champion's own store, invisible to a query for sweatshirts. The merchant tagged
+# them at Tops and never went a level deeper, which is ordinary: the leaf is optional and plenty
+# of shops stop at the parent.
+#
+# What that cost: the tier-1 gated call returned nothing, Branch B read that as "this brand has no
+# stock here", and broadened to the UNGATED tier-2 lane — which for "champion sweatshirt" is
+# university bookstores and licensed-merch printers. Five of them shipped. The brand's own shop was
+# one taxonomy level away the whole time.
+#
+# So a zero under a leaf filter is retried at the parent BEFORE the need is broadened. It cannot
+# make a non-empty result worse — it only ever runs when the alternative is losing the shop — and
+# it costs one Catalog call (not a SerpAPI call) on a path that was about to make one anyway.
+def _parent_taxonomy_ids(taxonomy_ids: list[str]) -> list[str]:
+    """`['aa-1-13-14'] -> ['aa-1-13']`. Empty when nothing has a parent to climb to."""
+    out: list[str] = []
+    for tid in taxonomy_ids or []:
+        head, sep, _tail = str(tid).rpartition("-")
+        if sep and head and head not in out:
+            out.append(head)
+    return out
+
+
 class CatalogRetriever:
     """Catalog-primary retrieval with an optional SerpAPI fallback.
 
@@ -323,6 +352,26 @@ class CatalogRetriever:
                 self.stats["catalog_error"] += 1  # the DECISION still happened; count it once, here
                 return tier2
             return self._serp(query, brands, max_results, start, max_price, need_category, "catalog_error")
+
+        if not raw and taxonomy_ids and getattr(cfg, "EURA_CATALOG_TAXONOMY_PARENT_RETRY", True):
+            parents = _parent_taxonomy_ids(taxonomy_ids)
+            if parents:
+                try:
+                    raw = self.client.search(
+                        query, shops=decision.shop_gids, taxonomy_ids=parents, limit=max_results, gender=gender
+                    )
+                    self.stats["catalog_calls"] += 1
+                    if raw:
+                        self.stats["taxonomy_parent_rescued"] += 1
+                        logger.info(
+                            "taxonomy_parent_retry need=%r leaf=%s parent=%s rescued=%d",
+                            need_category,
+                            taxonomy_ids,
+                            parents,
+                            len(raw),
+                        )
+                except CatalogError as exc:  # the leaf already returned nothing; keep going
+                    logger.warning("taxonomy_parent_retry_failed need=%r error=%s", need_category, exc)
 
         rows = map_products(raw, need_category=need_category, tier=1)
         self.stats["catalog_products"] += len(rows)

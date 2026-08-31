@@ -756,3 +756,85 @@ EURA_VISUAL_CARDS_ENABLED = os.getenv("EURA_VISUAL_CARDS_ENABLED", "").strip().l
     "yes",
     "on",
 )
+
+
+# ---------------------------------------------------------------------------
+# Revised-transcript supersession (voice door)
+# ---------------------------------------------------------------------------
+# Hume re-sends one spoken utterance as several CLM POSTs while ASR finalises, and every one of
+# them is answered today. Prod 2026-08-31: "...so it's going to be like." was answered with a
+# weather reading, then the finished sentence ("...like 80 degrees") was answered AGAIN and still
+# carried the first answer's assumption; a repunctuated question got "Already gave you the rundown
+# last turn" — Eura scolding the user for a transport artifact.
+#
+# The detector (api/routes/hume._note_utterance) ships regardless and logs [SUPERSEDE] candidate=.
+# THIS flag gates only the behaviour, so the two can be enabled independently: read the detector's
+# rate in Railway first, then flip this. Default OFF — a false positive here costs a real utterance,
+# which is worse than the bug it fixes.
+EURA_TURN_SUPERSESSION = os.getenv("EURA_TURN_SUPERSESSION", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# EURA_SOCIAL_MODE (Phase 3): let a social bid stop commerce for a couple of turns.
+#
+# `commerce_active`'s PROACTIVE OFFER rule renders on EVERY coaching turn, small_talk included,
+# and nothing suppressed it. Prod 2026-08-31: "I love you" -> "Love you too, now let's find you
+# some shorts"; "No." -> shorts again; it took a third turn ("No, I want to talk to you a little")
+# to be heard, while the affect stream read uncomfortable throughout.
+#
+# The TRIGGER runs regardless and logs [PIPELINE] stage=social_mode, so the rate is observable
+# before the prompt changes. This flag gates only the `commerce_cooldown` prompt section.
+EURA_SOCIAL_MODE = os.getenv("EURA_SOCIAL_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# EURA_SHOP_SELLER_FIDELITY (Phase 5c): a brand claim must be backed by the SELLER, not the title.
+#
+# `recommend._brand_match` searches brand + source + title, so a Goodwill listing titled "H&M
+# Men's Origami Print Shirt" reads as on-brand. Prod 2026-08-31 shipped five such cards for "find
+# me some H and M items" — every one branded H&M, every one sold by somebody else.
+#
+# Three tiers, not a boolean (services/mart/first_party.seller_tier): a boolean "the seller must BE
+# the brand" would reject an SSENSE-sold Our Legacy shirt to stop Goodwill. Ranks always, drops
+# resale only when the pool still has picks without it. Default OFF.
+EURA_SHOP_SELLER_FIDELITY = os.getenv("EURA_SHOP_SELLER_FIDELITY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# EURA_SHOP_MEASUREMENT_REPORT (Phase 6): verify a stated measurement, or say you could not.
+#
+# Prod 2026-08-31: "Can you find me shorts that are five inches in seam?" -> the need reduced to
+# `shorts`, nothing checked an inseam, and she answered "Two Champion options worth looking at"
+# with no hedge. `_query_constraints` extracted no numbers at all.
+#
+# DEFAULT ON, unlike every other flag in this file, because this pass cannot make a result worse:
+# it ranks verified matches first and reports what it could not confirm, and only drops a mismatch
+# when a verified match exists to drop toward. Deliberately SEPARATE from
+# EURA_SHOP_CONSTRAINT_ENFORCEMENT, which is default-OFF and unset in prod — turning that on to
+# reach measurements would enable colour/material/slot drops that have never run against live
+# traffic, four behaviour changes on one flip.
+EURA_SHOP_MEASUREMENT_REPORT = os.getenv("EURA_SHOP_MEASUREMENT_REPORT", "1").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+
+# EURA_CATALOG_TAXONOMY_PARENT_RETRY: retry a zero-result tier-1 Catalog call one taxonomy level up.
+#
+# Measured against Champion's own Shopify shop, 2026-08-31: taxonomy_ids=['aa-1-13-14'] (the
+# Sweatshirts LEAF we ask for) returns 0 rows, while ['aa-1-13'] (Tops, its parent) returns 10 —
+# real "Powerblend Crewneck Sweatshirt" products in Champion's own store. The merchant tagged at
+# the parent and never went a level deeper, which is ordinary; the leaf is optional.
+#
+# The cost of the zero was not a thin result, it was the wrong lane: Branch B read it as "this
+# brand has no stock" and broadened to the UNGATED tier-2 search, which for "champion sweatshirt"
+# is university bookstores and licensed-merch printers. Five shipped.
+#
+# DEFAULT ON, because it can only fire when the leaf returned NOTHING — it cannot make a non-empty
+# result worse, and it costs one Catalog call (not a SerpAPI call) on a path that was about to make
+# one anyway. Grep `taxonomy_parent_rescued` for how often it saves a shop.
+EURA_CATALOG_TAXONOMY_PARENT_RETRY = os.getenv("EURA_CATALOG_TAXONOMY_PARENT_RETRY", "1").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
