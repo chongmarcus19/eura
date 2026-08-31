@@ -385,6 +385,11 @@ def rewrite_snapshot() -> dict:
         "repeat_questions": [],
         "unassembled_endorsements": [],
         "restatements": [],
+        # A3 (Phase E) — DETECTED AND DELIBERATELY NOT CUT. Forwarded beside `restatements`
+        # rather than folded into it: "she restated and we removed it" and "she restated and we
+        # kept it because it also prescribed" are different facts about the turn, and the
+        # narrowing is only auditable if a reader can tell them apart.
+        "restatements_spared": [],
         # THREE FIELDS THIS FUNCTION DROPPED ON THE FLOOR (2026-08-25). See the block
         # comment above the return for what that cost. Declared here as well as there,
         # so a turn where the chain never ran reads as NOT-APPLICABLE across all
@@ -497,6 +502,7 @@ def rewrite_snapshot() -> dict:
             # A12 — an outfit she had already given, recited on a turn he did not ask
             # for it. Repaired when something else survived the turn; reported either way.
             "restatements": list(cap.get("restatements") or []),
+            "restatements_spared": list(cap.get("restatements_spared") or []),
             # A7 — she wished him well on an occasion that never reached `locked`.
             "unassembled_endorsements": list(cap.get("unassembled_endorsements") or []),
             # ---------------------------------------------------------------
@@ -610,6 +616,15 @@ def conversation_state(controller: Any) -> dict:
         "active_occasion": None,
         "unresolved_occasions": [],
         "eura_proposed_last_turn": [],
+        # A6 (Phase E) — WHAT THE CONVERSATION IS CURRENTLY ABOUT.
+        #
+        # `last_garment_subject` is the field F9 turns on, and A6 fixed the writer so it
+        # advances on every route rather than on two. That fix has no instrument without this:
+        # condition 6 asks whether the subject is correct on a follow-up turn, and the only way
+        # to answer it was to read a transcript and infer. Shipping a fix whose result nothing
+        # can see is the failure family this round is named for, so it ships with the reporter
+        # that reads it.
+        "target_subject": None,
     }
     try:
         fsm = getattr(controller, "fsm", None)
@@ -633,6 +648,10 @@ def conversation_state(controller: Any) -> dict:
             # to a lock-in turn is a state finding.
             "recap": _items.render_recap(states, getattr(fsm, "occasion", None)),
             "eura_proposed_last_turn": list(iss.get("eura_proposed_last_turn") or []),
+            # A6 — read off SessionState, not the FSM: the subject is a property of the
+            # conversation and survives the frame, which is the distinction its docstring in
+            # session_state makes against look_state.
+            "target_subject": getattr(getattr(controller, "state", None), "last_garment_subject", None),
             # The per-turn extractor's own record. `dropped_ungrounded` is the number
             # the plan committed to reporting rather than assuming small: if the
             # grounding guard drops a meaningful share of CORRECT extractions, the

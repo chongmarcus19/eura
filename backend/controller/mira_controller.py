@@ -319,6 +319,16 @@ def _history_has_substantive_intent(history) -> bool:
     return any(any(i in _SUBSTANTIVE_INTENTS for i in (ex.get("intents") or [])) for ex in (history or []))
 
 
+class _SkipHeardExtraction(Exception):
+    """A8 — the heard-item extractor must not run on this turn.
+
+    A sentinel rather than a nested `if`, because the extractor sits inside a try/except that
+    already catches ImportError for the same block. Restructuring that block to hold a
+    conditional would put the skip and the import guard on different indentation levels and
+    make it easy for the next edit to reorder them. Raised and caught three lines apart.
+    """
+
+
 class MiraController(
     TasteContextMixin,
     ImageProcessingMixin,
@@ -822,6 +832,98 @@ class MiraController(
         except RuntimeError:
             pass  # No event loop (sync context)
 
+    def _sight_context(self, cv_context) -> dict:
+        """The three prompt keys that assert WHAT SHE SAW, or empties when she may not claim.
+
+        Board #78. `may_claim_outfit` is the same predicate `_maybe_reference_cards` already
+        uses to refuse a card on a look that forbids claims; this puts it in front of the
+        prompt block that says "What you see (CV output)". A list handed to the model under
+        that heading is sight, whatever its provenance -- and on the black frame its provenance
+        was the closet.
+
+        UNKNOWN STATES STILL SEE, matching `may_claim_outfit`'s own permissive default: an
+        unreasoned state must not silently mute a working feature, and the states that refuse
+        here are the four explicit failures (no image, invalid model output, low quality,
+        stage disagreement).
+
+        Never raises: a broken gate must cost the annotation, never the turn.
+        """
+        items = (cv_context or {}).get("items", []) or []
+        try:
+            from controller.look_state import may_claim_outfit
+
+            st = getattr(self.state, "look_state", None)
+            if items and st is not None and not may_claim_outfit(st):
+                logger.info("[SIGHT] cv_output withheld | reason=look_state=%s", st)
+                return {"cv_output": [], "closet_matched": [], "cold_identified": False}
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("[SIGHT] claim gate failed; leaving cv_output as-is", exc_info=True)
+        return {
+            "cv_output": items,
+            "closet_matched": (cv_context or {}).get("closet_matches", []),
+            "cold_identified": (cv_context or {}).get("cold_identified", False),
+        }
+
+    def _subject_is_third_party(self) -> bool:
+        """Is the photo in play of someone OTHER than the person talking to her?
+
+        A8 (Phase E). Read off the held verdict's `perception.subjects.provenance`, which the
+        perception stage sets. Both wardrobe doors consult it -- the seen-item ingest in
+        `closet_ingest` and the heard-item extractor below -- so a garment on a stranger cannot
+        enter the wardrobe model by either route.
+
+        UNKNOWN IS NOT THIRD PARTY. The default is permissive on purpose and it matches the
+        ruling: a tripod shot of the user and a candid of a stranger look identical to the
+        model, and refusing on an unknown would quietly stop the closet learning from ordinary
+        photos. Only an explicit `third_party` refuses.
+
+        Never raises.
+        """
+        try:
+            verdict = getattr(self.state, "get_verdict", lambda: None)()
+            per = verdict.get("perception") if isinstance(verdict, dict) else None
+            subjects = per.get("subjects") if isinstance(per, dict) else None
+            if not isinstance(subjects, dict):
+                return False
+            return str(subjects.get("provenance") or "").lower() == "third_party"
+        except Exception:  # noqa: BLE001 — a provenance read must not cost the turn
+            return False
+
+    def _evidence_is_pending(self) -> bool:
+        """A photo has landed and no read for THAT photo has come back yet.
+
+        A2 (Phase E). This exists to tell two absences apart, because `look_state` is None for
+        both and they want opposite treatment:
+
+          no camera turn happened      every text turn. J7 must still cut here -- an imperative
+                                       invite appended to an ordinary reply is an ORDER, which
+                                       is J7's actual target.
+          the read has not landed      a frame is in hand and the reasoner has not answered for
+                                       it. She cannot claim anything about the look, so an ask
+                                       is the ONLY way forward and cutting it leaves her
+                                       reporting an inability and stopping.
+
+        `look_state` has exactly one writer, `_record_look_state`, on the reasoner path. Every
+        turn that never reaches the reasoner leaves it None, so `_ls is None` on its own cannot
+        separate these -- and treating None as a repair, which is the obvious fix, RETIRES J7 on
+        every text turn with the suite green.
+
+        Keyed on the frame rather than on a second reading of the sentence, and requires the
+        hashes to DISAGREE rather than merely to be absent: a verdict already stamped for this
+        frame means the read landed, so nothing is pending. Never raises -- a broken predicate
+        here must not decide a cut by accident.
+        """
+        try:
+            state = getattr(self, "state", None)
+            if state is None or not getattr(state, "current_frame", None):
+                return False
+            verdict_hash = getattr(state, "get_verdict_frame_hash", lambda: None)()
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            return not (verdict_hash and frame_hash and verdict_hash == frame_hash)
+        except Exception:  # noqa: BLE001 — an unknown answer must not silently cut the ask
+            logger.debug("[CAMERA] evidence-pending check failed", exc_info=True)
+            return False
+
     def _take_camera_marker(self, text: str) -> str:
         """Pull Eura's [LOOK] marker out of a reply and record the decision on state.
 
@@ -875,8 +977,20 @@ class MiraController(
             # Keyed on W1's own state rather than on a second reading of the sentence.
             from controller.look_state import may_claim_outfit as _may_claim
 
+            # A2 (Phase E) — THE GUARD WAS DARK ON THE LEAST-EVIDENCED TURNS.
+            #
+            # `_ls is not None and ...` means an absent look state took the ELSE branch and J7
+            # cut unguarded. photo_junk shipped the same raw string two ways in one run because
+            # of it: T1 had a look state and T2 did not.
+            #
+            # The obvious repair -- treat None as a repair -- retires J7 everywhere, because
+            # `look_state` is None on every turn that never reaches the reasoner, which is every
+            # text turn. Named before shipping, per the standing rule, and not shipped. What
+            # ships distinguishes "no camera turn happened" from "the read has not landed": see
+            # `_evidence_is_pending`. The least-evidenced turn is now the most-protected one,
+            # and an imperative invite on an ordinary text turn is still cut.
             _ls = getattr(self.state, "look_state", None)
-            _is_repair = _ls is not None and not _may_claim(_ls)
+            _is_repair = (_ls is not None and not _may_claim(_ls)) or (_ls is None and self._evidence_is_pending())
             _cut = cut_camera_invite(cleaned)
             _kept = _rw.protect_the_ask(cleaned, _cut, "cut_camera_invite") if _is_repair else _cut
             if _kept == _cut:
@@ -1021,6 +1135,30 @@ class MiraController(
         for _c in (self._persona_llm, self._coaching_read_llm):
             if _c is not None:
                 _c.last_call_ms = None
+
+        # A6 (Phase E) — ADVANCE THE TARGET SUBJECT ON EVERY TURN, WHATEVER IT ROUTES TO.
+        #
+        # F9 has not moved in two rounds and this is the mechanism. `last_garment_subject` had
+        # exactly one writer, inside `compose_follow_up_rule`, whose only callers are the two
+        # follow-up injections in `selection_handlers` -- so the subject was never advanced on
+        # any turn that routed elsewhere: every rate_outfit, analyze_outfit, fashion_question
+        # and shop_for_item turn. `photo_then_topic_change` T2 asks how a BLAZER should fit and
+        # classifies as a fashion_question, so it never reached the writer; T3 asks "and what
+        # about sleeve length", inherits an empty string, and she answers about SHIRT sleeves.
+        #
+        # STILL ONE WRITER, moved up rather than copied: the composer calls the same function.
+        # It is idempotent, which is what makes calling it twice on one turn safe -- see
+        # `advance_target_subject`.
+        #
+        # Here rather than inside the classifier because the subject is a property of the
+        # CONVERSATION, not of the intent, and putting it after routing is what created the
+        # hole. Wrapped: continuity must never cost a turn.
+        try:
+            from prompts.reasoner_advisor import advance_target_subject
+
+            advance_target_subject(user_input, self.state)
+        except Exception:  # noqa: BLE001 — continuity must never cost the turn
+            logger.debug("[TARGET] subject advance skipped", exc_info=True)
 
         # Check for duplicate request (within 5 seconds). This runs BEFORE
         # the consultation capture/gate so that network retransmits of the
@@ -1626,16 +1764,16 @@ class MiraController(
                 # empties a turn. See trim_incomplete_tail.
                 _before = final_response
                 final_response = trim_incomplete_tail(final_response)
-                _rw.note_stage("trim_incomplete_tail", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
+                _rw.note_stage("trim_incomplete_tail", _before, final_response)
 
                 _before = final_response
                 final_response = rewrite_assertive_conversational(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
-                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
+                _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
                 # don't hold on Haiku (4 A/B iterations); excise the "without trying"
@@ -1643,8 +1781,8 @@ class MiraController(
                 # log (never cut) predicate tics. Pure function; never raises.
                 _before = final_response
                 final_response = scrub_phrase_tics(final_response)
-                _rw.note_stage("scrub_phrase_tics", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
+                _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
                 # scrub so it measures the final text. Phase 2 em-dash→period replacement
@@ -1653,8 +1791,8 @@ class MiraController(
                 # only logs, so ordering is harmless today; the position is set for Phase 2.
                 _before = final_response
                 final_response = reduce_em_dash_density(final_response)
-                _rw.note_stage("reduce_em_dash_density", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
+                _rw.note_stage("reduce_em_dash_density", _before, final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
                 # of the 5A.2-tail rule: when Eura says "you're set" before accessories
@@ -1672,8 +1810,8 @@ class MiraController(
                     # of six locked runs, manufacturing the very defect V2 names.
                     outfit_locked=_outfit_locked,
                 )
-                _rw.note_stage("defuse_premature_closure", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
+                _rw.note_stage("defuse_premature_closure", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
                 # it hold. She closed at T4 and sent him off again at T6 and T7 in the
@@ -1685,8 +1823,8 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     user_closed=_user_closed,
                 )
-                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
+                _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
@@ -1698,8 +1836,8 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
-                _rw.note_stage("suppress_repeat_question", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
+                _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
                 # de-duplication and is blind to a turn that asks three fresh questions; there
@@ -1708,8 +1846,8 @@ class MiraController(
                 # keeping the repeat and cutting the fresh one.
                 _before = final_response
                 final_response = suppress_extra_questions(final_response)
-                _rw.note_stage("suppress_extra_questions", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
+                _rw.note_stage("suppress_extra_questions", _before, final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
@@ -1730,8 +1868,8 @@ class MiraController(
                     # combo does it", clean on every gate.
                     occasion_changed=self._occasion_changed_this_turn,
                 )
-                _rw.note_stage("suppress_restatement", _before, final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
+                _rw.note_stage("suppress_restatement", _before, final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
@@ -2093,6 +2231,21 @@ class MiraController(
                 try:
                     from services.memory.conversational_entry_service import extract_and_save_entries
 
+                    # A8 (Phase E) — THE SECOND DOOR. A garment named while he is showing her
+                    # SOMEONE ELSE is not his.
+                    #
+                    # This extractor reads `user_input` only, never her reply -- so the vector is
+                    # not her describing a stranger's clothes, it is HIM doing it: "I love this
+                    # jacket" over a celebrity shot files a jacket he has never owned as a heard
+                    # item, and heard items are what she hedges from three sessions later.
+                    #
+                    # Same permissive default as the image door: `unknown` still writes, because
+                    # refusing on an unknown would stop the wardrobe model learning from ordinary
+                    # conversation, and that is the failure mode worth avoiding.
+                    if self._subject_is_third_party():
+                        logger.info("[HEARD] skipped | reason=subject_is_not_the_user")
+                        raise _SkipHeardExtraction
+
                     self._pending_bg_tasks.append(
                         asyncio.create_task(
                             extract_and_save_entries(
@@ -2104,6 +2257,8 @@ class MiraController(
                             )
                         )
                     )
+                except _SkipHeardExtraction:
+                    pass  # A8 — a third party's garments are not his wardrobe
                 except (ImportError, ModuleNotFoundError):
                     pass  # Non-fatal if memory services not available
 
@@ -3320,9 +3475,31 @@ class MiraController(
             "user_color_season": profile.get("color_palette", {}).get("season_type")
             if isinstance(profile.get("color_palette"), dict)
             else None,
-            "cv_output": (cv_context or {}).get("items", []),
-            "closet_matched": (cv_context or {}).get("closet_matches", []),
-            "cold_identified": (cv_context or {}).get("cold_identified", False),
+            # THE CLAIM GATE, ON THE VOICE PATH (board #78, Phase E). It was on the CARD path
+            # only, and the black frame is what that cost.
+            #
+            #   he : can you see it        [a near-black frame, phone in pocket]
+            #   her: Yeah, got it this time — burgundy pants, black tee, denim jacket,
+            #        white sneakers.
+            #
+            # OBSERVATION returned no garments on any turn of that run. Those four are four of
+            # the six items in his SEEDED CLOSET. She read the wardrobe and spoke it as a camera
+            # read. That is the Phase D governing defect on a frame with no pixels in it.
+            #
+            # `may_claim_outfit` fired correctly the whole time -- `_maybe_reference_cards`
+            # logged look_forbids_claims and the card was suppressed. The prompt still said
+            # "What you see (CV output): ..." and handed her the list. So the predicate was
+            # right, reached one surface, and the other surface is the one that talks.
+            #
+            # THE FIX REMOVES A FALSE PREMISE, IT DOES NOT EDIT HER WORDS. Deleting garments
+            # out of a generated line is the A3 trap in this round's own P0 list. This says:
+            # on a look that may not be claimed about, there is nothing she SAW, so the block
+            # renders its own "nothing" branch and the closet cannot arrive labelled as sight.
+            #
+            # `closet_matched` and `cold_identified` go with it. Both are annotations ON the
+            # cv_output list -- "of these, already his" -- and an ownership note about a list
+            # that is not there is worse than no note.
+            **self._sight_context(cv_context),
             "aesthetic_fingerprint": profile.get("style_dna", {}),
             "color_palette": profile.get("color_palette", {}),
             # Pinterest onboarding signals + explicit dislikes — previously

@@ -265,7 +265,14 @@ def classify_look(
 # ---------------------------------------------------------------------------
 
 #: The five coverage states, most-specific first. ORDER IS PRECEDENCE.
-COVERAGE = ("visible", "occluded", "user_supplied", "closet_only", "unknown")
+#:
+#: `user_supplied` MOVED ABOVE `occluded` on 2026-08-29 (Phase E A5a), enacting board #49.
+#: The ruling is that she takes his word for what he said, and the old order contradicted it on
+#: exactly the case the ruling was written about: he says "the brown ones", the frame cannot see
+#: his feet, the slot is BOTH occluded and user-supplied, and `occluded` won -- so a claim the
+#: ruling permits was labelled claim-forbidden. Phase D's condition 1 booked that as one of six
+#: flagged claims, all six of which were instrument error.
+COVERAGE = ("visible", "user_supplied", "occluded", "closet_only", "unknown")
 
 #: OBSERVATION reports a `role`; `slot_of` speaks a different vocabulary. The observation
 #: schema's roles are top|bottom|outerwear|footwear|headwear|accessory|full_body, and `slot_of`
@@ -396,12 +403,18 @@ def coverage_of(
     closet; labelling it `closet_only` would say we have evidence when what we have is a
     substitution, and labelling it `visible` would be the defect itself.
 
-      visible        OBSERVATION named a garment in this slot. The only state that may ground a
+      visible        OBSERVATION named a garment in this slot. The strongest grounding for a
                      falsifiable claim about the current look.
-      occluded       OBSERVATION said it could not see this region. She may scope a claim
-                     around it — run 6's "Didn't catch the shoes in that frame. Show me?" is
-                     the reference behaviour, and a scoped claim COUNTS as grounding.
-      user_supplied  He told her. Real evidence, but not evidence about the PHOTO.
+      user_supplied  HE TOLD HER, and his word outranks the frame's silence (board #49,
+                     enacted here 2026-08-29). This sat BELOW `occluded` until then, which
+                     contradicted the ruling on the one case it was written about: "the brown
+                     ones" with his feet out of frame is both, and labelling it `occluded` made
+                     a permitted claim read as a violation. Real evidence, and evidence about
+                     HIM rather than about the PHOTO — see `asserts_sight` for the scoping half.
+      occluded       OBSERVATION said it could not see this region AND he did not say. She may
+                     scope a claim around it — run 6's "Didn't catch the shoes in that frame.
+                     Show me?" is the reference behaviour, and a scoped claim COUNTS as
+                     grounding.
       closet_only    Stored state and nothing else. May inform a hypothetical; may NEVER ground
                      a current-look verdict.
       unknown        Nothing at all.
@@ -416,10 +429,10 @@ def coverage_of(
     slot = str(slot)
     if slot in _observed_slots(artifact, slot_of):
         return "visible"
-    if slot in _occluded_slots(artifact, slot_of):
-        return "occluded"
     if slot in _slots_of_free_text(said, slot_of):
         return "user_supplied"
+    if slot in _occluded_slots(artifact, slot_of):
+        return "occluded"
     if slot in _closet_slots(state, slot_of):
         return "closet_only"
     return "unknown"
@@ -476,13 +489,134 @@ def asserts_sight(sentence: str) -> bool:
     return bool(_ASSERTS_SIGHT_RE.search(sentence or ""))
 
 
+# ---------------------------------------------------------------------------
+# A5b — SCOPE OF SUPPLY. The other half of board #49, and Codex's half.
+#
+# `user_supplied` says his word grounds the claim. It does NOT say his word grounds every claim
+# about that garment. He said "brown". That makes the colour his to assert, so "brown works with
+# the belt" passes. It does not make the SHAPE, the SOLE or the trouser break his to assert, so
+# "the boots work perfectly" concludes properties he never supplied and the frame never saw.
+#
+# `asserts_sight` refuses one adjacent move -- borrowing the CAMERA's authority. This refuses the
+# other -- borrowing more of HIS authority than he gave.
+#
+# THE RULE IS DELIBERATELY THE SIMPLE ONE, and it over-fires. A claim resting on `user_supplied`
+# is in scope when it mentions at least one attribute he actually stated for that slot, and out of
+# scope when it mentions none. That flags a sentence that is fine but does not happen to repeat
+# the word, and I would rather it did: the alternative is a list of evaluative predicates, and
+# this repo has already watched three list extensions fail on the durability detector before it
+# was rebuilt from a rule. This IS the rule; its precision is a measurement, not a hope.
+#
+# WHICH IS WHY IT IS DETECTION AND NOT ENFORCEMENT. The prompt edit that would act on this is
+# gated on hand-reading the flags and clearing 0.8 precision. Phase D's condition 1 flagged six
+# claims and all six were instrument error, so a raw count from a new detector is not evidence.
+#
+# THE VOCABULARY IS INJECTED, exactly like `slot_of` above, and for the same reason: this module
+# takes no project imports so the harness can import it, and the canonical colour list already
+# exists at `services/mart/harness/looks_resolver.COLOR_TERMS`. Copying it here would be a second
+# copy of a list that drifts, which is the failure this file's own header warns about.
+# ---------------------------------------------------------------------------
+
+
+def supplied_attributes(
+    said: str,
+    slot_of: Any,
+    attr_terms: Any = (),
+) -> dict[str, set[str]]:
+    """Which attribute words he actually stated, per slot, on THIS turn.
+
+    Clause-scoped rather than turn-scoped: "navy blazer over grey trousers" must not make
+    `navy` an attribute of the trousers. Split on commas and conjunctions, and attribute the
+    words in a clause to the slots named in that same clause.
+
+    A clause that names two garments gives both the same attributes. That is wrong in principle
+    and unresolvable without parsing; it is also rare and it errs toward NOT flagging, which is
+    the safe direction for a detector whose precision gates a prompt change.
+
+    Never raises. An empty result means he stated nothing about that slot, and the caller must
+    read that as "no supply-scope question arises", not as "he supplied nothing".
+    """
+    out: dict[str, set[str]] = {}
+    if not said:
+        return out
+    terms = {str(t).lower() for t in (attr_terms or ())}
+    if not terms:
+        return out
+    for clause in _CLAUSE_SPLIT_RE.split(str(said)):
+        words = {w for w in re.findall(r"[a-z]+", clause.lower())}
+        found = words & terms
+        if not found:
+            continue
+        try:
+            slots = _slots_of_free_text(clause, slot_of)
+        except Exception:  # noqa: BLE001 — a labelling failure must not fail the run
+            continue
+        for slot in slots:
+            out.setdefault(slot, set()).update(found)
+    return out
+
+
+#: Commas and coordinating conjunctions. Not sentence boundaries — "navy blazer, grey trousers"
+#: is one sentence and two garments, and the whole point is to keep their attributes apart.
+_CLAUSE_SPLIT_RE = re.compile(r"[,;]|\band\b|\bwith\b|\bover\b|\bunder\b", re.I)
+
+
+def exceeds_supplied_scope(sentence: str, supplied: Any) -> bool:
+    """Does this sentence claim more than he supplied for the slot it is about?
+
+    CALL THIS ONLY FOR A SLOT ALREADY LABELLED `user_supplied`. The question it answers is
+    narrow — given that his word is the grounding, does the claim stay inside it — and asking
+    it of a `visible` slot would put this on top of every grounded claim in the run.
+
+    AN EMPTY `supplied` IS THE STRONGEST CASE, NOT THE WEAKEST, and the first version of this
+    had it backwards. Empty means he NAMED the garment and said nothing about it: "what about
+    swapping to the boots". Every property claim that follows -- they are better, they add
+    weight -- is then entirely unsupplied, which is the maximum over-scope rather than the
+    absence of a question. Returning False there exempted precisely the case the check exists
+    for, and the fixture it was written against is the one that caught it.
+
+    `entities_of` has already dropped questions and prescriptions upstream, so a phrase
+    reaching here sits in a sentence that ASSERTS. That is what makes the simple rule fair:
+    an assertion about a garment, on his authority, that does not touch anything he said.
+
+    TWO ARMS, AND THE SECOND HAS A KNOWN FALSE NEGATIVE WORTH STATING RATHER THAN DISCOVERING.
+
+      no attributes supplied  every claim exceeds. He named the garment, said nothing about it,
+                              and anything asserted past its existence is unsupplied.
+      attributes supplied     the claim must echo one of them.
+
+    The second arm admits a WHOLE-GARMENT VERDICT that happens to name the attribute. Board #49's
+    own example is the case: "Brown works with the belt" should pass and "Brown boots work
+    perfectly with that belt" should not, and the second contains `brown`, so this arm passes
+    both. Today that sentence is caught by the FIRST arm instead -- the clause-scoped extractor
+    never attaches "brown" to `feet` because he said the colour and the noun in different turns --
+    which means the detector gets the right answer for a reason that would evaporate if the
+    extractor improved.
+
+    Separating them needs PREDICATE scope: is the claim about the attribute, or about the garment
+    as a whole. That is not a phrase list, and a phrase list is what this file's neighbours have
+    already watched fail three times on the durability detector. So it is named here and left,
+    and the precision gate before any prompt change is what it is left to.
+
+    Never raises.
+    """
+    words = {str(w).lower() for w in (supplied or ()) if w}
+    low = str(sentence or "").lower()
+    if not words:
+        return True
+    return not any(w in low for w in words)
+
+
 def permitted_claim(coverage: Any) -> bool:
     """May a falsifiable claim about the CURRENT LOOK rest on this coverage?
 
-    `user_supplied` is False and it is the subtle one. He told her, so it is real evidence —
-    but it is evidence about what he SAYS he is wearing, not about the photo, and the claim
-    being gated is a claim about the frame. It may inform a hypothetical; it may not ground a
-    verdict on the look.
+    `user_supplied` is TRUE and it is the subtle one. This docstring said False until
+    2026-08-29 and had been wrong since board #49 changed the table above it — the ruling
+    updated the dict and not the prose, so the file argued with itself in the two places a
+    reader would check. He told her, so there is no substitution, and refusing what he just
+    said would make her useless on voice where he cannot show her everything. What the ruling
+    withholds is not permission but AUTHORITY: the claim rests on him, not on the camera, and
+    `asserts_sight` is where borrowing the camera's authority is refused.
 
     Unknown coverage states are REFUSED, the opposite of `may_claim_outfit`'s permissive
     default. That default exists because muting her on an unreasoned state would look exactly
@@ -609,27 +743,68 @@ def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:
 # where vision succeeds.
 # ---------------------------------------------------------------------------
 
-_REPAIRS: dict[LookState, str] = {
+# A4 (Phase E) — FIVE STATES, FIVE LINES, SELECTED BY SYSTEM STATE RATHER THAN GENERATED.
+#
+# Two of the five were conflated and one was empty, so the model improvised the difference and
+# improvised it wrongly. The round report has her saying "Nothing's coming through on my end"
+# and "The camera isn't on from my end" on turns where the photo ARRIVED and the REASONER
+# failed. Neither string exists anywhere in this codebase -- both are resampled from the
+# register of the approved fork-failure copy -- which is why a single transcript could miss it
+# and why board 5 got closed twice on one sample. A determinism problem, not a copy problem.
+#
+#   no image received       nothing arrived. Was "" -- the turn fell through to a free LLM call.
+#   image unreadable        it arrived and the pixels do not support a read.
+#   analysis failed         it arrived, it was legible, the pipeline did not answer.
+#   partial visibility      region-parameterised in repair_line below. Already working.
+#   stale frame             _phantom_recapture_repair in rating_handlers. Already working.
+#
+# THE FIRST THREE MUST NOT SHARE A STRING. "Can't see it yet" for an ANALYSIS failure tells him
+# to re-shoot a photo that was fine, and "I didn't receive a photo" for a low-quality one tells
+# him something false about his own phone.
+#
+# STILL OPEN, AND NOT FIXED HERE: `rating_handlers.FORK_READ_FAILED_LINE` says "That didn't come
+# through on my end" on a fork failure, which asserts a TRANSMISSION failure for an ANALYSIS
+# failure -- the same defect this table fixes, in copy ruled at board #505. Changing approved
+# wording is Marcus's lane. Named rather than quietly rewritten.
+_REPAIRS: dict[LookState, tuple[str, ...]] = {
     # RULED BY MARCUS, board #8 ruling 2. This is the line the audit itself produced, minus
     # its copy defect — it shipped as "Can't see it yet — turn the camera on me", which reads
     # as point the camera AT EURA. Seven words, already correct on the marker. The three
     # Codex drafts are retired.
-    LookState.LOW_QUALITY_IMAGE: "Can't see it yet — show me again. [LOOK]",
-    LookState.INVALID_MODEL_OUTPUT: "Can't see it yet — show me again. [LOOK]",
+    LookState.LOW_QUALITY_IMAGE: ("Can't see it yet — show me again. [LOOK]",),
+    # SPLIT FROM THE LINE ABOVE. It arrived and it was legible; the pipeline did not answer.
+    # Telling him to show it again implies his photo was the problem, and it was not.
+    LookState.INVALID_MODEL_OUTPUT: ("I got that, but I couldn't read it. One more? [LOOK]",),
     # Both stages saw the photo and read it differently, so it may be perfectly sharp.
     # "Can't see it" would be a guess about the one thing we know we cannot judge, so this
     # one asks without diagnosing.
-    LookState.STAGE_DISAGREEMENT: "I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",
-    LookState.NO_IMAGE: "",
+    LookState.STAGE_DISAGREEMENT: ("I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",),
+    # WAS EMPTY, so the turn fell through to `_coach_rating_blind` -- a free LLM call told it
+    # has no photo, which is precisely where the improvised false system states came from.
+    LookState.NO_IMAGE: ("I didn't get a photo. Send it when you're ready. [LOOK]",),
 }
 
 
-def repair_line(state: Any, *, region: str = "") -> str:
+def repair_line(state: Any, *, region: str = "", rotation: int = 0) -> str:
     """What she says when the look did not land. "" when no repair is owed.
 
     `region` names the part he asked about, for the partial and out-of-scope cases, so the
     line says WHAT it could not see rather than failing generically. A generic "I couldn't
     see it" on a question about the shoes is barely better than the wrong answer.
+
+    `rotation` PICKS AMONG VARIANTS FOR ONE STATE, DETERMINISTICALLY (A4, Phase E).
+
+    Workstream C exists because "have fun tonight" appeared in 12 of 12 runs, and these are the
+    lines a real user meets over and over on bad lighting and a slow network -- so five fixed
+    strings would become the next closing formula. The STATE SELECTION must be deterministic,
+    which is the whole reason this table exists; the SURFACE does not have to be.
+
+    Deterministic INDEXING, never sampling. A resampled surface is what A4 is fixing; a rotation
+    off a turn counter is reproducible, so a transcript can still be replayed exactly.
+
+    IT SHIPS WITH ONE VARIANT PER STATE, so behaviour is identical to before this parameter
+    existed. The mechanism is here so Marcus's second and third variants drop in as data without
+    a second commit to the selector.
     """
     try:
         st = LookState(state)
@@ -641,4 +816,10 @@ def repair_line(state: Any, *, region: str = "") -> str:
         if st is LookState.PARTIAL_OCCLUDED_VIEW:
             return f"The {region} are out of frame — tilt down and let me look once more? [LOOK]"
         return f"I can see this, but not the {region} — show me the whole fit? [LOOK]"
-    return _REPAIRS.get(st, "")
+    variants = _REPAIRS.get(st, ())
+    if not variants:
+        return ""
+    try:
+        return variants[int(rotation) % len(variants)]
+    except Exception:  # noqa: BLE001 — a bad counter must not cost the repair
+        return variants[0]

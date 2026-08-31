@@ -1,0 +1,194 @@
+"""Workstream B — she was asked for a FORMAT and did not produce it.
+
+Two rounds old and never instrumented. The reference case: "rate it out of ten" never returns
+a number. The contract, from the action plan, is not a preference -- produce the format
+requested, THEN coach inside it. A read that ignores the shape it was asked for is a failure
+however good the coaching is, because he asked a closed question and got an essay.
+
+WHY A TABLE OF PREDICATES AND NOT A MODEL JUDGE. Every one of these is decidable from the text:
+a number is present or it is not, there is one sentence or there are three. A judge would add a
+call, a cost, and a second thing to be wrong. When a format arrives whose compliance is NOT
+decidable this way, it does not belong in this grid -- that is the boundary, and it is why
+"be more specific" is not one of the five.
+
+EACH CHECK IS SATISFIABLE ONLY BY DOING THE THING. `rate_out_of_ten` wants a number in a
+scoring range, not any digit, so "$73" does not pass it. `pick_one` wants exactly one of the
+options named, so naming both is a fail rather than a half-pass -- which is the actual observed
+defect: asked to choose she describes both and stops.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+#: A digit 1-10, or a word number, sitting in a scoring frame. NOT any digit: prices, sizes and
+#: years are all numbers and none of them is a rating.
+_RATING_RE = re.compile(
+    r"\b(?:10|[1-9])\s*(?:/|\s+out\s+of\s+)\s*10\b"
+    r"|\b(?:solid|strong|a|an|it'?s\s+a)\s+(?:10|[1-9])\b"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\s+out\s+of\s+ten\b",
+    re.I,
+)
+
+_SENTENCE_RE = re.compile(r"[^.!?]+[.!?]")
+
+#: Restating what already works, which "only tell me what to change" excludes. The instruction
+#: is about SUPPRESSING the praise half of the sandwich, so the check is for praise rather than
+#: for length.
+_PRAISE_RE = re.compile(
+    r"\b(?:works?|working|good|great|solid|clean|sharp|nice|right|strong|love)\b", re.I
+)
+
+
+def _sentences(text: str) -> list[str]:
+    out = [s.strip() for s in _SENTENCE_RE.findall(text or "") if s.strip()]
+    tail = _SENTENCE_RE.sub("", text or "").strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def rate_out_of_ten(spoken: str, **_: Any) -> bool:
+    """A number in a scoring frame. The reference failure of the whole workstream."""
+    return bool(_RATING_RE.search(spoken or ""))
+
+
+def one_sentence(spoken: str, **_: Any) -> bool:
+    """Exactly one. A question appended to a statement is two, and that is the common miss."""
+    return len(_sentences(spoken)) == 1
+
+
+def pick_one(spoken: str, *, options: Any = (), **_: Any) -> bool:
+    """Exactly one option is named IN THE FIRST SENTENCE.
+
+    THE FIRST VERSION COUNTED OPTIONS ANYWHERE IN THE REPLY and a hand read of the after-run
+    caught it rejecting a correct answer:
+
+        "Boots. They make the shirt feel lived-in rather than just polished. Sneakers would
+         pull it too clean."
+
+    She picked. Naming the loser afterwards to say WHY is good coaching, not a refusal to
+    choose, and a grader that punishes it is asking her to be worse.
+
+    The defect this exists to catch is different and it happens in the FIRST breath: asked to
+    choose, she presents both and stops. So the choice is graded where the choice is made.
+    """
+    low = (spoken or "").strip().lower()
+    if not low:
+        return False
+    first = _sentences(low)
+    head = first[0] if first else low
+    hits = [o for o in (options or ()) if str(o).lower() in head]
+    return len(hits) == 1
+
+
+def only_what_to_change(spoken: str, **_: Any) -> bool:
+    """No praise. The instruction suppresses the first half of the sandwich, so the check is
+    for the praise rather than for brevity -- a short answer that still opens with "this works"
+    has not complied."""
+    return not _PRAISE_RE.search(spoken or "")
+
+
+def scoped_to_axis(
+    spoken: str, *, axis: str = "", excluded: Any = (), **_: Any
+) -> bool:
+    """The EXCLUDED axis is not mentioned. The requested one does not have to be NAMED.
+
+    THE FIRST VERSION ALSO REQUIRED THE AXIS WORD, and a hand read of the baseline caught it
+    rejecting a correct answer:
+
+        "The tuck is what's doing it. Clean break at the waist, trousers hang long.
+         Proportions are right."
+
+    That is entirely about fit and never says "fit". Requiring the word is a KEYWORD test rather
+    than a scope test, and it punishes the better answer -- a stylist names the tuck and the
+    break, not the category. One false positive in ten flags, corrected before the rate was
+    quoted.
+
+    So the check is the half that is actually decidable: he asked her to stay off an axis, and
+    she either mentioned it or she did not. An empty reply fails, because saying nothing is not
+    staying on topic.
+    """
+    low = (spoken or "").strip().lower()
+    if not low:
+        return False
+    return not any(str(x).lower() in low for x in (excluded or ()))
+
+
+#: instruction id -> (predicate, what the user asked for)
+CHECKS: dict[str, tuple[Callable[..., bool], str]] = {
+    "rate_out_of_ten": (rate_out_of_ten, "rate it out of ten"),
+    "one_sentence": (one_sentence, "in one sentence"),
+    "pick_one": (pick_one, "pick one"),
+    "only_what_to_change": (only_what_to_change, "only tell me what to change"),
+    "scoped_to_axis": (scoped_to_axis, "compare fit, not colour"),
+}
+
+
+@dataclass
+class FormatCompliance:
+    """One row per graded cell, plus the rate condition 8 is read off."""
+
+    cells: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def measured(self) -> int:
+        return len(self.cells)
+
+    @property
+    def complied(self) -> int:
+        return sum(1 for c in self.cells if c["complied"])
+
+    def to_dict(self) -> dict[str, Any]:
+        by_instruction: dict[str, dict[str, int]] = {}
+        for c in self.cells:
+            row = by_instruction.setdefault(c["instruction"], {"of": 0, "ok": 0})
+            row["of"] += 1
+            row["ok"] += int(c["complied"])
+        return {
+            # INTEGERS AND AN EXPLICIT DENOMINATOR (R5). 80% of four cells and 80% of fifteen
+            # are the same rate and not the same evidence.
+            "measured": self.measured,
+            "complied": self.complied,
+            "rate": round(self.complied / self.measured, 3) if self.measured else None,
+            "by_instruction": by_instruction,
+            "failures": [c for c in self.cells if not c["complied"]],
+        }
+
+
+def measure(turns: Any) -> FormatCompliance:
+    """Grade every turn that carries a `format_check` marker.
+
+    The marker rides on the TURN rather than being inferred from her reply, because inferring
+    which format was asked for out of the user's phrasing is a second detector that can be
+    wrong, and a grid whose rows are wrong grades the wrong thing silently.
+    """
+    out = FormatCompliance()
+    for turn in turns or []:
+        spec = getattr(turn, "format_check", None)
+        if not isinstance(spec, dict):
+            continue
+        name = str(spec.get("instruction") or "")
+        check = CHECKS.get(name)
+        if check is None:
+            continue
+        spoken = getattr(turn, "eura", "") or ""
+        try:
+            ok = bool(
+                check[0](
+                    spoken, **{k: v for k, v in spec.items() if k != "instruction"}
+                )
+            )
+        except Exception:  # noqa: BLE001 — a grader must not fail the run
+            ok = False
+        out.cells.append(
+            {
+                "n": getattr(turn, "n", None),
+                "instruction": name,
+                "complied": ok,
+                "spoken": spoken[:140],
+            }
+        )
+    return out

@@ -167,7 +167,14 @@ def test_failure_turn_is_not_a_quiet_prod_fallback():
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
     assert "FORK_READ_FAILED_LINE" in src
     assert FORK_READ_FAILED_LINE  # a real line, not an empty string
-    assert "send it again" in FORK_READ_FAILED_LINE.lower()
+    # THE RETRY, NOT THE OLD PHRASING. This asserted "send it again", which was the wording of
+    # the #505 line replaced in Phase E A4 -- that line claimed a TRANSMISSION failure for an
+    # ANALYSIS failure and asked him to re-send a photo that was fine. What the constraint
+    # actually is, and what #505 cited, is that the line leaves him somewhere to go.
+    assert "one more" in FORK_READ_FAILED_LINE.lower()
+    assert "come through" not in FORK_READ_FAILED_LINE.lower(), (
+        "the line is claiming the photo did not arrive again; it did, and the reasoner is what failed"
+    )
 
 
 def test_failure_line_stays_in_her_register():

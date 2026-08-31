@@ -371,9 +371,64 @@ class TestTheRuledRepairCopy:
 
     RULED = "Can't see it yet — show me again. [LOOK]"
 
-    @pytest.mark.parametrize("state", [LookState.LOW_QUALITY_IMAGE, LookState.INVALID_MODEL_OUTPUT])
-    def test_the_ruled_line_is_what_ships(self, state):
-        assert repair_line(state) == self.RULED
+    def test_the_ruled_line_is_what_ships_for_an_unreadable_photo(self):
+        """Board #8 ruling 2 ruled THIS LINE for the case it was written about: the pixels do
+        not support a read."""
+        assert repair_line(LookState.LOW_QUALITY_IMAGE) == self.RULED
+
+    def test_an_analysis_failure_no_longer_borrows_that_line(self):
+        """A4 (Phase E) — THE CONFLATION THE RULING DID NOT AUTHORISE.
+
+        Both states shipped one string. Ruling 2 was about the low-quality line's copy defect
+        ("turn the camera on me"), not about the two states sharing an answer. Marcus's Phase E
+        plan requires five states and five lines, and "Can't see it yet, show me again" on an
+        ANALYSIS failure tells him to re-shoot a photo that was fine.
+
+        This is where the improvised false system states came from: two conflated states and one
+        empty one leave the model to invent the difference, and it invented "Nothing's coming
+        through on my end" for a photo that arrived.
+        """
+        assert repair_line(LookState.INVALID_MODEL_OUTPUT) != self.RULED
+        assert repair_line(LookState.INVALID_MODEL_OUTPUT), "an analysis failure owes a repair"
+        assert "[LOOK]" in repair_line(LookState.INVALID_MODEL_OUTPUT)
+
+    def test_no_image_is_no_longer_silent(self):
+        """It was "", so the turn fell through to `_coach_rating_blind` -- a free LLM call told
+        it has no photo. That is the generator of the false system states, not a bystander."""
+        assert repair_line(LookState.NO_IMAGE), "a missing photo owes a line, not a blind coach"
+
+    def test_the_first_three_states_all_say_different_things(self):
+        """Five states, five lines. Any two sharing a string is the defect A4 names."""
+        lines = [
+            repair_line(LookState.NO_IMAGE),
+            repair_line(LookState.LOW_QUALITY_IMAGE),
+            repair_line(LookState.INVALID_MODEL_OUTPUT),
+        ]
+        assert len(set(lines)) == 3, lines
+
+    def test_no_repair_line_asserts_a_transmission_failure(self):
+        """The exact defect: claiming the photo did not arrive when it did.
+
+        `rating_handlers.FORK_READ_FAILED_LINE` still says this and is NOT covered here -- it is
+        board-approved copy from #505 and changing it is Marcus's lane. This guards the table.
+        """
+        for state in LookState:
+            line = repair_line(state, region="shoes").lower()
+            for claim in ("come through", "coming through", "camera isn't on", "didn't receive"):
+                assert claim not in line, f"{state.value}: {line!r} blames the transport"
+
+    def test_the_rotation_is_deterministic_and_ships_with_one_variant(self):
+        """The mechanism for Marcus's copy, behaviour-identical until he writes it.
+
+        Five fixed strings on the turns a user hits repeatedly is how "have fun tonight" got
+        into 12 of 12 runs. State selection stays deterministic; the surface does not have to
+        be -- and INDEXED, never sampled, so a transcript still replays exactly.
+        """
+        for state in LookState:
+            base = repair_line(state, region="shoes")
+            for turn in range(5):
+                assert repair_line(state, region="shoes", rotation=turn) == base
+            assert repair_line(state, region="shoes", rotation=-1) == base
 
     def test_the_copy_defect_is_gone(self):
         """It shipped as "turn the camera on me", which reads as point the camera AT EURA."""

@@ -1834,9 +1834,13 @@ Top colors: {color_summary}.
         try:
             from services.mart.reference_card import recent_user_text, resolve_reference_cards
 
+            from services.mart.reference_card import Outcome, note_suppressed
+
             state = getattr(self, "state", None)
             if state is not None and getattr(state, "shop_pending_offered", False):
-                return []  # a shop turn owns the card surface this turn — never compete
+                # a shop turn owns the card surface this turn — never compete
+                note_suppressed(Outcome.SHOP_OWNS_SURFACE)
+                return []
             # F10(a) — NO CARDS WHEN THE LOOK FORBIDS CLAIMS.
             #
             # Run 1 carded `shoes`, illustrated with a shoe tree, during a repair solicitation
@@ -1854,7 +1858,54 @@ Top colors: {color_summary}.
                 _ls = getattr(state, "look_state", None)
                 if _ls is not None and not may_claim_outfit(_ls):
                     logger.info("[REFCARD] suppressed | reason=look_state=%s", _ls)
+                    note_suppressed(Outcome.LOOK_FORBIDS_CLAIMS, str(_ls))
                     return []
+            # C9 (Phase E, ruled by Marcus 2026-08-29) — NO STOCK CARD WHILE HIS OWN PHOTO IS
+            # THE PRIMARY VISUAL.
+            #
+            # Codex's framing, and it is right: a stock illustration competes with the most
+            # relevant image already on the screen. She is talking about the fit he just showed
+            # her; a catalogue photo of a similar jacket is a worse picture of his jacket.
+            #
+            # BOTH HASHES PRESENT AND EQUAL, written out here rather than borrowed. The first
+            # version of this called `rating_handlers._verdict_matches_frame`, which FAILS OPEN
+            # -- it returns True when either side is unknown, deliberately, so an unstamped
+            # harness verdict does not silently switch that path to prod. Correct there and
+            # exactly inverted here: "no fingerprint" would have meant "his photo is on screen"
+            # on every turn of every text conversation, and this gate would have suppressed
+            # every card in the product rather than the ones on photo turns. Nine card tests
+            # failed and that is the only reason it is not in this commit.
+            #
+            # A guard that cannot decline to fire has retired the rule beside it. Same family as
+            # the J7 fix in A2, found the same way, one wave earlier.
+            #
+            # EXEMPT A SHOP RECOMMENDATION (Marcus, ruling 1, 2026-08-30). The
+            # re-examination flagged at the wave-0 boundary arrived one wave early, off CD's
+            # question about which channel the wave-3 products came through.
+            #
+            # Same logic as the condition 9 narrowing that produced this gate in the first
+            # place: a card that REINFORCES A RECOMMENDATION is the feature working. A shopping
+            # answer over a product photo is a recommendation reinforced by a card, and
+            # suppressing it is the defect rather than the fix. The gate stays for the case it
+            # was ruled for -- she is coaching the fit he is wearing and a catalogue photo is a
+            # worse picture of his own jacket.
+            #
+            # Keyed on products in play rather than on the intent, because the turn that most
+            # needs the exemption is the FOLLOW-UP -- "does anyone have it under two hundred"
+            # classifies as fashion_question and is still about the five products she just
+            # returned. `last_shop_products` is wiped at the start of every shop turn, so it
+            # means THIS conversation's live recommendation and not a stale one.
+            _shop_recommendation = bool(getattr(state, "last_shop_products", None))
+            if state is not None and not _shop_recommendation:
+                try:
+                    _vh = getattr(state, "get_verdict_frame_hash", lambda: None)()
+                    _fh = self._frame_hash() if hasattr(self, "_frame_hash") else None
+                    if _vh and _fh and _vh == _fh:
+                        logger.info("[REFCARD] suppressed | reason=user_photo_is_primary_visual")
+                        note_suppressed(Outcome.USER_PHOTO_PRIMARY)
+                        return []
+                except Exception:  # noqa: BLE001 — a card gate must never cost the answer
+                    logger.debug("[REFCARD] photo-primary check failed", exc_info=True)
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
@@ -1915,6 +1966,53 @@ Top colors: {color_summary}.
             return card_outcomes()
         except Exception:
             return []
+
+    def _query_from_held_read(self) -> str:
+        """The garment she is LOOKING AT, as a search query, or "" when there is none.
+
+        A1/A11 (Phase E). A0 fired five shopping-camera packs and the shop handler asked the
+        user to name the piece on three of them, while a successful read of that piece sat in
+        session state:
+
+            he : where can i get this      [product page screenshot, reasoner ran 9058ms]
+            her: What are you hunting for? Name the piece and I'll pull some options.
+
+        `_handle_shop_for_item` was frame-blind by construction -- no `current_frame`, no
+        `latest_verdict`, no path at all from what OBSERVATION saw into the search query. That
+        is the fourth mechanism A0 pre-registered and the only one of the four that reproduced.
+
+        BOTH HASHES PRESENT AND EQUAL, not `_verdict_matches_frame`, which fails open. Same
+        correction as the C9 card gate one commit earlier: on a text turn both hashes are None,
+        and a fail-open predicate would let a verdict from any earlier photo drive a live
+        product search. A stale read spending money is worse than a deflection.
+
+        Descriptions, not roles -- "grey pocket tee" is a query and "top" is not. Capped at two
+        because a search query is not an outfit, and the second garment is usually the context
+        rather than the subject. Never raises: a broken read must cost the enrichment and not
+        the turn.
+        """
+        try:
+            state = getattr(self, "state", None)
+            if state is None:
+                return ""
+            verdict_hash = getattr(state, "get_verdict_frame_hash", lambda: None)()
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            if not (verdict_hash and frame_hash and verdict_hash == frame_hash):
+                return ""
+            verdict = getattr(state, "get_verdict", lambda: None)()
+            per = verdict.get("perception") if isinstance(verdict, dict) else None
+            garments = per.get("garments") if isinstance(per, dict) else None
+            if not isinstance(garments, list):
+                return ""
+            described = [
+                str(g.get("description") or "").strip()
+                for g in garments
+                if isinstance(g, dict) and str(g.get("description") or "").strip()
+            ]
+            return " ".join(described[:2]).strip()
+        except Exception:  # noqa: BLE001 — a read must never cost the turn
+            logger.debug("shop_for_item: held-read query unavailable", exc_info=True)
+            return ""
 
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under
@@ -2024,6 +2122,17 @@ Top colors: {color_summary}.
         # SKIMS product and is not in the graph). What the original guard was for (board R4 P1) is
         # a VAD-truncated utterance arriving as a bare "mens …" query — and that case leaves
         # nothing but filler, which is what `_is_searchable` tests. See its docstring.
+        # A1/A11 — SHE IS HOLDING A READ OF THE THING HE IS ASKING ABOUT. Checked before the
+        # deflection rather than after it, because the deflection is the defect: asking him to
+        # name a piece she just described is the shape A0 found on three of five packs.
+        if not _is_searchable(query):
+            _seen = self._query_from_held_read()
+            if _seen:
+                logger.info(
+                    "shop_for_item: query taken from the held read instead of deflecting: %r",
+                    _seen,
+                )
+                query = _cap_query_words(reinject_modifiers(_seen, user_input))
         if not _is_searchable(query):
             # Board id 5 P1 — this return was SILENT, and the log is what proved the gate itself
             # was the bug: four deflections in one prod session, every one of them a request a
@@ -2275,6 +2384,30 @@ Top colors: {color_summary}.
             user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
+        # CONDITION 16's VOICE HALF IS CONCEDED (board #78). THREE ATTEMPTS, ALL MEASURED.
+        #
+        # She narrates brand and price while the phone is showing both. hume.py:1136 pushes the
+        # picks as cards BEFORE the words stream, so reading the tag aloud is redundant.
+        #
+        #   1. the standing instruction already here -- note price only if it matters
+        #      read the price on 5 of 5 product turns
+        #   2. a standing RULE -- the phone is showing each pick, do not read those back
+        #      48 -> 44 words, price on 4 of 4
+        #   3. CD's EVIDENCE framing -- ON HIS SCREEN RIGHT NOW, as cards: <brand> <price>
+        #      44 -> 50 words, price on 4 of 4
+        #
+        # The third was the interesting one and it is why nothing is left behind here. CD's
+        # diagnosis was that she consumes what is in EVIDENCE, and a rule about a screen she
+        # cannot see is a counterfactual -- the same thesis that made A1 work. Stated as a fact
+        # about the turn, in the shape `miss_block` below uses successfully, it still did not
+        # move, and it made the turns LONGER.
+        #
+        # So the lever is not the prompt, and none of the three is kept: a mechanism that failed
+        # its own measurement is prompt weight for nothing. The commerce density class at 45
+        # (board #74 ruling 2) carries the size question, and the redundancy is a named gap.
+        # A post-processor is refused separately and on its own grounds -- see board #74 ruling
+        # 1: the $13 in "the black Rockstar one at $13 is a low-risk grab" IS the sentence, and
+        # a blanket price-stripper deletes the answer, which is A3 verbatim.
         budget_note = f" They capped budget at ${budget_max:g}." if budget_max else ""
         # Count instruction (board commerce P4). over_cap: the user asked for more than you'd
         # ever dump, so push back and curate the default. Explicit 1-5: honor it exactly.

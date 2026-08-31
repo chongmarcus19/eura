@@ -1,0 +1,1361 @@
+{
+  "persona_id": "smoke_jordan",
+  "user_id": "test_coach_smoke_jordan",
+  "closet": "cold",
+  "scenario": {
+    "occasion": "first date, wine bar",
+    "in_play": "figuring out what to wear for first date, wine bar",
+    "persona_mode": "articulate",
+    "pack": "baseline"
+  },
+  "turn_count": 6,
+  "turns": [
+    {
+      "n": 1,
+      "said": "hey, got first date, wine bar coming up \u2014 what should i wear",
+      "eura": "Wine bar first date \u2014 you want sharp but not stiff. Dark trousers or slim dark jeans, a fitted knit or a clean button-down left open at the collar, and a leather shoe or Chelsea boot. What are you working with?",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [
+          "button-down",
+          "knit",
+          "jeans",
+          "trousers"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "fashion_question",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "layering",
+          "rule": "outerwear_retention_as_register_signal"
+        },
+        {
+          "type": "directive",
+          "domain": "color_application",
+          "rule": "dark_palette_evening_lighting_amplification"
+        },
+        {
+          "type": "directive",
+          "domain": "occasion",
+          "rule": "date_outfit_calibration_sweet_spot"
+        }
+      ],
+      "latency_ms": 7374,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "Wine bar first date \u2014 you want sharp but not stiff. Dark trousers or slim dark jeans, a fitted knit or a clean button-down left open at the collar, and a leather shoe or Chelsea boot. What are you working with?",
+            "after": "Wine bar first date \u2014 you want sharp but not stiff. Dark trousers or slim dark jeans, a fitted knit or a clean button-down left open at the collar, and a leather shoe or Chelsea boot. What are you working with?",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "Wine bar first date \u2014 you want sharp but not stiff. Dark trousers or slim dark jeans, a fitted knit or a clean button-down left open at the collar, and a leather shoe or Chelsea boot. What are you working with?",
+            "after": "Wine bar first date \u2014 you want sharp but not stiff. Dark trousers or slim dark jeans, a fitted knit or a clean button-down left open at the collar, and a leather shoe or Chelsea boot. What are you working with?",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 210,
+        "resp_chars_out": 210,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "proposed",
+            "first_turn": 1,
+            "last_turn": 1
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [
+          "first date, wine bar"
+        ],
+        "summary": {
+          "owns": [],
+          "not_owned": [],
+          "rejected": [],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": []
+        },
+        "recap": "",
+        "eura_proposed_last_turn": [
+          "dark:trousers",
+          "dark:jeans",
+          ":knit",
+          ":shoe",
+          ":boot"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 0,
+          "kept": 0,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    },
+    {
+      "n": 2,
+      "said": "yeah that works, but the boots feel like a lot for this",
+      "eura": "Clean leather sneaker then \u2014 white or cream, keeps it sharp for a wine bar.",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "footwear",
+          "rule": "desert_boot_crepe_sole_formality_floor"
+        },
+        {
+          "type": "directive",
+          "domain": "footwear",
+          "rule": "service_boot_neglect_as_correct_maintenance_strategy"
+        },
+        {
+          "type": "context",
+          "domain": "footwear",
+          "rule": "chelsea_boot_full_register_span"
+        }
+      ],
+      "latency_ms": 4322,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "Clean leather sneaker then \u2014 white or cream, keeps it sharp without overdoing it for a wine bar.",
+            "after": "Clean leather sneaker then \u2014 white or cream, keeps it sharp for a wine bar.",
+            "changed": true,
+            "patterns_fired": [
+              "\\bwithout\\s+(?:thinking about it too hard|overthinking it|overdoing it)\\b"
+            ],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "Clean leather sneaker then \u2014 white or cream, keeps it sharp for a wine bar.",
+            "after": "Clean leather sneaker then \u2014 white or cream, keeps it sharp for a wine bar.",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 96,
+        "resp_chars_out": 75,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "rejected",
+            "occasion": "first date, wine bar",
+            "rejection_scope": "occasion",
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 2,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "clean leather sneaker",
+            "key": ":sneaker",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 2,
+            "last_turn": 2,
+            "raised_by": "eura",
+            "evidence": ""
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "proposed",
+            "first_turn": 1,
+            "last_turn": 2
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [
+          "first date, wine bar"
+        ],
+        "summary": {
+          "owns": [],
+          "not_owned": [],
+          "rejected": [
+            "chelsea boot"
+          ],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": []
+        },
+        "recap": "",
+        "eura_proposed_last_turn": [
+          ":sneaker"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 1,
+          "kept": 1,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    },
+    {
+      "n": 3,
+      "said": "i don't own a field jacket actually",
+      "eura": "No worries \u2014 what outerwear do you have?",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": true,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "layering",
+          "rule": "bomber_jacket_over_knitwear_not_blazer_mechanism"
+        },
+        {
+          "type": "directive",
+          "domain": "fit",
+          "rule": "jacket_length_unalterable_cascade"
+        },
+        {
+          "type": "directive",
+          "domain": "proportion",
+          "rule": "bomber_jacket_shirt_hem_exposure_threshold"
+        }
+      ],
+      "latency_ms": 3778,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "No worries \u2014 what outerwear do you have?",
+            "after": "No worries \u2014 what outerwear do you have?",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "No worries \u2014 what outerwear do you have?",
+            "after": "No worries \u2014 what outerwear do you have?",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 40,
+        "resp_chars_out": 40,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "rejected",
+            "occasion": "first date, wine bar",
+            "rejection_scope": "occasion",
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 2,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "clean leather sneaker",
+            "key": ":sneaker",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 2,
+            "last_turn": 2,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "field jacket",
+            "key": ":jacket",
+            "ownership": "not_owned",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 3,
+            "last_turn": 3,
+            "raised_by": "user",
+            "evidence": ""
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "proposed",
+            "first_turn": 1,
+            "last_turn": 2
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [
+          "first date, wine bar"
+        ],
+        "summary": {
+          "owns": [],
+          "not_owned": [
+            "field jacket"
+          ],
+          "rejected": [
+            "chelsea boot"
+          ],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": []
+        },
+        "recap": "",
+        "eura_proposed_last_turn": [
+          ":sneaker"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 1,
+          "kept": 1,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    },
+    {
+      "n": 4,
+      "said": "what would i need to buy to make that work?",
+      "eura": "Nothing, actually \u2014 you've already got the base. That's the base without buying a thing.",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "fit",
+          "rule": "buy_bigger_tailor_down_as_default_acquisition_strategy"
+        },
+        {
+          "type": "directive",
+          "domain": "layering",
+          "rule": "japanese_americana_vest_as_layering_multiplier"
+        },
+        {
+          "type": "directive",
+          "domain": "accessories",
+          "rule": "statement_piece_as_outfit_anchor"
+        }
+      ],
+      "latency_ms": 3941,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "Nothing, actually \u2014 you've already got the base. Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers. You're set without buying a thing.",
+            "after": "Nothing, actually \u2014 you've already got the base. Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers. You're set without buying a thing.",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "Nothing, actually \u2014 you've already got the base. Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers. You're set without buying a thing.",
+            "after": "Nothing, actually \u2014 you've already got the base. Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers. That's the base without buying a thing.",
+            "changed": true,
+            "patterns_fired": [
+              "\\byou'?re\\s+(?:all\\s+)?(?:done|set|good|there)\\b"
+            ],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "suppress_restatement",
+            "before": "Nothing, actually \u2014 you've already got the base. Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers. That's the base without buying a thing.",
+            "after": "Nothing, actually \u2014 you've already got the base. That's the base without buying a thing.",
+            "changed": true,
+            "patterns_fired": [
+              "Dark trousers or slim dark jeans, a fitted knit or button-do"
+            ],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 171,
+        "resp_chars_out": 88,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [
+          "Dark trousers or slim dark jeans, a fitted knit or button-down, clean leather sneakers."
+        ],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "rejected",
+            "occasion": "first date, wine bar",
+            "rejection_scope": "occasion",
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 2,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "clean leather sneaker",
+            "key": ":sneaker",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 2,
+            "last_turn": 2,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "field jacket",
+            "key": ":jacket",
+            "ownership": "not_owned",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 3,
+            "last_turn": 3,
+            "raised_by": "user",
+            "evidence": ""
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "proposed",
+            "first_turn": 1,
+            "last_turn": 2
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [
+          "first date, wine bar"
+        ],
+        "summary": {
+          "owns": [],
+          "not_owned": [
+            "field jacket"
+          ],
+          "rejected": [
+            "chelsea boot"
+          ],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": []
+        },
+        "recap": "",
+        "eura_proposed_last_turn": [
+          ":sneaker"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 0,
+          "kept": 0,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    },
+    {
+      "n": 5,
+      "said": "cool, lock it in \u2014 what's the final look",
+      "eura": "Dark trousers, fitted knit or clean button-down open at the collar, white or cream leather sneakers. That's the look \u2014 that's the base.",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [
+          "button-down",
+          "knit",
+          "trousers",
+          "sneakers"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "fashion_question",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "color_application",
+          "rule": "warm_vs_cool_red_undertone_split"
+        },
+        {
+          "type": "directive",
+          "domain": "color_application",
+          "rule": "warm_cool_contrast_and_warm_harmony_as_dual_strategies"
+        },
+        {
+          "type": "context",
+          "domain": "fabric",
+          "rule": "seersucker_pucker_is_woven_not_treated"
+        }
+      ],
+      "latency_ms": 3983,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "Dark trousers, fitted knit or clean button-down open at the collar, white or cream leather sneakers. That's the look \u2014 you're good to go.",
+            "after": "Dark trousers, fitted knit or clean button-down open at the collar, white or cream leather sneakers. That's the look \u2014 you're good to go.",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "Dark trousers, fitted knit or clean button-down open at the collar, white or cream leather sneakers. That's the look \u2014 you're good to go.",
+            "after": "Dark trousers, fitted knit or clean button-down open at the collar, white or cream leather sneakers. That's the look \u2014 that's the base.",
+            "changed": true,
+            "patterns_fired": [
+              "\\byou'?re\\s+(?:all\\s+)?(?:done|set|good|there)\\s+to\\s+go\\b"
+            ],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 137,
+        "resp_chars_out": 135,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 5,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 5,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "rejected",
+            "occasion": "first date, wine bar",
+            "rejection_scope": "occasion",
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 2,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "clean leather sneaker",
+            "key": ":sneaker",
+            "ownership": "unknown",
+            "stance": "accepted",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 2,
+            "last_turn": 5,
+            "raised_by": "eura",
+            "evidence": "cool, lock it in \u2014 what's the final look"
+          },
+          {
+            "name": "field jacket",
+            "key": ":jacket",
+            "ownership": "not_owned",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 3,
+            "last_turn": 3,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "cream leather sneakers",
+            "key": "cream:sneaker",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 5,
+            "last_turn": 5,
+            "raised_by": "eura",
+            "evidence": ""
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "locked",
+            "first_turn": 1,
+            "last_turn": 5
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [],
+        "summary": {
+          "owns": [],
+          "not_owned": [
+            "field jacket"
+          ],
+          "rejected": [
+            "chelsea boot"
+          ],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": [
+            "clean leather sneaker"
+          ]
+        },
+        "recap": "Locked: clean leather sneaker.",
+        "eura_proposed_last_turn": [
+          "dark:trousers",
+          ":knit",
+          "cream:sneaker"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 0,
+          "kept": 0,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    },
+    {
+      "n": 6,
+      "said": "thanks, that's what i'll go with",
+      "eura": "That's the base.",
+      "error": "",
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": "figuring out what to wear for first date, wine bar",
+        "occasion_applied": "first date, wine bar",
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "intent": "general_chat",
+      "knowledge_fired": [],
+      "latency_ms": 2521,
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "rewrite": {
+        "captured": true,
+        "validity_fires": 0,
+        "stages": [
+          {
+            "stage": "scrub_phrase_tics",
+            "before": "Have a great time tonight.",
+            "after": "Have a great time tonight.",
+            "changed": false,
+            "patterns_fired": [],
+            "rejected": null,
+            "inherited_malformation": null
+          },
+          {
+            "stage": "defuse_premature_closure",
+            "before": "Have a great time tonight.",
+            "after": "That's the base.",
+            "changed": true,
+            "patterns_fired": [
+              "\\bhave (?:fun|a (?:good|great|sick) (?:one|night|time))\\b[^.!?\\n]*[.!?]?"
+            ],
+            "rejected": null,
+            "inherited_malformation": null
+          }
+        ],
+        "resp_chars_in": 26,
+        "resp_chars_out": 16,
+        "malformed_out": null,
+        "llm_resp_chars": null,
+        "llm_finish_reason": null,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "restatements": [],
+        "unassembled_endorsements": []
+      },
+      "reference_cards": [],
+      "conversation_state": {
+        "captured": true,
+        "items": [
+          {
+            "name": "dark trousers",
+            "key": "dark:trousers",
+            "ownership": "unknown",
+            "stance": "accepted",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 6,
+            "raised_by": "eura",
+            "evidence": "thanks, that's what i'll go with"
+          },
+          {
+            "name": "slim dark jeans",
+            "key": "dark:jeans",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "knit",
+            "key": ":knit",
+            "ownership": "unknown",
+            "stance": "accepted",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 6,
+            "raised_by": "eura",
+            "evidence": "thanks, that's what i'll go with"
+          },
+          {
+            "name": "leather shoe",
+            "key": ":shoe",
+            "ownership": "unknown",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 1,
+            "raised_by": "eura",
+            "evidence": ""
+          },
+          {
+            "name": "chelsea boot",
+            "key": ":boot",
+            "ownership": "unknown",
+            "stance": "rejected",
+            "occasion": "first date, wine bar",
+            "rejection_scope": "occasion",
+            "needs_purchase": false,
+            "first_turn": 1,
+            "last_turn": 2,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "clean leather sneaker",
+            "key": ":sneaker",
+            "ownership": "unknown",
+            "stance": "accepted",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 2,
+            "last_turn": 5,
+            "raised_by": "eura",
+            "evidence": "cool, lock it in \u2014 what's the final look"
+          },
+          {
+            "name": "field jacket",
+            "key": ":jacket",
+            "ownership": "not_owned",
+            "stance": "unconsidered",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 3,
+            "last_turn": 3,
+            "raised_by": "user",
+            "evidence": ""
+          },
+          {
+            "name": "cream leather sneakers",
+            "key": "cream:sneaker",
+            "ownership": "unknown",
+            "stance": "accepted",
+            "occasion": "first date, wine bar",
+            "rejection_scope": null,
+            "needs_purchase": false,
+            "first_turn": 5,
+            "last_turn": 6,
+            "raised_by": "eura",
+            "evidence": "thanks, that's what i'll go with"
+          }
+        ],
+        "occasions": [
+          {
+            "name": "first date, wine bar",
+            "status": "locked",
+            "first_turn": 1,
+            "last_turn": 6
+          }
+        ],
+        "active_occasion": "first date, wine bar",
+        "unresolved_occasions": [],
+        "summary": {
+          "owns": [],
+          "not_owned": [
+            "field jacket"
+          ],
+          "rejected": [
+            "chelsea boot"
+          ],
+          "needs_purchase": [],
+          "unengaged": [],
+          "accepted": [
+            "clean leather sneaker",
+            "dark trousers",
+            "knit",
+            "cream leather sneakers"
+          ]
+        },
+        "recap": "Locked: clean leather sneaker, dark trousers, knit and cream leather sneakers.",
+        "eura_proposed_last_turn": [
+          "dark:trousers",
+          ":knit",
+          "cream:sneaker"
+        ],
+        "extraction": {
+          "attempted": true,
+          "ok": true,
+          "rows": 0,
+          "kept": 0,
+          "dropped_ungrounded": 0,
+          "dropped_names": [],
+          "fell_back": false,
+          "error": null
+        }
+      }
+    }
+  ],
+  "errors": [],
+  "notes": []
+}

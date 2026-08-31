@@ -22,6 +22,7 @@ bottom out there: D1's staleness, F5's gate-reads-shipped-text, and all three am
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -97,6 +98,56 @@ class TestTheChainCanAttributeItsOwnEdits:
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
         assert code.count("_rw.protect_the_ask(") == 9 + outside
+
+    def test_the_guard_runs_before_the_stage_is_recorded(self):
+        """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.
+
+        Every site ran `note_stage` FIRST and `protect_the_ask` second, so when the guard
+        reverted an amputating edit the trail still carried the amputated string as that
+        stage's `after`, and the reverted text appeared only in `ask_protected`.
+
+        That is not only a tidiness problem. `eura_mcp/diagnostics.py:431` takes `final` from
+        the LAST stage's `after` and computes `malformed_out` from it -- one of the two fields
+        the A1/A2 hard gates read straight off the artifact. With the old order, a turn whose
+        last chain stage was reverted had `malformed_out` computed against text that was never
+        spoken. Every A2 and A3 diagnosis this round is read off this trail; if the trail can
+        disagree with the shipped string the diagnoses are unfalsifiable.
+
+        Order is asserted per stage rather than by a global count, because a count passes
+        happily while one site is backwards.
+        """
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        lines = [line for line in src.splitlines() if not line.lstrip().startswith("#")]
+        backwards = []
+        for i, line in enumerate(lines):
+            if "_rw.note_stage(" not in line:
+                continue
+            stage = line.split('"')[1]
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            prev = lines[i - 1] if i else ""
+            if f'_rw.protect_the_ask(_before, final_response, "{stage}")' in nxt:
+                backwards.append(stage)
+            elif f'_rw.protect_the_ask(_before, final_response, "{stage}")' not in prev:
+                backwards.append(f"{stage} (no adjacent guard)")
+        assert not backwards, (
+            f"these stages record before the guard runs, so `stages` can carry a string that "
+            f"was never shipped: {backwards}"
+        )
+
+    def test_a_reverted_stage_leaves_the_trail_agreeing_with_the_shipped_text(self):
+        """The behavioural half. Run the two calls in the shipped order over an amputation."""
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        before = "Can't see it yet - show me again. [LOOK]"
+        amputated = "Can't see it yet."
+        kept = protect_the_ask(before, amputated, "guilty")
+        note_stage("guilty", before, kept)
+        assert kept == before
+        assert _rw.rewrite_capture()["stages"] == [], (
+            "a stage whose edit was discarded changed nothing, so it must not appear in the trail as though it had"
+        )
+        assert len(_rw.rewrite_capture()["ask_protected"]) == 1, (
+            "the refusal itself must still be recorded -- detection is preserved, only the misattributed edit is gone"
+        )
 
     def test_a_changed_stage_is_recorded(self):
         _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
@@ -223,3 +274,160 @@ class TestTheGuardCanActuallyReport:
         assert dark["ask_protected"] == [] and dark["captured"] is False
         live = self._snapshot(live=True)()
         assert live["ask_protected"] == [] and live["captured"] is True
+
+
+class TestTheGuardIsLitOnTheLeastEvidencedTurn:
+    """A2 — `_is_repair` was `_ls is not None and not _may_claim(_ls)`, so an ABSENT look state
+    took the else branch and J7 cut unguarded.
+
+    `photo_junk` shipped the same raw string two ways in one run because of it: T1 had a look
+    state and T2 did not. The honest sentence Phase D closed on was that the governing defect is
+    fixed for turns that HAVE a look state and not for turns that do not. This is the second
+    half.
+
+    THE OBVIOUS FIX RETIRES J7 AND IS NOT WHAT SHIPPED. Treating None as a repair protects the
+    ask on every turn with no look state -- which is every turn that never reaches the reasoner,
+    which is every text turn. J7 would never cut again, with the suite green. Named before
+    shipping, per the standing rule. What ships asks a narrower question: is a photo in hand
+    whose read has not come back.
+    """
+
+    def _probe(self, *, frame=None, verdict_hash=None, frame_hash=None, look_state=None):
+        from controller.mira_controller import MiraController
+
+        probe = types.SimpleNamespace(
+            state=types.SimpleNamespace(
+                current_frame=frame,
+                look_state=look_state,
+                get_verdict_frame_hash=lambda: verdict_hash,
+            ),
+            _frame_hash=lambda: frame_hash,
+        )
+        return MiraController._evidence_is_pending(probe)
+
+    def test_a_text_turn_has_no_evidence_pending(self):
+        """No frame ever landed. J7 must stay live here -- this is the case the naive fix
+        would have retired, and it is the overwhelming majority of turns."""
+        assert self._probe() is False
+
+    def test_a_landed_frame_with_no_read_is_pending(self):
+        """The photo arrived and the reasoner has not answered. She cannot claim anything
+        about the look, so the ask is the only way forward."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="abc") is True
+
+    def test_a_read_that_matches_the_frame_is_not_pending(self):
+        """The read landed. Nothing is outstanding, so J7's ordinary behaviour applies."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="abc", verdict_hash="abc") is False
+
+    def test_a_read_held_from_a_different_photo_is_still_pending(self):
+        """A verdict for the PREVIOUS frame is not a read of this one. Requiring the hashes to
+        agree rather than merely to exist is what separates those."""
+        assert self._probe(frame=b"jpegbytes", frame_hash="def", verdict_hash="abc") is True
+
+    def test_a_broken_predicate_does_not_silently_cut_the_ask(self):
+        """The except arm returns False, which restores the OLD behaviour rather than inventing
+        a new one -- but the old behaviour is the defect, so this is worth seeing. It is the
+        conservative direction: an unknown answer must not newly protect every invite in the
+        product, which is the failure mode of the fix that was not shipped."""
+        from controller.mira_controller import MiraController
+
+        exploding = types.SimpleNamespace(
+            state=types.SimpleNamespace(current_frame=b"x"),
+            _frame_hash=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        assert MiraController._evidence_is_pending(exploding) is False
+
+    def test_the_guard_expression_consults_both_arms(self):
+        """Source-level, same idiom as `test_the_gate_is_keyed_on_w1s_state_not_a_second_reading`
+        above, because the bug was the SHAPE of the boolean and a behavioural test on the
+        downstream helper cannot see it."""
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "_evidence_is_pending()" in code, (
+            "the pending-evidence arm is gone, so an absent look state takes the else branch "
+            "again and J7 cuts the ask on exactly the turns with the least evidence"
+        )
+        assert "_ls is None and self._evidence_is_pending()" in code, (
+            "the second arm must be reached ONLY when look_state is absent; without that "
+            "condition it also fires on turns that have a state, which is a different rule"
+        )
+
+
+class TestTheGuardRecognisesTheCopyItProtects:
+    """THE ASK REGEX AND THE REPAIR COPY WERE WRITTEN IN THE SAME ROUND AND NEVER CHECKED AGAINST
+    EACH OTHER. Two of the five A4 templates were invisible to `_THE_ASK_RE`.
+
+    Caught on the wave-3 box run `photo_junk` T2, 2026-08-30:
+
+        RAW      I got that, but I couldn't read it. One more? [LOOK]
+        SHIPPED  I got that, but I couldn't read it.
+        [~ REPEAT ASK CUT: One more?]
+
+    The ask was amputated by `suppress_repeat_question` -- a stage that IS wrapped in
+    `protect_the_ask` (mira_controller:1839) -- and `ask_protections` reported ZERO across all
+    178 spoken turns of the wave. The guard ran, consulted its pattern, and saw nothing to
+    protect, because `[LOOK]` is stripped before the chain and "One more?" matched none of the
+    alternatives. A guard that cannot recognise its subject cannot report, which is family 4
+    arriving through the copy rather than through an `except`.
+
+    `FORK_READ_FAILED_LINE` was the other invisible one, and it is BOARD-APPROVED COPY (#70,
+    relayed #85). A ruling on wording silently disabled an invariant.
+
+    So this class does not test the regex against three hand-typed strings. It enumerates the
+    ACTUAL templates and asserts every one is recognised -- the next copy ruling fails here
+    rather than shipping a repair the user has no way out of.
+    """
+
+    def _templates(self):
+        from controller.handlers.rating_handlers import FORK_READ_FAILED_LINE
+        from controller.look_state import _REPAIRS
+
+        rows = [(str(k).split(".")[-1], v[0]) for k, v in _REPAIRS.items() if v]
+        rows.append(("FORK_READ_FAILED_LINE", FORK_READ_FAILED_LINE))
+        return rows
+
+    def test_every_repair_template_is_visible_to_the_ask_guard(self):
+        """WITHOUT the marker, which is the state the chain actually sees. Asserting with `[LOOK]`
+        present would pass on all five and prove nothing -- the marker alone matches."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        invisible = [
+            (name, line)
+            for name, line in self._templates()
+            if not _THE_ASK_RE.search(line.replace("[LOOK]", "").strip())
+        ]
+        assert not invisible, "these repair templates carry an ask the chain is allowed to delete: " + "; ".join(
+            f"{n}: {l!r}" for n, l in invisible
+        )
+
+    def test_the_marker_alone_is_not_what_makes_them_pass(self):
+        """The test above is only meaningful if stripping `[LOOK]` is a real weakening. Pin that,
+        so a future rewrite that stops stripping the marker cannot make the check vacuous."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        assert _THE_ASK_RE.search("[LOOK]"), "the marker no longer matches; the test above changed meaning"
+
+    def test_the_guard_actually_reverts_an_amputation_of_each_template(self):
+        """End to end through `protect_the_ask`, not just the pattern -- this is the shape
+        `photo_junk` T2 shipped, run once per template."""
+        from controller.response_rewriter import protect_the_ask
+
+        for name, line in self._templates():
+            before = line.replace("[LOOK]", "").strip()
+            after = before.split(".")[0].strip() + "."  # the chain keeps the first sentence
+            assert protect_the_ask(before, after, "suppress_repeat_question") == before, (
+                f"{name}: the chain was permitted to ship a repair with no ask in it"
+            )
+
+    def test_one_more_does_not_protect_an_ordinary_suggestion(self):
+        """The pattern is anchored on the question mark on purpose. Buying recall by matching any
+        sentence containing "one more" would make the guard revert legitimate rewrites -- a guard
+        that cannot decline has retired the stage beside it, which is family 5."""
+        from controller.response_rewriter import _THE_ASK_RE
+
+        for benign in (
+            "One more layer would help.",
+            "Add one more piece and it's done.",
+            "That's one more thing to fix.",
+        ):
+            assert not _THE_ASK_RE.search(benign), benign

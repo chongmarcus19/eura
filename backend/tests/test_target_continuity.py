@@ -15,6 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.coaching_keywords import asks_about_an_aspect, inherited_subject  # noqa: E402
+import types  # noqa: E402
+
+import prompts.reasoner_advisor as _ra  # noqa: E402
 from prompts.reasoner_advisor import FOLLOW_UP_RULE, compose_follow_up_rule  # noqa: E402
 
 
@@ -95,3 +98,71 @@ class TestBothCallSitesUseTheComposer:
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert '"rule": FOLLOW_UP_RULE' not in code
         assert code.count('"rule": compose_follow_up_rule(') == 2
+
+
+class TestTheSubjectAdvancesOnEveryRoute:
+    """A6 — why F9 did not move for two rounds.
+
+    `last_garment_subject` had exactly ONE writer, inside `compose_follow_up_rule`, whose only
+    callers are the two follow-up injections in `selection_handlers`. So the subject was never
+    advanced on any turn that routed elsewhere -- every rate_outfit, analyze_outfit,
+    fashion_question and shop_for_item turn.
+
+    `photo_then_topic_change` T2 asks how a BLAZER should fit and classifies as a
+    fashion_question, so it never reached the writer. T3 asks "and what about sleeve length",
+    inherits an empty string, and she answers about SHIRT sleeves -- the failure carried
+    verbatim across two rounds.
+
+    A prompt fix could not have closed this. The rule was never injected because there was
+    nothing to inject.
+    """
+
+    def _state(self, subject=None):
+        return types.SimpleNamespace(last_garment_subject=subject)
+
+    def test_naming_a_garment_moves_the_subject(self):
+        st = self._state()
+        assert _ra.advance_target_subject("how should a blazer fit in the shoulder", st)
+        assert st.last_garment_subject
+
+    def test_an_aspect_question_inherits_rather_than_clearing(self):
+        """T3 of the fixture. Without the T2 advance above, `previous` is empty here and there
+        is nothing to inherit -- which is exactly what shipped."""
+        st = self._state("blazer")
+        assert _ra.advance_target_subject("and what about sleeve length", st) == "blazer"
+        assert st.last_garment_subject == "blazer"
+
+    def test_a_real_topic_change_clears_it(self):
+        """Otherwise she answers about a garment nobody has mentioned for five turns."""
+        st = self._state("blazer")
+        _ra.advance_target_subject("what should i get my brother for his birthday", st)
+        assert st.last_garment_subject is None
+
+    def test_it_is_idempotent_so_calling_it_twice_in_a_turn_is_safe(self):
+        """The controller advances once per turn and the composer advances again on the two
+        selection routes. Both call the SAME function, so this is the property that makes one
+        writer in two places safe rather than a second writer."""
+        st = self._state()
+        first = _ra.advance_target_subject("how should a blazer fit", st)
+        second = _ra.advance_target_subject("how should a blazer fit", st)
+        assert first == second == st.last_garment_subject
+
+        st2 = self._state("blazer")
+        a = _ra.advance_target_subject("and what about sleeve length", st2)
+        b = _ra.advance_target_subject("and what about sleeve length", st2)
+        assert a == b == "blazer"
+
+    def test_a_missing_state_costs_the_continuity_and_not_the_turn(self):
+        assert _ra.advance_target_subject("how should a blazer fit", None) == ""
+
+    def test_the_controller_advances_it_before_routing(self):
+        """Source-level: the POSITION is the fix. Advancing after routing is what created the
+        hole, because only two routes ever reached the writer."""
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "advance_target_subject(user_input, self.state)" in code, (
+            "the per-turn advance is gone, so the subject only moves on the two selection routes again and F9 returns"
+        )
+        assert code.index("advance_target_subject(user_input, self.state)") < code.index("classify_intents("), (
+            "the subject must advance before routing, not inside one branch of it"
+        )

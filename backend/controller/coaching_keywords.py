@@ -137,6 +137,55 @@ _PUSHBACK_RE = re.compile(
     re.I,
 )
 
+# ---------------------------------------------------------------------------
+# A3 (Phase E, 2026-08-29) — DOES THIS SENTENCE PRESCRIBE A CHANGE?
+#
+# Written for `suppress_restatement`, which deleted the ADVICE out of a mixed turn:
+#
+#   RAW      Perfect — that's a daytime garden wedding. Brown boots over anything
+#            black, and skip the crewneck...
+#   SHIPPED  Perfect. That's a daytime garden wedding.
+#
+# The detector is not wrong that the sentence shares garment nouns with a prior turn. It is
+# wrong that shared nouns mean restated CONTENT. A prescription about garments she has already
+# named is NEW content -- it is the answer -- and on voice the remainder is a non-answer.
+#
+# THREE SHAPES, and the second and third are why a change-verb list alone is not enough. The
+# harness has a fuller sibling at `grounding._PRESCRIPTIVE_RE` doing a different job: it
+# classifies every phrase in a line, this answers a yes/no about one sentence. It lives here
+# because `response_rewriter` needs it and the harness already injects other predicates out of
+# this module. If a third caller appears, they should collapse.
+_PRESCRIBES_A_CHANGE_RE = re.compile(
+    # 1. A change verb, including the NEGATIVE imperatives that carry the advice in a
+    #    density-capped line -- "skip the crewneck" is the whole recommendation.
+    r"\b(?:switch|swap|change|lose|drop|ditch|skip|try|add|wear|go\s+with|grab"
+    r"|reach\s+for|put\s+on|stick\s+to|keep\s+it|pick|choose|opt\s+for|sub\s+in"
+    r"|replace|leave\s+off|take\s+off|untuck|tuck)\b"
+    # 2. Irrealis. A recommendation does not need a change verb; at this density she voices
+    #    most of them as a conditional about a garment that is not there.
+    r"|\b(?:would|could|should|might)\b"
+    # 3. A comparative preference between two garments -- "brown boots OVER anything black"
+    #    names both and recommends one. That is the exact sentence this was written for, and it
+    #    carries neither a change verb nor a modal.
+    #    NOT `rather than` or `not the`: "keeps it clean rather than loud" compares QUALITIES
+    #    and is a description. Both were in the first draft and `rather than` was caught by a
+    #    Phase D reaffirmation fixture the moment this predicate was reused for A7b. `over` and
+    #    `instead of` take a GARMENT on both sides, which is what makes them recommendations.
+    r"|\b(?:over|instead\s+of)\b",
+    re.I,
+)
+
+
+def prescribes_a_change(sentence: str) -> bool:
+    """Is this sentence telling him to DO something, rather than describing what he has on?
+
+    Never raises. UNDER-FIRING IS THE SAFE DIRECTION for its caller: a missed prescription goes
+    back to being deletable, which is today's behaviour, while a false positive keeps a genuine
+    restatement that the pass exists to remove.
+    """
+    return bool(_PRESCRIBES_A_CHANGE_RE.search(sentence or ""))
+
+
 # Pass 22 — recommendation language in EURA's prior turn. The safety net: the
 # opinion-hold injection fires only when a pushback THIS turn declines an actual
 # suggestion LAST turn. If Eura's prior turn was a question or confirmation (no

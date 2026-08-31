@@ -269,6 +269,29 @@ class CoachTurn:
     # T5" and "she never recorded the polo at all" read identically in prose, and they
     # are a behaviour bug and a state bug respectively.
     conversation_state: dict[str, Any] = field(default_factory=dict)
+    # X4 — WHAT THIS TURN SAVED. `send_message` has returned `state_diff` since the MCP was
+    # built (server.py:832) and this loop's hand-written key list never copied it, so
+    # `coach_scorecard.py:1822` -- `card.facts_saved.setdefault(...)` off
+    # `_t.state_diff["known_facts_changed"]` -- read None on every turn of every run ever
+    # scored. The field HAD a writer, which is why the writer guard passed it; it never had an
+    # input. The carryover line has read "0 fact(s) saved this run" since it was written, and
+    # the guard's own exemption blamed a missing writer and sent the next reader to the wrong
+    # file. Found 2026-08-29 by the turn-attribute check in tests/test_field_writers.py, which
+    # exists now so the next one is not found by accident either.
+    state_diff: dict[str, Any] = field(default_factory=dict)
+    # A10 — THE EXACT ERROR STRING FROM A FAILED REASONER CALL, verbatim and never counted at
+    # the source. `send_message` has returned `reasoner_error` since the injected-failure work
+    # (server.py:740) with the absent-key contract -- no key means the reasoner did not fail --
+    # and this loop's hand-written key list did not copy it, so condition 3's schema-failure
+    # rate has never had an input. `phase_c_data` reports signatures whole for the reason that
+    # applies here too: the audit and the crossed replay were only ever shown to share a
+    # failure by carrying the string, and a rate would have hidden that.
+    reasoner_error: str = ""
+    # WORKSTREAM B — which format instruction THIS turn carried, stamped from the pack rather
+    # than inferred from her reply. Inferring the instruction out of the user's phrasing is a
+    # second detector that can be wrong, and a grid whose rows are wrong grades the wrong thing
+    # silently. Empty on every turn that is not a format cell.
+    format_check: dict[str, Any] = field(default_factory=dict)
     # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
     # handler landed — `products` carries title/brand/price/source/image_url/product_url/
     # retailer_url, `shop_stash` names the file where the images were baked at capture — and
@@ -518,7 +541,11 @@ class CoachRun:
             # defect if it produced two and the chain flattened them — opposite fixes, and
             # indistinguishable from the shipped text alone.
             raw = rw.get("resp_raw")
-            if isinstance(raw, str) and raw.strip() and raw.strip() != (t.eura or "").strip():
+            if (
+                isinstance(raw, str)
+                and raw.strip()
+                and raw.strip() != (t.eura or "").strip()
+            ):
                 out.append(f"  [RAW] {raw.strip()}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
@@ -694,9 +721,12 @@ async def run_coach_loop(
     seed_profile: bool = True,
     shop: str = "default",
     shop_async: str = "immediate",
+    cards: str = "default",
     images: dict[int, str] | None = None,
     photo_folder: str = "",
     fail_vision: bool = False,
+    camera_mode: bool = False,
+    format_checks: dict | None = None,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -840,6 +870,13 @@ async def run_coach_loop(
             # A3 — the photo pinned to THIS turn number, and no other. `verdict_photo` runs the
             # REAL reasoner on real pixels, unlike `camera_result`, which is scripted text over
             # a stub frame and therefore tests no vision at all.
+            # WORKSTREAM B — the format cell for this turn, from the pack. Stamped before the
+            # call so it is recorded even if the turn errors: a cell that failed because the
+            # turn died is still a cell that did not comply, and dropping it would quietly
+            # shrink the denominator.
+            if i in (format_checks or {}):
+                turn.format_check = dict((format_checks or {})[i])
+
             photo_args: dict[str, Any] = {}
             if i in images:
                 turn.verdict_photo = images[i]
@@ -851,8 +888,19 @@ async def run_coach_loop(
                 # the look_state stamp and the repair rather than a special case.
                 if fail_vision:
                     photo_args["fail_vision"] = True
+                # A0-FIDELITY — land the frame the way PROD lands it, through
+                # receive_invocation_frame, so Camera Mode is on when the intent classifier
+                # runs. Opt-in per pack: the existing photo packs are the Phase D baseline and
+                # keep the old seam. See eura_mcp/server.py's camera_mode branch.
+                if camera_mode:
+                    photo_args["camera_mode"] = True
             result = await mcp.send_message(
-                user_id, turn.said, shop=shop, shop_async=shop_async, **photo_args
+                user_id,
+                turn.said,
+                shop=shop,
+                shop_async=shop_async,
+                cards=cards,
+                **photo_args,
             )
             turn.eura = eura_text(result)
             if isinstance(result, dict):
@@ -871,14 +919,23 @@ async def run_coach_loop(
                 }
                 rewrite = result.get("rewrite")
                 turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
-                cards = result.get("reference_cards")
-                turn.reference_cards = cards if isinstance(cards, list) else []
+                # RENAMED FROM `cards` (2026-08-30). The card GATE is now a parameter of this
+                # function called `cards`, and this local reassigned it inside the same loop --
+                # so turn 1 would have sent the gate and every turn after it would have sent
+                # turn 1's reference-card LIST as the gate value. Caught by reading the grep
+                # output for the new parameter, not by a test, which is why the rename is here
+                # rather than a note.
+                ref_cards = result.get("reference_cards")
+                turn.reference_cards = ref_cards if isinstance(ref_cards, list) else []
                 outcomes = result.get("reference_card_outcomes")
                 turn.reference_card_outcomes = (
                     outcomes if isinstance(outcomes, list) else []
                 )
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
+                sdiff = result.get("state_diff")
+                turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
+                turn.reasoner_error = str(result.get("reasoner_error") or "")
                 prods = result.get("products")
                 turn.products = prods if isinstance(prods, list) else []
                 grade = result.get("shop_grade")

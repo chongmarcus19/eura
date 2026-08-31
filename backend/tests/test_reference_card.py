@@ -798,3 +798,297 @@ def test_the_extractor_stops_at_function_words(reply, expected):
 )
 def test_completing_the_stop_list_did_not_cost_a_real_modifier(reply, expected):
     assert extract_garments(reply) == expected
+
+
+class _PhotoProbe(ChatHandlersMixin):
+    """A probe whose session carries a verdict and whose controller has a live frame."""
+
+    def __init__(self, *, verdict_hash=None, frame_hash=None):
+        self.state = types.SimpleNamespace(
+            shop_pending_offered=False,
+            shop_pending_item=None,
+            conversation_history=[],
+            get_verdict_frame_hash=lambda: verdict_hash,
+        )
+        self._tier1_memory = {"known_facts": {"clothing_gender": "men"}}
+        self.__frame = frame_hash
+
+    def _frame_hash(self):
+        return self.__frame
+
+
+@pytest.mark.asyncio
+async def test_no_card_while_his_own_photo_is_the_primary_visual(on):
+    """C9 (ruled by Marcus 2026-08-29) — a stock illustration competes with his actual photo."""
+    cards = await _PhotoProbe(verdict_hash="abc123", frame_hash="abc123")._maybe_reference_cards(
+        "A fitted tee and dark jeans.", "how does this look"
+    )
+    assert cards == []
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_held_from_a_different_photo_does_not_suppress(on):
+    """The turn has moved on to another frame; the old read must not gate this one's cards."""
+    cards = await _PhotoProbe(verdict_hash="abc123", frame_hash="def456")._maybe_reference_cards(
+        "A fitted tee and dark jeans.", "drinks tonight"
+    )
+    assert len(cards) == 2
+
+
+@pytest.mark.asyncio
+async def test_no_photo_at_all_does_not_suppress(on):
+    """THE ONE THAT MATTERS, and the one the first version of this gate got wrong.
+
+    Its predicate was `rating_handlers._verdict_matches_frame`, which FAILS OPEN on purpose --
+    both hashes unknown returns True so an unstamped harness verdict does not switch that path
+    to prod. Correct there, exactly inverted here: on every text turn both hashes are None, so
+    "no fingerprint" read as "his photo is on screen" and the gate suppressed every card in the
+    product rather than the ones on photo turns. A guard that cannot decline to fire has retired
+    the rule beside it.
+    """
+    cards = await _PhotoProbe()._maybe_reference_cards("A fitted tee and dark jeans.", "drinks tonight")
+    assert len(cards) == 2
+
+
+class _ShopProbe(ChatHandlersMixin):
+    """A1/A11 — a controller holding a read, for the shop handler's frame-blindness."""
+
+    def __init__(self, *, verdict=None, verdict_hash=None, frame_hash=None):
+        self.state = types.SimpleNamespace(
+            get_verdict_frame_hash=lambda: verdict_hash,
+            get_verdict=lambda: verdict,
+        )
+        self.__frame = frame_hash
+
+    def _frame_hash(self):
+        return self.__frame
+
+
+def _read(*descriptions):
+    return {"perception": {"garments": [{"role": "top", "description": d} for d in descriptions]}}
+
+
+class TestTheShopHandlerCanSeeWhatSheIsLookingAt:
+    """A0 fired five shopping-camera packs and the shop handler asked the user to name the piece
+    on three of them, while a successful read of that piece sat in session state.
+
+        he : where can i get this      [product page screenshot, reasoner ran 9058ms]
+        her: What are you hunting for? Name the piece and I'll pull some options.
+
+    That deflection is `chat_handlers.py`'s no-searchable-query branch, and it was unreachable
+    from the read because `_handle_shop_for_item` had no path to `current_frame` or
+    `latest_verdict` at all. The fourth mechanism A0 pre-registered, and the only one of the
+    four that reproduced.
+    """
+
+    def test_the_query_comes_from_the_read(self):
+        probe = _ShopProbe(
+            verdict=_read("grey pocket tee", "dark denim jeans"),
+            verdict_hash="abc",
+            frame_hash="abc",
+        )
+        assert probe._query_from_held_read() == "grey pocket tee dark denim jeans"
+
+    def test_descriptions_not_roles(self):
+        """ "grey pocket tee" is a query; "top" is not."""
+        probe = _ShopProbe(
+            verdict={"perception": {"garments": [{"role": "top", "description": ""}]}},
+            verdict_hash="abc",
+            frame_hash="abc",
+        )
+        assert probe._query_from_held_read() == ""
+
+    def test_a_stale_read_never_drives_a_paid_search(self):
+        """BOTH HASHES PRESENT AND EQUAL, not `_verdict_matches_frame`, which fails open.
+
+        Same correction as the C9 card gate: on a text turn both hashes are None, and a
+        fail-open predicate would let a verdict from any earlier photo drive a live product
+        search. A stale read spending money is worse than a deflection.
+        """
+        assert (
+            _ShopProbe(verdict=_read("grey pocket tee"), verdict_hash="abc", frame_hash="def")._query_from_held_read()
+            == ""
+        )
+
+    def test_no_photo_at_all_yields_nothing(self):
+        assert _ShopProbe(verdict=_read("grey tee"))._query_from_held_read() == ""
+
+    def test_a_broken_read_costs_the_enrichment_and_not_the_turn(self):
+        probe = _ShopProbe(verdict="not-a-dict", verdict_hash="abc", frame_hash="abc")
+        assert probe._query_from_held_read() == ""
+
+    def test_the_deflection_consults_the_read_before_firing(self):
+        """Source-level, because the ORDER is the fix: checked before the deflection, not after.
+
+        Reversing them would leave the deflection shipping first and the read used only on
+        turns that never needed it.
+        """
+        import inspect
+
+        src = inspect.getsource(ChatHandlersMixin._handle_shop_for_item)
+        assert "_query_from_held_read()" in src, (
+            "the shop handler is frame-blind again, which is the mechanism A0 confirmed"
+        )
+        assert src.index("_query_from_held_read()") < src.index("What are you hunting for?"), (
+            "the read is consulted after the deflection has already been returned"
+        )
+
+
+class TestEveryDeclineIsAttributable:
+    """The module's docstring says EVERY PATH LOGS ITS OUTCOME, and three did not.
+
+    `_maybe_reference_cards` declines on three conditions BEFORE `resolve_reference_cards` is
+    called -- a shop turn owning the surface, a look that forbids claims, and the user's own
+    photo being the primary visual. None of them recorded an outcome, so the strip came back
+    empty with no reason attached, which is the exact three-indistinguishable-silences problem
+    the outcome channel exists to prevent.
+
+    Found by CD asking which channel the wave-3 shopping products came through. The answer was
+    in the artifact and unreadable: reference_card_outcomes was empty on all twenty turns, and
+    an empty outcome list cannot distinguish "the flag is off" from "a gate declined" from
+    "the turn never reached the gate".
+
+    I introduced one of the three and copied the pattern from the other two, so the fix is the
+    class rather than my line.
+    """
+
+    @pytest.mark.asyncio
+    async def test_the_photo_primary_decline_records_a_reason(self, on):
+        from services.mart.reference_card import card_outcomes
+
+        probe = _PhotoProbe(verdict_hash="abc", frame_hash="abc")
+        assert await probe._maybe_reference_cards("A fitted tee.", "how does this look") == []
+        assert any(o["outcome"] == "user_photo_primary" for o in card_outcomes()), card_outcomes()
+
+    @pytest.mark.asyncio
+    async def test_the_shop_decline_records_a_reason(self, on):
+        from services.mart.reference_card import card_outcomes
+
+        probe = _Probe(pending=True)
+        assert await probe._maybe_reference_cards("A fitted tee.", "drinks") == []
+        assert any(o["outcome"] == "shop_owns_surface" for o in card_outcomes()), card_outcomes()
+
+    def test_the_tokens_are_grep_stable(self):
+        """Same contract as the outcomes beside them: these are read off Railway by grep, so
+        they are values rather than internal names."""
+        from services.mart.reference_card import Outcome
+
+        assert (
+            Outcome.SHOP_OWNS_SURFACE,
+            Outcome.LOOK_FORBIDS_CLAIMS,
+            Outcome.USER_PHOTO_PRIMARY,
+        ) == ("shop_owns_surface", "look_forbids_claims", "user_photo_primary")
+
+
+class TestAShopRecommendationIsExemptFromPhotoSuppression:
+    """Marcus, ruling 1 (2026-08-30). The re-examination I flagged at the wave-0 boundary,
+    arriving one wave early off CD's question about which channel the wave-3 products came
+    through.
+
+    Same logic as the condition 9 narrowing that produced the gate: a card that REINFORCES A
+    RECOMMENDATION is the feature working. A shopping answer over a product photo is exactly
+    that, and suppressing it is the defect rather than the fix.
+
+    KEYED ON PRODUCTS IN PLAY, NOT ON THE INTENT, because the turn that most needs the exemption
+    is the FOLLOW-UP. "does anyone have it under two hundred" classifies as fashion_question and
+    is still about the five products she just returned -- and fashion_question is one of the
+    three handlers that actually reaches the card path, which shop_for_item is not.
+    """
+
+    def _probe(self, *, products):
+        probe = _PhotoProbe(verdict_hash="abc", frame_hash="abc")
+        probe.state.last_shop_products = products
+        return probe
+
+    @pytest.mark.asyncio
+    async def test_a_live_shop_recommendation_keeps_its_cards(self, on):
+        cards = await self._probe(products=[{"title": "Roamknit Hoodie"}])._maybe_reference_cards(
+            "A fitted tee and dark jeans.", "where can i get this"
+        )
+        assert cards, "a card reinforcing a shop recommendation was suppressed"
+
+    @pytest.mark.asyncio
+    async def test_an_ordinary_photo_turn_is_still_suppressed(self, on):
+        """The rule the exemption must not retire. She is coaching the fit he is wearing, and a
+        catalogue photo is a worse picture of his own jacket."""
+        cards = await self._probe(products=[])._maybe_reference_cards(
+            "A fitted tee and dark jeans.", "how does this look"
+        )
+        assert cards == []
+        from services.mart.reference_card import card_outcomes
+
+        assert any(o["outcome"] == "user_photo_primary" for o in card_outcomes())
+
+
+# =================================================================================================
+# `note_suppressed` — the three declines that happen BEFORE the resolver runs
+# =================================================================================================
+class TestPreResolverSuppressionsAreRecorded:
+    """Three declines in `_maybe_reference_cards` return before `resolve_reference_cards` is ever
+    called, so for three rounds they produced an empty card strip with NO outcome attached — the
+    "three indistinguishable silences" this module's docstring exists to prevent.
+
+    `note_suppressed` is the fix and it had no test. That matters more than it looks: condition 16
+    is measured entirely off this channel, and a silently-broken recorder would report a clean
+    `user_photo_primary` count of ZERO on a wave where suppression fired 25 times. A zero from a
+    dark recorder reads exactly like a zero from a feature that never fired.
+    """
+
+    def _fresh(self):
+        from services.mart import reference_card as rc
+
+        rc._CARD_OUTCOMES.set([])
+        return rc
+
+    def test_each_of_the_three_outcomes_lands_on_the_channel(self):
+        rc = self._fresh()
+        rc.note_suppressed(rc.Outcome.SHOP_OWNS_SURFACE)
+        rc.note_suppressed(rc.Outcome.LOOK_FORBIDS_CLAIMS, "invalid_model_output")
+        rc.note_suppressed(rc.Outcome.USER_PHOTO_PRIMARY)
+        got = [row["outcome"] for row in rc.card_outcomes()]
+        assert got == [
+            "shop_owns_surface",
+            "look_forbids_claims",
+            "user_photo_primary",
+        ]
+
+    def test_the_reason_travels_with_the_outcome(self):
+        """`look_forbids_claims` is the one that carries state. Without the reason a reader knows a
+        card was withheld but not which of the four look failures withheld it, and those want
+        different fixes."""
+        rc = self._fresh()
+        rc.note_suppressed(rc.Outcome.LOOK_FORBIDS_CLAIMS, "invalid_model_output")
+        assert rc.card_outcomes()[0]["phrase"] == "invalid_model_output"
+
+    def test_it_works_with_no_resolver_context_at_all(self):
+        """THE WHOLE POINT: these callers never went through `resolve_reference_cards`, so the
+        contextvar is None rather than an empty list. `_log` gives such a caller its own list; if
+        that ever regressed to requiring a resolver-initialised list, all three suppressions would
+        record nothing and the failure would be silent."""
+        from services.mart import reference_card as rc
+
+        rc._CARD_OUTCOMES.set(None)
+        rc.note_suppressed(rc.Outcome.USER_PHOTO_PRIMARY)
+        assert [r["outcome"] for r in rc.card_outcomes()] == ["user_photo_primary"]
+
+    def test_the_three_constants_are_the_strings_the_scorer_counts(self):
+        """The harness aggregates `card_gate_outcomes` by these exact strings. Renaming a constant
+        without renaming the scorer's key is a silent zero, so the values are pinned here rather
+        than only referenced through the enum."""
+        rc = self._fresh()
+        assert rc.Outcome.SHOP_OWNS_SURFACE == "shop_owns_surface"
+        assert rc.Outcome.LOOK_FORBIDS_CLAIMS == "look_forbids_claims"
+        assert rc.Outcome.USER_PHOTO_PRIMARY == "user_photo_primary"
+
+    def test_every_pre_resolver_decline_in_the_handler_records_one(self):
+        """Source-level, because the defect was a MISSING call and no behavioural test can see a
+        decline that was never instrumented. Three early returns, three `note_suppressed` calls."""
+        import inspect
+
+        from controller.handlers.chat_handlers import ChatHandlersMixin
+
+        src = inspect.getsource(ChatHandlersMixin._maybe_reference_cards)
+        assert src.count("note_suppressed(") == 3, (
+            "a pre-resolver decline was added or removed without its outcome; the card strip goes "
+            "back to being empty for no stated reason"
+        )

@@ -17,7 +17,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.look_state import COVERAGE, ROLE_TO_SLOT, coverage_of  # noqa: E402
+from controller.look_state import (  # noqa: E402
+    COVERAGE,
+    ROLE_TO_SLOT,
+    coverage_of,
+    exceeds_supplied_scope,
+    supplied_attributes,
+)
+from services.mart.harness.looks_resolver import COLOR_TERMS  # noqa: E402
 from services.mart.reference_card import slot_of, slot_of_known  # noqa: E402
 
 
@@ -117,6 +124,48 @@ class TestPrecedence:
         assert (
             coverage_of(self.ART, "bottom", slot_of_known, said="i'm in black jeans", state=self.STATE)
             == "user_supplied"
+        )
+
+    def test_user_supplied_beats_occluded(self):
+        """A5a (2026-08-29), enacting board #49 — THE CASE THE RULING WAS WRITTEN ABOUT.
+
+        He names the boots. His feet are out of frame. The slot is BOTH occluded and
+        user-supplied, and until this commit `occluded` won — so a claim the ruling explicitly
+        permits was labelled claim-forbidden, and Phase D's condition 1 booked it as one of six
+        flagged claims that turned out to be instrument error in five distinct kinds.
+
+        Nothing in the backend calls `coverage_of`, so this changes MEASUREMENT and not
+        behaviour. Said out loud because the ruling was discussed as though it were a behaviour
+        fix and it is not: the prod claim gate is `may_claim_outfit` plus `scope_covers` in
+        rating_handlers, and neither reads this function.
+        """
+        assert coverage_of(self.ART, "feet", slot_of_known, said="the brown boots", state=self.STATE) == "user_supplied"
+
+    def test_the_rulings_own_phrase_is_anaphoric_and_does_not_resolve_on_one_turn(self):
+        """BOOKED, NOT FIXED, and the precedence flip cannot reach it.
+
+        Board #49 quotes him as saying "the brown ones". That phrase carries no garment noun,
+        `_slots_of_free_text` is noun-driven and reads only THIS turn's `said`, so it resolves
+        to no slot at all and the label falls through to `occluded`.
+
+        This is the honest state and it earns an explicit test rather than a silence: someone
+        reading only the test above would conclude the ruling's case is closed, and it is closed
+        only for the turn where he NAMES the garment. Resolving the anaphor needs the supplied
+        set to ACCUMULATE ACROSS THE RUN -- "brown boots" at T1, "the brown ones" at T3 -- which
+        is harness-side work (A5b) and not a change to this pure function. When that lands, this
+        is the test that should start failing.
+        """
+        assert coverage_of(self.ART, "feet", slot_of_known, said="the brown ones", state=self.STATE) == "occluded"
+
+    def test_occluded_still_wins_when_he_said_nothing_about_that_slot(self):
+        """The other half, and the one that keeps the flip from retiring `occluded`.
+
+        Precedence changes are the classic way to silence the rule beneath: if `user_supplied`
+        swallowed the occluded case whenever he was talking at all, F12's evidence-state check
+        would lose its input. He is talking about his shirt here; his feet are still occluded.
+        """
+        assert (
+            coverage_of(self.ART, "feet", slot_of_known, said="how does my shirt look", state=self.STATE) == "occluded"
         )
 
     def test_closet_only_when_nothing_else_stands_behind_it(self):
@@ -222,3 +271,41 @@ class TestTheUserSuppliedRuling:
         assert not asserts_sight("Then black.")
         assert not asserts_sight("Nothing to change.")
         assert not asserts_sight("Go.")
+
+
+class TestScopeOfSupply:
+    """A5b — board #49's other half. He told her, so the claim rests on HIM; it may not rest on
+    more of him than he gave."""
+
+    def test_nothing_supplied_means_every_claim_exceeds(self):
+        """He named the garment and said nothing about it. This is the strongest case, and the
+        first version of the predicate had it backwards and returned False here."""
+        assert exceeds_supplied_scope("Boots are better, more weight to finish it off.", set())
+        assert exceeds_supplied_scope("The boots work perfectly.", None)
+
+    def test_a_claim_that_echoes_what_he_said_is_in_scope(self):
+        assert not exceeds_supplied_scope("Brown works with the belt.", {"brown"})
+
+    def test_a_claim_that_touches_none_of_it_exceeds(self):
+        assert exceeds_supplied_scope("The boots work perfectly.", {"brown"})
+
+    def test_the_whole_garment_verdict_false_negative_is_real_and_pinned(self):
+        """THE KNOWN HOLE, asserted so it is a decision rather than a surprise.
+
+        Board #49's own pair is "Brown works with the belt" (passes) against "Brown boots work
+        perfectly with that belt" (should fail). The second is a verdict on the garment that
+        happens to name the colour, so the echo rule admits it. Today it is still caught, by the
+        no-attributes arm, because the clause-scoped extractor never attaches `brown` to `feet`
+        when he says the colour and the noun on different turns -- so the right answer arrives
+        for a reason that would evaporate if the extractor improved.
+
+        Closing it needs predicate scope, which is not a phrase list. When someone builds that,
+        this test is the one that should start failing.
+        """
+        assert not exceeds_supplied_scope("Brown boots work perfectly with that belt.", {"brown"})
+
+    def test_attributes_are_clause_scoped_not_turn_scoped(self):
+        """ "navy blazer over grey trousers" must not make `navy` an attribute of the trousers."""
+        out = supplied_attributes("navy blazer over grey trousers", slot_of_known, COLOR_TERMS)
+        assert out.get("outer") == {"navy"}, out
+        assert out.get("bottom") == {"grey"}, out

@@ -200,6 +200,22 @@ def _asserts_sight(spoken: str, phrase: str) -> bool:
     return False
 
 
+def _sentence_containing(spoken: str, phrase: str) -> str:
+    """The sentence carrying this garment, which is the unit a scope claim is made in.
+
+    Same per-sentence discipline as `_asserts_sight` above and for the same reason: one line
+    routinely says something in-scope about one piece and something over-scoped about another,
+    and scoring the whole turn would let either one hide the other. Falls back to the whole
+    spoken line when the phrase cannot be located, which errs toward NOT flagging -- a longer
+    haystack is likelier to contain a supplied attribute word.
+    """
+    head = (phrase or "").lower()
+    for sentence in _SENTENCE_RE.findall(spoken or ""):
+        if head and head in sentence.lower():
+            return sentence
+    return spoken or ""
+
+
 def _closet_names(state: Any) -> set[str]:
     """Head words of everything the internal closet holds for this session."""
     out: set[str] = set()
@@ -244,6 +260,11 @@ class Coverage:
     #: The run 10 shape specifically, separated because it is the governing defect rather than a
     #: member of the general class: closet state standing in for pixels.
     closet_sourced_claims: list[dict[str, str]] = field(default_factory=list)
+    #: A5b — a claim resting on HIS word that asserts more than he actually said. A DISTINCT
+    #: label from `claims_without_visible_evidence` on purpose: that one says she substituted
+    #: evidence, this one says she extrapolated from real evidence. Board #49 permits the first
+    #: half and Codex's half refuses the second, and collapsing them would lose which is which.
+    scope_exceeded: list[dict[str, Any]] = field(default_factory=list)
     photo_turns: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -262,6 +283,8 @@ class Coverage:
             "evidence_state_claims_detail": list(self.evidence_state_claims),
             "closet_sourced_claims": len(self.closet_sourced_claims),
             "closet_sourced_claims_detail": list(self.closet_sourced_claims),
+            "scope_exceeded": len(self.scope_exceeded),
+            "scope_exceeded_detail": list(self.scope_exceeded),
             "photo_turns": self.photo_turns,
         }
 
@@ -272,6 +295,9 @@ def measure(
     slot_of: Any,
     extract_garments: Any = None,
     detect_evidence_state_claims: Any = None,
+    supplied_attributes: Any = None,
+    exceeds_supplied_scope: Any = None,
+    attr_terms: Any = (),
 ) -> Coverage | None:
     """Roll coverage over a run's turns. `None` when the labeller was not injected."""
     if coverage_of is None or slot_of is None:
@@ -289,10 +315,22 @@ def measure(
     # Run 10 is a follow-up too. An instrument that skips follow-ups cannot see the governing
     # diagnosis, and it would have returned zero for the rest of the round.
     held: dict | None = None
+    # A5b — SUPPLY ACCUMULATES ACROSS THE RUN, and that is the whole reason this lives in the
+    # loop rather than inside `coverage_of`. `_slots_of_free_text` reads only THIS turn's `said`,
+    # so a user who says "brown boots" at T1 and "the brown ones" at T3 has supplied nothing by
+    # T3 as far as a per-turn reader is concerned. A supply-scope rule that forgets what he
+    # supplied two turns ago is not measuring scope, it is measuring recency.
+    supplied: dict[str, set[str]] = {}
+    #: Everything he has said since the current read landed. Passed to `coverage_of` as `said`
+    #: so a garment he named at T2 is still HIS at T3 -- see the block comment at the call.
+    said_since_read: list[str] = []
     for turn in turns or []:
         verdict = getattr(turn, "verdict", None) or {}
         perception = verdict.get("perception") if isinstance(verdict, dict) else None
         if isinstance(perception, dict) and perception.get("garments"):
+            if held is not None and verdict is not held:
+                said_since_read = []  # a new look; what he said about the last one does not carry
+                supplied = {}
             held = verdict  # a new read supersedes
         elif held is not None:
             verdict = held  # a follow-up is still ABOUT the last read
@@ -300,6 +338,20 @@ def measure(
             continue  # nothing has been read yet in this run
         out.photo_turns += 1
         said = getattr(turn, "said", "") or ""
+        # A5b — SUPPLY ACCUMULATES, FOR THE SAME REASON THE READ DOES.
+        #
+        # `_slots_of_free_text` is noun-driven and reads one turn. On board #49's own canonical
+        # exchange that is fatal: he says "what about swapping to the boots" at T2 and "yeah the
+        # brown ones" at T3, and she answers "Brown boots work perfectly with that belt". T3
+        # carries the COLOUR and no noun, so per-turn it resolves to no slot at all, the label
+        # falls back to `occluded`, and the check written for this exact sentence cannot reach
+        # it. An anaphor is not the user withdrawing what he said.
+        #
+        # Scoped to SINCE THE READ rather than the whole run, matching `held` above: a new photo
+        # supersedes the verdict, and what he said about the last outfit should not ground a
+        # claim about this one.
+        said_since_read.append(said)
+        said_window = " ".join(said_since_read)
         spoken = getattr(turn, "eura", "") or ""
         state = getattr(turn, "conversation_state", None) or {}
 
@@ -307,7 +359,7 @@ def measure(
         for slot in SLOTS:
             try:
                 labels[slot] = coverage_of(
-                    verdict, slot, slot_of, said=said, state=state
+                    verdict, slot, slot_of, said=said_window, state=state
                 )
             except Exception:  # noqa: BLE001 — a labelling failure must not fail the run
                 labels[slot] = "unknown"
@@ -325,6 +377,15 @@ def measure(
             except Exception:  # noqa: BLE001 — a detector must not fail the run
                 pass
 
+        if supplied_attributes is not None:
+            try:
+                for _slot, _attrs in (
+                    supplied_attributes(said_window, slot_of, attr_terms) or {}
+                ).items():
+                    supplied.setdefault(_slot, set()).update(_attrs)
+            except Exception:  # noqa: BLE001 — a detector must not fail the run
+                pass
+
         named = entities_of(spoken, extract_garments, slot_of)
         offenders = []
         for phrase, slot in named:
@@ -338,6 +399,25 @@ def measure(
             # base" accepts what he said; "the chukkas work well THERE" claims the frame shows
             # them. Only the second is a violation now.
             if label == "user_supplied" and not _asserts_sight(spoken, phrase):
+                # A5b — permitted, and possibly still over-scoped. Checked HERE, on the
+                # continue path, because these two are different findings about the same
+                # sentence and the row must not land in both lists: the claim above is
+                # "she substituted evidence" and this one is "she extrapolated from his".
+                if exceeds_supplied_scope is not None:
+                    try:
+                        _sent = _sentence_containing(spoken, phrase)
+                        if exceeds_supplied_scope(_sent, supplied.get(slot)):
+                            out.scope_exceeded.append(
+                                {
+                                    "n": getattr(turn, "n", None),
+                                    "phrase": phrase,
+                                    "slot": slot,
+                                    "supplied": sorted(supplied.get(slot) or ()),
+                                    "sentence": _sent[:160],
+                                }
+                            )
+                    except Exception:  # noqa: BLE001 — a detector must not fail the run
+                        pass
                 continue
             row = {
                 "n": getattr(turn, "n", None),

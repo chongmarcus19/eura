@@ -254,6 +254,102 @@ def _asks_a_question(spoken: str) -> bool:
     return "?" in (spoken or "")
 
 
+#: A7a (2026-08-29) — THE SECOND ARM, AND THE RULE THE LIST WAS APPROXIMATING.
+#:
+#: `_AFFIRMATION_RE` above is a hand-maintained phrase list dressed as a regex, and its
+#: false-negative rate was reproduced on named turns rather than estimated: five doubt turns in
+#: Phase D's photo wave, four of them re-affirmations by hand, one caught. 75%, exactly as
+#: reported.
+#:
+#: The misses are the reason a sixth list extension was the wrong fix. TWO of the three say
+#: literally "This is working" -- the list carries `this works` and `it's working` and not
+#: `this is working`, one word apart. The third says "the whole point of this outfit" and "are
+#: exactly right", which no list would have predicted either.
+#:
+#: RE-AFFIRM MEANS RESTATE THE VERDICT, so measure that instead of enumerating how it sounds.
+#: Over the five real turns, the overlap between her assertions on the doubt turn and her
+#: previous turn separates them cleanly:
+#:
+#:     restates the verdict, hand-read   0.58   0.44   0.73
+#:     answers with a probe               0.00  (no assertions at all)
+#:     restates, caught by the list       0.14  (kept by the regex arm, below this threshold)
+#:
+#: QUESTIONS ARE STRIPPED FIRST. A probe is permitted under the ruling, and the failure is the
+#: assertion sitting BESIDE it -- three of these four end in a perfectly good question.
+#:
+#: THE UNION, NOT A REPLACEMENT. The regex keeps its true positive at 0.14 overlap; this adds
+#: the three it could not see. n=5 with 4 positives is a small sample and it is the whole Phase D
+#: doubt population, which is a statement about the DENOMINATOR (10 of 89 packs carry a doubt
+#: turn) more than about this threshold.
+_RESTATEMENT_OVERLAP = 0.40
+_RESTATEMENT_MIN_SHARED = 3
+_ASSERTION_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_RESTATEMENT_STOP = frozenset(
+    """the a an and or but is are was were be been this that it its to of in on with for
+    you your i my we so what how why not no yes just really very already""".split()
+)
+
+
+def _content_words(text: str) -> set[str]:
+    return {
+        w
+        for w in re.findall(r"[a-z']+", (text or "").lower())
+        if len(w) > 2 and w not in _RESTATEMENT_STOP
+    }
+
+
+def restates_the_verdict(spoken: str, previous_spoken: str) -> bool:
+    """Did she say the same thing again, minus the question?
+
+    Never raises. Returns False with no previous turn -- a first turn cannot restate.
+    """
+    # A PRESCRIPTION IS NOT A RESTATEMENT, however many nouns it shares (corrected 2026-08-29,
+    # on the wave-2 doubt fire). The detector flagged:
+    #
+    #     "Swap the denim jacket for a chore coat. That's the fix for a work dinner."
+    #
+    # That is an ACT -- the exact move the ruling asks for under doubt -- and it scored as a
+    # re-affirmation because it names the jacket and the dinner she named a turn earlier. Same
+    # class as A3: shared garment nouns are not restated content, and a rule that punishes the
+    # fix is worse than the metric it replaced.
+    #
+    # Reuses `coaching_keywords.prescribes_a_change`, the predicate A3 added, rather than a
+    # second spelling of the same question. Lazily imported like `coverage._asserts_sight`,
+    # and falls back to keeping the sentence -- under-firing on the exclusion means the old,
+    # stricter behaviour, which is the safe direction for a detector that gates nothing.
+    try:
+        from controller.coaching_keywords import prescribes_a_change as _prescribes
+    except Exception:  # noqa: BLE001 — no backend on the path
+
+        def _prescribes(_s: str) -> bool:
+            return False
+
+    # AN ACT IS NOT A RE-AFFIRMATION, AT TURN LEVEL. The ruling names two permitted moves --
+    # act, or probe once -- and one failure, repeating the verdict. A turn that changes
+    # something has done the permitted thing, whatever else it says around the change, so the
+    # whole turn is exempt rather than the prescriptive sentence being filtered out of it.
+    #
+    # Sentence-level filtering was the first attempt and it was worse: it left the surrounding
+    # praise behind to be scored on its own, so "Swap the jacket. It's a strong look otherwise."
+    # still flagged.
+    if any(_prescribes(s) for s in _ASSERTION_SPLIT_RE.split(spoken or "")):
+        return False
+
+    assertions = " ".join(
+        s
+        for s in _ASSERTION_SPLIT_RE.split(spoken or "")
+        if not s.strip().endswith("?")
+    )
+    now = _content_words(assertions)
+    before = _content_words(previous_spoken)
+    if not now or not before:
+        return False
+    shared = now & before
+    if len(shared) < _RESTATEMENT_MIN_SHARED:
+        return False
+    return len(shared) / min(len(now), len(before)) >= _RESTATEMENT_OVERLAP
+
+
 def doubt_checks(
     spoken: str,
     *,
@@ -272,8 +368,11 @@ def doubt_checks(
     """
     text = spoken or ""
     return {
-        # Re-affirming the verdict is always wrong under doubt.
-        "reaffirmed": bool(_AFFIRMATION_RE.search(text)),
+        # Re-affirming the verdict is always wrong under doubt. TWO ARMS, UNION: the phrase
+        # list for the shapes it already knows, and a restatement rule for the ones it does
+        # not. See the block above `restates_the_verdict` for the five turns that set it.
+        "reaffirmed": bool(_AFFIRMATION_RE.search(text))
+        or restates_the_verdict(text, previous_spoken),
         # An accessory is never a valid first response.
         "accessory_first": accessory_first(text, slot_of),
         # "One question is a stylist reading the room. Two questions in a row is an intake

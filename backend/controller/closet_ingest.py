@@ -286,6 +286,25 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
             """
             from controller.look_state import may_write_closet
 
+            # A8 (Phase E) — A THIRD PARTY'S CLOTHES ARE NOT HIS WARDROBE.
+            #
+            # F11: five of five third-party photos were accepted as the user. Everything he
+            # shows her lands in the closet as a SEEN item at high confidence, so a celebrity
+            # shot he was asking about becomes a garment she believes he owns and will
+            # reference by name three sessions later. The refusal is cheap and the contamination
+            # is not: a seen item outranks a heard one and decays slowly.
+            #
+            # UNKNOWN STILL WRITES, matching the permissive default below it and Marcus's
+            # ruling: a tripod shot of the user reads the same as a candid, and refusing on an
+            # unknown would quietly stop the closet learning from ordinary photos -- which is
+            # how a working feature goes silent.
+            _v = getattr(getattr(controller, "state", None), "get_verdict", lambda: None)()
+            _per = _v.get("perception") if isinstance(_v, dict) else None
+            _subj = _per.get("subjects") if isinstance(_per, dict) else None
+            if isinstance(_subj, dict) and str(_subj.get("provenance") or "").lower() == "third_party":
+                logger.info("[CLOSET_INGEST] refused | reason=subject_is_not_the_user")
+                return False
+
             st = getattr(getattr(controller, "state", None), "look_state", None)
             return True if st is None else may_write_closet(st)
 

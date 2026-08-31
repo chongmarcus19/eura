@@ -33,7 +33,12 @@ import logging
 import os
 import re
 
-from controller.coaching_keywords import has_accessory_term, has_camera_invite, has_camera_limitation
+from controller.coaching_keywords import (
+    has_accessory_term,
+    has_camera_invite,
+    has_camera_limitation,
+    prescribes_a_change,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +294,10 @@ def _blank_capture() -> dict:
         "repeat_questions": [],
         # A12 — an outfit she had already given, restated on a turn he did not ask for it.
         "restatements": [],
+        # A3 (Phase E) — DETECTED AND DELIBERATELY NOT CUT. Declared beside `restatements`
+        # rather than created on first write, so "the detector found nothing to spare" and
+        # "the sparing branch never ran" stay different readings.
+        "restatements_spared": [],
         # A7 — she wished him well on an occasion that was never assembled.
         "unassembled_endorsements": [],
         # E2 — what she added to an outfit he had already settled.
@@ -447,13 +456,34 @@ def rewrite_capture() -> dict:
 #: THE ASK — a clause whose job is to get him to show her. Deliberately narrow: this is not
 #: "any imperative", it is the small family of sentences the repair copy and the scoping copy
 #: are actually built from, plus the marker itself.
+#:
+#: NARROW MEANS IT MUST BE KEPT IN SYNC WITH THE COPY, AND IT WAS NOT. Measured on the wave-3
+#: box run `photo_junk` T2, 2026-08-30: raw "I got that, but I couldn't read it. One more?
+#: [LOOK]" shipped as "I got that, but I couldn't read it." — the ask amputated, by
+#: `suppress_repeat_question`, INSIDE `protect_the_ask`, with `ask_protections` reporting ZERO.
+#:
+#: The marker is stripped before the chain runs, so `[LOOK]` cannot carry the match; and once it
+#: is gone, "One more?" matched none of the alternatives below. Two of the five A4 repair
+#: templates were invisible here — `INVALID_MODEL_OUTPUT` and `FORK_READ_FAILED_LINE`, the
+#: second being board-approved copy (#70/#85).
+#:
+#: This is one author's two mechanisms failing in the seam between them: the A4 copy and this
+#: guard were written in the same round, by me, and neither was checked against the other. The
+#: regex fix below closes today's case. `test_ask_invariant` closes the CLASS, by asserting
+#: EVERY repair template in `look_state._REPAIRS` plus the fork line is recognised here — so the
+#: next copy ruling fails a test instead of shipping a repair with no way out of it.
 _THE_ASK_RE = re.compile(
     r"\[LOOK\]"
     r"|\b(?:show|send|flash)\s+(?:me|it|them)\b"
     r"|\blet\s+me\s+(?:see|look|have\s+a\s+look)\b"
     r"|\b(?:turn|flip|switch|pop|open|point)\s+(?:the\s+)?camera\b"
     r"|\bgive\s+me\s+(?:one\s+)?more\s+look\b"
-    r"|\bshow\s+me\s+(?:again|the|how)\b",
+    r"|\bshow\s+me\s+(?:again|the|how)\b"
+    # "One more?" / "Give me one more?" — the interrogative shape, added 2026-08-30 because TWO
+    # OF THE FIVE A4 REPAIR TEMPLATES WERE INVISIBLE TO THIS PATTERN, one of them board-approved
+    # copy. Anchored on the question mark so it stays the ASK family and not any sentence
+    # containing "one more": "one more layer would help" is a suggestion, not a request to look.
+    r"|\bone\s+more(?:\s+\w+)?\s*\?",
     re.I,
 )
 
@@ -2039,13 +2069,36 @@ def suppress_restatement(
             return response
 
         sentences = _QUESTION_SPLIT_RE.split(response.strip())
-        kept, cut = [], []
+        kept, cut, spared = [], [], []
         for sentence in sentences:
             key = _outfit_key(sentence)
             if key and _is_restatement(key, prior_keys):
+                # A3 (Phase E) — DETECT, DO NOT DELETE, WHEN THE SENTENCE PRESCRIBES.
+                #
+                # `photo_long_session` T2 and T4: the pass deleted the decisive clause and
+                # shipped "Perfect. That's a daytime garden wedding." for a raw line that went
+                # on to say "Brown boots over anything black, and skip the crewneck". On voice
+                # the remainder is a non-answer, and it explains the lowest-directness run of
+                # the round.
+                #
+                # The overlap test is not wrong that the sentence shares garment nouns with a
+                # prior turn. It is wrong that SHARED NOUNS MEAN RESTATED CONTENT. A
+                # prescription about garments she has already named is new content -- it is the
+                # answer. Same class as `_stance_of` keeping prescriptions out of the evidence
+                # gate: a fix names something he is not wearing by definition.
+                #
+                # The standing rule is detectors detect, never repair. Detection is preserved --
+                # the sentence still lands in the capture -- and only the deletion narrows.
+                if prescribes_a_change(sentence):
+                    spared.append(sentence)
+                    kept.append(sentence)
+                    continue
                 cut.append(sentence)
                 continue
             kept.append(sentence)
+        if spared:
+            LAST_REWRITE_CAPTURE.setdefault("restatements_spared", []).extend(x.strip()[:120] for x in spared)
+            logger.info("[RESTATEMENT] %d prescriptive sentence(s) detected and kept", len(spared))
         if not cut:
             return response
         LAST_REWRITE_CAPTURE.setdefault("restatements", []).extend(x.strip()[:120] for x in cut)

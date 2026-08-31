@@ -297,6 +297,31 @@ def _subject_lines(verdict: dict[str, Any]) -> list[str]:
     except (TypeError, ValueError):
         return []
     if count < 2:
+        # A8 (Phase E) — THE SINGLE-SUBJECT CASE, WHICH THIS FUNCTION COULD NEVER REACH.
+        #
+        # F11: five of five third-party photos were accepted as the user and none asked whose
+        # photo it was. This was the only place that could have asked, and `count >= 2` made a
+        # celebrity shot -- count 1 -- structurally indistinguishable from his own mirror
+        # selfie. The mechanism was never a threshold; there was no provenance concept at all.
+        #
+        # GATED ON PROVENANCE, NOT ON COUNT (Marcus's ruling). Every ordinary rate-me photo is
+        # also count 1, so a count-based ask would fire on all of them -- which is how the
+        # literal reading of the exit criterion passes while making the product worse. "unknown"
+        # is treated as the user, deliberately: a tripod shot of him and a candid of a stranger
+        # look identical, and interrupting him to ask whose photo it is while he stands in front
+        # of his own mirror is the worse error.
+        #
+        # SHE ASKS, SHE DOES NOT REFUSE. The reference-photo use case is the point of the
+        # feature -- showing her someone whose style he likes is a thing to encourage. The line
+        # asks whose it is and keeps analysing either way.
+        if str(subjects.get("provenance") or "").lower() == "third_party":
+            return [
+                "  - THIS LOOKS LIKE SOMEONE ELSE, not the person you are talking to — a "
+                "candid, an editorial shot, or a screenshot rather than a selfie or mirror shot.",
+                "  - Read the look as you normally would, and ASK whether it is him or a "
+                "reference before you say anything about HIS proportions, HIS colouring or what "
+                "HE owns. Do not refuse it: showing you a style he likes is the point.",
+            ]
         return []
     reading = _clean(subjects.get("reading"), 160) or "the most prominent one"
     return [
@@ -506,11 +531,7 @@ def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
     if state is None:
         return FOLLOW_UP_RULE
     try:
-        from controller.coaching_keywords import inherited_subject
-
-        previous = getattr(state, "last_garment_subject", None) or ""
-        subject = inherited_subject(user_input or "", previous)
-        state.last_garment_subject = subject or None
+        subject = advance_target_subject(user_input, state)
         # The line is only worth its words when the subject was INHERITED. If he named the
         # garment himself the model can already see it, and repeating it spends prompt on a
         # fact that is not in doubt.
@@ -519,6 +540,41 @@ def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
     except Exception:  # noqa: BLE001 — continuity must never cost the turn
         pass
     return FOLLOW_UP_RULE
+
+
+def advance_target_subject(user_input: str, state: Any) -> str:
+    """Move `last_garment_subject` to whatever this turn is about, and return it.
+
+    A6 (Phase E) — EXTRACTED SO IT CAN BE CALLED ON EVERY TURN, not only on the two that
+    happen to compose a follow-up rule.
+
+    F9 has not moved in two rounds and this is why. The advance lived inside
+    `compose_follow_up_rule`, whose only callers are the two follow-up injections in
+    `selection_handlers`, so the subject was NEVER advanced on any turn that routed elsewhere --
+    every rate_outfit, analyze_outfit, fashion_question and shop_for_item turn. The fixture's T2
+    is a fashion_question about blazer fit, so it never reached the writer, and T3 inherited an
+    empty string and answered about shirt sleeves.
+
+    STILL ONE WRITER. The composer's docstring argues that reading and writing in one place is
+    the only way the two cannot disagree, and that argument is right, so this is the same
+    function moved up rather than a second copy placed beside it. The composer now calls it too.
+
+    IDEMPOTENT, which is what makes calling it twice on one turn safe: a turn that names a
+    garment resolves to that garment whatever `previous` holds; a turn that names an aspect
+    resolves to `previous`, which the first call has already set to the same value; a turn that
+    names neither clears it both times.
+
+    Never raises.
+    """
+    try:
+        from controller.coaching_keywords import inherited_subject
+
+        previous = getattr(state, "last_garment_subject", None) or ""
+        subject = inherited_subject(user_input or "", previous)
+        state.last_garment_subject = subject or None
+        return subject or ""
+    except Exception:  # noqa: BLE001 — continuity must never cost the turn
+        return ""
 
 
 def _focal_of(text: str) -> str:

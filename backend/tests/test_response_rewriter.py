@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import controller.response_rewriter as _rw  # noqa: E402
 from controller.response_rewriter import (
     defuse_premature_closure,
     detect_capability_leaks,
@@ -1329,3 +1330,83 @@ class TestHedgeReadsConfidenceNotSource:
         from controller.response_rewriter import _HEDGE_ABOVE
 
         assert _HEDGE_ABOVE == HEDGE_ABOVE
+
+
+class TestTheRestatementPassKeepsTheAdvice:
+    """A3 — the pass deleted the decisive clause out of a mixed turn.
+
+    `photo_long_session` T2 and T4, verbatim from the round report:
+
+        RAW      Perfect - that's a daytime garden wedding. Brown boots over anything
+                 black, and skip the crewneck...
+        SHIPPED  Perfect. That's a daytime garden wedding.
+
+    On voice the shipped line is a non-answer, and it explains the lowest-directness run of the
+    round.
+
+    CORRECTING THE HANDOFF'S MECHANISM. It says the detector deletes the non-restated clause
+    from a mixed SENTENCE. The unit is a sentence, not a clause, and the sentence it deleted was
+    the one carrying the ADVICE. `_outfit_key` scored it as a restatement because it shares two
+    or more garment nouns with a prior turn -- and OVERLAP OF GARMENT NOUNS IS NOT RESTATEMENT
+    OF CONTENT. A prescription about garments she has already named is new content: it is the
+    answer.
+
+    The standing rule is detectors detect, never repair. Detection is preserved -- the sentence
+    still lands in the capture, under `restatements_spared` -- and only the deletion narrows.
+    """
+
+    RAW = "Perfect. That's a daytime garden wedding. Brown boots over anything black, and skip the crewneck."
+    PRIOR = ["The brown boots work over anything black, and the crewneck is the thing to skip."]
+
+    def _run(self, raw=None, prior=None):
+        _rw.LAST_REWRITE_CAPTURE = _rw._blank_capture()
+        out = _rw.suppress_restatement(
+            raw if raw is not None else self.RAW,
+            prior if prior is not None else self.PRIOR,
+            recap_requested=False,
+            occasion_changed=False,
+            direct_answer=False,
+        )
+        return out, _rw.rewrite_capture()
+
+    def test_the_decisive_clause_survives_the_pass(self):
+        out, _ = self._run()
+        assert "skip the crewneck" in out, out
+        assert "Brown boots over anything black" in out, out
+
+    def test_the_detection_is_preserved_not_removed(self):
+        """The fix must narrow the DELETION, not switch the detector off. A pass that stops
+        recording is a pass nobody can measure, and the round already has fourteen of those."""
+        _, cap = self._run()
+        assert cap["restatements_spared"], (
+            "the sentence was kept and not recorded, so the detector has been retired rather than narrowed"
+        )
+        assert "skip the crewneck" in cap["restatements_spared"][0]
+
+    def test_a_pure_restatement_is_still_cut(self):
+        """THE RULE THE FIX MUST NOT RETIRE. A sentence that only repeats an outfit already
+        given carries no prescription, so it is still deleted -- otherwise A3 has quietly turned
+        the whole pass off, which is the failure family this round is named for."""
+        raw = (
+            "Navy blazer, charcoal crewneck underneath, dark trousers, brown loafers. "
+            "Client dinner wants polish without stiffness."
+        )
+        prior = ["Navy blazer, charcoal crewneck underneath, dark trousers, brown loafers."]
+        out, cap = self._run(raw, prior)
+        assert "Navy blazer, charcoal crewneck" not in out, out
+        assert cap["restatements"], "the pass stopped cutting anything at all"
+        assert "Client dinner wants polish" in out
+
+    def test_the_old_behaviour_is_what_the_report_recorded(self):
+        """Pins the defect, so a regression is legible against the transcript rather than
+        against a synthetic frame. Neutering the predicate must reproduce the SHIPPED line."""
+        import controller.coaching_keywords as _ck
+
+        original = _rw.prescribes_a_change
+        try:
+            _rw.prescribes_a_change = lambda _s: False
+            out, _ = self._run()
+        finally:
+            _rw.prescribes_a_change = original
+        assert out == "Perfect. That's a daytime garden wedding.", out
+        assert _ck is not None

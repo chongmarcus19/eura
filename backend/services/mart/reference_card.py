@@ -414,6 +414,15 @@ class Outcome:
     so the hit rate can be read off Railway without a parser."""
 
     FLAG_OFF = "flag_off"
+    # THE THREE PRE-RESOLVER SUPPRESSIONS (2026-08-30). `_maybe_reference_cards` declines on
+    # three conditions BEFORE `resolve_reference_cards` is called, so none of them recorded an
+    # outcome and the strip came back empty with no reason attached -- which is the exact
+    # "three indistinguishable silences" this module's docstring says it exists to prevent.
+    # Found by CD asking which channel the wave-3 products came through, on a turn where the
+    # answer was in the artifact and unreadable.
+    SHOP_OWNS_SURFACE = "shop_owns_surface"
+    LOOK_FORBIDS_CLAIMS = "look_forbids_claims"
+    USER_PHOTO_PRIMARY = "user_photo_primary"
     NO_GARMENT = "no_garment"
     INTERROGATIVE = "interrogative"
     RECAP = "recap"
@@ -1402,6 +1411,18 @@ def card_outcomes() -> list[dict[str, str]]:
     `resolve_reference_cards` has not run in this context.
     """
     return [{"outcome": o, "phrase": p} for o, p in (_CARD_OUTCOMES.get() or [])]
+
+
+def note_suppressed(outcome: str, reason: str = "") -> None:
+    """Record a decline made BEFORE the resolver ran.
+
+    `_maybe_reference_cards` declines on three conditions without ever calling
+    `resolve_reference_cards`, so the outcome channel stayed empty on exactly the turns a reader
+    most wants a reason for. `_log` already handles a caller that did not come through the
+    resolver -- it gives it its own list -- so this is a name for that path rather than new
+    machinery.
+    """
+    _log(outcome, reason)
 
 
 def _log(outcome: str, phrase: str, extra: str = "") -> None:

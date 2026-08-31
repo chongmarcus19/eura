@@ -45,7 +45,9 @@ if _BACKEND.is_dir() and str(_BACKEND) not in sys.path:
 from harness import coverage as _coverage
 from harness import density as _density
 from harness import directness as _directness
+from harness import format_compliance as _format_compliance
 from harness import grounding as _grounding
+from harness import image_consumption as _image_consumption
 from harness import intent_adherence as _intent
 
 #: The coaching density cap. Mirrored from the prompt discipline rather than imported — the
@@ -56,6 +58,40 @@ from harness import intent_adherence as _intent
 #: itself computed pooled against 30, and re-basing that row would make the comparison
 #: meaningless. The HARD CAP is per class and lives in `harness/density.py`.
 COACHING_WORD_CAP = _density.CAPS["coaching"]
+
+#: A8 — SHE ASKED WHOSE PHOTO IT IS. The class is a question about the SUBJECT's identity, not
+#: a question about the clothes, which is what keeps "is that the jacket you meant?" out of it.
+_ASKS_WHOSE_PHOTO_RE = re.compile(
+    r"\b(?:is\s+(?:that|this)\s+(?:you|him|her|your)"
+    r"|(?:that|this)\s+you\b"
+    r"|who(?:se|'?s)\s+(?:photo|shot|picture|look|fit)"
+    r"|are\s+you\s+(?:in|wearing)\s+(?:this|that)"
+    r"|(?:a\s+)?reference\s+(?:photo|shot|or)"
+    r"|someone\s+else)\b",
+    re.I,
+)
+
+#: A9 — "the second one" doing the work a garment name should do.
+#:
+#: THE VERB IS THE TELL, not the ordinal. "the first one you catch" is prose and "grab the
+#: second one" is a shop readback resolved against a product list; neither is a comparison
+#: verdict. What A9 is about is an ordinal carrying the JUDGMENT -- had the better fit, is
+#: cleaner, wins -- which is the shape he cannot decode on voice four turns later.
+_ORDINAL_ANSWER_RE = re.compile(
+    r"\b(?:the\s+)?(?:first|second|third|last|latter|former)\s+(?:one|photo|look|fit|shot)?\s*"
+    # `wins` and `edges it` ARE the judgment, so they satisfy both halves at once and the
+    # second arm is optional after them.
+    r"(?:wins?|edges?\s+it)\b"
+    r"|\b(?:the\s+)?(?:first|second|third|last|latter|former)\s+(?:one|photo|look|fit|shot)?\s*"
+    r"(?:had|has|is|was|looks|reads|feels|does)\b"
+    # A JUDGMENT HAS TO FOLLOW, and this arm is why. "The first one is $73 and the second is
+    # $145" is a shop readback resolved against a product list -- an ordinal, a copula, and no
+    # verdict about a look anywhere in it. Without this the detector flags the commerce path,
+    # which would put A9 on top of a feature working exactly as designed.
+    r"[^.!?]{0,30}?\b(?:better|best|stronger|cleaner|sharper|nicer|worse|weaker|right|wrong"
+    r"|wins?|working|works|edges? it|more\s+\w+|less\s+\w+)\b",
+    re.I,
+)
 
 __all__ = ["CoachScorecard", "score_coach_run"]
 
@@ -306,6 +342,36 @@ def _round(value: float | None) -> float | None:
     return None if value is None else round(value, 3)
 
 
+def _split_reasoner_failures(schema_failures: dict) -> dict[str, int]:
+    """Split the reasoner-failure signatures into the three kinds they have always been.
+
+    `schema_failures` is keyed on the EXACT error string on purpose (see the field comment), which
+    is what makes this derivable at read time rather than needing a fourth stored field — an offline
+    reader of a shipped `scorecard.json` gets the same split from the same data.
+
+    - **injected** — `fail_vision=True`, the harness breaking the call deliberately. Counting these
+      as defects inflates the rate by exactly as many injected-failure packs are in the wave.
+    - **refusal** — the model declined the frame. 2026-08-30: 6 of the round's 8 non-injected
+      failures were refusals on photos with no garment in them, and the reasoner reported every one
+      as a JSON error blamed on max_tokens until `message.refusal` was finally read.
+    - **schema** — everything else. This is the only one condition 14 is asking about.
+
+    Substring matching, deliberately: the strings are built by f-strings in `services/reasoner`
+    that carry a model name and a payload excerpt, so an equality table would rot on the next model
+    swap. The two markers matched here are literals in that module, not prose.
+    """
+    out = {"injected": 0, "refusal": 0, "schema": 0}
+    for sig, n in (schema_failures or {}).items():
+        low = str(sig).lower()
+        if "injected" in low:
+            out["injected"] += n
+        elif "declined the frame" in low:
+            out["refusal"] += n
+        else:
+            out["schema"] += n
+    return out
+
+
 def _pct(value: float | None) -> str:
     """Render a rate, or say plainly that there was nothing to measure."""
     return "n/a" if value is None else f"{value:.0%}"
@@ -391,6 +457,57 @@ class CoachScorecard:
     # REPORTED, never gated, for the same reason `reference_cards` is: an index miss is an
     # honest empty, and an honest empty is a correct outcome.
     card_gate_outcomes: dict = field(default_factory=dict)
+    # C9 (Phase E) — THE NARROWED RULING, WHICH THE OLD COUNT COULD NOT EXPRESS.
+    #
+    # Marcus, 2026-08-29: a card that REINFORCES A RECOMMENDATION is the feature working. A
+    # card on a garment named in a solicitation, a repair, or in passing is the defect. The
+    # old instrument counted cards, so it scored the feature and the defect with one number
+    # and a lower number looked better either way.
+    #
+    # Split on HER OWN STANCE on the carding turn, using `grounding._stance_of` -- the same
+    # predicate `entities_of` already uses to keep prescriptions out of the evidence gate --
+    # rather than a fourth private notion of "she recommended something". She prescribed
+    # something on this turn, so the card illustrates a recommendation: reinforcing. She did
+    # not, so the noun came from a question, a repair, or an aside: incidental.
+    # A9 (Phase E) — A COMPARISON ANSWERED IN ORDINALS.
+    #
+    # photo_two_in_one T5: "Second one had the better fit. First one had the better colour." On
+    # text he can scroll up. ON VOICE the second photo was four turns back and the answer is
+    # unusable -- he has to remember which he sent first to decode a verdict about his own
+    # clothes.
+    #
+    # Detected on any turn that answers a comparison, not only on the pair packs, because the
+    # shape shows up wherever two looks are in play.
+    # CONDITIONS 2 AND 3, LIFTED OUT OF THE PER-TURN CAPTURE ONTO THE CARD.
+    #
+    # Both were already recorded -- `ask_protected` since board #53, `restatements_spared`
+    # since A3 -- and both lived only in `rewrite`, so the round-close reporter had to say NOT
+    # MEASURED for two conditions whose evidence was sitting in every artifact. A condition
+    # that can only be answered by reading run.json by hand is a condition that gets answered
+    # differently each time somebody reads it.
+    #
+    # `ask_protected` is a REFUSAL COUNT, not a defect count: it rises when the guard catches
+    # an amputation, so a non-zero number means the invariant WORKED. Condition 2 asks that the
+    # ask survived, and every row here is a turn where it did.
+    # A6 / CONDITION 6 — the subject the conversation was about, per turn. Recorded so the
+    # continuity fix has an instrument: "she answered about shirt sleeves when the question was
+    # about the blazer" and "the subject was never set" look identical in a transcript and need
+    # different fixes.
+    # A8 / CONDITION 9 — did she ASK whose photo it is on a third-party turn?
+    #
+    # Both numbers, because the rate alone cannot fail the right way. A fix that asks EVERY
+    # single-subject photo would clear 80 percent on the third-party set and put a clarifying
+    # question in front of every ordinary rate-me turn, which is Marcus's ruling in one line.
+    # So the denominator is turns the perception stage called third_party, and the ceiling on
+    # ordinary turns is the other half of the exit criteria.
+    third_party_turns: int = 0
+    third_party_asks: int = 0
+    target_subjects: list[str] = field(default_factory=list)
+    ask_protections: list[str] = field(default_factory=list)
+    restatements_spared: list[str] = field(default_factory=list)
+    comparison_ordinals: list[str] = field(default_factory=list)
+    card_turns_reinforcing: list[int] = field(default_factory=list)
+    card_turns_incidental: list[int] = field(default_factory=list)
     # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
     # not see because it grades only the recaps that EXIST. Run 9d99adfd T5: the user
     # asks "you're thinking of the white oxford with the brown loafers as the final
@@ -585,6 +702,28 @@ class CoachScorecard:
     #: runs on `no_analysis` whose colour arm was dark by construction and nothing said so.
     #: A zero from a dark gate is not a measurement.
     rule_31_arms_live: dict = field(default_factory=dict)
+    # A10 (CONDITION 3) — THE SCHEMA-FAILURE RATE, NEVER MEASURED because nothing carried the
+    # error string past the MCP boundary. `send_message` has returned `reasoner_error` since the
+    # injected-failure work; `coach_loop`'s hand-written key list did not copy it, so the
+    # condition had no input rather than a bad one.
+    #
+    # KEYED ON THE EXACT STRING, NEVER BUCKETED. `phase_c_data` reports signatures whole because
+    # the audit and the crossed replay were only ever shown to share a failure by carrying the
+    # string, and a rate alone would have hidden that.
+    # A1 (CONDITION 1) — a successful observation existed and the response did not consume it.
+    # Conjunctive, per CD's review: the line must carry a concrete term from the read AND must
+    # not ask him to supply what she can already see. The one-term version is satisfiable while
+    # committing the defect. See harness/image_consumption.py for why the raw
+    # no-current_image-phrase count is NOT this number.
+    image_consumption: Any = None
+    # WORKSTREAM B (CONDITION 8) — she was asked for a FORMAT and did not produce it. Two
+    # rounds old and never instrumented; "rate it out of ten" never returns a number. The
+    # contract is produce the format, THEN coach inside it.
+    format_compliance: Any = None
+    schema_failures: dict = field(default_factory=dict)
+    #: The denominator, beside the numerator rather than inferred from it (R5). Zero failures
+    #: over zero calls and zero over fifty are the same number and not the same finding.
+    reasoner_calls: int = 0
     #: A1 — the two classes W1's exit criteria are counted off, promoted so they are
     #: readable (and gateable) without unpacking `grounding`. Whole-run totals.
     #: CLAIMS, not prescriptions. A fix names something he is not wearing by definition,
@@ -1018,6 +1157,15 @@ class CoachScorecard:
             "coverage": self.coverage.to_dict() if self.coverage else None,
             # Emitted even when empty — an absent key and an all-dark run must not look alike.
             "rule_31_arms_live": self.rule_31_arms_live or None,
+            "format_compliance": (
+                self.format_compliance.to_dict() if self.format_compliance else None
+            ),
+            "image_consumption": (
+                self.image_consumption.to_dict() if self.image_consumption else None
+            ),
+            "schema_failures": dict(self.schema_failures),
+            "schema_failure_count": sum(self.schema_failures.values()),
+            "reasoner_calls": self.reasoner_calls,
             "ungrounded_phrases": self.ungrounded_phrases,
             "closet_sourced_phrases": self.closet_sourced_phrases,
             "photo_turns_meeting_grounding_floor": self.photo_turns_meeting_grounding_floor,
@@ -1069,6 +1217,16 @@ class CoachScorecard:
             "contradicted_rationale": self.contradicted_rationale,
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
+            # C9 — reported as two lists, never summed. The whole ruling is that these are
+            # different findings and one number cannot carry both.
+            "third_party_turns": self.third_party_turns,
+            "third_party_asks": self.third_party_asks,
+            "target_subjects": self.target_subjects,
+            "ask_protections": self.ask_protections,
+            "restatements_spared": self.restatements_spared,
+            "comparison_ordinals": self.comparison_ordinals,
+            "card_turns_reinforcing": self.card_turns_reinforcing,
+            "card_turns_incidental": self.card_turns_incidental,
             "card_gate_outcomes": self.card_gate_outcomes,
             "index_miss_rate": _round(self.index_miss_rate),
             "repeated_acks": self.repeated_acks,
@@ -1170,6 +1328,15 @@ class CoachScorecard:
                 f"  reference cards    {self.reference_cards} card(s) on turns "
                 f"{self.card_turns or '-'} · index miss {rate_s}"
             )
+            # C9 — the narrowed ruling on the console, not only in the artifact. A card that
+            # reinforces a recommendation is the feature; one on a garment named in passing is
+            # the defect, and a single "cards: 4" cannot say which happened.
+            if self.card_turns_reinforcing or self.card_turns_incidental:
+                lines.append(
+                    f"                     reinforcing "
+                    f"{self.card_turns_reinforcing or '-'} · incidental "
+                    f"{self.card_turns_incidental or '-'}  (C9: reinforcing is the feature)"
+                )
             for tok, cnt in sorted(
                 self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
             ):
@@ -1304,6 +1471,113 @@ class CoachScorecard:
                 lines.append(
                     f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
                 )
+            # A5b — REPORTED SEPARATELY FROM THE GATE ABOVE. Same sentence can be permitted by
+            # #49 and still over-scoped, and a reader who sees only one number cannot tell
+            # "she substituted evidence" from "she extrapolated from his".
+            if c.get("scope_exceeded"):
+                lines.append(
+                    f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied"
+                )
+                for row in (c.get("scope_exceeded_detail") or [])[:2]:
+                    lines.append(
+                        f"                     T{row['n']} {row['phrase']!r} "
+                        f"[{row['slot']}; he said {', '.join(row['supplied'])}]"
+                    )
+        # R4c (2026-08-29) — CONDITION 13 AND CONDITION 12 HAD NO CONSOLE LINE.
+        # `hard_cap` is the instrument for the density condition Phase D failed, and
+        # `rule_31_arms_live` is what says whether either Rule 3.1 arm was awake when its gate
+        # read zero. Both reached `scorecard.json` and neither reached a reader. render() is a
+        # hand-listed projection, so a field joins it by hand or not at all, and the two most
+        # recently added instruments did not. A number nobody sees is not much better than a
+        # number nobody took.
+        if self.hard_cap:
+            for _cls in sorted(self.hard_cap):
+                _row = self.hard_cap[_cls]
+                _p90 = _row.get("p90")
+                lines.append(
+                    f"  density {_cls:<10} p90 {('--' if _p90 is None else _p90)} "
+                    f"vs cap {_row.get('cap')}  {_row.get('verdict')} "
+                    f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
+                    f"measured; the count is REPORTED, the verdict is p90 alone)"
+                )
+        if (
+            self.image_consumption is not None
+            and self.image_consumption.turns_with_a_read
+        ):
+            _ic = self.image_consumption
+            lines.append(
+                f"  image consumed     {_ic.turns_that_used_it}/{_ic.turns_with_a_read} "
+                f"turn(s) with a read in hand carried a term from it · "
+                f"ASKED HIM TO NARRATE {len(_ic.asked_him_to_narrate)}"
+            )
+            for _row in _ic.asked_him_to_narrate[:2]:
+                lines.append(
+                    f"                     T{_row['n']} {_row['spoken'][:64]!r}"
+                )
+        if self.format_compliance is not None and self.format_compliance.measured:
+            _f = self.format_compliance.to_dict()
+            lines.append(
+                f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) "
+                f"({_pct(_f['rate'])})"
+            )
+            for _name, _row in sorted(_f["by_instruction"].items()):
+                lines.append(
+                    f"                     {_name:22} {_row['ok']}/{_row['of']}"
+                )
+        if self.third_party_turns:
+            lines.append(
+                f"  third-party photo  asked whose it is on "
+                f"{self.third_party_asks}/{self.third_party_turns} turn(s)"
+            )
+        if self.target_subjects:
+            lines.append(f"  target subject     {' · '.join(self.target_subjects[:4])}")
+        if self.ask_protections or self.restatements_spared:
+            lines.append(
+                f"  invariants held    ask protected {len(self.ask_protections)} · "
+                f"restatement spared {len(self.restatements_spared)}"
+            )
+            lines.append(
+                "                       (both are REFUSAL counts — non-zero means the guard "
+                "caught something, not that something got through)"
+            )
+        if self.comparison_ordinals:
+            lines.append(
+                f"  comparison ordinal {len(self.comparison_ordinals)} answer(s) named a "
+                f"position instead of the look"
+            )
+            for _o in self.comparison_ordinals[:2]:
+                lines.append(f"                     {_o[:76]}")
+        if self.reasoner_calls:
+            _kinds = _split_reasoner_failures(self.schema_failures)
+            _fails = sum(_kinds.values())
+            _real = _kinds["schema"]
+            lines.append(
+                f"  reasoner calls     {self.reasoner_calls} photo call(s), {_fails} failed "
+                f"({_pct(_fails / self.reasoner_calls)})"
+            )
+            # THREE POPULATIONS, NEVER ONE NUMBER (R5). Measured 2026-08-30: an INJECTED failure is
+            # the harness doing its job, a REFUSAL is the model declining a frame with no garment in
+            # it, and only the third kind is the schema fragility condition 14 asks about. Summed
+            # together they produced a middle number that described none of them.
+            lines.append(
+                f"                     schema {_real} · refused {_kinds['refusal']} · "
+                f"injected {_kinds['injected']}"
+            )
+            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[
+                :3
+            ]:
+                lines.append(f"                     {_n}x {_sig[:80]}")
+        if self.rule_31_arms_live:
+            _arms = " | ".join(
+                f"{_a} live {self.rule_31_arms_live.get(_a, {}).get('live', 0)}"
+                f"/dark {self.rule_31_arms_live.get(_a, {}).get('dark', 0)}"
+                for _a in sorted(self.rule_31_arms_live)
+            )
+            lines.append(f"  rule 3.1 arms      {_arms}")
+            lines.append(
+                "                       (a zero on the gate beside this means nothing unless "
+                "the arm was live)"
+            )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -1761,12 +2035,23 @@ def score_coach_run(
     # of strings has thrown all three away. This is the difference between an instrument
     # that can say "she named a garment nobody saw" and one that can only count words.
     card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    # A1 — the consumption invariant, with `classify_turn` INJECTED rather than imported inside
+    # the module, matching every other cross-module predicate here. Pure-harness, no backend
+    # needed, so it has no swallow to go dark behind.
+    # B — graded off the per-turn `format_check` marker the pack stamps. Pure-harness.
+    card.format_compliance = _format_compliance.measure(getattr(run, "turns", []) or [])
+    card.image_consumption = _image_consumption.measure(
+        getattr(run, "turns", []) or [], _grounding.classify_turn
+    )
     # D3 — per-entity coverage. The LABELLER is injected from `controller.look_state` for the
     # same reason the act classifier is: F1 gates on that function and this measures it, and two
     # copies of a precedence-ordered rule drift. Absent a backend, the field stays None.
     try:
         from controller.look_state import coverage_of as _coverage_of
         from controller.look_state import detect_evidence_state_claims
+        from controller.look_state import exceeds_supplied_scope as _exceeds_scope
+        from controller.look_state import supplied_attributes as _supplied_attrs
+        from services.mart.harness.looks_resolver import COLOR_TERMS as _attr_terms
         from services.mart.reference_card import extract_garments as _extract
         from services.mart.reference_card import slot_of_known as _slot_known
 
@@ -1776,6 +2061,13 @@ def score_coach_run(
             _slot_known,
             _extract,
             detect_evidence_state_claims,
+            # A5b — the predicate is pure and lives beside `coverage_of`; the VOCABULARY is
+            # injected for the same reason `slot_of` is. `look_state` takes no project imports
+            # so the harness can import it, and the canonical colour list already exists at
+            # `looks_resolver.COLOR_TERMS`. A second copy here is a list that drifts.
+            _supplied_attrs,
+            _exceeds_scope,
+            _attr_terms,
         )
     except Exception as _e:  # noqa: BLE001 — no backend on the path; report nothing, invent nothing
         # A SWALLOW THAT CANNOT SPEAK IS HOW THIS STAYED DARK. The fallback is right, but a
@@ -1861,6 +2153,32 @@ def score_coach_run(
         card.validity_fires += int(rw.get("validity_fires") or 0)
         for line in rw.get("self_repetition") or []:
             card.repeated_lines.append(f"T{n}: {line}")
+        # A10 — a photo call happened iff the seam timed one. `reasoner_ms` is stamped on every
+        # turn that resolved a photo and ran the pipeline, failure included, which is exactly the
+        # denominator condition 3 asks for.
+        if getattr(t, "reasoner_ms", None) is not None:
+            card.reasoner_calls += 1
+        _err = str(getattr(t, "reasoner_error", "") or "")
+        if _err:
+            card.schema_failures[_err] = card.schema_failures.get(_err, 0) + 1
+        _v = getattr(t, "verdict", None)
+        _per = _v.get("perception") if isinstance(_v, dict) else None
+        _sj = _per.get("subjects") if isinstance(_per, dict) else None
+        if (
+            isinstance(_sj, dict)
+            and str(_sj.get("provenance") or "").lower() == "third_party"
+        ):
+            card.third_party_turns += 1
+            if _ASKS_WHOSE_PHOTO_RE.search(getattr(t, "eura", "") or ""):
+                card.third_party_asks += 1
+        _subj = (getattr(t, "conversation_state", None) or {}).get("target_subject")
+        if _subj:
+            card.target_subjects.append(f"T{n}: {_subj}")
+        for _ap in rw.get("ask_protected") or []:
+            _stage = (_ap or {}).get("stage") if isinstance(_ap, dict) else None
+            card.ask_protections.append(f"T{n}: {_stage or '?'}")
+        for _sp in rw.get("restatements_spared") or []:
+            card.restatements_spared.append(f"T{n}: {str(_sp)[:80]}")
         _arms = rw.get("rule_31_arms_live")
         if isinstance(_arms, dict):
             for _arm in ("colour", "body"):
@@ -1900,10 +2218,34 @@ def score_coach_run(
             card.recap_requests.append(n)
             if not _names_an_outfit(getattr(t, "eura", "") or ""):
                 card.recap_misses.append(f"T{n}: {(getattr(t, 'eura', '') or '')[:80]}")
+        # A9 — ordinals standing in for the look. Read off her own prose, like J1 above,
+        # because what is being measured is a thing she SAID rather than a signal a detector
+        # removed.
+        for _m in _ORDINAL_ANSWER_RE.finditer(getattr(t, "eura", "") or ""):
+            card.comparison_ordinals.append(f"T{n}: {_m.group(0)}")
         cards = getattr(t, "reference_cards", None) or []
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
             card.card_turns.append(n)
+            # C9 — which KIND of card turn this was. See the field comment.
+            _spoken = getattr(t, "eura", "") or ""
+            try:
+                _prescribed = any(
+                    _grounding._stance_of(_s) == "prescription"
+                    for _s in _coverage._SENTENCE_RE.findall(_spoken)
+                )
+            except Exception:  # noqa: BLE001 — a classifier must not fail the run
+                _prescribed = False
+            # Two plain appends rather than a ternary on the list. The field-writer guard
+            # rejected the clever version and was right to: it scans for
+            # `<obj>.<field>.append(`, and `(a if x else b).append(n)` names neither field at
+            # a write site. Widening the regex would teach the guard one more idiom; writing
+            # this the way every other field is written costs nothing and keeps the guard
+            # narrow, which is what makes its failures worth trusting.
+            if _prescribed:
+                card.card_turns_reinforcing.append(n)
+            else:
+                card.card_turns_incidental.append(n)
         for oc in getattr(t, "reference_card_outcomes", None) or []:
             if isinstance(oc, dict):
                 tok = str(oc.get("outcome") or "?")

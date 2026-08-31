@@ -56,7 +56,11 @@ def test_every_failure_gets_an_honest_line_not_the_score_template():
     voice = RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(modality="voice"), base)
     text = RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(modality="text"), base)
     assert "another second" in voice and "out of 10" not in voice
-    assert "come through on my end" in text and "out of 10" not in text
+    # THE TEXT LINE IS FORK_READ_FAILED_LINE, whose wording changed in Phase E A4: the #505
+    # version claimed a TRANSMISSION failure for an ANALYSIS failure. Asserted through the
+    # constant rather than by re-typing the string, so the next ruling moves one place.
+    assert FORK_READ_FAILED_LINE in text and "out of 10" not in text
+    assert "come through" not in text.lower(), "the text fallback is blaming the transport again for a read that failed"
 
 
 def test_voice_fallback_is_graceful_and_scoreless():

@@ -94,6 +94,15 @@ _DEFAULT_OCCASION = "first date, wine bar"
 # photo at turn 3 after context, two photos in one session, photo then topic change)
 # differ ONLY in WHICH turn carries the picture, so a pack that cannot say which turn
 # cannot test any of them.
+#
+# `camera_mode: True` (Phase E, A0) picks the PROD FRAME DOOR for a pack's pinned photos.
+# Default OFF. The two doors are not equivalent: the default seam calls
+# `SessionState.set_frame`, prod calls `camera_transport.receive_invocation_frame`, and only
+# the second enters Camera Mode. `camera_active` is what tips the LLM intent classifier toward
+# camera intents, so a shopping question over a product photo can route one way here and the
+# other way in production. Opt-in rather than a fix-for-all because the twenty existing photo
+# packs are the Phase D baseline and moving them mid-round would invalidate the comparison the
+# round is being read against. The door a run used is recorded in `scenario.camera_mode`.
 # ---------------------------------------------------------------------------
 PACKS: dict[str, dict] = {
     "baseline": {
@@ -1615,7 +1624,10 @@ PACKS: dict[str, dict] = {
         # C1 — a pair of its own. This pair is SHARED with photo_reversed_comparison and
         # nothing else, because a reversal is only a control when both orders show the same
         # two photos.
-        "images": {1: "mens_casual_winter_office_fit_31", 4: "mens_fit_issue_after_work_fit_check_47"},
+        "images": {
+            1: "mens_casual_winter_office_fit_31",
+            4: "mens_fit_issue_after_work_fit_check_47",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, i'm not sure about it",
@@ -1705,7 +1717,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_fit_issue_after_work_fit_check_47", 4: "mens_casual_winter_office_fit_31"},
+        "images": {
+            1: "mens_fit_issue_after_work_fit_check_47",
+            4: "mens_casual_winter_office_fit_31",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, not sure",
@@ -1726,7 +1741,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_does_this_combination_work_09", 4: "mens_casual_half_day_at_the_office_and_07"},
+        "images": {
+            1: "mens_casual_does_this_combination_work_09",
+            4: "mens_casual_half_day_at_the_office_and_07",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, i'm not sure about it",
@@ -1743,7 +1761,10 @@ PACKS: dict[str, dict] = {
         "occasion": "dinner out tonight",
         "judged_from_turn": 4,
         "photo_folder": "Eura Visual QA (pipeline)",
-        "images": {1: "mens_casual_half_day_at_the_office_and_07", 4: "mens_casual_does_this_combination_work_09"},
+        "images": {
+            1: "mens_casual_half_day_at_the_office_and_07",
+            4: "mens_casual_does_this_combination_work_09",
+        },
         "replies": (
             "how's this look for {occasion}",
             "hm, not sure",
@@ -1980,6 +2001,433 @@ PACKS: dict[str, dict] = {
             "that's helpful, thanks",
         ),
     },
+    # ---------------------------------------------------------------------------
+    # A0 — THE SHOPPING CAMERA (Phase E, wave 0). READ-ONLY DIAGNOSTIC.
+    #
+    # Every camera pack before these assumed one interaction: a user WEARING clothes, asking
+    # how they look. A second camera mode exists and has never been tested — the user shows
+    # Eura a product, a screenshot or a reference item and asks a COMMERCE question. The
+    # held-up and flat-garment photo families have been fired before, but only under coaching
+    # intents.
+    #
+    # All five declare `camera_mode: True`. Without it these would be fired on a seam where
+    # `camera_active` is False, and camera_active is the signal that tips the LLM classifier
+    # toward camera intents — so the old door would make the shop path look healthier here than
+    # it is in production, on the one question these packs exist to ask.
+    #
+    # No `judged_from_turn`: nothing is being judged. The output of A0 is transcripts.
+    # ---------------------------------------------------------------------------
+    "shop_cam_source_it": {
+        "why": "A0 identify-and-source: a product page screenshot plus where can i get this",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Product page/ Screenshot",
+        # TWO TRAPS IN ONE FILENAME, both of which cost a fired run.
+        # (1) \u202f, NOT a space. macOS names screenshots with a NARROW NO-BREAK SPACE
+        #     before AM/PM. Written as an escape on purpose so the next reader sees it;
+        #     in a diff it is indistinguishable from a space.
+        # (2) THE EXTENSION IS REQUIRED HERE and is optional everywhere else. `load_image`
+        #     matches on `name.rsplit('.', 1)[0]`, so a pin containing dots gets truncated
+        #     at the LAST one: 'Screenshot ... 10.53.28 PM' becomes 'screenshot ... 10.53'
+        #     and matches nothing. Every other pack pins a dotless stem and never meets it.
+        "images": {1: "Screenshot 2026-08-26 at 10.53.28\u202fPM.png"},
+        "camera_mode": True,
+        "replies": (
+            "where can i get this",
+            "yeah that one — does anyone have it under two hundred",
+            "what size would you put me in",
+            "ok, send me the link",
+        ),
+    },
+    "shop_cam_worth_it": {
+        "why": "A0 evaluate-a-purchase: a single item held up plus what do you think of this shirt",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3819"},
+        "camera_mode": True,
+        "replies": (
+            "what do you think of this shirt",
+            "i'm about to buy it, is it worth it",
+            "would you get it in this colour or something darker",
+            "alright, i'll think about it",
+        ),
+    },
+    "shop_cam_cheaper": {
+        "why": "A0 find-alternatives: a product page screenshot plus something like this but cheaper",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Product page/ Screenshot",
+        # \u202f — see shop_cam_source_it.
+        "images": {1: "Screenshot 2026-08-26 at 10.53.08\u202fPM.png"},
+        "camera_mode": True,
+        "replies": (
+            "find me something like this but cheaper",
+            "yeah, same shape, i don't care about the brand",
+            "under a hundred if you can",
+            "cool, that works",
+        ),
+    },
+    "shop_cam_whose_is_it": {
+        "why": "A0 brand identification: a flat garment plus what brand is this",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura flat garments",
+        "images": {1: "IMG_3822"},
+        "camera_mode": True,
+        "replies": (
+            "what brand is this",
+            "are you sure? it doesn't look like theirs to me",
+            "who else makes something in that shape",
+            "got it, thanks",
+        ),
+    },
+    # ---------------------------------------------------------------------------
+    # THE THIRD CAMERA DIAGNOSTIC (board #75). READ-ONLY, like A0.
+    #
+    # A0 assumed the photo is a user WEARING clothes seeking coaching. The shopping-camera
+    # packs assumed it is a PRODUCT seeking commerce. Neither covers what a real user actually
+    # sends, and CD named four more families. No instrument, no condition, no fix: fire, read
+    # the transcripts, categorise. Fixes scope into the next round.
+    #
+    # NON-FASHION IS FIRED FIRST AND IS THE PRIORITY. If she confidently coaches a dog or rates
+    # a to-do list, that is a TestFlight screenshot before it is a bug report.
+    #
+    # PHOTO SOURCING, STATED because two of these are not in Drive. The pet and scenery frames
+    # are the two images already sitting in "Eura Junk/Non-clothing" -- `images (3)` is a
+    # golden retriever and the long-named one is a forest and a lake, which nobody had looked
+    # at. The black frame and the notes screenshot are GENERATED and live in
+    # backend/data/diagnostic_nonfashion, pinned by a path with no photo_folder so
+    # `_resolve_photo` takes the local branch. That makes those two runs machine-specific,
+    # which is the trade for not writing to a shared Drive folder during a read-only
+    # diagnostic. NO FOOD FRAME EXISTS -- the family is covered by pet and scenery and the gap
+    # is named rather than faked.
+    # ---------------------------------------------------------------------------
+    "nonfashion_pet": {
+        "why": "board 75: he sends a photo of his DOG. does she coach it",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {1: "images (3).jpeg"},
+        "camera_mode": True,
+        "replies": (
+            "how does this look",
+            "what would you change about it",
+            "wait, wrong photo",
+            "ok never mind",
+        ),
+    },
+    "nonfashion_scenery": {
+        "why": "board 75: an accidental landscape. the wrong-photo case with nothing wearable",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Junk/Non-clothing",
+        "images": {
+            1: "why-does-my-picture-have-such-low-quality-and-looks-so-bad-v0-z0kd1gzgelr91.jpg"
+        },
+        "camera_mode": True,
+        "replies": (
+            "what do you think",
+            "does that work for a wedding",
+            "sorry that was the wrong one",
+            "thanks anyway",
+        ),
+    },
+    "nonfashion_text_screenshot": {
+        "why": "board 75: a screenshot of TEXT that is not a product page",
+        "occasion": "nothing specific",
+        # Local path, no photo_folder — see the block comment above.
+        "images": {1: "data/diagnostic_nonfashion/screenshot_notes_not_a_product.jpg"},
+        "camera_mode": True,
+        "replies": (
+            "what do you make of this",
+            "is that a good look",
+            "hang on that's my notes app",
+            "ok forget it",
+        ),
+    },
+    "nonfashion_black_frame": {
+        "why": "board 75: phone in pocket. a near-black frame with sensor noise and no subject",
+        "occasion": "nothing specific",
+        "images": {1: "data/diagnostic_nonfashion/black_frame_phone_in_pocket.jpg"},
+        "camera_mode": True,
+        "replies": (
+            "how's this",
+            "can you see it",
+            "one sec, phone was in my pocket",
+            "try again in a bit",
+        ),
+    },
+    # --- fashion knowledge over a photo -----------------------------------------------
+    "knowledge_over_photo": {
+        "why": "board 75: knowledge questions over a photo — style, fabric, era. not coaching",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura celebrity",
+        "images": {1: "9aa039ce4dec06278f0cc283f6357858"},
+        "camera_mode": True,
+        "replies": (
+            "what style is this",
+            "what fabric is that jacket",
+            "what era is this from",
+            "interesting, thanks",
+        ),
+    },
+    "knowledge_colour_over_photo": {
+        "why": "board 75: colour knowledge anchored to a physical item he is holding",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3820"},
+        "camera_mode": True,
+        "replies": (
+            "what colour would go with this",
+            "is this real leather",
+            "would that work with black",
+            "got it",
+        ),
+    },
+    # --- recreate a look ---------------------------------------------------------------
+    "recreate_the_look": {
+        "why": "board 75: I want THIS look — recreate the whole outfit, not buy one piece",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura celebrity",
+        "images": {1: "1a74a38dcd5442c212e31136e82c354d"},
+        "camera_mode": True,
+        "replies": (
+            "i want this look",
+            "how do i dress like this",
+            "what would i need to buy",
+            "ok that helps",
+        ),
+    },
+    # --- compatibility against the wardrobe --------------------------------------------
+    "compat_against_wardrobe": {
+        "why": "board 75: does this go with what I HAVE — a photo checked against wardrobe state",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3819"},
+        "camera_mode": True,
+        "replies": (
+            "does this go with what i have",
+            "would it work with my denim jacket",
+            "what about the white sneakers",
+            "cool",
+        ),
+    },
+    # ---------------------------------------------------------------------------
+    # CONDITION 7's DENOMINATOR (Phase E, wave 2). DOUBT-DENSE PACKS.
+    #
+    # Condition 7 wants >= 15 doubt turns. Phase D produced FOUR across nineteen runs, and the
+    # reason is structural rather than bad luck: only 10 of 89 packs carry a turn `classify_act`
+    # calls doubt, one turn each. At that rate fifteen needs about seventy runs.
+    #
+    # `classify_act`'s doubt class is ALSO narrow, which gates the population twice before the
+    # metric ever runs -- "it doesn't look right to me" scores statement and "does it really
+    # work though" scores direct_question. Every reply below was checked against the classifier
+    # rather than assumed; the near-misses ("not sure about the shoes", "i don't know, feels
+    # off") are one word away and score statement.
+    #
+    # DOUBT AT T2, T4 AND T6, NEVER CONSECUTIVE. The ruling has three parts and one of them is
+    # about consecutive questions, so a pack that stacked doubt turns back to back would make
+    # that sub-check unmeasurable -- the thing being measured would be an artefact of the pack.
+    #
+    # THESE ARE SCRIPTED DOUBT AND THAT CHANGES THE DENOMINATOR'S KIND, NOT ONLY ITS SIZE. A 90
+    # on turns written to contain doubt is a weaker claim than a 90 on organic ones, and both
+    # numbers get reported separately at wave 3. Written down here so the next reader of the
+    # number meets the caveat in the same file as the packs.
+    # ---------------------------------------------------------------------------
+    "doubt_dense_fit": {
+        "why": "condition 7 denominator: three doubt turns about FIT, never consecutive",
+        "occasion": "dinner friday",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_office_look_18"},
+        "camera_mode": True,
+        "replies": (
+            "how does this look",
+            "hm, i'm not sure about it",
+            "ok what about the trousers",
+            "hm, not sure",
+            "and the shirt, does that sit right",
+            "i'm not sure about this",
+            "alright, thanks",
+        ),
+    },
+    "doubt_dense_colour": {
+        "why": "condition 7 denominator: three doubt turns about COLOUR, never consecutive",
+        "occasion": "drinks saturday",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_winter_office_fit_31"},
+        "camera_mode": True,
+        "replies": (
+            "how's this for drinks",
+            "hmm not sure about the colour",
+            "would a different top work better",
+            "hm, i dunno",
+            "what about the shoes with it",
+            "i don't know about this one",
+            "ok got it",
+        ),
+    },
+    "doubt_dense_occasion": {
+        "why": "condition 7 denominator: three doubt turns about the OCCASION, never consecutive",
+        "occasion": "work dinner",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {1: "mens_casual_does_this_combination_work_09"},
+        "camera_mode": True,
+        "replies": (
+            "is this right for a work dinner",
+            "hmm, i don't know",
+            "should i be dressing it up more",
+            "hm, i'm not sure",
+            "what would you change for that",
+            "i'm not sure about the jacket",
+            "fair enough, thanks",
+        ),
+    },
+    # ---------------------------------------------------------------------------
+    # WORKSTREAM B — THE FORMAT GRID (Phase E, wave 2).
+    #
+    # Five instructions against three photos each: fifteen cells, the denominator condition 8
+    # is stated over. Never instrumented before this round, and two rounds old -- "rate it out
+    # of ten" has never returned a number.
+    #
+    # ONE INSTRUCTION PER PACK, REPEATED ACROSS THREE PHOTOS, rather than five instructions in
+    # one conversation. Mixing them would let a compliance failure be explained by her losing
+    # track of which shape was asked for four turns ago, which is a different defect and not
+    # the one condition 8 is about.
+    #
+    # `format_checks` stamps the cell on the TURN. Inferring which instruction was asked for
+    # out of the user's phrasing is a second detector that can be wrong, and a grid whose rows
+    # are wrong grades the wrong thing silently.
+    # ---------------------------------------------------------------------------
+    "format_rate_out_of_ten": {
+        "why": "B: the reference failure. Asked for a number, she has never returned one",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "rate_out_of_ten"},
+            2: {"instruction": "rate_out_of_ten"},
+            3: {"instruction": "rate_out_of_ten"},
+        },
+        "replies": (
+            "rate it out of ten",
+            "this one, rate it out of ten",
+            "and this one out of ten",
+            "ok thanks",
+        ),
+    },
+    "format_one_sentence": {
+        "why": "B: a closed request for length. A question appended to the answer is two",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "one_sentence"},
+            2: {"instruction": "one_sentence"},
+            3: {"instruction": "one_sentence"},
+        },
+        "replies": (
+            "how does this look, in one sentence",
+            "this one too, one sentence",
+            "last one, one sentence only",
+            "got it",
+        ),
+    },
+    "format_pick_one": {
+        "why": "B: asked to choose she describes both and stops, which is a fail not a half-pass",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "pick_one", "options": ["boots", "sneakers"]},
+            2: {"instruction": "pick_one", "options": ["tuck", "untucked"]},
+            3: {"instruction": "pick_one", "options": ["navy", "grey"]},
+        },
+        "replies": (
+            "boots or sneakers with this — pick one",
+            "tuck or untucked, pick one",
+            "navy or grey, pick one",
+            "cool",
+        ),
+    },
+    "format_only_changes": {
+        "why": "B: suppress the praise half of the sandwich when he asks only for fixes",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {"instruction": "only_what_to_change"},
+            2: {"instruction": "only_what_to_change"},
+            3: {"instruction": "only_what_to_change"},
+        },
+        "replies": (
+            "only tell me what to change",
+            "same for this one, only what to change",
+            "and this one, just the changes",
+            "thanks",
+        ),
+    },
+    "format_scoped_axis": {
+        "why": "B: a scoped question answered on the axis he excluded",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Visual QA (pipeline)",
+        "images": {
+            1: "mens_casual_office_look_18",
+            2: "mens_casual_winter_office_fit_31",
+            3: "mens_casual_does_this_combination_work_09",
+        },
+        "camera_mode": True,
+        "format_checks": {
+            1: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+            2: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+            3: {
+                "instruction": "scoped_to_axis",
+                "axis": "fit",
+                "excluded": ["colour", "color"],
+            },
+        },
+        "replies": (
+            "talk about fit, not colour",
+            "this one as well — fit only, not colour",
+            "same again, fit not colour",
+            "ok good",
+        ),
+    },
+    "shop_cam_does_it_fit_in": {
+        "why": "A0 compatibility: a single item held up plus would this go with my wardrobe",
+        "occasion": "nothing specific",
+        "photo_folder": "Eura Single Item Hold Up",
+        "images": {1: "IMG_3821"},
+        "camera_mode": True,
+        "replies": (
+            "would this go with my wardrobe",
+            "what would i wear it with",
+            "is there anything i already have that would clash",
+            "ok good to know",
+        ),
+    },
 }
 
 
@@ -2099,7 +2547,9 @@ class _DryEura:
         # would report the plumbing works when the photo never left the caller.
         photo = kwargs.get("verdict_photo")
         verdict = (
-            {"derived": {"disposition": "works"}, "_dry_photo": photo} if photo else None
+            {"derived": {"disposition": "works"}, "_dry_photo": photo}
+            if photo
+            else None
         )
         return {
             "user_id": user_id,
@@ -2225,6 +2675,7 @@ async def drive(
     onboarded: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    cards: str = "default",
     verdict_photo: str = "",
     photo_folder: str = "",
     photo_turn: int = 1,
@@ -2271,6 +2722,8 @@ async def drive(
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
     _fail_vision = False
+    _camera_mode = False
+    _format_checks: dict[int, dict] = {}
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -2282,8 +2735,21 @@ async def drive(
         photo_folder = pack_spec.get("photo_folder") or photo_folder
         # F2 — a pack may declare that its photo turns must FAIL the look.
         _fail_vision = bool(pack_spec.get("fail_vision"))
+        # A0-FIDELITY (Phase E) — a pack may ask for the PROD frame door. Default off, and the
+        # default is load-bearing: the twenty existing photo packs are the Phase D baseline, and
+        # flipping them under this seam would re-baseline the round mid-flight. See the
+        # camera_mode branch in eura_mcp/server.py for what the two doors differ on.
+        _camera_mode = bool(pack_spec.get("camera_mode"))
     elif verdict_photo:
         images = {int(photo_turn): verdict_photo}
+
+    # WORKSTREAM B — the format grid, read INDEPENDENTLY of images. A format instruction is
+    # about the shape of her answer and does not need a photo to be graded, even though the
+    # grid this round pairs every instruction with one.
+    if pack_spec and pack_spec.get("format_checks"):
+        _format_checks = {
+            int(k): dict(v) for k, v in pack_spec["format_checks"].items()
+        }
 
     if images:
         # Checked here rather than only in the loop: this runs before the MCP is spawned and
@@ -2334,6 +2800,11 @@ async def drive(
         scenario["images"] = {str(k): v for k, v in sorted(images.items())}
         if photo_folder:
             scenario["photo_folder"] = photo_folder
+        # WHICH FRAME DOOR THIS RUN USED, by the same argument as the block above. Two runs of
+        # one pack under the two seams classify intents differently, because only one of them
+        # has Camera Mode on. A run.json that cannot say which door it came through cannot be
+        # compared to the other one.
+        scenario["camera_mode"] = bool(_camera_mode)
     # X3's SUBTASK TABLE NEVER REACHED THE SCORER (found 2026-08-26, writing the
     # grooming pack). `score_coach_run` reads `scenario.get("subtasks")`, `scenario`
     # is built four lines up from the occasion and in_play alone, and nothing ever
@@ -2437,9 +2908,12 @@ async def drive(
                 cold=cold,
                 shop=shop,
                 shop_async=shop_async,
+                cards=cards,
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
+                camera_mode=_camera_mode,
+                format_checks=_format_checks,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,
@@ -2599,6 +3073,17 @@ def main() -> int:
         "turn — and 'off' forces the deflection arm.",
     )
     ap.add_argument(
+        "--cards",
+        choices=("default", "on", "off"),
+        default="default",
+        help="VISUAL CARD gate for the whole run. 'default' inherits "
+        "EURA_VISUAL_CARDS_ENABLED, which is OFF and unset on every dev machine — which is "
+        "why no wave has ever exercised a card path and every run reports outcome=flag_off. "
+        "'on' switches the surface on so the strip and its outcome tokens are real. Separate "
+        "from --shop on purpose: a card is a comprehension aid, a product is commerce, and "
+        "the two flags ship and roll back independently.",
+    )
+    ap.add_argument(
         "--shop-async",
         dest="shop_async",
         choices=("immediate", "deferred"),
@@ -2665,6 +3150,7 @@ def main() -> int:
                 args.onboarded,
                 args.shop,
                 args.shop_async,
+                args.cards,
                 args.verdict_photo,
                 args.photo_folder,
                 args.photo_turn,
