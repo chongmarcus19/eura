@@ -42,6 +42,7 @@ export function LoginVideoBackdrop() {
       applyMotionPreference,
     );
     const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (!mounted) return;
       if (state === "active" && !reduceMotionRef.current) player.play();
       else player.pause();
     });
@@ -50,7 +51,9 @@ export function LoginVideoBackdrop() {
       mounted = false;
       motionSubscription.remove();
       appStateSubscription.remove();
-      player.pause();
+      // useVideoPlayer owns the native player's lifecycle and disposes it when
+      // this component unmounts. Calling pause() here races that disposal and
+      // throws NativeSharedObjectNotFoundException during auth navigation.
     };
   }, [player]);
 
