@@ -191,3 +191,84 @@ async def test_two_refusals_on_the_verdict_path_report_as_a_refusal(monkeypatch)
     with pytest.raises(ReasonerError) as exc:
         await phases.call_verdict_llm("sys", "usr", b"x", model="gpt-4o")
     assert "declined the frame" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------------------------
+# The Anthropic twin — added for symmetry and, until now, never exercised
+# ---------------------------------------------------------------------------------------------
+class TestTheAnthropicRefusalPath:
+    """The OpenAI side was found by measurement; the Anthropic side was written to match it and
+    had no test.
+
+    That asymmetry is the bug's own shape repeating. If `stop_reason` is read wrong — wrong
+    attribute, wrong casing, wrong value — a refusal on the Anthropic route reports as
+    `returned non-JSON` and gets blamed on max_tokens, which is precisely the defect this file
+    exists to close, surviving on the provider nobody checked.
+
+    Thread B's model is overridable per call (#545/#549), so this route is one config change from
+    being the live one.
+    """
+
+    def _resp(self, stop_reason, text='{"observation": {"garments": []}}'):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            stop_reason=stop_reason,
+            content=[SimpleNamespace(type="text", text=text)],
+            usage=SimpleNamespace(input_tokens=10, output_tokens=20),
+        )
+
+    def _run(self, resp, monkeypatch):
+        """Drive `_verdict_via_anthropic` against a fake client, returning ("ok", text) or
+        ("refused", message)."""
+        import asyncio
+
+        from services.reasoner import phases
+        from services.reasoner.phases import ReasonerRefusal
+
+        class _Client:
+            def __init__(self, **kw):
+                self.messages = SimpleNamespaceMessages(resp)
+
+            async def close(self):
+                return None
+
+        class SimpleNamespaceMessages:
+            def __init__(self, r):
+                self._r = r
+
+            async def create(self, **kw):
+                return self._r
+
+        import anthropic
+
+        monkeypatch.setattr(anthropic, "AsyncAnthropic", _Client, raising=False)
+        try:
+            out = asyncio.run(phases._verdict_via_anthropic("sys", "usr", b"", "claude-sonnet-4-6"))
+            return "ok", out[0]
+        except ReasonerRefusal as exc:
+            return "refused", str(exc)
+
+    def test_a_refusal_stop_reason_raises_reasoner_refusal(self, monkeypatch):
+        kind, msg = self._run(self._resp("refusal", text=""), monkeypatch)
+        assert kind == "refused"
+        assert "declined the frame" in msg
+        assert "non-JSON" not in msg and "max_tokens" not in msg
+
+    def test_it_is_case_insensitive(self, monkeypatch):
+        """Providers have changed the casing of enum-ish strings before. The guard lowercases; if
+        that is dropped, the refusal goes back to arriving as empty text."""
+        kind, _ = self._run(self._resp("REFUSAL", text=""), monkeypatch)
+        assert kind == "refused"
+
+    def test_an_ordinary_stop_reason_is_untouched(self, monkeypatch):
+        kind, text = self._run(self._resp("end_turn"), monkeypatch)
+        assert kind == "ok" and "garments" in text
+
+    def test_an_unknown_or_missing_stop_reason_is_not_a_refusal(self, monkeypatch):
+        """Fails in the SAFE direction. An SDK that predates the value, or a shim that omits it,
+        must not start raising on every healthy call — that would take the whole Anthropic route
+        down rather than reporting one frame honestly."""
+        for sr in ("max_tokens", None, ""):
+            kind, _ = self._run(self._resp(sr), monkeypatch)
+            assert kind == "ok", f"stop_reason={sr!r} was treated as a refusal"

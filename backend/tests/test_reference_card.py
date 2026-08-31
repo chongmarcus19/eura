@@ -1018,3 +1018,77 @@ class TestAShopRecommendationIsExemptFromPhotoSuppression:
         from services.mart.reference_card import card_outcomes
 
         assert any(o["outcome"] == "user_photo_primary" for o in card_outcomes())
+
+
+# =================================================================================================
+# `note_suppressed` — the three declines that happen BEFORE the resolver runs
+# =================================================================================================
+class TestPreResolverSuppressionsAreRecorded:
+    """Three declines in `_maybe_reference_cards` return before `resolve_reference_cards` is ever
+    called, so for three rounds they produced an empty card strip with NO outcome attached — the
+    "three indistinguishable silences" this module's docstring exists to prevent.
+
+    `note_suppressed` is the fix and it had no test. That matters more than it looks: condition 16
+    is measured entirely off this channel, and a silently-broken recorder would report a clean
+    `user_photo_primary` count of ZERO on a wave where suppression fired 25 times. A zero from a
+    dark recorder reads exactly like a zero from a feature that never fired.
+    """
+
+    def _fresh(self):
+        from services.mart import reference_card as rc
+
+        rc._CARD_OUTCOMES.set([])
+        return rc
+
+    def test_each_of_the_three_outcomes_lands_on_the_channel(self):
+        rc = self._fresh()
+        rc.note_suppressed(rc.Outcome.SHOP_OWNS_SURFACE)
+        rc.note_suppressed(rc.Outcome.LOOK_FORBIDS_CLAIMS, "invalid_model_output")
+        rc.note_suppressed(rc.Outcome.USER_PHOTO_PRIMARY)
+        got = [row["outcome"] for row in rc.card_outcomes()]
+        assert got == [
+            "shop_owns_surface",
+            "look_forbids_claims",
+            "user_photo_primary",
+        ]
+
+    def test_the_reason_travels_with_the_outcome(self):
+        """`look_forbids_claims` is the one that carries state. Without the reason a reader knows a
+        card was withheld but not which of the four look failures withheld it, and those want
+        different fixes."""
+        rc = self._fresh()
+        rc.note_suppressed(rc.Outcome.LOOK_FORBIDS_CLAIMS, "invalid_model_output")
+        assert rc.card_outcomes()[0]["phrase"] == "invalid_model_output"
+
+    def test_it_works_with_no_resolver_context_at_all(self):
+        """THE WHOLE POINT: these callers never went through `resolve_reference_cards`, so the
+        contextvar is None rather than an empty list. `_log` gives such a caller its own list; if
+        that ever regressed to requiring a resolver-initialised list, all three suppressions would
+        record nothing and the failure would be silent."""
+        from services.mart import reference_card as rc
+
+        rc._CARD_OUTCOMES.set(None)
+        rc.note_suppressed(rc.Outcome.USER_PHOTO_PRIMARY)
+        assert [r["outcome"] for r in rc.card_outcomes()] == ["user_photo_primary"]
+
+    def test_the_three_constants_are_the_strings_the_scorer_counts(self):
+        """The harness aggregates `card_gate_outcomes` by these exact strings. Renaming a constant
+        without renaming the scorer's key is a silent zero, so the values are pinned here rather
+        than only referenced through the enum."""
+        rc = self._fresh()
+        assert rc.Outcome.SHOP_OWNS_SURFACE == "shop_owns_surface"
+        assert rc.Outcome.LOOK_FORBIDS_CLAIMS == "look_forbids_claims"
+        assert rc.Outcome.USER_PHOTO_PRIMARY == "user_photo_primary"
+
+    def test_every_pre_resolver_decline_in_the_handler_records_one(self):
+        """Source-level, because the defect was a MISSING call and no behavioural test can see a
+        decline that was never instrumented. Three early returns, three `note_suppressed` calls."""
+        import inspect
+
+        from controller.handlers.chat_handlers import ChatHandlersMixin
+
+        src = inspect.getsource(ChatHandlersMixin._maybe_reference_cards)
+        assert src.count("note_suppressed(") == 3, (
+            "a pre-resolver decline was added or removed without its outcome; the card strip goes "
+            "back to being empty for no stated reason"
+        )
