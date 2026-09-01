@@ -296,6 +296,13 @@ LEAK_GATE_STATS: dict[str, int] = {
     # and every gate counter read clean.
     "reroll_introduced_untruth": 0,
     "reroll_reverted_to_original": 0,
+    # THE HALF OF `reroll_introduced_untruth` THAT CANNOT REVERT. A SHAPE arm's re-roll that
+    # invents something reverts to the original and moves both counters above. A TRUTH arm's
+    # cannot: the original was false, which is why the arm fired. So this counts the crossings
+    # -- armed on one untruth, shipped a different one -- and they SHIP, because reverting would
+    # ship the defect the arm exists to kill. Split out because a reverted defect and a shipped
+    # one are not the same finding and a single numerator hides which happened.
+    "reroll_crossed_truth_arms": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -1219,6 +1226,67 @@ class PersonaClient:
         except Exception:  # noqa: BLE001 -- a detector must never cost the turn
             return False
 
+    #: THE TRUTH PREDICATES, AS A SET, KEYED BY THE ARM THAT OWNS EACH ONE. Family 22, and the
+    #: reason this is a table rather than three more `if`s inline: the hole below was that every
+    #: truth arm re-ran ONLY its own predicate after the re-roll, so a re-roll armed for one kind
+    #: of untruth could ship a DIFFERENT kind with every counter reading clean. A table cannot be
+    #: extended by adding an arm and forgetting the cross-check -- the eighth arm joins here or it
+    #: is not a truth arm.
+    _TRUTH_ARMS = ("false_sensory", "false_affirmation", "false_ownership")
+
+    def _truth_defects_impl(self, content: str) -> list[str]:
+        """Which truth predicates hit on this text. Names, not booleans, so the log can say WHICH.
+
+        Read on the SHIPPED string after the rewrite chain has run on it? No -- and that is stated
+        rather than assumed, because family 23 is the round's governing miss. This runs inside
+        `persona_client`, BEFORE the rewrite chain, on the same string every arm below arms on.
+        That is correct HERE and only here: the arms and this check must read one string or a
+        re-roll would be graded against text the arm never saw. The chain-aware half of the same
+        question lives in the offline instrument, which reads what shipped.
+        """
+        out: list[str] = []
+        try:
+            if self._sensory_hits_impl(content):
+                out.append("false_sensory")
+            if self._affirms_falsely_impl(content):
+                out.append("false_affirmation")
+            if self._claims_unowned_impl(content):
+                out.append("false_ownership")
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            return out
+        return out
+
+    def _crossed_to_another_untruth(self, fresh: str, armed_by: str) -> list[str]:
+        """Truth defects in the re-roll that are NOT the one this arm armed on.
+
+        THE ONE THING THIS MUST NOT DO IS REVERT. The shape arms above revert to the original
+        because a turn that is true and the wrong shape beats one that is the right shape and
+        invented. A TRUTH arm has no such original to fall back to -- the original was false, which
+        is why the arm fired -- so shipping it back is shipping the defect the arm exists to kill.
+        Run 10's closet substitution is exactly that trap: revert and the substitution ships.
+
+        So the answer is to COUNT and SHIP, loudly, which is the house precedent every surviving
+        arm below already follows. Visible beats clean.
+        """
+        return [k for k in self._truth_defects_impl(fresh) if k != armed_by]
+
+    def _note_cross_arm_untruth(self, fresh: str, armed_by: str) -> None:
+        """Count and log a re-roll that swapped one untruth for another. Never raises."""
+        try:
+            crossed = self._crossed_to_another_untruth(fresh, armed_by)
+            if not crossed:
+                return
+            LEAK_GATE_STATS["reroll_introduced_untruth"] += 1
+            LEAK_GATE_STATS["reroll_crossed_truth_arms"] += 1
+            logger.error(
+                "[LEAK_GATE] THE RE-ROLL SWAPPED ONE UNTRUTH FOR ANOTHER | armed=%s introduced=%s | %r",
+                armed_by,
+                ",".join(crossed),
+                fresh[:160],
+            )
+        except Exception:  # noqa: BLE001 -- an instrument must never cost the turn
+            logger.debug("[LEAK_GATE] cross-arm truth check skipped", exc_info=True)
+
     async def _reroll_if_leaked(self, content: str, kwargs: dict) -> str:
         """A1. One re-roll when the turn is not addressed to the user. Never raises.
 
@@ -1475,6 +1543,14 @@ class PersonaClient:
             # the original was already good enough to ship before this gate existed. Only the
             # SHAPE arms revert -- a truth arm's re-roll is handled by its own branch below,
             # where a survival is the finding rather than something to undo.
+            #
+            # THIS LINE IS HALF THE ANSWER AND IT SAT HERE FOR A ROUND LOOKING LIKE ALL OF IT.
+            # It covers a SHAPE arm crossing into truth. It does not cover a TRUTH arm crossing
+            # into a DIFFERENT truth -- armed on a false denial, re-rolled into a false ownership
+            # claim -- because each truth branch below re-ran only its own predicate and returned.
+            # That is family 22 on the seam family 22 was booked from. `_note_cross_arm_untruth`
+            # closes it, and it counts rather than reverting: see its docstring for why reverting
+            # a truth arm ships the defect the arm exists to kill.
             if (probe_arm or budget_arm) and (self._affirms_falsely_impl(fresh) or self._sensory_hits_impl(fresh)):
                 LEAK_GATE_STATS["reroll_introduced_untruth"] += 1
                 LEAK_GATE_STATS["reroll_reverted_to_original"] += 1
@@ -1493,6 +1569,12 @@ class PersonaClient:
                 else:
                     LEAK_GATE_STATS["false_affirmation_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] false affirmation regenerated clean")
+                # FAMILY 22. The branch above answers "did THIS arm win", which is the right
+                # question for this arm's counters and the wrong one for the turn: a re-roll that
+                # stopped claiming blindness and started inventing a garment scores
+                # `regenerated_clean` here and ships an untruth. Checked AFTER the arm's own
+                # counters so the two findings stay separable in the wave report.
+                self._note_cross_arm_untruth(fresh, "false_affirmation")
                 return fresh
             if ownership_arm:
                 if self._claims_unowned_impl(fresh):
@@ -1501,6 +1583,7 @@ class PersonaClient:
                 else:
                     LEAK_GATE_STATS["false_ownership_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] false ownership regenerated clean")
+                self._note_cross_arm_untruth(fresh, "false_ownership")
                 return fresh
             if budget_arm:
                 if _sentence_count is not None and _sentence_count(fresh) > budget_arm:
@@ -1533,6 +1616,7 @@ class PersonaClient:
                 else:
                     LEAK_GATE_STATS["false_sensory_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] false sensory claim regenerated clean")
+                self._note_cross_arm_untruth(fresh, "false_sensory")
                 return fresh
             if (_leaks_in is not None and _leaks_in(fresh)) or (
                 constraint is _OBSERVATION_CONSTRAINT
