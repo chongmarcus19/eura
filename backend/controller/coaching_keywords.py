@@ -1282,9 +1282,22 @@ def is_anaphoric_followup(text: str) -> bool:
 # `_maybe_adjust_prior_query`), so this list is no longer the only floor; it is widened anyway to
 # keep `is_shop_adjustment` in step with what the builder can act on, which its docstring says is
 # deliberate. Two lists for one concept is the underlying defect; matching them is the mitigation.
+#
+# TWO OF US FIXED THIS FROM THE SAME PRODUCTION SESSION, on two branches, and the rebase is where
+# they met. `main`'s version is the one kept: it pairs the widened list with the builder-side
+# fallback to `_parse_shop_budget`, which the other did not have, and a list that matches more
+# than the builder can act on is the safer half of that pair to be wrong on.
+#
+# WHAT THE OTHER ONE HAD THAT THIS DID NOT, and it is kept: "up to 40" and "40 bucks or less".
+# Its stricter shape — a comparative had to be followed by a DIGIT — is deliberately NOT kept.
+# The argument for it was that a bare number is a size or a waist as often as a price, but this
+# list already matches a bare "under" and a bare "cheaper", so the digit anchor would have been
+# strict about three phrasings and permissive about ten.
 ADJ_BUDGET_RE = re.compile(
     r"\b(?:cheap(?:er)?(?:\s+than)?|less\s+expensive|less\s+than|more\s+affordable|budget"
-    r"|no\s+more\s+than|at\s+most|keep\s+it\s+under|under|below|lower|max)\b",
+    r"|no\s+more\s+than|at\s+most|keep\s+it\s+under|under|below|lower|max)\b"
+    r"|\bup\s+to\s+\$?\d"
+    r"|\$?\d+\s*(?:bucks|dollars)?\s+or\s+less\b",
     re.IGNORECASE,
 )
 # General re-search: "show me more", "other options", "what else", "anything different".
