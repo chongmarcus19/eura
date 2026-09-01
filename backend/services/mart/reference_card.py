@@ -321,6 +321,13 @@ _POLYSEMOUS_GARMENTS: frozenset[str] = frozenset(
 # cost on the coaching path for a decision this local, and the frame is the whole signal —
 # "a navy suit WORKS here" and "lace up boots AND a chore coat" both survive because `works`
 # and `and` are not in this set.
+#: What an infinitive's object starts with. Used only by the `to <polysemous>` test in
+#: `_used_as_a_verb`, and deliberately determiners only: a bare noun after `to` ("switch to
+#: boots") is a prepositional phrase and its head is a garment.
+_OBJECT_DETERMINERS: frozenset[str] = frozenset(
+    {"the", "it", "them", "this", "that", "these", "those", "your", "his", "her", "a", "an", "one"}
+)
+
 _VERB_OBJECT_MARKER: frozenset[str] = frozenset(
     {
         "you",
@@ -402,6 +409,18 @@ def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
         if prev in _SUBJECT_PRONOUNS or (
             (prev in GARMENT_NOUNS or prev_singular in GARMENT_NOUNS) and prev not in _MODIFIER_STOP
         ):
+            return True
+    # AN INFINITIVE WITH AN OBJECT BEHIND IT. "a leather belt in tan to TIE the loafers together"
+    # is the sentence that made `tie` unsafe to add to the vocabulary at all, and it is the reason
+    # `tie` was missing from it: without this the card path would have sold him a necktie out of a
+    # clause about a belt.
+    #
+    # BOTH HALVES ARE REQUIRED, and the second is what keeps "switch TO BOOTS" a boot: `to` before
+    # a polysemous word is an infinitive marker only when a noun phrase follows it. "to tie THE
+    # loafers" takes an object; "to boots" does not.
+    if head > 0 and toks[head - 1].lower() == "to":
+        nxt = toks[head + 1].lower() if head + 1 < len(toks) else ""
+        if nxt in _OBJECT_DETERMINERS:
             return True
     if head + 1 >= len(toks) or toks[head + 1].lower() not in _VERB_OBJECT_MARKER:
         return False
@@ -1312,6 +1331,28 @@ def extract_garments(response_text: str) -> list[str]:
         for t in _token_span(m):
             suppressed.setdefault(t, "already_owned")
 
+    # OWNERSHIP IS A FACT ABOUT THE GARMENT, NOT ABOUT THE WORD'S POSITION. Every suppression
+    # above marks TOKEN SPANS, so a garment she names twice in one turn is suppressed on the
+    # mention that carried the cue and free on the other one. Measured twice in the archive, both
+    # on `own_then_buy`, and both shipped a buy-card under a sentence saying he already owns it:
+    #
+    #   "You do. The white oxford I flagged is in your wardrobe. Blazer, grey trousers, WHITE
+    #    OXFORD, brown loafers."          -> already_owned on the first, CARDED on the recap list
+    #   "You've already got the outfit. Blazer, trousers, loafers, WHITE OXFORD."
+    #                                     -> the cue governs "the outfit"; the list is its own span
+    #
+    # So ownership is promoted to the whole turn: a garment marked owned ANYWHERE in the text is
+    # owned EVERYWHERE in it. Only ownership is promoted -- a negation is genuinely local ("not
+    # the black boots, the brown ones"), and promoting that would suppress the piece she is
+    # actually recommending.
+    _owned_words = {
+        toks[t].lower().rstrip("s") for t, why in suppressed.items() if why == "already_owned" and t < len(toks)
+    }
+    if _owned_words:
+        for idx, tok in enumerate(toks):
+            if tok.lower().rstrip("s") in _owned_words:
+                suppressed.setdefault(idx, "already_owned")
+
     out: list[str] = []
     heads: list[int] = []
     seen: set[str] = set()
@@ -1643,9 +1684,13 @@ def note_suppressed(outcome: str, reason: str = "") -> None:
 #: WHAT KEEPS IT NARROW is the totality word. "You've got a watch on already" has the ownership
 #: predicate and no totality, so it stays a per-garment observation and still cards -- which is the
 #: measurement that matters, because over-firing here suppresses legitimate commerce.
+#: `the outfit` JOINED THE TOTALITY LIST, and the omission cost a measured card. `the whole \w+`
+#: was here and matched "the whole thing"; the far more common way she says it -- "You've already
+#: got THE OUTFIT. Blazer, trousers, loafers, white oxford." -- matched nothing, so B1 passed and
+#: the recap list behind it carded the oxford he had just been told he owns.
 _TOTALITY = (
     r"(?:nothing|not\s+a\s+thing|all|everything|every\s+piece|same|exactly|just|only"
-    r"|the\s+pieces|the\s+whole\s+\w+|anything\s+else)"
+    r"|the\s+pieces|the\s+whole\s+\w+|the\s+(?:outfit|fit|look)|anything\s+else)"
 )
 _OWNERSHIP = (
     r"(?:you\s+(?:already\s+)?(?:own|have|wear)|you(?:'ve|\s+have)\s+(?:already\s+)?got"
