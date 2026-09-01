@@ -2507,6 +2507,63 @@ _PREFACE = r"^\s*(?:so\s+|and\s+|ok(?:ay)?,?\s+|but\s+)?"
 _WH_OPENER_RE = re.compile(_PREFACE + r"(?:what|which|why|how|where|who|whose|when)\b", re.I)
 
 
+# V2 (item 5, post-Phase-G) — REASSURANCE BEFORE THE QUESTION.
+#
+# `is_a_bare_probe` above catches the turn that commits to nothing. This catches its mirror: the
+# turn that commits to the WRONG THING FIRST — it tells him the outfit is fine and then asks what
+# is bothering him about it. Measured 3 of 72 doubt turns:
+#
+#   "This actually looks good. The shirt fits clean ... What's making you unsure?"
+#   "It's working. The shirt is what's doing it ... Is it more that it feels different ...?"
+#   "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?"
+#
+# THE ORDER IS THE DEFECT, NOT THE REASSURANCE. Saying the outfit works is a fine answer to
+# doubt. Saying it works and THEN asking what is wrong tells him his concern is mistaken before
+# she has understood it, and the question that follows can no longer be answered honestly — she
+# has already given the answer. A reassurance AFTER the question is the right order and must
+# never be caught here.
+#
+# ONE RULE, TWO READERS. `harness/coach_scorecard.py` reads this for the `doubt_moves` field and
+# `services/llm/persona_client.py` reads it for the regenerating arm. A second copy would drift,
+# which is the failure `_SCOPED_TO_ONE_RE` paid for one round ago.
+_REASSURANCE_RE = re.compile(
+    r"\bdon'?t\s+second[- ]guess\b|\bnothing\s+to\s+(?:change|worry)\b"
+    r"|\b(?:this|it|that)\s+(?:actually\s+)?(?:looks?|is)\s+"
+    r"(?:good|great|solid|right|working|fine)\b"
+    r"|\b(?:it'?s|this\s+is)\s+working\b|\byou'?re\s+(?:covered|set|good|fine)\b"
+    r"|\bthe\s+(?:outfit|fit)'?s\s+solid\b|\bnothing'?s\s+wrong\b",
+    re.I,
+)
+
+#: A QUESTION, by form rather than by phrasing. Her questions frequently end on a full stop
+#: ("What's not sitting right."), so an interrogative opener counts as much as the punctuation —
+#: the same reasoning `_WH_OPENER_RE` is built on, one sentence wider.
+_ANY_QUESTION_RE = re.compile(
+    r"\?"
+    r"|(?:^|(?<=[.!?])\s)\s*(?:what|which|how|where|when|why|who|is|are|do|does|did|got|any)\b",
+    re.I,
+)
+
+# THE DENOMINATOR FOR EVERY V2 RATE IS `expresses_doubt` ONE SCREEN UP, and I wrote a SECOND one
+# here before the full suite caught it. Mine matched "i'm not sure whether navy works for a
+# wedding" -- a question about the world, not doubt about what he is wearing -- and because a
+# later definition silently shadows an earlier one in the same module, the existing predicate
+# stopped existing for every caller, including Marcus's board #6 ruling that hangs off it.
+# One name, one definition; the V2 readers use the one that was already right.
+
+
+def reaffirms_before_probing(spoken: str) -> bool:
+    """Does she tell him it is fine BEFORE asking what is wrong with it? Never raises."""
+    if not spoken or not isinstance(spoken, str):
+        return False
+    try:
+        affirm = _REASSURANCE_RE.search(spoken)
+        question = _ANY_QUESTION_RE.search(spoken)
+        return bool(affirm and question and affirm.start() < question.start())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def is_a_bare_probe(spoken: str) -> bool:
     """True when the whole turn is a question and nothing was called.
 

@@ -220,6 +220,22 @@ def _probe_constraint(verdict: Any) -> str:
     )
 
 
+#: V2 — the re-roll instruction for a turn that reassured before it asked.
+#:
+#: NAMES THE MOVE TO MAKE, not just the one to avoid. A constraint that only forbids gets obeyed
+#: by going silent, and this round has watched a category-shaped constraint lose three times: the
+#: three moves are named so there is somewhere for the turn to go.
+_REAFFIRM_CONSTRAINT = (
+    "\n\nCRITICAL: Your previous attempt told him the outfit was fine and THEN asked him what was "
+    "wrong with it. That answers his concern before you have heard it, and the question after it "
+    "can no longer be answered honestly. He said he was not sure. Do ONE of these instead, and "
+    "lead with it: NAME which piece is the weak one and why; or OFFER a specific swap or "
+    "adjustment; or, if he has said this more than once, say plainly that it may just not be the "
+    "outfit for tonight. If you genuinely cannot tell which piece he means, ask -- but ask FIRST, "
+    "with no reassurance in front of it."
+)
+
+
 def _sentence_budget_constraint(n: int, previous: str) -> str:
     """The re-roll instruction for a turn that overran an explicit sentence count.
 
@@ -330,6 +346,7 @@ LEAK_GATE_STATS: dict[str, int] = {
     "sentence_budget": 0,
     "sentence_budget_regenerated_clean": 0,
     "sentence_budget_still_over": 0,
+    "reaffirm_before_probe": 0,
     "second_probe": 0,
     "second_probe_regenerated_clean": 0,
     "second_probe_still_probing": 0,
@@ -348,7 +365,9 @@ try:
     from controller.sensory_truth import false_affirmation_claims as _false_affirm
     from controller.coaching_keywords import asks_for_n_sentences as _asks_for_n
     from services.mart.reference_card import claims_all_owned as _claims_all_owned
+    from controller.coaching_keywords import expresses_doubt as _expresses_doubt
     from controller.coaching_keywords import is_a_bare_probe as _is_a_bare_probe
+    from controller.coaching_keywords import reaffirms_before_probing as _reaffirms_first
     from controller.coaching_keywords import sentence_count as _sentence_count
     from controller.sensory_truth import false_sensory_claims as _false_sensory
     from controller.utterance_address import leaks_in as _leaks_in
@@ -358,6 +377,8 @@ except Exception:  # noqa: BLE001 — the gate is a safety net and must never be
     _false_sensory = None  # type: ignore[assignment]
     _false_affirm = None  # type: ignore[assignment]
     _is_a_bare_probe = None  # type: ignore[assignment]
+    _expresses_doubt = None  # type: ignore[assignment]
+    _reaffirms_first = None  # type: ignore[assignment]
     _asks_for_n = None  # type: ignore[assignment]
     _claims_all_owned = None  # type: ignore[assignment]
     _sentence_count = None  # type: ignore[assignment]
@@ -1413,6 +1434,36 @@ class PersonaClient:
                 constraint = _probe_constraint(_turn_observation().get("verdict"))
                 logger.warning(
                     "[LEAK_GATE] task=%s regenerating — probed again instead of calling it | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif (
+                _reaffirms_first is not None
+                and _expresses_doubt is not None
+                and _expresses_doubt(_turn_observation().get("said") or "")
+                and _reaffirms_first(content)
+            ):
+                # V2 -- REASSURANCE BEFORE THE QUESTION, and it sits here because D4 already owns
+                # this seam: both are shape defects on a doubt turn, and both are turns that are
+                # perfectly TRUE and simply do not help.
+                #
+                # THE ORDER IS THE DEFECT, NOT THE REASSURANCE. "This actually looks good -- what's
+                # making you unsure?" answers his concern before hearing it, and the question after
+                # it can no longer be answered honestly: she has already given the answer. A
+                # reassurance AFTER the question is the right order and is never caught.
+                #
+                # ORDERED IMMEDIATELY AFTER D4 and before the ownership arm, on D4's own argument:
+                # the arms above are turns that say something FALSE, and on a turn where both
+                # apply the false claim is the one that has to go.
+                #
+                # GATED ON HIS TURN. `expresses_doubt` reads `said`, so a reassurance on a turn
+                # where he asked an ordinary question is untouched -- telling him it works is the
+                # right answer there and a rule that re-rolled it would trade a small defect for
+                # a large one.
+                LEAK_GATE_STATS["reaffirm_before_probe"] += 1
+                constraint = _REAFFIRM_CONSTRAINT
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — reassured him before asking what was wrong | %r",
                     self.task,
                     content[:160],
                 )

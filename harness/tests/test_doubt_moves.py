@@ -17,15 +17,23 @@ three distinct classes and exactly one reached two. The third move is absent, no
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 
+# `controller` lives under backend/, which the harness does not put on the path by default --
+# `coach_scorecard` adds it at its own entry and that is the only place allowed to. This test
+# reads the SHARED predicate, so it needs the same path the scorecard gets at runtime.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+
+from controller.coaching_keywords import reaffirms_before_probing
 from harness.coach_scorecard import (
     NAMES_THE_AXIS,
     OFFERS_AN_ALTERNATIVE,
     RELEASES_THE_OUTFIT,
     UNCLASSIFIED,
     classify_doubt_move,
-    reaffirms_before_probing,
 )
 
 
@@ -108,9 +116,7 @@ class TestTheEscalationOrder:
     def test_a_move_followed_by_a_question_is_not_a_probe(self):
         """`probe_only` is a split of the UNCLASSIFIED remainder. A turn that escalated and then
         asked something is an escalation with a question after it."""
-        move, probe = classify_doubt_move(
-            "Swap the tee for something more fitted. What else do you have up top?"
-        )
+        move, probe = classify_doubt_move("Swap the tee for something more fitted. What else do you have up top?")
         assert move == OFFERS_AN_ALTERNATIVE
         assert not probe
 
@@ -142,9 +148,7 @@ class TestReaffirmBeforeProbe:
         assert not reaffirms_before_probing(line)
 
     def test_a_reaffirmation_with_no_probe_is_not_the_defect(self):
-        assert not reaffirms_before_probing(
-            "It's working. The shirt is what's doing it."
-        )
+        assert not reaffirms_before_probing("It's working. The shirt is what's doing it.")
 
     @pytest.mark.parametrize("bad", [None, "", 7, []])
     def test_it_never_raises(self, bad):
