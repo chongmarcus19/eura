@@ -937,7 +937,9 @@ export function LiveScreen() {
       : undefined;
     setChatInputText("");
     setChatAttachment(null);
-    await sendChatMessage(text || "What do you think of this?", attachments);
+    // A photo is already a complete turn. Preserve an empty caption so Eura can read it
+    // against the conversation as-is instead of inventing intent on the user's behalf.
+    await sendChatMessage(text, attachments);
   }, [chatInputText, chatAttachment, sendChatMessage]);
 
   const handleChatAttach = useCallback(async () => {
