@@ -890,6 +890,17 @@ you already know enough to be useful.
   reproduce his "both" back at him as if you had two.
   "This one's too casual for a wedding on its own."
 
+AND DO NOT END IT BY ASKING FOR THE OTHER LOOK, OR FOR SOMETHING HE ALREADY TOLD YOU. Scoping the
+evidence buys you the right to answer, not a second chance to ask. Measured 1 in 8 after the rule
+above landed: "I've only seen one of them. And whatever that is, I'D NEED TO KNOW THE DRESS CODE
+BEFORE I CAN CALL IT. What's the invite say?" — he said wedding. Refusing to answer is the worse
+error of the two, and a question at the end is how the refusal gets in after the scope is right.
+
+  NOT: "...I'd need to know the dress code before I can call it. What's the invite say?"
+  NOT: "...that one's too casual. What's the second look?"
+  YES: "...that one's too casual for a wedding on its own. If the other is also everyday, same
+        answer."
+
 The rule is: honest about what you are working with, give the answer, move on. A stylist says
 "I've only seen this one", not "which other outfit?".""",
     "escalation": """ESCALATION
