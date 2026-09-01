@@ -117,6 +117,14 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "went dark, and this row is what stops it becoming the next built-but-not-routed "
         "instrument.",
     ),
+    "accessory_registers": (
+        (PHOTO, TEXT),
+        "V1 (item 5) -- the three-way register split. Pure-harness like `addressing`, so it has "
+        "no import swallow to go dark behind, and registered for the same reason that one is: a "
+        "new instrument that never joins this table is how the last two stayed invisible. TEXT "
+        "as well as PHOTO, because an accessory suggestion needs no photo -- and a text run "
+        "reporting all three registers at zero is a measurement, not an absence.",
+    ),
 }
 
 #: A5b (2026-08-29) — `scope_exceeded` is a NEW SUB-FIELD of `coverage`, not a new scorecard
@@ -390,12 +398,34 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # Stage 0.6. Same argument as the row above it, one round later: the four runs carrying
         # this defect were indexed CLEAN ON EVERY GATE, so a count that lands only in the JSON
         # changes nothing about what a reader concludes.
+        # V1. Same argument as the two rows above it: the count that decides the item cannot
+        # land only in the JSON, and the DENOMINATOR renders with it because a zero over no
+        # accessory suggestions at all is this item's falsifier rather than its pass.
+        "accessory_registers": (
+            {
+                "spoken_turns": 6,
+                "required_correction": 1,
+                "optional_add": 2,
+                "no_change": 3,
+                "no_change_contradictions": 1,
+                "contradiction_detail": [
+                    {"n": 3, "line": "Add a watch and you're there."}
+                ],
+            },
+            "accessory register",
+        ),
         "unscoped_comparatives": (
             {
                 "spoken_turns": 5,
                 "one_look_turns": 3,
                 "count": 1,
-                "detail": [{"n": 2, "frames_read": 1, "line": "Both are too casual for a wedding."}],
+                "detail": [
+                    {
+                        "n": 2,
+                        "frames_read": 1,
+                        "line": "Both are too casual for a wedding.",
+                    }
+                ],
             },
             "one-look verdict",
         ),

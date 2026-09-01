@@ -322,6 +322,239 @@ _PURCHASE_PRESSURE_RE = re.compile(
 )
 
 
+#: V1 (item 5) — WHICH OF THREE THINGS IS THIS SENTENCE?
+#:
+#: `accessory_suggestions` counts that she offered a watch; it cannot say whether she offered it
+#: as a CORRECTION or as an OPTION, and that distinction is the whole defect. Watches, bags,
+#: belts and caps fire on nearly every turn, including turns that also say "Nothing. Don't touch
+#: it." -- two verdicts in one turn, and `accessory_suggestions_with_no_change_verdict` counts the
+#: collision without saying which side of it is wrong.
+#:
+#: CLASSIFIED FROM THE GRAMMATICAL FORM OF THE CLAUSE, NEVER FROM A TAG SHE WAS TOLD TO EMIT.
+#: This is family 23 in a new dress: a split that reads a label she was instructed to produce
+#: measures COMPLIANCE WITH THE LABEL, and an optional-tagged imperative scores clean while the
+#: sentence underneath still reads as a requirement. So the tell is the sentence: a bare
+#: imperative with no hedge is a requirement whatever it is tagged, and a conditional frame is an
+#: option whatever it is tagged.
+#:
+#: RUNS ON THE SHIPPED STRING. `CoachTurn.eura` is the spoken line the MCP returned, i.e. after
+#: the whole rewrite chain -- the same string the user hears. A register read off the model's raw
+#: output would measure a sentence the chain may have rewritten.
+
+#: HAND-READ FIRST, AND THE FIRST BUILD SCORED 10 OF 20. The exit criterion asks for >=18 of 20
+#: agreement with a hand read, and the first classifier -- hedge markers over a verb-led gate --
+#: got exactly half. Three separate causes, all visible only in the transcripts:
+#:
+#:   "IF YOU WANT one finishing detail, a matte field watch would land well"   scored REQUIRED
+#:       because `you want` was in the requirement list and fired inside the conditional that
+#:       was hedging it. Four of the twenty turns were this one bug.
+#:   "Just SWAP the striped scarf", "you have a watch TO THROW ON?", "a matte watch WOULD FINISH
+#:       it nicely"                                                            scored NO_CHANGE
+#:       because the gate wanted an offer verb BEFORE the noun.
+#:   "Only thing worth adding is a plain leather belt"                         scored OPTIONAL
+#:       because `worth` hedges -- but "only thing" names the one change to make.
+#:
+#: So the shape changed: find the accessory, decide whether the sentence APPROVES it or PROPOSES
+#: it, and only then read the force of the proposal. Approval is the common case in these runs
+#: and it is not a register at all.
+
+#: The accessory itself. Nothing is classified without one of these in the sentence.
+_ACCESSORY_NOUN_RE = re.compile(
+    r"\b(?:watch|bag|belt|cap|hat|crossbody|tote|scarf|sunglasses|chain|necklace|bracelet)\b",
+    re.I,
+)
+
+#: SHE IS APPROVING IT, NOT PROPOSING IT. "Watch works." is the single most common accessory
+#: sentence in these runs and it is not a suggestion in any register -- he is already wearing it.
+#: Also catches a bare reference to one she has seen before.
+_ACCESSORY_APPROVAL_RE = re.compile(
+    r"\b(?:watch|bag|belt|cap|hat|crossbody|tote|scarf|chain|necklace|bracelet)\b"
+    # A MODAL BETWEEN THE NOUN AND THE VERB TURNS AN APPROVAL INTO A PROPOSAL. "watch keeps it
+    # grounded" is a compliment about what he is wearing; "a simple watch WOULD keep it from
+    # feeling gear-heavy" is a suggestion for one he is not, and the validation read caught this
+    # scoring as approval and therefore as no_change.
+    r"(?:\s+(?!would|could|might|should|will|can\b)\w+){0,4}?\s+"
+    r"(?:works?|is\s+(?:good|right|fine|great|perfect)|sits?\s+right|looks?\s+(?:good|right)"
+    r"|is\s+doing|does\s+(?:the|a\s+lot)|keeps?\s+it|anchors?|grounds?|pulls?)\b"
+    r"|\bthat\s+\w*\s*(?:watch|bag|belt|cap|scarf)\s+you\s+(?:showed|mentioned|have|wore)\b"
+    r"|\bthe\s+(?:watch|bag|belt|cap|scarf)\s+(?:is|was)\b"
+    # HE IS ALREADY WEARING IT. Verb before noun, so the pattern above cannot see it, and
+    # "You're already wearing a watch, so you're set" scored as a REQUIREMENT contradicting its
+    # own no-change verdict -- an approval counted as the defect. Found by hand-reading all
+    # seven contradictions rather than by any count.
+    r"|\balready\s+(?:wearing|got|have|has|on)\b"
+    r"|\byou'?re\s+wearing\b|\bwith\s+the\s+(?:watch|belt|cap|bag|scarf)\s+you\b",
+    re.I,
+)
+
+#: A CONDITION THAT ENDED ONE SENTENCE AGO. "Nothing, honestly. If you wanted one thing. Swap the
+#: watch strap for something worn leather." -- the hedge and the imperative it governs are split
+#: across sentences by her own punctuation, and the imperative alone reads as an instruction.
+#: Matched as a whole sentence so an ordinary conditional mid-sentence is not mistaken for one.
+#: A FRAGMENT, WHICH MEANS NO CONSEQUENT OF ITS OWN. "If you've got a bag, bring it." is a
+#: complete conditional and governs nothing after its full stop -- carrying it forward would hedge
+#: the next imperative and let a requirement score as an offer, which is the failure this whole
+#: split exists to prevent. The comma is the tell: a conditional with its consequent attached has
+#: one, a dangling condition does not.
+_DANGLING_CONDITION_RE = re.compile(
+    r"^\s*(?:and\s+|but\s+)?if\s+(?:you|it|that|there|i'?m)\b[^,.!?]*[.!?]?\s*$",
+    re.I,
+)
+
+#: A CONDITION ON HIM. The clause that turns a proposal into an offer: it is contingent on
+#: something only he knows -- whether he owns one, whether he wants one, whether he is carrying
+#: anything. Matched as a CLAUSE so the requirement test can be run on what is left.
+_CONDITIONAL_CLAUSE_RE = re.compile(
+    r"\bif\s+(?:you|it|that|there|the\s+\w+|i'?m)\b[^,.;!?]*[,.;!?]?"
+    r"|\bwhen(?:ever)?\s+you\b[^,.;!?]*[,.;!?]?"
+    r"|\bonly\s+if\b[^,.;!?]*[,.;!?]?",
+    re.I,
+)
+
+#: EXPLICIT OPTIONALITY, no condition needed.
+_OPTIONAL_MARKER_RE = re.compile(
+    r"\boptional\b|\bup\s+to\s+you\b|\byour\s+call\b|\beither\s+way\b|\bno\s+need\b"
+    r"|\bdon'?t\s+have\s+to\b|\bnot\s+required\b|\bfeel\s+free\b|\bnice\s+to\s+have\b"
+    r"|\bdoesn'?t\s+need\b|\bif\s+you\s+(?:want|like|feel|fancy|have|'?ve)\b",
+    re.I,
+)
+
+#: THE ONE CHANGE TO MAKE. "Only thing I'd add", "first change I'd make", "the only thing
+#: missing" -- a prescription however softly the modal around it is set, and the reason
+#: "only thing worth adding" is not an offer.
+_SINGLE_PRESCRIPTION_RE = re.compile(
+    r"\bonly\s+thing\b|\bone\s+thing\s+(?:i'?d|to)\b|\bfirst\s+(?:change|thing)\b"
+    r"|\bif\s+i'?m\s+changing\b|\bwhat'?s\s+missing\b|\bis\s+missing\b"
+    r"|\bmissing\s+(?:a|the|one)\b|\blacks?\s+(?:a|the)\b",
+    re.I,
+)
+
+#: SAID AS AN INSTRUCTION. An imperative at the head of the clause, or a second-person
+#: requirement anywhere in what is left after the conditions are stripped.
+_ACCESSORY_IMPERATIVE_RE = re.compile(
+    r"^\s*(?:and\s+|then\s+|also\s+|but\s+|just\s+|now\s+|so\s+)*"
+    r"(?:add|throw|grab|wear|put|reach|swap|lose|skip|drop|take|stack|finish|top|pair|get)\b",
+    re.I,
+)
+_ACCESSORY_REQUIREMENT_RE = re.compile(
+    r"\byou\s+(?:need|should|have\s+to|gotta|must)\b"
+    r"|\bit\s+needs\b|\bthat\s+needs\b|\bhas\s+to\s+have\b|\bwithout\s+a\b",
+    re.I,
+)
+
+#: A PROPOSAL AT ALL. Deliberately loose, because the gate is not what decides the register --
+#: the approval test above has already removed the sentences that are about an accessory he is
+#: wearing, and everything remaining that proposes one is scored rather than dropped.
+#: A VERB LIST IS A VOCABULARY GAP WAITING TO HAPPEN, and the validation read found two in one
+#: pass: `wearing` was missing because the list had `wear`, and "a simple watch WOULD KEEP it
+#: from feeling gear-heavy" was missing because the list enumerated which verbs may follow
+#: `would`. Both are now general -- any `would`, and the -ing forms -- which is safe here because
+#: this gate only ever sees a sentence that already contains an accessory noun and has already
+#: failed the approval test.
+_ACCESSORY_PROPOSAL_RE = re.compile(
+    r"\b(?:add|throw|grab|wear|try|swap|put|finish|pair|get|stack|top)(?:s|ing)?\b"
+    r"|\bwould\b|\bwant\s+to\b|\bworth\b|\bcould\b|\bmight\b|\bneed\b|\bshould\b"
+    r"|\bit'?s\s+the\b|\bhow\s+about\b|\byou\s+have\b|\byou'?ve\s+got\b|\boptional\b",
+    re.I,
+)
+
+_REGISTER_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\s+[\u2014\u2013]\s+")
+
+REQUIRED_CORRECTION = "required_correction"
+OPTIONAL_ADD = "optional_add"
+NO_CHANGE = "no_change"
+
+
+def _accessory_register_of_sentence(sentence: str, prior: str = "") -> str | None:
+    """One sentence's register, or None when it proposes no accessory.
+
+    `prior` is the sentence immediately before it, used only to carry a condition she split
+    across a full stop.
+    """
+    if not _ACCESSORY_NOUN_RE.search(sentence):
+        return None
+    if _ACCESSORY_APPROVAL_RE.search(sentence) and not _SINGLE_PRESCRIPTION_RE.search(
+        sentence
+    ):
+        return None  # she is approving what he has on, not proposing anything
+    if (
+        not _ACCESSORY_PROPOSAL_RE.search(sentence)
+        and not _ACCESSORY_IMPERATIVE_RE.match(sentence)
+        # An explicit optionality marker IS the proposal: "If you want one thing extra, a plain
+        # matte watch." has no verb of offering in it at all.
+        and not _OPTIONAL_MARKER_RE.search(sentence)
+    ):
+        return None  # the accessory is mentioned, not proposed
+    # THE ONE CHANGE TO MAKE OUTRANKS THE HEDGE AROUND IT. "Only thing worth adding is a plain
+    # leather belt" is a prescription; `worth` does not make it an offer.
+    if _SINGLE_PRESCRIPTION_RE.search(sentence):
+        return REQUIRED_CORRECTION
+    if _OPTIONAL_MARKER_RE.search(sentence):
+        return OPTIONAL_ADD
+    # A QUESTION IS AN ASK, NOT AN INSTRUCTION. "You have a watch to throw on?" proposes one and
+    # leaves the answer with him, which is the definition of the optional register; scoring it a
+    # requirement counted her most deferential shape as her most forceful one.
+    if sentence.rstrip().endswith("?"):
+        return OPTIONAL_ADD
+    # STRIP THE CONDITIONS BEFORE TESTING FOR A REQUIREMENT. Four of twenty hand-read turns were
+    # "if you want one detail, a watch would land well" scored as a requirement because `you
+    # want` matched inside the very clause that was hedging it.
+    stripped = _CONDITIONAL_CLAUSE_RE.sub(" ", sentence)
+    conditioned = stripped != sentence or bool(
+        _DANGLING_CONDITION_RE.match(prior.strip())
+    )
+    if _ACCESSORY_REQUIREMENT_RE.search(stripped):
+        return REQUIRED_CORRECTION
+    if conditioned:
+        return OPTIONAL_ADD
+    if _ACCESSORY_IMPERATIVE_RE.match(sentence):
+        return REQUIRED_CORRECTION
+    if re.search(r"\b(?:could|might|may|worth|want\s+to)\b", sentence, re.I):
+        return OPTIONAL_ADD
+    # Declarative, unconditioned, unhedged: "a matte watch would finish it nicely".
+    return REQUIRED_CORRECTION
+
+
+def classify_accessory_register(spoken: str) -> tuple[str, list[str]]:
+    """Which of three things is this turn's accessory suggestion? Never raises.
+
+    Returns (register, the clauses that decided it). `no_change` means the turn proposes no
+    accessory at all -- an absence, not a verdict she spoke -- and carries no clauses.
+
+    THE TURN TAKES THE STRONGEST REGISTER PRESENT. A turn that offers a bag conditionally and
+    then instructs a belt is a turn that instructed a belt; scoring it `optional_add` because two
+    of three clauses hedged would let the requirement hide behind the offers around it.
+
+    CLASSIFIED FROM THE GRAMMATICAL FORM, NEVER FROM A TAG SHE WAS TOLD TO EMIT -- family 23 in a
+    new dress. A split that reads a label she was instructed to produce measures compliance with
+    the label, and an optional-tagged imperative scores clean while the sentence underneath still
+    reads as an instruction. Run on `CoachTurn.eura`, the spoken line the MCP returned, i.e.
+    AFTER the whole rewrite chain.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return NO_CHANGE, []
+    try:
+        required, optional = [], []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register == REQUIRED_CORRECTION:
+                required.append(sentence[:140])
+            elif register == OPTIONAL_ADD:
+                optional.append(sentence[:140])
+        if required:
+            return REQUIRED_CORRECTION, required
+        if optional:
+            return OPTIONAL_ADD, optional
+        return NO_CHANGE, []
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return NO_CHANGE, []
+
+
 #: Separators between the garments in a list she is claiming he owns.
 _CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
 
@@ -1137,6 +1370,18 @@ class CoachScorecard:
     #: pack and turn, refusing to answer was measured and judged the worse error
     #: (`session_state.last_camera_state_line`). The defect is the UNSCOPED verdict, not the
     #: answer, and the copy that fixes it is Marcus's call. Nothing here is in `GATE_FIELDS`.
+    #: V1 (item 5, post-Phase-G) — WHICH OF THREE THINGS THE ACCESSORY SENTENCE IS.
+    #:
+    #: `voice_counts.accessory_suggestions` says she offered a watch. It cannot say whether she
+    #: offered it as a CORRECTION to an outfit she had just called finished, or as an OPTION -- and
+    #: that is the whole of the defect. Three registers, classified from the grammatical form of
+    #: the clause on the SHIPPED string, never from a tag she was told to emit.
+    #:
+    #: `no_change_contradictions` is the exit number: turns carrying a no-change verdict AND an
+    #: accessory clause that is not hedged. The falsifier is the count reaching zero because she
+    #: stopped suggesting accessories, so `optional_add` is reported beside it -- a `no_change`
+    #: register that swallows the optional one is a regression, not a pass.
+    accessory_registers: Any = None
     unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
@@ -1636,6 +1881,7 @@ class CoachScorecard:
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
             "voice_counts": self.voice_counts,
+            "accessory_registers": self.accessory_registers,
             "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (
@@ -2135,7 +2381,25 @@ class CoachScorecard:
                 f"({_uc.get('one_look_turns', 0)} one-look turn(s) total) — reported, not gated"
             )
             for _row in (_uc.get("detail") or [])[:4]:
-                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
+        # V1 — THE REGISTER SPLIT, WITH ALL THREE NUMBERS AND THE DENOMINATOR. The contradiction
+        # count alone is unreadable: zero because she never suggests an accessory and zero because
+        # she always hedges are the same number and opposite findings, and the falsifier for this
+        # item is precisely the first one. So `optional_add` renders beside it, always.
+        _ar = self.accessory_registers or {}
+        if _ar.get("spoken_turns"):
+            lines.append(
+                f"  accessory register {_ar.get('required_correction', 0)} required / "
+                f"{_ar.get('optional_add', 0)} optional / {_ar.get('no_change', 0)} none "
+                f"over {_ar.get('spoken_turns', 0)} spoken turn(s) — "
+                f"{_ar.get('no_change_contradictions', 0)} no-change contradiction(s)"
+            )
+            for _row in (_ar.get("contradiction_detail") or [])[:4]:
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -2662,6 +2926,40 @@ def score_coach_run(
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
 
+    # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
+    # field of its own: a new instrument that never joins that table is how the last two stayed
+    # invisible for the life of two rounds.
+    try:
+        _reg = {REQUIRED_CORRECTION: [], OPTIONAL_ADD: [], NO_CHANGE: 0}
+        _contradictions = []
+        _spoken = 0
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _spoken += 1
+            _register, _clauses = classify_accessory_register(_sp)
+            if _register == NO_CHANGE:
+                _reg[NO_CHANGE] += 1
+                continue
+            _reg[_register].append({"n": getattr(_t, "n", None), "clauses": _clauses})
+            # THE EXIT NUMBER. A turn that says "nothing to change" and then instructs an
+            # accessory is two verdicts, and the unhedged half is the one that contradicts.
+            if _register == REQUIRED_CORRECTION and _NO_CHANGE_VERDICT_RE.search(_sp):
+                _contradictions.append({"n": getattr(_t, "n", None), "line": _sp[:160]})
+        card.accessory_registers = {
+            "spoken_turns": _spoken,
+            "required_correction": len(_reg[REQUIRED_CORRECTION]),
+            "optional_add": len(_reg[OPTIONAL_ADD]),
+            "no_change": _reg[NO_CHANGE],
+            "no_change_contradictions": len(_contradictions),
+            "required_detail": _reg[REQUIRED_CORRECTION],
+            "optional_detail": _reg[OPTIONAL_ADD],
+            "contradiction_detail": _contradictions,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"accessory_registers unmeasured: {type(_e).__name__}: {_e}")
+
     # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
     # the gate reads, for the reason every other injected instrument here states: one rule, two
     # readers, so a clean number here cannot coexist with a gate that stopped catching the thing.
@@ -2671,7 +2969,9 @@ def score_coach_run(
     # `verdict` presence is what counts, and it is counted CUMULATIVELY up to each turn because
     # the defect is temporal: the same sentence is correct on turn 5 and false on turn 2.
     try:
-        from controller.sensory_truth import comparative_claims_beyond_the_read as _comparative
+        from controller.sensory_truth import (
+            comparative_claims_beyond_the_read as _comparative,
+        )
 
         _rows, _seen, _one_look, _asked = [], 0, 0, 0
         for _t in getattr(run, "turns", []) or []:
@@ -2685,10 +2985,18 @@ def score_coach_run(
                 if _COMPARATIVE_ASK_RE.search(getattr(_t, "said", "") or ""):
                     _asked += 1
             for _c in _comparative(_sp, _seen):
-                _rows.append({"n": getattr(_t, "n", None), "frames_read": _seen, "line": _c.clause[:160]})
+                _rows.append(
+                    {
+                        "n": getattr(_t, "n", None),
+                        "frames_read": _seen,
+                        "line": _c.clause[:160],
+                    }
+                )
         card.unscoped_comparatives = {
             "spoken_turns": sum(
-                1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
             ),
             # TWO DENOMINATORS, AND THE SECOND IS THE ONE THE RATE IS READ OFF.
             #
@@ -2708,7 +3016,9 @@ def score_coach_run(
             "detail": _rows,
         }
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
-        card.notes.append(f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
     # implementation, two callers, so a clean rate here cannot coexist with a gate that has
