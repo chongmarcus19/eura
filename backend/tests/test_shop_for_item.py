@@ -708,8 +708,14 @@ async def test_handler_taste_identity_load_failure_is_nonfatal(monkeypatch):
     assert captured["kw"]["taste_identity"] == ""  # degraded to empty taste
 
 
-async def test_handler_gated_off_deflects_without_search(monkeypatch):
-    """EURA_SHOP_ENABLED off → deflect, and NEVER call the live search (no SerpAPI)."""
+async def test_a_product_ask_always_searches(monkeypatch):
+    """BOARD #126 INVERTED THIS TEST. It asserted that with the flag off the handler deflects and
+    never calls the live search. There is no off state any more: Marcus ruled there is no scenario
+    where shopping is off, so the search runs and the apology is deleted.
+
+    The flag is monkeypatched to False here ON PURPOSE — the name survives as a harness and test
+    affordance, and this pins that it no longer changes the PRODUCT's answer. If someone
+    reintroduces a deflection arm behind it, this fails."""
     called = {"reco": False}
 
     async def reco(query, **kw):
@@ -718,13 +724,17 @@ async def test_handler_gated_off_deflects_without_search(monkeypatch):
 
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
     monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
-    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)  # gate OFF
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)
+    # SYNC PATH. With the deflection gone this test reaches code the old one returned before —
+    # the async arm needs `_fire_shop_search` on the double, which `_fake_self` has never had
+    # because nothing in this file used to get that far. Forcing the sync path keeps the test
+    # about the thing it is about (does the search run) instead of growing an async stub.
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", False)
     out = await ChatHandlersMixin._handle_shop_for_item(
         _fake_self(), {"item": "field jacket"}, "find me a field jacket under $300", {}
     )
-    assert out["data"] is None
-    assert called["reco"] is False  # search never ran
-    assert "products" in out["response"].lower() or "shop" in out["response"].lower()
+    assert called["reco"] is True, "the search must run; there is no deflection arm"
+    assert "not pulling up products" not in (out.get("response") or "").lower()
 
 
 # --- intent routing (regex fast-path) -------------------------------------------
@@ -1511,13 +1521,15 @@ def test_proactive_offer_arms_pending_when_enabled(monkeypatch):
     assert s.state.shop_pending_offered is True
 
 
-def test_proactive_offer_noop_when_disabled(monkeypatch):
-    """Commerce off -> never arm (mirrors commerce_active gating)."""
+def test_proactive_offer_arms_regardless_of_the_flag(monkeypatch):
+    """BOARD #126 INVERTED THIS TOO. Arming a pending offer used to be gated on the flag; commerce
+    is always on, so the only guards left are about whether there is anything to arm — an offer
+    clause and a garment noun. Those are pinned by the two tests below this one and still hold."""
     monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", False)
     s = _offer_state_self()
     ChatHandlersMixin._maybe_arm_shop_offer.__get__(s)(_BUG_OFFER)
-    assert s.state.shop_pending_item is None
-    assert s.state.shop_pending_offered is False
+    assert s.state.shop_pending_item is not None
+    assert s.state.shop_pending_offered is True
 
 
 def test_proactive_offer_no_garment_does_not_arm(monkeypatch):

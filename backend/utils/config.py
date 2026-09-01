@@ -203,7 +203,16 @@ EURA_VENUE_RESEARCH_ENABLED = os.getenv("EURA_VENUE_RESEARCH_ENABLED", "").strip
 # deflects instead of running a search or verbally recommending products; with it
 # ON she does the full shop. Call-time read so the build-loop MCP can monkeypatch it
 # per run (eura_mcp send_message `shop` override, cleared on reset).
-EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "").strip().lower() in (
+# ALWAYS ON (Marcus, board #126). "There is no scenario where shopping is off." The default
+# flipped from OFF to ON and the deflection arm it gated is deleted -- there is no longer any
+# product behaviour behind this. If Shopify degrades that is a runtime error handled at the API
+# layer, not a feature flag.
+#
+# THE NAME SURVIVES AS A TEST AND HARNESS AFFORDANCE ONLY. `--shop off` and ~9 test modules
+# monkeypatch it to exercise the search path's absence, and that is worth keeping: it is how a
+# commerce A/B is run. It is no longer a product state, and nothing user-facing reads it to
+# decide whether to apologise.
+EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "on").strip().lower() in (
     "1",
     "true",
     "yes",
