@@ -149,7 +149,9 @@ def clarification_line(stash: list[dict] | None) -> str:
         if len(names) == 2:
             break
     if len(names) == 2:
-        return f"Which one — the {names[0]} or the {names[1]}?"
+        # NO EM DASH: this is built after the rewrite chain, out of reach of
+        # `reduce_em_dash_density`, so the ban is honoured at the source.
+        return f"Which one, the {names[0]} or the {names[1]}?"
     if len(names) == 1:
         return f"The {names[0]}?"
     return "Which one of those?"

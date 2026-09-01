@@ -551,18 +551,66 @@ def _negation_pairs(text: str) -> set[tuple[str, str]]:
     return {(m.group(1).lower(), m.group(2).lower()) for m in _NEGATOR_RE.finditer(text or "")}
 
 
-def _brands_in(text: str) -> set[str]:
-    """Brand mentions, from the graph rather than a list kept here. Never raises."""
-    try:
-        from services.fashion.brand_graph import known_brands
+def _normalize_for_brand_match(text: str) -> str:
+    """Flatten the things a rewrite changes but a brand name does not care about.
 
-        low = (text or "").lower()
-        return {b for b in known_brands() if b and b.lower() in low}
+    THIS IS WHY THE EM-DASH FIX NEVER SHIPPED (prod 2026-09-01). `reduce_em_dash_density` does
+    three things to the text around the dash it removes: it deletes the surrounding whitespace
+    (`_EM_DASH_RE` eats `\\s*` on both sides), it UPPER-CASES the first letter after an odd-count
+    break, and it re-punctuates. Any of those can move a brand out of reach of the matcher below —
+    the lowercase substring test misses "Fashion Nova" once the spacing changed, and the
+    capitalised-token fallback misses it once the casing did.
+
+    `preserve_meaning` then reads that as a LOST BRAND and reverts to `before` — the text that
+    still has the em dash. The log line said `[MEANING_PRESERVED] ... lost=brand`, the `after=` it
+    printed was the clean text, and the clean text was thrown away. Every em-dash rewrite on a
+    turn that named a brand was silently undone, which is exactly the class of turn that names
+    one: a shop narration.
+
+    Collapsing case, whitespace and the punctuation a rewrite may insert makes the comparison
+    about the brand rather than about the formatting around it.
+    """
+    return re.sub(r"[\s\-–—_.,;:!?]+", " ", (text or "").lower()).strip()
+
+
+def _brands_in(text: str) -> set[str]:
+    """Brand mentions, from the graph rather than a list kept here. Never raises.
+
+    THE IMPORT BELOW HAS NEVER RESOLVED. `services.fashion.brand_graph` exposes `get_brand_graph`
+    and `BrandGraph.detect_brands_in_text`; there is no module-level `known_brands`, so this has
+    been taking the `except` on every single call since it was written. The fallback IS the
+    implementation in production, which is worth stating plainly rather than leaving as a comment
+    about a path nobody runs — it is now the graph-backed detector, with the token scan behind it.
+    """
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        hits = get_brand_graph().detect_brands_in_text(text or "", max_brands=8)
+        found = {_normalize_for_brand_match(str(h.get("full_name") or "")) for h in (hits or [])}
+        found.discard("")
+        if found:
+            return found
     except Exception:  # noqa: BLE001 — a missing graph must not fail the chain
-        # Fall back to capitalised multi-word tokens, which is where brand names live in her
-        # copy. Weaker, and it degrades toward reporting nothing rather than toward a false
-        # accusation.
-        return set(re.findall(r"\b[A-Z][A-Za-z]{2,}(?:\s+[A-Z][A-Za-z]{2,})?\b", text or ""))
+        pass
+
+    # TOKENS, NOT PAIRS, and this is the whole bug (prod 2026-09-01).
+    #
+    # This scan used to pair adjacent capitalised words: `[A-Z]\w{2,}( [A-Z]\w{2,})?`. On
+    #
+    #     "... under $30 — the Fashion Nova Tyson Hoodie in tan"
+    #
+    # `reduce_em_dash_density` upper-cases the word after an odd-count break, turning "the" into
+    # "The" — which re-partitioned every pair downstream of it:
+    #
+    #     before -> {"fashion nova", "tyson hoodie", "only"}
+    #     after  -> {"the fashion", "nova tyson", "hoodie", "only"}
+    #
+    # Set difference: two brands "lost", both of them still right there in the sentence.
+    # `preserve_meaning` therefore reverted to the text with the em dash still in it, on every
+    # branded turn — which is to say on every shop narration, the class of turn most likely to
+    # name a brand. Scanning individual tokens makes the comparison invariant to the one thing the
+    # rewrite is actually allowed to do, while a genuine deletion still drops its tokens.
+    return {m.lower() for m in re.findall(r"\b[A-Z][A-Za-z]{2,}\b", text or "")}
 
 
 def _closing_question(text: str) -> bool:
@@ -580,7 +628,14 @@ _MEANING_FIELDS: tuple[tuple[str, Any, str], ...] = (
 )
 
 
-def preserve_meaning(before: str, after: str, stage: str = "") -> str:
+#: Fields whose cost is a VOICE cost — the listener has no screen, so losing them loses the fact.
+#: On the text door the client is showing product cards with the brand and the price on them, so
+#: reverting a rewrite to protect a brand name buys nothing and costs the rewrite. Prod 2026-09-01
+#: logged `lost=brand (he cannot see what it is)` on a TEXT turn that had five cards on screen.
+_VOICE_ONLY_FIELDS: frozenset[str] = frozenset({"price", "brand"})
+
+
+def preserve_meaning(before: str, after: str, stage: str = "", modality: str = "voice") -> str:
     """THE CHAIN MAY NOT CHANGE WHAT THE TURN MEANS. Never raises.
 
     Returns the text the stage may ship: its own output when every field survived, the input when
@@ -590,17 +645,28 @@ def preserve_meaning(before: str, after: str, stage: str = "") -> str:
     ONLY LOSSES ARE REFUSED, never additions. A stage that adds a question or a brand is doing
     something else and is not this invariant's business; refusing additions would make the check
     fire on ordinary rewrites and it would be turned off within a round.
+
+    `modality` defaults to "voice" — the stricter reading — so a caller that does not thread it
+    keeps today's behaviour. `negation`, `purchase_intent` and `closing_question` are enforced on
+    every door; the two fields whose cost is stated as "he cannot SEE it" are enforced only where
+    that is true.
     """
     if not before or not after or before == after:
         return after
     try:
         for name, extract, cost in _MEANING_FIELDS:
+            if modality != "voice" and name in _VOICE_ONLY_FIELDS:
+                continue
             was, now = extract(before), extract(after)
             lost = (was - now) if isinstance(was, set) else (bool(was) and not now)
             if not lost:
                 continue
+            # `action=reverted` because that is what happens on the next line, and the old wording
+            # did not say so: it printed `before=` and `after=` as though the after had shipped,
+            # which is how a stage that was being silently undone on every branded turn read as a
+            # stage that was working.
             logger.warning(
-                "[MEANING_PRESERVED] stage=%s lost=%s (%s) | before=%r after=%r",
+                "[MEANING_PRESERVED] stage=%s action=reverted lost=%s (%s) | kept=%r discarded=%r",
                 stage or "?",
                 name,
                 cost,
@@ -1539,8 +1605,15 @@ def reduce_em_dash_density(response: str) -> str:
         n = len(matches)
         if n == 0:
             return response
+        # LOG AT THE THRESHOLD THE REWRITE FIRES AT, not two above it. The trigger was inherited
+        # from Phase 1, when this only logged; since it started rewriting, every single-dash turn
+        # has been edited invisibly — and, until the brand-matcher fix, silently reverted right
+        # afterwards with nothing in the log to connect the two. `count=1` stays at info: it is
+        # the common case and not itself a problem, unlike a turn stacking several.
         if n >= 2:
             logger.warning("[EM_DASH_DENSITY] count=%d %r", n, response)
+        else:
+            logger.info("[EM_DASH_DENSITY] count=%d %r", n, response[:160])
 
         # Odd count: the trailing dash can't be paired into an aside, so it's the
         # sentence break. Everything before it is still comma-paired asides.

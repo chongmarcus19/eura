@@ -802,6 +802,99 @@ class SelectionHandlersMixin:
             },
         }
 
+    async def _maybe_reroute_shop_correction(self, params: dict, user_input: str, context: dict) -> dict | None:
+        """Route a correction of the SHOWN PICKS back into search. None when this isn't one.
+
+        TWO SHAPES, AND CONFLATING THEM INVERTS THE SIGNAL. Every correction observed in prod
+        reads as `reassert(X)` — "that isn't streetwear", "I just want streetwear hoodies",
+        "only streetwear" — and in all of them **X is what the user WANTS**. There is no rejected
+        term in the sentence. Extracting X and pushing it into `mart_signals["away"]` would demote
+        exactly the brands he is asking for (via `engine._names_a_brand`), and it would read as
+        the aesthetic carry failing rather than as a sign flip.
+
+        So the rejected lanes are derived from what came BACK — the taste directions the returned
+        products actually carried, minus the one he is asserting. `reject(X)` is the other shape
+        ("nothing technical", "I don't want merino"), where X genuinely is the thing to push away.
+
+        Mirrors the precedent at `mira_controller._maybe_adjust_prior_query`'s call site, which
+        already flips routable non-shop intents to `shop_for_item` when a prior query is live.
+        """
+        from services.mart.aesthetic_vocab import detect_aesthetic
+
+        from controller.shop_correction import derive_away_attributes, derive_away_terms, read_correction
+
+        state = self.state
+        # The picks have to still be on screen AND still be recent. Without the first, there is
+        # nothing to correct; without the second, a stale strip turns an unrelated "only navy"
+        # into a re-search of a hunt the user finished ten turns ago.
+        from controller.handlers.chat_handlers import _shop_context_is_fresh
+
+        if not getattr(state, "last_shop_products", None) or not _shop_context_is_fresh(state):
+            return None
+
+        named = detect_aesthetic(user_input or "")
+        shape = read_correction(user_input, named or None)
+        if not shape:
+            return None
+
+        _products = getattr(state, "last_shop_products", None)
+        if shape == "reassert":
+            # He named the target. Carry it, and reject what the shelf actually served — on both
+            # axes, because the lane axis is usually empty (the graph does not know open-web
+            # brands) and the attribute axis is where the evidence actually is.
+            if named:
+                state.last_shop_aesthetic = named
+            away = derive_away_terms(_products, named)
+            attrs = derive_away_attributes(_products, named)
+        else:
+            # A genuine rejection: the named term IS the thing to push away, and the carried
+            # aesthetic is left exactly as it was.
+            away = [named] if named else []
+            attrs = [named] if named else []
+
+        for attr in attrs:
+            if attr and attr not in state.shop_negative_attributes:
+                state.shop_negative_attributes.append(attr)
+
+        # Union rather than replace — a user who rejects two directions over two turns means both.
+        for term in away:
+            if term and term not in state.shop_negative_terms:
+                state.shop_negative_terms.append(term)
+
+        # THE INVARIANT, ENFORCED AT THE WRITE. `away` must never contain what he is asking for.
+        # Cheap to check, and the failure it prevents is silent: the search simply returns worse
+        # results and nobody can tell why.
+        # BOTH LISTS, not just the lane one. The attribute axis is derived from product TITLES and
+        # is the half with anything in it on open-web results, so leaving it unchecked would guard
+        # the empty list and miss the populated one.
+        _toward = {t for t in (named, getattr(state, "last_shop_aesthetic", None)) if t}
+        for _field in ("shop_negative_terms", "shop_negative_attributes"):
+            _bad = _toward & set(getattr(state, _field, []) or [])
+            if not _bad:
+                continue
+            logger.error(
+                "[SHOP] correction INVERTED — dropping %s from %s (toward=%s). This is a bug in "
+                "the derivation, not a tuning problem.",
+                sorted(_bad),
+                _field,
+                sorted(_toward),
+            )
+            setattr(state, _field, [t for t in getattr(state, _field) if t not in _bad])
+
+        logger.info(
+            "[PIPELINE] stage=reroute | from=suggest_improvements | to=shop_for_item | "
+            "reason=shop_correction | shape=%s | toward=%s | away_lanes=%s | away_attrs=%s",
+            shape,
+            named or "-",
+            ",".join(state.shop_negative_terms) or "-",
+            ",".join(state.shop_negative_attributes) or "-",
+        )
+        # Hand the shop handler the prior query as the item. The utterance names an aesthetic, not
+        # a garment, and re-extracting from it would deflect exactly as it did in prod.
+        _params = dict(params or {})
+        _params.setdefault("item", getattr(state, "last_shop_query", None) or "")
+        return await self._handle_shop_for_item(_params, user_input, context)
+
     async def _handle_improvement_suggestions(self, params: dict, user_input: str, context: dict) -> dict:
         """
         Handle: "What would you change?"
@@ -820,6 +913,34 @@ class SelectionHandlersMixin:
         _fork_answer = await self._fork_improvement_answer(user_input)
         if _fork_answer is not None:
             return _fork_answer
+
+        # A CORRECTION OF THE PICKS IS A SEARCH INSTRUCTION, NOT A COACHING QUESTION.
+        #
+        # Prod 2026-09-01, two turns eight seconds apart, both landing here:
+        #
+        #     USER: This isn't really streetwear anymore
+        #     EURA: Yeah, the line blurs fast. You said "edgy" when you started. That's actually
+        #           broader than streetwear...
+        #     USER: I just want streetwear hoodies
+        #     EURA: Fair enough. The Rockstar Original Mystery Hoodie at $15 is the low-commitment
+        #           grab...  (the same pick he had just rejected)
+        #
+        # He was not asking what streetwear is. He was telling retrieval it had missed, twice, and
+        # both times the `no_frame` reroute below sent him to `fashion_question` — which has no
+        # search in it. An essay, then a re-pitch of the rejected item.
+        #
+        # Placed AHEAD of the rating fork because that fork asks "is there a frame to improve",
+        # which is the wrong question entirely when the thing being corrected is a strip of
+        # products. Gated on there actually being picks on screen and on them being recent, so a
+        # genuine "what would you change about this outfit" is untouched.
+        # getattr, because the shop suites drive this mixin with `SimpleNamespace` doubles that
+        # carry only the attributes their case needs. A double without the reroute keeps the old
+        # path exactly, which is what those cases are asserting.
+        _reroute = getattr(self, "_maybe_reroute_shop_correction", None)
+        if callable(_reroute):
+            _correction = await _reroute(params, user_input, context)
+            if _correction is not None:
+                return _correction
 
         # Check if rating was just done
         if "rate_outfit" in context and context["rate_outfit"]["data"]:

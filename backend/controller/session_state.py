@@ -200,6 +200,48 @@ class SessionState:
     gender is recomputed each turn. NOT cleared fire-time (unlike last_shop_products) — it must
     survive so the current turn can read it at query-build. Session-only, NEVER persisted."""
 
+    turns_elapsed: int = 0
+    """Monotonic count of completed exchanges. NOT `len(conversation_history)`, which is
+    truncated to the last 5 (`add_to_history`) and therefore saturates — the defect behind
+    both the shuffled distillation transcript and the missing shop-context recency bound.
+    Session-only; incremented in `add_to_history`, reset with the rest of the temporary state."""
+
+    last_shop_turn: int | None = None
+    """`turns_elapsed` at the most recent successful shop narration. Written beside
+    `last_shop_query`; read only through `shop_context_fresh`."""
+
+    last_shop_at: float | None = None
+    """Wall clock (`time.time()`) at the most recent successful shop narration. Paired with
+    `last_shop_turn` because the two failure shapes are different: a long silence inside a
+    short turn count is as stale as a long turn count, and neither bound catches the other."""
+
+    last_shop_aesthetic: str | None = None
+    """The aesthetic key ("streetwear", "gorpcore") the user last named for a shop turn, so it
+    survives to the searches that follow (prod 2026-09-01: he said "streetwear" on turn 1 and
+    searched on turns 2-5; `apply_aesthetic_vocab` reads only the CURRENT utterance, so every
+    later search ran unstyled and returned merino travel hoodies).
+
+    NEVER written from a NEGATED mention — "this isn't really streetwear" names the aesthetic he
+    WANTS, not one to adopt or discard, and a naive detect-and-replace would have set it from a
+    rejection. See `controller/shop_correction.py`. Session-only."""
+
+    shop_negative_attributes: list[str] = field(default_factory=list)
+    """Concrete words from the rejected result set's TITLES — "merino", "travel", "bamboo".
+
+    The companion to `shop_negative_terms`. That one carries taste DIRECTIONS and needs the brand
+    graph to resolve them; measured against the prod session, none of the six brands that actually
+    shipped are in the graph, so it resolves to nothing on open-web results. These come off the
+    titles instead and ride the existing `dislikes` title filter, which is the only half of the
+    rejection with anything in it today. Session-only."""
+
+    shop_negative_terms: list[str] = field(default_factory=list)
+    """Taste directions the returned products carried that the user just rejected — the `away`
+    signal for `mart_signals`. Derived from what came BACK (`last_shop_products`), never from the
+    utterance: in every observed correction shape ("that isn't X", "I just want X", "only X") the
+    named term is what he WANTS, and feeding it to `away` would demote exactly the brands he is
+    asking for. Session-only; also emitted into `soft_rejections` at distillation so the rejection
+    outlives the session."""
+
     last_shop_result_sig: str | None = None
     """Identity of the product set the user has ALREADY SEEN on screen (2026-08-27).
 
@@ -880,6 +922,14 @@ class SessionState:
         self.conversation_history.append(
             {"user": user_input, "mira": mira_response, "timestamp": datetime.now(), "intents": intents}
         )
+        # THE ONLY MONOTONIC TURN COUNT ON THIS OBJECT. Incremented before the truncation below,
+        # because everything that needs "how far into the session are we" was previously reading
+        # `len(conversation_history)` — which saturates at 5 eleven lines down. Two live consumers
+        # depended on that and both were wrong: `raw_session_logs.turn_number` stamped every turn
+        # from the fifth onward as 5, so distillation's `ORDER BY turn_number` handed the LLM a
+        # shuffled transcript (see turn_record.py:13-17), and the shop-context recency predicate
+        # had nothing to measure distance with at all.
+        self.turns_elapsed += 1
 
         # HUMAN-1 — the photo turn is OVER. Cleared here rather than at the top of the next
         # turn because in prod the frame arrives on its own WebSocket message BEFORE the CLM
@@ -892,6 +942,55 @@ class SessionState:
 
         # Update activity timestamp
         self.touch()
+
+    def note_shop_turn(self, query: str | None, aesthetic: str | None = None) -> None:
+        """Stamp the recency anchors for a successful shop narration.
+
+        One writer for all four fields, so `last_shop_query` can never be set without the
+        distance markers that decide whether it is still live.
+        """
+        if query:
+            self.last_shop_query = query
+        self.last_shop_turn = self.turns_elapsed
+        self.last_shop_at = time.time()
+        if aesthetic:
+            self.last_shop_aesthetic = aesthetic
+
+    def shop_context_fresh(self, *, max_turns: int = 4, max_seconds: float = 300.0) -> bool:
+        """Is the last shop turn close enough to continue from?
+
+        ONE PREDICATE, THREE CALLERS — the budget follow-through, the deictic referent and the
+        carried aesthetic all read it, deliberately, because three separate clearing rules can
+        disagree and produce a state where she continues a search she has forgotten the subject of.
+
+        WHY A BOUND AT ALL. `last_shop_query` is documented as surviving the whole session ("NOT
+        cleared fire-time — it must survive so the current turn can read it"), which is right for
+        the turn after a search and wrong twelve turns later: a user who shops for hoodies, has a
+        coaching conversation, and then says "less than 30" about something else entirely would get
+        hoodies again. The failure mode this bound prevents is not "she loses the thread" — it is
+        the opposite, "she cannot drop a subject", which reads worse.
+
+        BOTH AXES, because they catch different shapes. A rapid ten-turn detour blows the turn
+        budget while the clock is fine; a five-minute pause blows the clock while the turn count is
+        fine. Either one alone lets the other through.
+        """
+        # THE FLAG LIVES HERE, at the one predicate all four behaviours read, rather than at four
+        # call sites that could drift apart. Detector-and-logging still ship: every caller logs
+        # what it WOULD have done before asking, so the rate is observable with the flag off.
+        import utils.config as _cfg
+
+        if not getattr(_cfg, "EURA_SHOP_CONTINUITY", False):
+            return False
+        if not self.last_shop_query:
+            return False
+        if self.last_shop_turn is None or self.last_shop_at is None:
+            # Written by an older code path that predates the anchors. Fail CLOSED: a query with
+            # no distance attached is a query we cannot date, and continuing from it is the exact
+            # behaviour this predicate exists to bound.
+            return False
+        if (self.turns_elapsed - self.last_shop_turn) > max_turns:
+            return False
+        return (time.time() - self.last_shop_at) <= max_seconds
 
     def get_last_interaction(self) -> dict | None:
         """Get most recent exchange"""
@@ -956,6 +1055,15 @@ class SessionState:
         # Clear the prior shop query (board R3 P2) so an expired session can't resolve an
         # adjustment ("cheaper", "in olive") against a stale garment type.
         self.last_shop_query = None
+        # The recency anchors and the carried aesthetic go with it — all four are one fact
+        # ("what were we shopping for, and how long ago"), so they expire together or the
+        # predicate reads a query that is gone.
+        self.last_shop_turn = None
+        self.last_shop_at = None
+        self.last_shop_aesthetic = None
+        self.shop_negative_terms = []
+        self.shop_negative_attributes = []
+        self.turns_elapsed = 0
         # Clear the seen-results signature so a fresh session redraws the strip it has never
         # shown. See `last_shop_result_sig`.
         self.last_shop_result_sig = None

@@ -142,9 +142,16 @@ class TestTheChainCanAttributeItsOwnEdits:
             stage = line.split('"')[1]
             after = "\n".join(lines[i + 1 : i + 3])
             before = "\n".join(lines[max(0, i - 3) : i])
-            if any(f'{g}_before, final_response, "{stage}")' in after for g in guards):
+            # MATCH THE CALL UP TO THE STAGE NAME, not the whole call including its closing
+            # paren. `preserve_meaning` grew a trailing `modality` argument (Phase F, 2026-09-01 —
+            # the brand/price costs are stated as "he cannot SEE it", which is only true on the
+            # voice door), and a literal full-call match failed every site the moment it did.
+            # The invariant here is about ORDER, not arity; asserting arity as a side effect is
+            # what made this test fail on a change it has no opinion about.
+            call = f'_before, final_response, "{stage}"'
+            if any(f"{g}{call}" in after for g in guards):
                 backwards.append(stage)
-            elif not all(f'{g}_before, final_response, "{stage}")' in before for g in guards):
+            elif not all(f"{g}{call}" in before for g in guards):
                 backwards.append(f"{stage} (a guard is missing before it)")
         assert not backwards, (
             f"these stages record before the guard runs, so `stages` can carry a string that "

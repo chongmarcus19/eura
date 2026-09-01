@@ -75,6 +75,12 @@ class FSMSession:
 
     # Occasion context (set when user mentions an occasion)
     occasion: Optional[str] = None
+    # WHEN the active occasion was last set, as a monotonic clock reading. `occasion` itself is
+    # sticky for the whole session by design ("an occasion raised in turn 1 is still nameable at
+    # turn 8"), which is right for naming it and wrong for deciding whether the CURRENT question
+    # is about it. Readers that need "is this occasion still the live subject" — the closet-context
+    # gate in chat_handlers — need the age, not the value.
+    occasion_set_at: Optional[float] = None
 
     # In-session state — updated each turn
     in_session_state: dict = field(
@@ -257,8 +263,10 @@ class FSMSession:
                 # including when they already agree. An earlier draft corrected only a
                 # MISMATCH, and the very next `elif` overwrote it straight back.
                 self.occasion = _row.name
+                self.occasion_set_at = time.monotonic()
             elif not self.occasion or not _occasion_has_floor(self.occasion):
                 self.occasion = occasion
+                self.occasion_set_at = time.monotonic()
             # THE CLASSIFIER MAY SET THE ACTIVE OCCASION BUT MAY NOT ADD A SECOND ROW.
             #
             # Protecting the ACTIVE slot was not enough: the registry still took the

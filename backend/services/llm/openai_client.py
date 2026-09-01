@@ -56,6 +56,11 @@ _POOL_LIMITS = (
 logger = logging.getLogger(__name__)
 
 
+# See PersonaClient's constant of the same name — a max_tokens stop at or below this is the
+# caller asking for a probe, not a response that got cut off.
+_EXPECTED_TRUNCATION_MAX_TOKENS = 4
+
+
 # ---------------------------------------------------------------------------
 # Circuit breaker — fail fast during sustained OpenAI outages
 # ---------------------------------------------------------------------------
@@ -891,7 +896,13 @@ Respond with ONLY valid JSON:
 
             finish_reason = response.choices[0].finish_reason
             if finish_reason == "length":
-                logger.warning("OpenAI async text response truncated (hit max_tokens limit)")
+                # Same reasoning as PersonaClient: the voice warmkeeper's probe asks for a
+                # handful of tokens on purpose, so "truncated" is the expected outcome and a
+                # warning on every warm cycle only teaches people to skim the warning stream.
+                if max_tokens <= _EXPECTED_TRUNCATION_MAX_TOKENS:
+                    logger.debug("OpenAI async text truncated as expected (max_tokens=%d)", max_tokens)
+                else:
+                    logger.warning("OpenAI async text response truncated (hit max_tokens limit)")
 
             content = response.choices[0].message.content
 

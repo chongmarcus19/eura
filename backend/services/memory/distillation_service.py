@@ -192,7 +192,68 @@ def _merge_identity_facts(existing: dict, new: dict) -> dict:
     return merged
 
 
-async def distill_session_async(session_id: str, user_id: str):
+async def _merge_extractor_signals(db, user_id: str, session_id: str, summary: dict) -> dict:
+    """Fold the live taste extractor's findings into this session's distillation.
+
+    TWO PIPELINES WERE READING THE SAME CONVERSATION AND NOT SPEAKING (prod 2026-09-01).
+    `controller/taste_context.py` logged `Extracted taste signals for user b3376daf:
+    ['style_notes', 'dislikes_constraints']` on NINE separate turns of one session, writing each
+    into `user_style_dna`. Minutes later this service reported `taste_signals=0 prefs=0` for that
+    same session, because it re-derives everything from the raw transcript and never reads what
+    the extractor already found. Three distilled sessions and taste_confidence=0.60 later, Eura
+    still opened with "What's the occasion."
+
+    They fail differently, which is why merging beats picking one: the extractor reads a 3-turn
+    window IN ORDER and can afford to be liberal; the distiller reads the whole session and is
+    deliberately strict about attribution ("anything Eura said is excluded even when the user
+    agreed", "when in doubt, EXCLUDE"). A signal the strict pass declines is often one the liberal
+    pass already banked with the turn in front of it.
+
+    ADDITIVE ONLY, and marked. Extractor-sourced entries carry `source="extractor"` so a later
+    reader can tell a distilled signal from a merged one, and nothing the distiller found is
+    overwritten or dropped. Never raises — a merge failure must not cost the distillation.
+    """
+    try:
+        dna = await asyncio.to_thread(db.get_user_style_preferences, user_id)
+        if not dna:
+            return summary
+
+        merged = dict(summary)
+        signals = list(merged.get("taste_signals") or [])
+        _existing = {str(s.get("signal", "")).lower() for s in signals if isinstance(s, dict)}
+
+        style_prefs = dna.get("style_preferences") or {}
+        notes = style_prefs.get("style_notes") if isinstance(style_prefs, dict) else None
+        for note in [notes] if isinstance(notes, str) else (notes or []):
+            key = str(note or "").strip()
+            if key and key.lower() not in _existing:
+                signals.append({"signal": key, "direction": "positive", "source": "extractor"})
+                _existing.add(key.lower())
+
+        dislikes = dna.get("dislikes_constraints") or {}
+        if isinstance(dislikes, dict):
+            for bucket in ("items", "attributes"):
+                for term in dislikes.get(bucket) or []:
+                    key = str(term or "").strip()
+                    if key and key.lower() not in _existing:
+                        signals.append({"signal": key, "direction": "negative", "source": "extractor"})
+                        _existing.add(key.lower())
+
+        if len(signals) != len(merged.get("taste_signals") or []):
+            logger.info(
+                "[PIPELINE] stage=distillation | merge=extractor_signals | session=%s | distilled=%d | merged_total=%d",
+                session_id,
+                len(merged.get("taste_signals") or []),
+                len(signals),
+            )
+        merged["taste_signals"] = signals
+        return merged
+    except Exception as e:  # noqa: BLE001 — a merge must never cost the distillation
+        logger.warning("distillation: extractor-signal merge skipped (%s: %s)", type(e).__name__, e)
+        return summary
+
+
+async def distill_session_async(session_id: str, user_id: str, session_rejections: list[str] | None = None):
     """
     Compress raw session logs into a distilled summary.
     Called as fire-and-forget when FSM transitions to ENDED.
@@ -210,6 +271,13 @@ async def distill_session_async(session_id: str, user_id: str):
         db = ClosetDatabase()
         llm = OpenAIClient()
 
+        # `timestamp` AS THE SECONDARY KEY, and it is not decoration. Until 2026-09-01 the writer
+        # stamped `turn_number = len(conversation_history)`, a list truncated to 5, so every turn
+        # from the fifth onward carried turn_number=5 and `ORDER BY turn_number` alone returned
+        # them in whatever order the planner felt like. The writer is fixed, but rows already in
+        # the table still carry the saturated value — this keeps THOSE readable in insertion order
+        # instead of shuffled, which no migration can retroactively do for them.
+        #
         # Read raw logs (sync DB -> thread)
         def _sync_read_turns():
             with db.get_connection() as conn:
@@ -217,7 +285,7 @@ async def distill_session_async(session_id: str, user_id: str):
                 cursor.execute(
                     """
                     SELECT user_turn, eura_response FROM raw_session_logs
-                    WHERE session_id = %s AND user_id = %s ORDER BY turn_number
+                    WHERE session_id = %s AND user_id = %s ORDER BY turn_number, timestamp
                     """,
                     (session_id, user_id),
                 )
@@ -244,6 +312,28 @@ async def distill_session_async(session_id: str, user_id: str):
         if not isinstance(summary, dict):
             logger.warning(f"Distillation got non-dict summary for session={session_id}: {type(summary)}")
             return
+
+        summary = await _merge_extractor_signals(db, user_id, session_id, summary)
+
+        # Corrections the user made to the SHOP RESULTS this session ("this isn't streetwear",
+        # "nothing technical"). They arrive as taste-direction terms rather than as items, so they
+        # ride in on `soft_rejections`, whose existing write path already folds them into
+        # `taste_signals` as negatives. Optional and additive: a session with no corrections is
+        # byte-identical to before.
+        if session_rejections:
+            _sr = list(summary.get("soft_rejections") or [])
+            _known = {str(r.get("item", "")).lower() for r in _sr if isinstance(r, dict)}
+            for term in session_rejections:
+                key = str(term or "").strip()
+                if key and key.lower() not in _known:
+                    _sr.append({"item": key, "reason": "corrected the shop results mid-session"})
+                    _known.add(key.lower())
+            summary["soft_rejections"] = _sr
+            logger.info(
+                "[PIPELINE] stage=distillation | merge=session_rejections | session=%s | count=%d",
+                session_id,
+                len(session_rejections),
+            )
 
         # Embed for Tier 2 retrieval — include life_facts so "sister's wedding"
         # queries match even when the items aren't the main signal.
@@ -304,9 +394,7 @@ async def distill_session_async(session_id: str, user_id: str):
                 )
                 inserted_distillation = cursor.rowcount > 0
                 mart_relevant = bool(
-                    summary.get("taste_signals")
-                    or summary.get("preference_facts")
-                    or summary.get("soft_rejections")
+                    summary.get("taste_signals") or summary.get("preference_facts") or summary.get("soft_rejections")
                 )
                 if inserted_distillation and mart_relevant:
                     cursor.execute(
@@ -343,7 +431,22 @@ async def distill_session_async(session_id: str, user_id: str):
             f"taste_signals={len(summary.get('taste_signals') or [])} | "
             f"prefs={len(summary.get('preference_facts') or [])} | "
             f"life_facts={len(summary.get('life_facts') or [])} | "
+            # THE TWO COUNTS THAT DISAMBIGUATE A ZERO. Prod 2026-09-01 logged items_worn=0,
+            # taste_signals=0, prefs=0, life_facts=0 on a 10-turn session and there was no way to
+            # tell "the model extracted nothing" from "the model routed everything into
+            # decisions_made" — the extraction rules are strict about attribution (anything Eura
+            # said is excluded even when the user agreed), so the second is a real possibility
+            # with a completely different fix. These were the only fields not counted.
+            f"decisions={len(summary.get('decisions_made') or [])} | "
+            f"what_worked={len(summary.get('what_worked') or [])} | "
+            f"soft_rejections={len(summary.get('soft_rejections') or [])} | "
+            # `identity_keys` counts the keys the model RETURNED, before null-stripping in
+            # `_merge_identity_facts`. The prompt's identity block has exactly six fields, so
+            # identity_keys=6 alongside zeros everywhere else is the signature of an empty
+            # skeleton — the model extracted nothing — and NOT evidence that identity worked.
+            # `identity_set` is the count that means what the old one looked like it meant.
             f"identity_keys={len(identity_facts)} | "
+            f"identity_set={sum(1 for v in identity_facts.values() if v)} | "
             f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
         )
 

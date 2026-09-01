@@ -33,6 +33,28 @@ from services.apple import signin as apple_signin
 
 logger = logging.getLogger(__name__)
 
+
+def _redact_email(email: str | None) -> str:
+    """A stable, non-reversible handle for an address, for logs.
+
+    PRIVACY IS THE PRODUCT'S STATED ADVANTAGE, AND THE LOGS DID NOT REFLECT IT. A 41-minute prod
+    log pull on 2026-09-01 carried two users' plaintext addresses ("Tokens refreshed for user:
+    ...@gmail.com") into a file that gets copied into tickets, pasted into reviews and handed to
+    tooling. Nothing here needs the address — every one of these lines exists to answer "which
+    account", and a domain plus a short digest answers that while surviving being read by someone
+    who should not have it.
+
+    Keeps the domain, because "is this the test account or a real signup" is a question these
+    lines are genuinely asked, and the domain is the part that answers it.
+    """
+    if not email or "@" not in email:
+        return "unknown"
+    import hashlib
+
+    local, _, domain = email.partition("@")
+    return f"{hashlib.sha256(local.encode()).hexdigest()[:8]}@{domain}"
+
+
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Initialize models
@@ -103,7 +125,7 @@ async def register(request: RegisterRequest) -> dict[str, Any]:
         logger.exception(f"Registration failed for {request.email}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Service temporarily unavailable")
 
-    logger.info(f"New user registered: {user['email']}")
+    logger.info(f"New user registered: {_redact_email(user['email'])}")
 
     return {"success": True, "data": {"user": user, "accessToken": access_token, "refreshToken": refresh_token}}
 
@@ -166,7 +188,7 @@ async def login(request: LoginRequest) -> dict[str, Any]:
         logger.exception(f"Login token generation failed for {user['email']}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Service temporarily unavailable")
 
-    logger.info(f"User logged in: {user['email']}")
+    logger.info(f"User logged in: {_redact_email(user['email'])}")
 
     return {"success": True, "data": {"user": user, "accessToken": access_token, "refreshToken": refresh_token}}
 
@@ -232,7 +254,7 @@ async def refresh_token(request: RefreshTokenRequest) -> dict[str, Any]:
         logger.exception("Token refresh failed")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Service temporarily unavailable")
 
-    logger.info(f"Tokens refreshed for user: {user['email']}")
+    logger.info(f"Tokens refreshed for user: {_redact_email(user['email'])}")
 
     return {"success": True, "data": {"user": user, "accessToken": new_access_token, "refreshToken": new_refresh_token}}
 
@@ -252,7 +274,7 @@ async def logout(current_user: dict = Depends(get_current_user)) -> dict[str, An
         logger.exception(f"Logout failed for {current_user['email']}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Service temporarily unavailable")
 
-    logger.info(f"User logged out: {current_user['email']}, revoked {revoked_count} tokens")
+    logger.info(f"User logged out: {_redact_email(current_user['email'])}, revoked {revoked_count} tokens")
 
     return {"success": True, "message": "Logged out successfully"}
 
@@ -289,9 +311,9 @@ async def forgot_password(request: ForgotPasswordRequest) -> dict[str, Any]:
                 user_name=user.get("name"),
             )
             if email_sent:
-                logger.info(f"Password reset email sent to {request.email}")
+                logger.info(f"Password reset email sent to {_redact_email(request.email)}")
             else:
-                logger.warning(f"Password reset email failed for {request.email} (token still valid)")
+                logger.warning(f"Password reset email failed for {_redact_email(request.email)} (token still valid)")
     except Exception as e:
         logger.error(f"Forgot password flow failed for {request.email}: {e}")
 
@@ -500,7 +522,7 @@ async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
             detail="Service temporarily unavailable",
         )
 
-    logger.info(f"Google auth {'new' if is_new_user else 'existing'} user: {user.get('email')}")
+    logger.info(f"Google auth {'new' if is_new_user else 'existing'} user: {_redact_email(user.get('email'))}")
 
     return {
         "success": True,

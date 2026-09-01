@@ -1275,8 +1275,17 @@ def is_anaphoric_followup(text: str) -> bool:
 # path and then finds nothing to adjust.
 
 # Budget cue: reuse the prior garment type (any stated number already rode into shop_budget_max).
+# `less\s+than` and friends are here because they were NOT, and prod 2026-09-01 found the hole:
+# "Less than 30" after a hoodie search deflected to "What are you hunting for?" while
+# `_parse_shop_budget` — a different list, in a different module — read the same string as a $30
+# ceiling without difficulty. The builder now falls back to that parser (see
+# `_maybe_adjust_prior_query`), so this list is no longer the only floor; it is widened anyway to
+# keep `is_shop_adjustment` in step with what the builder can act on, which its docstring says is
+# deliberate. Two lists for one concept is the underlying defect; matching them is the mitigation.
 ADJ_BUDGET_RE = re.compile(
-    r"\b(?:cheap(?:er)?|less\s+expensive|more\s+affordable|budget|under|below|lower|max)\b", re.IGNORECASE
+    r"\b(?:cheap(?:er)?(?:\s+than)?|less\s+expensive|less\s+than|more\s+affordable|budget"
+    r"|no\s+more\s+than|at\s+most|keep\s+it\s+under|under|below|lower|max)\b",
+    re.IGNORECASE,
 )
 # General re-search: "show me more", "other options", "what else", "anything different".
 ADJ_GENERAL_RE = re.compile(r"\b(?:more|other|another|others|else|different|similar|options?)\b", re.IGNORECASE)

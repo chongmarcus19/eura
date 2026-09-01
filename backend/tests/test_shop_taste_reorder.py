@@ -172,3 +172,68 @@ def test_shop_flag_and_feed_graph_prefer_are_independent():
     # rides on EURA_SHOP_TASTE_REORDER instead, so the two are separate switches.
     assert ENGINE_CONFIGS["brand_gate_filtered"].graph_prefer is False
     assert ENGINE_CONFIGS["brand_gate_filtered_sourced"].graph_prefer is True
+
+
+# ---------------------------------------------------------------------------
+# `away` — the rejection axis, wired 2026-09-01
+# ---------------------------------------------------------------------------
+# This path fabricated `{"toward": [taste_identity]}` and nothing else, so the engine's whole
+# rejection apparatus (`_names_a_brand`, `_drop_trace`) was unreachable from the conversational
+# door: however plainly the user said "this isn't streetwear", nothing was ever demoted for it.
+# These pin the wire, because a signal that silently does not arrive looks exactly like a signal
+# that arrived and did not help.
+
+
+async def test_away_terms_reach_the_engine_as_a_mart_signal(monkeypatch):
+    products = [_prod("Unbound Merino Travel Hoodie", "Unbound Merino")]
+    captured: dict = {}
+
+    def _fake_engine(spec, *a, **k):
+        captured["spec"] = spec
+        return list(products)
+
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _fake_engine)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", True)
+
+    await rec.recommend_products("hoodies", taste_identity="streetwear", away_terms=["outdoor"], resolve_links=False)
+
+    signals = captured["spec"].user_context["mart_signals"]
+    assert signals["away"] == ["outdoor"]
+    assert signals["toward"] == ["streetwear"]
+
+
+async def test_a_rejection_alone_is_enough_to_run_the_reorder(monkeypatch):
+    """The guard used to be `and taste_identity`. A user who has corrected the results but has no
+    synthesized taste identity yet still deserves the correction to apply."""
+    products = [_prod("Unbound Merino Travel Hoodie", "Unbound Merino")]
+    captured: dict = {}
+
+    def _fake_engine(spec, *a, **k):
+        captured["spec"] = spec
+        return list(products)
+
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _fake_engine)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", True)
+
+    await rec.recommend_products("hoodies", taste_identity="", away_terms=["outdoor"], resolve_links=False)
+
+    signals = captured["spec"].user_context["mart_signals"]
+    assert signals["away"] == ["outdoor"]
+    assert "toward" not in signals, "an absent taste identity must not become an empty toward"
+
+
+async def test_no_identity_and_no_rejection_still_mutates_nothing(monkeypatch):
+    """Widening the guard to `(taste_identity or away_terms)` must not weaken the no-mutation
+    case the test above this block pins."""
+    products = [_prod("Bonobos Italian Flyweight Trouser", "Bonobos")]
+    captured: dict = {}
+
+    def _fake_engine(spec, *a, **k):
+        captured["spec"] = spec
+        return list(products)
+
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _fake_engine)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", True)
+
+    await rec.recommend_products("pants", taste_identity="", away_terms=[], resolve_links=False)
+    assert "mart_signals" not in captured["spec"].user_context

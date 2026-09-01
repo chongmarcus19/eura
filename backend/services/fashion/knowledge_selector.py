@@ -172,7 +172,21 @@ def select_knowledge(
     # entries as noise. Reads a dedicated `_primary_intent` key (not `intent`) so
     # this gate doesn't alter `_derive_coaching_moment`. Gate only when the caller
     # threaded it (None = legacy caller / test → keep prior behavior).
-    primary_intent = context.get("_primary_intent")
+    #
+    # `knowledge_intent` OVERRIDES `_primary_intent` HERE AND NOWHERE ELSE. A shop turn can arrive
+    # classified `general_chat` entirely legitimately — the bare-confirm intercept in
+    # intent_classifier routes "Yes find me some" that way on purpose, so the reply reaches the
+    # general-chat handler and the social-mode machinery stays armed. But `general_chat` is not in
+    # `_KNOWLEDGE_INTENTS`, so prod 2026-09-01 narrated five products with the fashion layer
+    # switched off (`skipped=non_fashion_intent`) on a turn that was unmistakably about clothes.
+    #
+    # The fix is a SECOND key rather than a rewritten `_primary_intent`, because that field has at
+    # least four other consumers — the `not_an_outfit_turn` prompt section and the
+    # `_READ_DELIVERY_INTENTS` gate (prompts/eura_coaching_system.py), `detect_density_overage`
+    # (mira_controller.py) and the prompt-assembly telemetry (eura_persona.py). Overwriting it to
+    # make this one gate pass would render commerce-shaped sections and change density mode on a
+    # turn the classifier deliberately kept social.
+    primary_intent = context.get("knowledge_intent") or context.get("_primary_intent")
     if primary_intent is not None and primary_intent not in _KNOWLEDGE_INTENTS:
         logger.info(
             f"[PIPELINE] stage=knowledge_select | entries=0 | domains=[] | rules=[] | "

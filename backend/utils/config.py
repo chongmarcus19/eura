@@ -845,6 +845,37 @@ EURA_VISUAL_CARDS_ENABLED = os.getenv("EURA_VISUAL_CARDS_ENABLED", "").strip().l
 EURA_TURN_SUPERSESSION = os.getenv("EURA_TURN_SUPERSESSION", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+# ---------------------------------------------------------------------------
+# Shop-context continuity (2026-09-01)
+# ---------------------------------------------------------------------------
+# She loses the subject between turns. One 41-minute prod session, three repeats in eight minutes:
+#
+#   USER: Can you find me some that are less than 70 bucks   -> hoodies, correctly
+#   USER: Less than 30                                       -> "What are you hunting for?"
+#   USER: Hoodies less than 30                               -> hoodies, again
+#
+#   USER: Can you find me some pieces like this?             -> "What are you hunting for?"
+#         (five cards from the previous turn still on screen)
+#
+#   USER: Anything streetwear really                         -> streetwear
+#   USER: Lets look for more hoodies                         -> merino travel hoodies
+#   USER: This isn't really streetwear anymore                -> an essay about streetwear
+#   USER: I just want streetwear hoodies                     -> the same $15 hoodie again
+#
+# Four behaviours behind this flag, all reading one bounded predicate
+# (`SessionState.shop_context_fresh`): budget follow-through, deictic referents, the carried
+# aesthetic, and routing a correction of the picks back into search instead of into coaching.
+#
+# Detector-ships-always, behaviour-behind-the-flag, default OFF — the same discipline as
+# EURA_TURN_SUPERSESSION and EURA_SOCIAL_MODE above. The logging (`stage=reroute |
+# reason=shop_correction`, `carrying aesthetic`, `deictic ... resolved`) runs regardless, so the
+# rate is observable in Railway before the behaviour changes for anyone.
+#
+# Read at CALL time via `_shop_continuity()`, not at import, so it can be flipped in a shell or a
+# test without a reimport — mirrors `_shop_enabled()`.
+EURA_SHOP_CONTINUITY = os.getenv("EURA_SHOP_CONTINUITY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # EURA_SOCIAL_MODE (Phase 3): let a social bid stop commerce for a couple of turns.
 #
 # `commerce_active`'s PROACTIVE OFFER rule renders on EVERY coaching turn, small_talk included,

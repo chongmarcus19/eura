@@ -1280,6 +1280,7 @@ async def recommend_products(
     currency: str = "USD",
     category: str = "",
     dislikes: list[str] | None = None,
+    away_terms: list[str] | None = None,
     top_n: int = 5,
     resolve_links: bool = True,
     link_resolver: Any = None,
@@ -1495,10 +1496,24 @@ async def recommend_products(
     # returned, so the mart_signals mutation cannot leak to a caller.
     import utils.config as _cfg
 
-    if _cfg.EURA_SHOP_TASTE_REORDER and taste_identity:
+    if _cfg.EURA_SHOP_TASTE_REORDER and (taste_identity or away_terms):
         from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
 
-        spec.user_context["mart_signals"] = {"toward": [taste_identity]}
+        # TOWARD-ONLY WAS HALF A SIGNAL. `_apply_taste_sourcing` reads both keys and the engine's
+        # whole rejection apparatus hangs off `away` — `_names_a_brand` (a rejection naming a
+        # brand hard-drops; one resolving only to taste tags demotes) plus `_drop_trace` for the
+        # audit. This path never populated it, so from the conversational door nothing was ever
+        # dropped or demoted for being off-aesthetic, however plainly the user said so.
+        #
+        # Prod 2026-09-01: "This isn't really streetwear anymore" and then "I just want streetwear
+        # hoodies" changed nothing about what came back, because there was no wire for the
+        # correction to travel down. This is that wire; no new scoring code.
+        _signals: dict[str, list[str]] = {}
+        if taste_identity:
+            _signals["toward"] = [taste_identity]
+        if away_terms:
+            _signals["away"] = list(away_terms)
+        spec.user_context["mart_signals"] = _signals
         products = _apply_taste_sourcing(products, spec, _safe_graph())
     else:
         products = _partition_by_graph(products)
@@ -1643,6 +1658,20 @@ async def recommend_products(
     if resolve_links and not _should_defer_links():
         await resolve_cards_in_place(cards, link_resolver)
     elif not resolve_links:
+        # RESOLUTION NEVER RUNS ON THIS PATH — the caller asked for cards without it. That is a
+        # deliberate latency trade, but it was completely unlogged, so a card shipped on a Google
+        # interstitial here left no trace at all. Report wrappability before the token is dropped;
+        # the outcome split would be meaningless (nothing was attempted).
+        from services.mart.retailer_links import is_affiliate_wrappable
+
+        _wrappable = sum(1 for c in cards if is_affiliate_wrappable(c.get("product_url") or c.get("url")))
+        if cards:
+            logger.info(
+                "[SHOP] link_outcomes total=%d | resolution=skipped (resolve_links=False) | wrappable=%d of %d",
+                len(cards),
+                _wrappable,
+                len(cards),
+            )
         for c in cards:
             c.pop("immersive_token", None)
     return cards
@@ -1674,25 +1703,17 @@ async def resolve_cards_in_place(cards: list[dict[str, Any]], link_resolver: Any
     """
     if not cards:
         return
-    try:
-        from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
+    from services.mart.retailer_links import default_link_resolver, log_link_outcomes, resolve_retailer_links
 
-        await resolve_retailer_links(cards, resolver=link_resolver or default_link_resolver())
+    _resolver = link_resolver or default_link_resolver()
+    try:
+        await resolve_retailer_links(cards, resolver=_resolver)
     except Exception:  # noqa: BLE001 — a card with a Google link beats no card
         logger.warning("[SHOP] link_resolution_failed cards=%d", len(cards), exc_info=True)
     finally:
-        # COUNT WHAT ACTUALLY RESOLVED. Three paths inside resolve_retailer_links leave a card on
-        # its Google link and every one of them is silent by design: no immersive token, a resolver
-        # that returned None (Google knows the product but lists no store link), or a per-item
-        # exception. Graceful, but it meant "the last two cards didn't resolve" (prod 2026-09-01)
-        # left no trace at all. `retailer_url` is the marker the resolver sets on success, so this
-        # counts outcomes rather than re-deriving them.
-        _hit = sum(1 for c in cards if c.get("retailer_url"))
-        if _hit < len(cards):
-            logger.info(
-                "[SHOP] link_resolution resolved=%d of %d — the rest keep their Google link",
-                _hit,
-                len(cards),
-            )
+        # `resolver_available` is what separates "Google had no store link for this product"
+        # from "there is no SERPAPI_KEY in this environment and the whole pass was a no-op".
+        # Both left `resolved=0` in the old counter and they have completely different fixes.
+        log_link_outcomes(cards, resolver_available=bool(_resolver))
         for c in cards:
             c.pop("immersive_token", None)

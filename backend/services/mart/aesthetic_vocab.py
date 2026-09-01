@@ -173,3 +173,22 @@ def apply_aesthetic_vocab(query: str, utterance: str) -> str:
     low_rewritten = rewritten.lower()
     kept_colors = [w for w in query.split() if w.lower() in COLOR_MODIFIERS and w.lower() not in low_rewritten]
     return " ".join([*kept_colors, rewritten]) if kept_colors else rewritten
+
+
+def strip_aesthetic(utterance: str, key: str) -> str:
+    """Remove every surface form of aesthetic `key` from `utterance`.
+
+    Exists because `detect_aesthetic` picks by LONGEST ALIAS, not by position: handed
+    "workwear I don't want streetwear" it returns `streetwear`, because that alias is longer and
+    is tested first. A caller that concatenates a carried aesthetic onto a raw utterance therefore
+    cannot assume the carried one wins — and if the utterance is REJECTING an aesthetic, the
+    rejected one is exactly what gets applied.
+
+    So the caller strips the rejected word before handing the string over, rather than hoping the
+    alias table's ordering happens to favour it. Nothing else about the utterance changes: a
+    colour or garment stated in the same breath still survives to the query builder.
+    """
+    entry = AESTHETIC_VOCAB.get(key) or {}
+    for alias in entry.get("aliases") or (key,):
+        utterance = re.sub(rf"\b{re.escape(alias)}\b", " ", utterance, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", utterance).strip()

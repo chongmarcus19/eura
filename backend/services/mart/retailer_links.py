@@ -151,3 +151,118 @@ async def resolve_retailer_links(
 
     await asyncio.gather(*(_one(it) for it in items))
     return items
+
+
+# ---------------------------------------------------------------------------
+# WHAT ACTUALLY HAPPENED TO THE LINKS (prod 2026-09-01)
+# ---------------------------------------------------------------------------
+# The old counter said `resolved=0 of 5 — the rest keep their Google link` on every
+# search in a 41-minute session, and BOTH halves of that sentence were misleading.
+#
+# `resolved=0` is the expected reading for a Catalog/Shopify row: `catalog_mapper.py`
+# and `shopify/normalize.py` set `immersive_token=""` on purpose ("brand-direct URL is
+# already final — retailer-link enrichment no-ops"), and `resolve_retailer_links`
+# returns on a blank token before it does anything. Those rows were never resolvable,
+# and they never had a Google link to keep. So a log line that reads as a 100% failure
+# rate was, for that lane, reporting success.
+#
+# The number that MATTERS is neither of those. `retailer_url` exists because it is a
+# "prerequisite for affiliate rewriting: Skimlinks/Sovrn match on merchant URLs, not
+# Google redirects" (module docstring above). A card sitting on a google.com redirect
+# is an unmonetizable conversion whatever the resolver did, and a brand-direct catalog
+# URL is monetizable without the resolver ever running. So the split below reports the
+# lane, the four resolution outcomes, and — separately — how many finished links are
+# actually wrappable, which is the only one that answers "can we get paid for this tap".
+#
+# Instrument-before-optimize: this ships on its own, ahead of any link work, precisely
+# because the old line could not distinguish a defect from a healthy no-op.
+
+# Hosts that are an interstitial rather than a merchant. A link on one of these cannot
+# be affiliate-matched — the affiliate network sees Google, not the store.
+_NON_MERCHANT_HOSTS: tuple[str, ...] = (
+    "google.com",
+    "google.co",
+    "googleadservices.com",
+    "shopping.google",
+)
+
+
+def is_affiliate_wrappable(url: str | None) -> bool:
+    """Would an affiliate network match this URL to a merchant?
+
+    True for a real store URL (brand-direct or resolved retailer), False for a Google
+    interstitial, a relative path, or nothing at all. Deliberately a host test rather
+    than a network-membership test: whether Skimlinks/Sovrn carries a given merchant is
+    their data, not ours, but "this is a Google redirect" is knowable here and is the
+    failure mode the log was hiding.
+    """
+    if not url or not isinstance(url, str):
+        return False
+    low = url.strip().lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    try:
+        host = low.split("//", 1)[1].split("/", 1)[0].split("@")[-1].split(":")[0]
+    except (IndexError, AttributeError):
+        return False
+    return not any(host == h or host.endswith("." + h) or h in host for h in _NON_MERCHANT_HOSTS)
+
+
+def classify_link_outcome(card: dict[str, Any]) -> str:
+    """One card's link story: already_direct | resolved | unresolvable | failed.
+
+    - already_direct — no immersive token, so the lane handed us a final merchant URL
+      (Catalog/Shopify). Nothing to resolve; not a failure.
+    - resolved       — had a token and the resolver set `retailer_url`.
+    - unresolvable   — had a token, no `retailer_url`, and no resolver was available
+      (missing SERPAPI_KEY makes `default_link_resolver()` return None and the whole
+      pass a silent no-op — the single most likely cause of a global zero).
+    - failed         — had a token, a resolver ran, and it still came back empty.
+
+    `_link_resolver_available` is stamped by `log_link_outcomes`' caller context rather
+    than probed here, so this stays a pure function over the card.
+    """
+    if card.get("retailer_url"):
+        return "resolved"
+    if not (card.get("immersive_token") or "").strip():
+        return "already_direct"
+    return "failed" if card.get("_link_resolver_ran") else "unresolvable"
+
+
+def log_link_outcomes(cards: list[dict[str, Any]], *, resolver_available: bool | None = None) -> dict[str, int]:
+    """Log the four-way outcome split plus affiliate wrappability. Never raises.
+
+    Returns the counts so a caller (or a test) can assert on them rather than parsing
+    the log line back out.
+    """
+    counts = {"already_direct": 0, "resolved": 0, "unresolvable": 0, "failed": 0}
+    lanes: dict[str, int] = {}
+    wrappable = 0
+    try:
+        for c in cards:
+            if resolver_available is not None:
+                c["_link_resolver_ran"] = resolver_available
+            counts[classify_link_outcome(c)] += 1
+            lane = (c.get("engine") or "unknown") if isinstance(c, dict) else "unknown"
+            lanes[lane] = lanes.get(lane, 0) + 1
+            if is_affiliate_wrappable(c.get("product_url") or c.get("url")):
+                wrappable += 1
+        logger.info(
+            "[SHOP] link_outcomes total=%d | already_direct=%d resolved=%d unresolvable=%d failed=%d "
+            "| wrappable=%d of %d | lanes=%s",
+            len(cards),
+            counts["already_direct"],
+            counts["resolved"],
+            counts["unresolvable"],
+            counts["failed"],
+            wrappable,
+            len(cards),
+            ",".join(f"{k}:{v}" for k, v in sorted(lanes.items())) or "-",
+        )
+    except Exception:  # noqa: BLE001 — instrumentation must never cost a card
+        logger.debug("[SHOP] link_outcomes accounting skipped", exc_info=True)
+    finally:
+        for c in cards:
+            if isinstance(c, dict):
+                c.pop("_link_resolver_ran", None)
+    return counts

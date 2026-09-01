@@ -42,8 +42,15 @@ logger = logging.getLogger(__name__)
 # ordinary English rather than a command — "can you please find me a pair of slacks" kept its
 # whole lead-in, and two more like it. The prefix was a single optional group, so the second
 # courtesy word ("can you" + "please") survived and rode into the query.
+# `let'?s`/`lets` and the softeners below are here because prod 2026-09-01 sent
+# `merchant_trust query='lets look for more hoodies'` to SerpAPI verbatim — four junk words riding
+# into retrieval — while the catalog retriever, deriving its own `need` from the garment noun,
+# independently got `'hoodies'` right. Two extractions over one utterance, one of them carrying
+# the filler. The pre-verb set had `just` and `please` but nothing for the most common way a
+# person proposes a search out loud.
 _SHOP_LEAD_INS = re.compile(
-    r"^(?:(?:hey|so|ok|okay|just|please|can you|could you|would you|will you)\s+)*"
+    r"^(?:(?:hey|so|ok|okay|just|please|maybe|alright|can you|could you|would you|will you"
+    r"|let'?s|lets|how about|what about|i wanna|i want to|i'?d wanna)\s+)*"
     r"(?:show me options for|what do you have in|what have you got in|do you have any|got any|"
     r"help me find|hook me up with|where can i (?:get|buy|find)|point me to|"
     r"find|get|show|recommend|suggest|look for|look up|look at|pull up|search for|shop for|"
@@ -60,8 +67,13 @@ _SHOP_QUANTIFIER_HEAD = re.compile(r"^(?:pair of|couple of|couple|few)\s+", re.I
 # "Just tops" cleaned to "just tops" and searched for the adverb. A one-word answer to "what are
 # you hunting for?" is the most natural thing a user says, and it must not arrive at the engine
 # wearing the word that introduced it. Repeatable: "ok so yeah, tops".
+# "how about"/"what about" and a bare "more" join the list for the same reason: they introduce a
+# query without a verb behind them, so `_SHOP_LEAD_INS` (which requires one) leaves them on. Prod
+# shipped "more hoodies" to the shelf, where "more" is a word the engine has to ignore rather than
+# a modifier it can use.
 _SHOP_FILLER_HEAD = re.compile(
-    r"^(?:(?:just|so|ok|okay|well|actually|maybe|yeah|yea|yep|hey|please|um+|uh+|erm)\b[\s,]*)+",
+    r"^(?:(?:just|so|ok|okay|well|actually|maybe|yeah|yea|yep|hey|please|um+|uh+|erm"
+    r"|how about|what about|more)\b[\s,]*)+",
     re.IGNORECASE,
 )
 # "show me what Sporty and Rich has" / "what's Skims got" — browse phrasing, where the brand IS
@@ -800,6 +812,299 @@ _ADJ_BUDGET_RE = ADJ_BUDGET_RE
 _ADJ_GENERAL_RE = ADJ_GENERAL_RE
 _ADJ_VIBE_RE = ADJ_VIBE_RE
 
+# A REFERENT THE UTTERANCE POINTS AT RATHER THAN NAMES. "some pieces like this", "more like that",
+# "something similar". Only consulted once the held read has had its turn — see the call site.
+_DEICTIC_RE = re.compile(
+    r"\b(?:like\s+(?:this|that|these|those|it)|similar(?:\s+to\s+(?:this|that|these))?"
+    r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)|along\s+those\s+lines)\b",
+    re.IGNORECASE,
+)
+
+
+# IS THIS QUESTION ABOUT HIM? The second half of the closet-context conjunction. First and second
+# person pronouns, plus the elliptical answers that carry an implied "I" — "To the dive bar",
+# "Going out", "Something casual" are all replies to a question she asked about him.
+_SELF_REFERENTIAL_RE = re.compile(
+    r"\b(?:i|i'?m|i'?ve|i'?d|i'?ll|me|my|mine|myself|we|us|our"
+    r"|you|your|u)\b"
+    r"|^\s*(?:to|at|for|going|somewhere|something|just)\b",
+    re.IGNORECASE,
+)
+
+
+# VENUE TYPES — the generic nouns a person uses when they mean "somewhere of this kind". A string
+# that is nothing but these (plus articles) names no establishment, so no published dress code
+# exists to research.
+_VENUE_CATEGORY_WORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "some",
+        "my",
+        "our",
+        "this",
+        "that",
+        "bar",
+        "dive",
+        "pub",
+        "tavern",
+        "club",
+        "nightclub",
+        "lounge",
+        "speakeasy",
+        "restaurant",
+        "diner",
+        "cafe",
+        "café",
+        "coffee",
+        "shop",
+        "bistro",
+        "brasserie",
+        "gym",
+        "office",
+        "work",
+        "school",
+        "church",
+        "party",
+        "wedding",
+        "funeral",
+        "dinner",
+        "lunch",
+        "brunch",
+        "date",
+        "meeting",
+        "interview",
+        "concert",
+        "gig",
+        "show",
+        "museum",
+        "gallery",
+        "theatre",
+        "theater",
+        "cinema",
+        "movies",
+        "beach",
+        "pool",
+        "hotel",
+        "resort",
+        "airport",
+        "flight",
+        "game",
+        "match",
+        "steakhouse",
+        "sushi",
+        "pizza",
+        "place",
+        "spot",
+        "joint",
+        "venue",
+        "night",
+        "out",
+        # Quality/size adjectives that qualify a category without naming one. "a nice restaurant"
+        # is as generic as "a restaurant"; without these the unknown-token rule reads "nice" as
+        # the name of an establishment.
+        "nice",
+        "good",
+        "great",
+        "fancy",
+        "casual",
+        "local",
+        "new",
+        "little",
+        "small",
+        "big",
+        "cool",
+        "chill",
+        "upscale",
+        "cheap",
+        "expensive",
+        "trendy",
+        "old",
+        "usual",
+        "regular",
+    }
+)
+
+
+def _names_an_establishment(venue: str) -> bool:
+    """Does `venue` resolve to a SPECIFIC place, or is it a kind of place?
+
+    "dive bar", "a nice restaurant", "the gym" are categories — every token is generic, and
+    grounded research on them can only come back ungrounded and be discarded. "Balthazar",
+    "Dorsia", "The Dead Rabbit" carry at least one token the category vocabulary does not know,
+    which is the signal that there is a real place behind the string.
+
+    Deliberately NOT a capitalisation test: STT capitalises inconsistently in both directions, so
+    a case rule would gate live research on transport noise rather than on meaning. False
+    positives are cheap here (one wasted research call on an odd phrasing); false negatives cost a
+    real venue its published dress code, so an unknown token is always read as an establishment.
+    """
+    if not venue or not venue.strip():
+        return False
+    tokens = [t for t in re.findall(r"[a-zA-Zà-ÿ']+", venue.lower()) if t]
+    if not tokens:
+        return False
+    return any(t not in _VENUE_CATEGORY_WORDS for t in tokens)
+
+
+def _is_self_referential(text: str) -> bool:
+    """Does this utterance put the user in it, explicitly or by ellipsis?
+
+    Guards the closet-context widening so an impersonal knowledge question ("is brown with black
+    fine", "what's the difference between oxford and derby") does not pull his wardrobe into the
+    prompt just because an occasion happens to be live.
+
+    Generous on the elliptical shapes deliberately: those are answers to a question she just
+    asked, which is the whole case this exists to catch.
+    """
+    return bool(text) and bool(_SELF_REFERENTIAL_RE.search(text.strip()))
+
+
+def _occasion_is_live(fsm: object, *, max_seconds: float = 300.0) -> bool:
+    """Was an occasion set recently enough to make the current question about it?
+
+    Deliberately NOT `bool(self.fsm.occasion)`. That field is sticky for the session on
+    purpose, so testing it would mean every fashion question for the rest of the session
+    loads the closet — prompt bulk on every turn, and personal phrasing on questions that
+    were never about him.
+
+    Fails closed when the FSM never stamped a time (an older write path): an occasion we
+    cannot date is one we cannot call live.
+    """
+    if not fsm or not getattr(fsm, "occasion", None):
+        return False
+    set_at = getattr(fsm, "occasion_set_at", None)
+    if set_at is None:
+        return False
+    return (time.monotonic() - set_at) <= max_seconds
+
+
+def _carried_aesthetic(state: object, user_input: str) -> str:
+    """The utterance `apply_aesthetic_vocab` should read — this turn's, or the session's.
+
+    Returns a STRING FOR THE VOCAB TO PARSE rather than an aesthetic key, because
+    `apply_aesthetic_vocab(query, utterance)` detects the aesthetic itself and a second
+    detection path here would be a second place for the two to disagree.
+
+    Three rules, in order:
+
+    1. A NEGATED mention is never adopted. `detect_aesthetic` is a plain alias regex and fires
+       the same on "I want streetwear" and "I don't want streetwear"; adopting the second would
+       carry a rejection forward as a preference. On a rejection this returns the raw utterance
+       and lets the carried value stand (the correction path handles the `away` side).
+    2. A live mention wins and is stamped, so the next turn inherits it.
+    3. Otherwise fall back to the session's carried aesthetic, but only while the shop context
+       is fresh — a hunt from twenty turns ago should not colour a new one.
+    """
+    from services.mart.aesthetic_vocab import detect_aesthetic, strip_aesthetic
+
+    from controller.shop_correction import aesthetic_is_negated
+
+    text = user_input or ""
+    named = detect_aesthetic(text)
+    if named and not aesthetic_is_negated(text, named):
+        state.last_shop_aesthetic = named
+        return text
+    if named:
+        # REJECTED, SO IT MUST NOT REACH THE VOCAB AT ALL — not merely "do not adopt it".
+        # `detect_aesthetic` resolves by LONGEST ALIAS rather than by position, so the string
+        # built below ("<carried> <utterance>") can have the rejected word win on length.
+        # Measured: carried "workwear" plus "I don't want streetwear" searched for STREETWEAR —
+        # the same inversion `shop_correction` exists to prevent, arriving on the query axis
+        # instead of the rejection axis. Strip it; the rest of the utterance survives.
+        text = strip_aesthetic(text, named)
+
+    carried = getattr(state, "last_shop_aesthetic", None)
+    if carried and _shop_context_is_fresh(state):
+        logger.info("shop_for_item: carrying aesthetic %r from the session", carried)
+        # Hand the vocab the carried word alongside the live utterance so a colour or garment
+        # stated THIS turn still survives the rewrite — the vocab preserves what it reads. Any
+        # rejected aesthetic is already gone, so the carried one is the only one in the string
+        # and the alias table's ordering cannot decide the outcome.
+        return f"{carried} {text}".strip()
+    return text
+
+
+def _shop_context_is_fresh(state: object) -> bool:
+    """`state.shop_context_fresh()`, tolerating a state object that does not have it.
+
+    Same discipline as the held-read `getattr` guard further down: several test doubles in this
+    suite are `SimpleNamespace`s carrying only the fields the case under test needs, and a gate
+    must not require more of `self` than the code it guards. Absent method reads as NOT fresh,
+    which is the conservative direction for the NEW behaviours this predicate gates — see
+    `_prior_query_for_adjustment` for why the pre-existing one is not gated the same way.
+    """
+    fn = getattr(state, "shop_context_fresh", None)
+    if not callable(fn):
+        return False
+    try:
+        return bool(fn())
+    except Exception:  # noqa: BLE001 — a freshness probe must never cost the turn
+        return False
+
+
+def _prior_query_for_adjustment(state: object) -> str | None:
+    """The prior shop query `_maybe_adjust_prior_query` may build on.
+
+    THE RECENCY BOUND IS PART OF THE NEW BEHAVIOUR, NOT A RETROFIT ONTO THE OLD ONE. Board R3 P2's
+    adjustment path ("cheaper", "in olive", "show me more") has shipped unbounded for months, and
+    `EURA_SHOP_CONTINUITY` off has to mean byte-identical to what is in production today —
+    otherwise flipping the flag off during an incident would silently disable a working feature
+    rather than just the new one. So: flag off, the prior is returned exactly as before; flag on,
+    it has to still be live.
+    """
+    prior = getattr(state, "last_shop_query", None)
+    if not prior:
+        return None
+
+    import utils.config as _cfg
+
+    if not getattr(_cfg, "EURA_SHOP_CONTINUITY", False):
+        return prior
+    return prior if _shop_context_is_fresh(state) else None
+
+
+def _deflect_line(state: object) -> str:
+    """What she says when nothing in the turn resolves to a searchable piece.
+
+    THE SAME SENTENCE TWICE IS ITS OWN DEFECT. Prod 2026-09-01 shipped
+    "What are you hunting for? Name the piece and I'll pull some options." verbatim at 19:35:36
+    and again at 19:38:13, three minutes apart, in one conversation. The line is fine once; the
+    second identical delivery is what makes her sound like a form field rather than a person who
+    was just talking to him.
+
+    Two variants, not a rotation table: the second one exists because by the time she asks twice,
+    there IS shared context to point at, and repeating the cold-open phrasing throws it away.
+    """
+    prior = getattr(state, "last_shop_query", None)
+    if prior and _shop_context_is_fresh(state):
+        return f"Still on {prior}, or something else?"
+    return "What are you hunting for? Name the piece and I'll pull some options."
+
+
+def _category_from_last_products(products: list[dict] | None) -> str:
+    """The garment category the last shown picks agreed on, or "" when they did not.
+
+    Last resort behind `last_shop_query` — the query is the phrase SHE searched, which is closer
+    to what he asked for than a category inferred back out of the results. This only earns its
+    place when the query is gone (an older code path, a cleared field) but the picks survive.
+
+    Requires an outright majority rather than a plurality: a mixed strip has no single referent,
+    and guessing one is how "like this" starts meaning something the user never said.
+    """
+    if not products:
+        return ""
+    counts: dict[str, int] = {}
+    for p in products:
+        cat = ((p.get("category") or "") if isinstance(p, dict) else "").strip().lower()
+        if cat:
+            counts[cat] = counts.get(cat, 0) + 1
+    if not counts:
+        return ""
+    top, n = max(counts.items(), key=lambda kv: kv[1])
+    return top if n * 2 > len(products) else ""
+
 
 def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
     """Board R3 P2. If `utterance` ADJUSTS the prior shop turn (rather than naming a new garment),
@@ -863,6 +1168,31 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
 
     # Budget / general re-search: reuse prior verbatim.
     if _ADJ_BUDGET_RE.search(text) or _ADJ_GENERAL_RE.search(text):
+        return prior
+
+    # THE CUE LIST IS NOT THE BUDGET PARSER, AND THAT GAP SHIPPED (prod 2026-09-01).
+    #
+    #     USER: Can you find me some that are less than 70 bucks   -> searched hoodies
+    #     USER: Less than 30                                        -> "What are you hunting for?"
+    #
+    # `_parse_shop_budget` handles "less than 30" perfectly — `_SHOP_BUDGET` has covered
+    # `less than|no more than|cheaper than` for months, and `state.shop_budget_max` was correctly
+    # set to 30 upstream on that very turn. What failed is that the branch above asks
+    # `ADJ_BUDGET_RE`, a SECOND and narrower vocabulary that has no `less than`. Two lists for one
+    # concept, and they drifted. The first request only worked because gpt-4o-mini happened to
+    # slot-fill `item="hoodies"` from context; the second time it did not, and there was no
+    # deterministic floor underneath it.
+    #
+    # So ask the parser itself. If this utterance carries a real, parseable ceiling and names no
+    # garment, it is a budget adjustment whatever vocabulary the cue lists happen to hold — and it
+    # stays correct as those lists change. The ceiling itself already rode into `shop_budget_max`
+    # (mira_controller.py, every turn), so returning `prior` unchanged re-runs the same garment
+    # under the new cap.
+    #
+    # False positives are already handled where they belong: `_NON_MONEY_UNIT` rejects
+    # "about 30 minutes", and the bare-price branch needs a `$` or `dollars|bucks|usd`, so
+    # "I'm 30" and "size 30" do not parse as budgets here or anywhere else.
+    if _parse_shop_budget(utterance) is not None:
         return prior
 
     return None
@@ -1045,9 +1375,14 @@ def _detect_shop_brand(text: str) -> str:
     the same day, and so this cannot drift from what the shop path already believes a brand is.
     """
     try:
-        from services.fashion.brand_graph import BrandGraph
+        # THE SINGLETON, not a fresh `BrandGraph()`. Constructing one re-reads and re-parses
+        # brand_graph.jsonl from disk, and this runs inside `_maybe_adjust_prior_query` on the
+        # shop path — prod 2026-09-01 logged `brand_graph: loaded 156 brands (136 aliases)` twice
+        # inside two consecutive shop turns, mid-request, on the latency-critical path. The lazy
+        # singleton exists for exactly this; this call site was the one that went around it.
+        from services.fashion.brand_graph import get_brand_graph
 
-        hits = BrandGraph().detect_brands_in_text(text or "", max_brands=1)
+        hits = get_brand_graph().detect_brands_in_text(text or "", max_brands=1)
         return str((hits or [{}])[0].get("full_name") or "")
     except Exception:
         return ""
@@ -1609,6 +1944,25 @@ class ChatHandlersMixin:
                 )
             )
 
+            # AN ANSWERED OCCASION MAKES THE NEXT TURN PERSONAL, WHATEVER WORDS IT USES.
+            #
+            # Prod 2026-09-01: "Can you make me an outfit" -> "Where are you headed?" -> "To the
+            # dive bar" -> generic category advice, with `Skipping closet context for generic
+            # fashion question` logged on the very turn that answered her own question. Six
+            # wardrobe items were loaded and five seeded into item state; none of them reached
+            # the answer. The test above is lexical on THIS utterance, and "To the dive bar",
+            # "Going out" and "This isn't really streetwear anymore" contain none of its tokens.
+            #
+            # NOT "an occasion exists" — `fsm.occasion` is sticky for the rest of the session, so
+            # that alone would load the closet on every fashion question thereafter, including
+            # impersonal ones ("is brown with black fine"), adding prompt bulk to every turn and
+            # inviting phrasing-discipline violations on questions that are not about him. The
+            # conjunction is the point: the occasion has to be RECENT, and the question has to be
+            # about him.
+            if not needs_closet and _occasion_is_live(getattr(self, "fsm", None)) and _is_self_referential(user_input):
+                logger.info("Loading closet context: live occasion + self-referential question")
+                needs_closet = True
+
             # Build closet context for personalized answers
             closet_context = ""
             if not needs_closet:
@@ -2130,9 +2484,26 @@ Top colors: {color_summary}.
         # error/unknown/trust gates and lands at normal narration, so Haiku answers famous
         # venues from training and hedges/answers-generically on unknowns. ON restores the
         # safe-gated path (#204 + afea64b). Refs: #201, #202, #203, #204.
-        if EURA_VENUE_RESEARCH_ENABLED:
+        # A VENUE CATEGORY IS NOT A VENUE (prod 2026-09-01). "To the dive bar" ran the full Gemini
+        # grounded search, came back ungrounded, and had its result discarded at the trust gate
+        # below — 8.8s for an answer the coaching model then produced from training anyway. There
+        # is no published dress code for a category, so the research can only ever fail, and the
+        # discard path is the one it always takes.
+        #
+        # GATED ON RESOLUTION CONFIDENCE, NOT ON CAPITALISATION. The obvious test is "does this
+        # read as a proper noun", and it does not survive contact with the transport: Hume's STT
+        # capitalises unreliably in both directions, so "The Dive Bar" and "dive bar" are a coin
+        # flip for the same utterance and a case test would gate on transport noise. `_names_an
+        # _establishment` asks whether the string resolves to a SPECIFIC place instead.
+        if EURA_VENUE_RESEARCH_ENABLED and _names_an_establishment(venue):
             research = await get_venue_dress_code(venue)
         else:
+            if EURA_VENUE_RESEARCH_ENABLED:
+                logger.info(
+                    "venue_dress_code: %r reads as a venue CATEGORY, not an establishment — "
+                    "skipping research, deferring to the coaching model",
+                    venue,
+                )
             research = {"dress_code_level": "", "required": [], "prohibited": [], "notes": "", "venue": venue}
         if not isinstance(research, dict) or research.get("error"):
             logger.warning(f"venue_dress_code research failed for '{venue}': {research}")
@@ -2585,7 +2956,11 @@ Top colors: {color_summary}.
             # Board R3 P2: an adjustment ("cheaper", "in olive", "show me more") reuses the prior
             # garment type instead of re-extracting from a context-less utterance. Only when this
             # returns None (no prior / named a garment / no cue) do we extract fresh.
-            adj = _maybe_adjust_prior_query(user_input, getattr(self.state, "last_shop_query", None))
+            # The prior query is only continuable while the shop context is still LIVE. Without
+            # the bound, "less than 30" twelve turns after a hoodie search re-runs hoodies —
+            # "she cannot drop a subject", which reads worse than the deflect it replaces.
+            _prior = _prior_query_for_adjustment(self.state)
+            adj = _maybe_adjust_prior_query(user_input, _prior)
             if adj is not None:
                 query = adj
             else:
@@ -2613,6 +2988,28 @@ Top colors: {color_summary}.
                     _seen,
                 )
                 query = _cap_query_words(reinject_modifiers(_seen, user_input))
+        # "LIKE THIS" WITH NOTHING IN FRONT OF THE CAMERA STILL HAS A REFERENT (prod 2026-09-01).
+        #
+        #     EURA: [five streetwear cards]
+        #     USER: Can you find me some pieces like this?
+        #     EURA: What are you hunting for? Name the piece and I'll pull some options.
+        #
+        # `pieces like this` is pure filler to `_is_searchable`, correctly — but the referent was
+        # on screen, one turn old. STRICTLY AFTER THE HELD READ ABOVE, never before it: "like this"
+        # is the same language the camera invocation uses, and on a voice-first product with
+        # explicit invocation, the garment on his body must keep winning when there is one. This
+        # only runs once she is holding nothing.
+        if not _is_searchable(query) and _shop_context_is_fresh(self.state) and _DEICTIC_RE.search(user_input or ""):
+            _referent = getattr(self.state, "last_shop_query", None) or _category_from_last_products(
+                getattr(self.state, "last_shop_products", None)
+            )
+            if _referent:
+                logger.info(
+                    "shop_for_item: deictic %r resolved from shop context -> %r",
+                    user_input[:60],
+                    _referent,
+                )
+                query = _referent
         if not _is_searchable(query):
             # Board id 5 P1 — this return was SILENT, and the log is what proved the gate itself
             # was the bug: four deflections in one prod session, every one of them a request a
@@ -2628,7 +3025,7 @@ Top colors: {color_summary}.
             # turn of memory turns a dead end into a conversation.
             self.state.shop_awaiting_item = True
             return {
-                "response": "What are you hunting for? Name the piece and I'll pull some options.",
+                "response": _deflect_line(self.state),
                 "data": None,
             }
 
@@ -2688,7 +3085,19 @@ Top colors: {color_summary}.
         # ("technical shell jacket") before the search fires. The aesthetic word survives only in
         # the raw utterance (the classifier collapses it out of `item`), so read user_input here.
         # No-op when no aesthetic is named, so ordinary requests are unchanged.
-        query = apply_aesthetic_vocab(query, user_input)
+        #
+        # AN AESTHETIC IS NAMED ONCE AND MEANT FOR THE WHOLE HUNT (prod 2026-09-01). He said
+        # "anything streetwear really" on the first shop turn and then searched four more times
+        # — "lets look for more hoodies", "hoodies less than 30" — none of which contains the
+        # word. This read only the CURRENT utterance, so every follow-up searched unstyled and
+        # came back with merino travel hoodies and a bamboo one. He corrected it twice.
+        #
+        # `_carried_aesthetic` resolves this turn's word first, then falls back to the session's,
+        # and refuses to adopt a NEGATED mention — "this isn't really streetwear" names the
+        # target, not a discard, and detect-and-replace would have set the carried value from the
+        # rejection itself. Bounded by the same freshness predicate as everything else here.
+        _aesthetic_src = _carried_aesthetic(self.state, user_input)
+        query = apply_aesthetic_vocab(query, _aesthetic_src)
 
         # Budget ceiling (board #25 Fix A / board #4 Fix B / board #8): upstream
         # (process_user_request) parses EVERY turn and persists any stated budget to
@@ -2721,6 +3130,17 @@ Top colors: {color_summary}.
                 dislikes = [str(x) for x in (dc.get("attributes") or [])] + [str(x) for x in (dc.get("items") or [])]
         except Exception as e:
             logger.warning(f"shop_for_item: dislikes load failed (non-critical): {e}")
+
+        # TURN-SCOPED REJECTIONS RIDE THE SAME PIPE. `shop_negative_attributes` holds the words the
+        # LAST result set carried that put it in the wrong lane — "merino", "travel", "bamboo" for
+        # a streetwear ask. They belong with `dislikes` rather than in `away` because the brand
+        # graph does not know the brands the open web returns (measured: none of the six brands in
+        # the prod session are in it), so a taste-tag rejection resolves to nothing and this is the
+        # only signal with anything in it. Standing dislikes persist; these die with the session.
+        _turn_negatives = [str(x) for x in (getattr(self.state, "shop_negative_attributes", None) or [])]
+        if _turn_negatives:
+            logger.info("shop_for_item: applying turn rejections %s", _turn_negatives)
+            dislikes = dislikes + [t for t in _turn_negatives if t not in dislikes]
 
         # Gender lane (board R3 P1): read the profile's clothing_gender from tier1 known_facts
         # (identity-only flat JSON) so the search is scoped to the account, not hardcoded men.
@@ -2832,6 +3252,10 @@ Top colors: {color_summary}.
                 gender=gender,
                 budget_max=budget_max,
                 dislikes=dislikes,
+                # The turn-scoped rejection (see `_maybe_reroute_shop_correction`). Separate from
+                # `dislikes`, which is the user's standing profile — this one is "not THAT, on
+                # this hunt" and dies with the session.
+                away_terms=list(getattr(self.state, "shop_negative_terms", []) or []),
                 top_n=5,
                 report=_report,
                 # Voice path: skip retailer-link/thumbnail resolution (only the card
@@ -3141,7 +3565,21 @@ Top colors: {color_summary}.
         # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
         # from a context-less utterance. Same shared narrator -> carries on all three result paths
         # (inline peek-success, sync, async next-turn); only successful searches overwrite it.
-        self.state.last_shop_query = query
+        #
+        # Through `note_shop_turn` rather than by direct assignment, so the query can never be
+        # stamped without the turn/clock anchors `shop_context_fresh` needs to date it. A query
+        # with no distance attached fails the predicate closed, which would silently disable the
+        # continuity this whole path exists for.
+        #
+        # `getattr` for the same reason as `_shop_context_is_fresh` above: several doubles in the
+        # shop suites are `SimpleNamespace`s, and a narration must not require more of the state
+        # object than the narration itself uses. Falls back to the plain assignment, which is what
+        # shipped before the anchors existed.
+        _note = getattr(self.state, "note_shop_turn", None)
+        if callable(_note):
+            _note(query)
+        else:
+            self.state.last_shop_query = query
 
         _data: dict = {"query": query, "budget_max": budget_max}
         if not _already_seen:

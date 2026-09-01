@@ -120,6 +120,17 @@ from services.fashion.web_enrichment import (
 
 logger = logging.getLogger(__name__)
 
+
+def _mod_of(controller) -> str:
+    """The controller's modality, defaulting to the stricter reading.
+
+    `modality` is set in `__init__`, and several suites construct a controller without running it.
+    Defaulting to "voice" means an unknown door keeps every meaning guard armed — losing a rewrite
+    is cheaper than shipping a turn that dropped a price on the door where it cannot be seen.
+    """
+    return getattr(controller, "modality", "voice") or "voice"
+
+
 #: T4 — per-stage milliseconds for the LAST `_build_coaching_context` call, in
 #: cumulative ms from its entry. Same present-vs-zero and same process-global caveat
 #: as `LAST_REWRITE_CAPTURE` / `LAST_EXTRACTION`: correct for one turn at a time,
@@ -867,7 +878,20 @@ class MiraController(
         try:
             from services.memory.distillation_service import distill_session_async
 
-            await distill_session_async(self.state.session_id, self.user_id)
+            # THE REJECTION MUST OUTLIVE THE SESSION. `shop_negative_terms` is in-memory and dies
+            # here, and so does `last_shop_products` — so a user who rejects technical-fabric
+            # hoodies today and again next week teaches Eura nothing either time. `soft_rejections`
+            # is the existing durable channel (it folds into `taste_signals` as negatives inside
+            # the distiller), so hand this session's corrections over on the way out rather than
+            # inventing a second store for them.
+            _rejected = list(getattr(self.state, "shop_negative_terms", []) or []) + [
+                t for t in (getattr(self.state, "shop_negative_attributes", []) or [])
+            ]
+            await distill_session_async(
+                self.state.session_id,
+                self.user_id,
+                session_rejections=_rejected,
+            )
         except Exception as e:
             logger.warning(f"Session-end distillation failed (non-fatal): {e}")
 
@@ -1170,7 +1194,7 @@ class MiraController(
             # It sits OUTSIDE the stage loop and was the one `protect_the_ask` call the wiring
             # pass missed; a test now asserts the two are paired everywhere rather than counted
             # in the stage loop alone.
-            _kept = _rw.preserve_meaning(cleaned, _kept, "cut_camera_invite")
+            _kept = _rw.preserve_meaning(cleaned, _kept, "cut_camera_invite", _mod_of(self))
             if _kept == _cut:
                 cleaned = _cut
                 logger.info("[CAMERA] imperative invite cut: %r", _imperative)
@@ -1834,6 +1858,11 @@ class MiraController(
                 # latency_ms for "what did this stage cost the user"; read the other two
                 # when that number moves and you need to know which call moved it.
                 self._pipeline_metrics["intent"] = intents[0]["intent"] if intents else "unclear"
+                # The primary intent's params ride along so `_knowledge_intent` can see the
+                # classifier's shop intercepts (`shop_offer_confirm`, `bridge_followup`) at
+                # prompt-assembly time — by then `intents` is long out of scope, and re-deriving
+                # the intercept from the utterance would be a second, drifting implementation.
+                self._pipeline_metrics["params"] = (intents[0].get("params") or {}) if intents else {}
                 self._pipeline_metrics["intent_total_ms"] = round((time.monotonic() - _t_intent) * 1000, 1)
                 self._pipeline_metrics["classify_ms"] = round(_leg_ms.get("intent", 0.0), 1)
                 self._pipeline_metrics["extract_ms"] = round(_leg_ms.get("extract", 0.0), 1)
@@ -2115,6 +2144,19 @@ class MiraController(
 
                 begin_rewrite_capture(final_response)
 
+                # WHICH DOOR IS THIS TURN GOING OUT OF. Resolved once, here, and threaded into
+                # every `preserve_meaning` below — the guard's brand and price costs are stated as
+                # "he cannot SEE it", which is only true of a listener. On the text door the
+                # client is rendering product cards with the brand and the price on them, and
+                # reverting a rewrite to protect them costs the rewrite and buys nothing (prod
+                # 2026-09-01 logged exactly that, on a turn with five cards on screen).
+                #
+                # A LOCAL rather than `self.modality` inline: several tests drive the chain on a
+                # controller built without `__init__`, and one long expression per call site made
+                # the formatter split all ten calls across lines, which broke the source-level
+                # ordering invariant in test_ask_invariant.
+                _mod = _mod_of(self)
+
                 # 3b-0b. THE TRUNCATION GUARD — first, because every stage below assumes
                 # it is reading finished sentences. The workwear run shipped "...tell me
                 # what is missing or worn out and we" to a user: the 150-token ceiling cut
@@ -2125,7 +2167,7 @@ class MiraController(
                 _before = final_response
                 final_response = trim_incomplete_tail(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
-                final_response = _rw.preserve_meaning(_before, final_response, "trim_incomplete_tail")
+                final_response = _rw.preserve_meaning(_before, final_response, "trim_incomplete_tail", _mod)
                 _rw.note_stage("trim_incomplete_tail", _before, final_response)
 
                 _before = final_response
@@ -2134,7 +2176,7 @@ class MiraController(
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "rewrite_assertive_conversational")
-                final_response = _rw.preserve_meaning(_before, final_response, "rewrite_assertive_conversational")
+                final_response = _rw.preserve_meaning(_before, final_response, "rewrite_assertive_conversational", _mod)
                 _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
@@ -2144,7 +2186,7 @@ class MiraController(
                 _before = final_response
                 final_response = scrub_phrase_tics(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
-                final_response = _rw.preserve_meaning(_before, final_response, "scrub_phrase_tics")
+                final_response = _rw.preserve_meaning(_before, final_response, "scrub_phrase_tics", _mod)
                 _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
@@ -2155,7 +2197,7 @@ class MiraController(
                 _before = final_response
                 final_response = reduce_em_dash_density(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
-                final_response = _rw.preserve_meaning(_before, final_response, "reduce_em_dash_density")
+                final_response = _rw.preserve_meaning(_before, final_response, "reduce_em_dash_density", _mod)
                 _rw.note_stage("reduce_em_dash_density", _before, final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
@@ -2175,7 +2217,7 @@ class MiraController(
                     outfit_locked=_outfit_locked,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "defuse_premature_closure")
-                final_response = _rw.preserve_meaning(_before, final_response, "defuse_premature_closure")
+                final_response = _rw.preserve_meaning(_before, final_response, "defuse_premature_closure", _mod)
                 _rw.note_stage("defuse_premature_closure", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
@@ -2189,7 +2231,7 @@ class MiraController(
                     user_closed=_user_closed,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_farewell")
-                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_farewell")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_farewell", _mod)
                 _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
@@ -2203,7 +2245,7 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
-                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_question")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_question", _mod)
                 _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
@@ -2214,7 +2256,7 @@ class MiraController(
                 _before = final_response
                 final_response = suppress_extra_questions(final_response)
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_extra_questions")
-                final_response = _rw.preserve_meaning(_before, final_response, "suppress_extra_questions")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_extra_questions", _mod)
                 _rw.note_stage("suppress_extra_questions", _before, final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
@@ -2237,7 +2279,7 @@ class MiraController(
                     occasion_changed=self._occasion_changed_this_turn,
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
-                final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement", _mod)
                 _rw.note_stage("suppress_restatement", _before, final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
@@ -2284,7 +2326,10 @@ class MiraController(
                         # a generic "say it again" she cannot act on either.
                         final_response = (
                             _repair_line(_ls) if _ls is not None and not _may_claim(_ls) else ""
-                        ) or "I didn't catch that — say it again?"
+                            # NO EM DASH. This literal is appended AFTER the rewrite chain has run, so
+                            # `reduce_em_dash_density` can never reach it — the one place in the turn
+                            # where the ban has to be honoured by hand.
+                        ) or "I didn't catch that. Say it again?"
                     logger.warning(
                         f"[PIPELINE] stage=empty_after_rewrite | session={self.state.session_id} | "
                         f"floor={'recap' if recap else 'ask'}"
@@ -3310,7 +3355,15 @@ class MiraController(
     async def _log_raw_session_turn(self, user_input: str, response: str):
         """Fire-and-forget. Logs every turn to raw_session_logs."""
         try:
-            turn_number = len(self.state.conversation_history)
+            # `turns_elapsed`, NOT `len(conversation_history)` — that list is truncated to the
+            # last 5 entries in `add_to_history`, so this stamped turn 5, then 5, then 5, for
+            # every turn from the fifth onward. Distillation reads these rows back with
+            # `ORDER BY turn_number` and was therefore handed a SHUFFLED transcript: its prompt
+            # depends on sequence and speaker attribution and closes with "When in doubt,
+            # EXCLUDE", so a 10-turn session reliably distilled to zeros
+            # (prod 2026-09-01: turns=10, items_worn=0, taste_signals=0, prefs=0, life_facts=0).
+            # `services/observability/turn_record.py:13-17` named this defect; this is the fix.
+            turn_number = self.state.turns_elapsed
             fsm_state = self.fsm.state.value if self.fsm else "unknown"
             camera = self.camera_active
             session_id = self.state.session_id
@@ -3398,6 +3451,7 @@ class MiraController(
         self._drop_pending_shop()  # cancel/replace any prior in-flight search
 
         fired_at = time.monotonic()
+        _away_terms = list(getattr(self.state, "shop_negative_terms", []) or [])
         pending: dict = {
             "query": query,
             "budget_max": budget_max,
@@ -3431,6 +3485,10 @@ class MiraController(
                     gender=gender,
                     budget_max=budget_max,
                     dislikes=dislikes,
+                    # Snapshotted into the closure at fire time, not read at run time: the task
+                    # outlives the turn that started it, and the session list can be appended to
+                    # by a later correction while this search is still in flight.
+                    away_terms=_away_terms,
                     top_n=5,
                     report=pending["report"],
                 ),
@@ -3902,6 +3960,31 @@ class MiraController(
     #: temporary hiccup" four frames from anything that looked related.
     _occasion_changed_this_turn: bool = False
 
+    def _knowledge_intent(self) -> str | None:
+        """The intent the fashion-knowledge selector should gate on. Read by nothing else.
+
+        Returns `shop_for_item` when this turn is shopping regardless of how it was classified,
+        otherwise the classified intent unchanged. Two tells, both facts about the turn rather
+        than guesses about the sentence:
+
+        * the classifier's own shop intercepts fired (`shop_offer_confirm` / `bridge_followup`),
+          which is how a bare "Yes find me some" becomes `general_chat` on purpose;
+        * a shop search is actually in flight or has landed this turn (`_pending_shop`).
+
+        The second is the load-bearing one — whatever the classifier decided, a turn that fired a
+        product search is a turn about clothes, and answering it with the fashion layer off is
+        the defect this exists to close.
+        """
+        intent = (getattr(self, "_pipeline_metrics", {}) or {}).get("intent")
+        if intent == "shop_for_item":
+            return intent
+        params = (getattr(self, "_pipeline_metrics", {}) or {}).get("params") or {}
+        if isinstance(params, dict) and (params.get("shop_offer_confirm") or params.get("bridge_followup")):
+            return "shop_for_item"
+        if getattr(self, "_pending_shop", None):
+            return "shop_for_item"
+        return intent
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -4277,6 +4360,14 @@ class MiraController(
             # 2026-05-28 (Fix B): primary intent for the knowledge selector's gate
             # (skip selection entirely on non-fashion turns).
             "_primary_intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
+            # WHAT THE KNOWLEDGE SELECTOR SHOULD THINK THIS TURN IS — and ONLY the selector.
+            # Mirrors `_primary_intent` except on a turn that is shopping under a social
+            # classification (the bare-confirm intercept: "Yes find me some" -> general_chat, so
+            # the general-chat handler answers and social mode stays armed). That turn narrated
+            # products with the fashion layer off in prod. Deliberately a separate key, because
+            # `_primary_intent` also drives the `not_an_outfit_turn` section, the read-delivery
+            # gate, density mode and the assembly telemetry — none of which should move.
+            "knowledge_intent": self._knowledge_intent(),
             # Social mode (Phase 3): the user wants to talk, not shop. Gates the
             # `commerce_cooldown` section, which REPLACES commerce_active's proactive-offer
             # exemplars — see prompts/eura_coaching_system.py.

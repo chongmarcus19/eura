@@ -60,6 +60,12 @@ from services.observability import turn_record
 
 logger = logging.getLogger(__name__)
 
+
+# Below this ceiling a max_tokens stop is the CALLER'S INTENT, not a defect — the warm-up probe
+# asks for one token on purpose. Kept deliberately tiny: anything a real response could plausibly
+# want is a genuine truncation and must stay a warning.
+_EXPECTED_TRUNCATION_MAX_TOKENS = 4
+
 _REQUEST_TIMEOUT = 30.0
 
 # ---------------------------------------------------------------------------
@@ -893,10 +899,19 @@ class PersonaClient:
 
             finish_reason = response.stop_reason
             if finish_reason == "max_tokens":
-                logger.warning(
-                    f"PersonaClient[{self.task}] response truncated (stop=max_tokens). "
-                    f"Consider raising max_tokens (current={max_tokens})."
-                )
+                # A ONE-TOKEN CALL TRUNCATING IS NOT NEWS. The voice warmkeeper deliberately asks
+                # for max_tokens=1 to prime the connection and the prompt cache, so this fired a
+                # WARNING on every warm cycle telling us to "consider raising max_tokens
+                # (current=1)" — advice that would break the thing it is describing. Steady noise
+                # in the warning stream is how a real truncation stops being noticed, which is the
+                # only reason this line exists.
+                if max_tokens <= _EXPECTED_TRUNCATION_MAX_TOKENS:
+                    logger.debug(f"PersonaClient[{self.task}] truncated as expected (max_tokens={max_tokens})")
+                else:
+                    logger.warning(
+                        f"PersonaClient[{self.task}] response truncated (stop=max_tokens). "
+                        f"Consider raising max_tokens (current={max_tokens})."
+                    )
             # Anthropic returns content as a list of typed blocks (text, tool_use, ...).
             # Coaching only emits text blocks; concatenate any present.
             content = "".join(getattr(b, "text", "") or "" for b in response.content)

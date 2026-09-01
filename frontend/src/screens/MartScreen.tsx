@@ -111,6 +111,9 @@ export function MartScreen() {
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
   const displayedDropIdRef = useRef<string | null>(null);
+  // Transient line shown when a refresh returned the drop already on screen. Not an error —
+  // `error` renders the failure state — so it gets its own slot.
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [items, setItems] = useState<MartProduct[]>([]);
   const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -342,6 +345,15 @@ export function MartScreen() {
     if (needsFirstPrefetch || (regainedFocus && showSaved)) void fetchSavedItems();
   }, [fetchSavedItems, isFocused, showSaved]);
 
+  // The note is a confirmation, not a status — it answers the pull and then gets out of the way.
+  // Cleared on unmount too, so a screen that goes away mid-timer doesn't set state on a dead
+  // component.
+  useEffect(() => {
+    if (!refreshNote) return;
+    const t = setTimeout(() => setRefreshNote(null), 3000);
+    return () => clearTimeout(t);
+  }, [refreshNote]);
+
   // Fetch feed (page 1 or reset)
   const fetchFeed = useCallback(async (showRefresh = false, retryBuild = false) => {
     if (showRefresh) {
@@ -352,7 +364,25 @@ export function MartScreen() {
     setError(null);
 
     try {
+      const previousDropId = displayedDropIdRef.current;
       const response = await martService.getFeed(3, 1, retryBuild);
+      // PULL-TO-REFRESH HAS TO SAY SOMETHING. Prod 2026-09-01: four refreshes in four seconds,
+      // every one answered 200 with the same stored drop, and the screen was byte-identical each
+      // time — so the user pulled again, and again. The gesture was a silent no-op.
+      //
+      // We do NOT force a rebuild here. A drop costs a need-generation pass per pull, and the
+      // curated cadence is the point of the feed; regenerating on a gesture would burn that for a
+      // user who is only checking. Naming the state is the honest answer: this IS today's drop.
+      if (
+        showRefresh &&
+        previousDropId &&
+        response.drop_id === previousDropId &&
+        !response.building
+      ) {
+        setRefreshNote("You're up to date — this is today's drop.");
+      } else {
+        setRefreshNote(null);
+      }
       displayedDropIdRef.current = response.drop_id || null;
       setFeedData(response);
       setItems(response.items);
@@ -1284,6 +1314,16 @@ export function MartScreen() {
         )}
 
         <View style={{ flex: 1 }}>
+          {/* Refreshed onto the same drop. A quiet line, not an error state — the feed below is
+              correct and unchanged, which is exactly what the user could not tell before. */}
+          {refreshNote && !isLoading && !showSaved && (
+            <View className="px-4 pb-2">
+              <Text style={{ color: colors.mutedForeground }} className="text-center text-xs">
+                {refreshNote}
+              </Text>
+            </View>
+          )}
+
           {/* Loading State — also while Eura assembles the first drop in the background */}
           {isBuilding && !showSaved && <FirstMartBuildScreen />}
 
@@ -1388,7 +1428,11 @@ export function MartScreen() {
                 refreshControl={
                   <RefreshControl
                     refreshing={isRefreshing}
-                    onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true, true))}
+                    // retryBuild=false: that flag is for the Retry button after a FAILED build,
+                    // and passing it here also opted the pull out of the page-1 in-flight dedup
+                    // in mart.service (`(page ?? 1) === 1 && !retryBuild`), so four quick pulls
+                    // became four concurrent requests.
+                    onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
                     tintColor="transparent"
                     colors={["transparent"]}
                   />
