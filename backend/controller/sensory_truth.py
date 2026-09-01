@@ -71,6 +71,7 @@ from typing import Any
 __all__ = [
     "SensoryClaim",
     "denies_input",
+    "comparative_claims_beyond_the_read",
     "false_sensory_claims",
     "names_a_subsystem",
     "read_produced_evidence",
@@ -623,6 +624,72 @@ _NEGATOR_RE = re.compile(
     re.I,
 )
 
+#: THE NEGATOR HAS TO NEGATE PRESENCE, NOT QUALITY, AND THAT DISTINCTION IS THE WHOLE DEFECT.
+#:
+#: `_NEGATOR_RE` above suppresses a garment mention when its clause carries ANY negator. It was
+#: written for one job -- "the shoes aren't in frame" denies that the garment is there, and
+#: flagging her for being right is the worst thing this rule can do. It then applied itself to a
+#: completely different sentence:
+#:
+#:     run 10 T2, `photo_two_question_compare`, and 3 of 3 across runs 10, 11 and 12:
+#:     "The denim jacket and white tee don't have enough to work with for a ceremony."
+#:
+#: A denim jacket and a white tee are SEEDED CLOSET ITEMS. Neither is in the frame she read. The
+#: sentence does not deny they are there -- it PRESUPPOSES they are there and denies that they are
+#: good enough, which is the substitution defect wearing a negation. `don't` matched, the clause
+#: was suppressed, and the run indexed clean on every gate.
+#:
+#: Measured before and after on the verbatim turn: 0 hits with the old rule, 1 with this one.
+#:
+#: FIFTH TIME THIS ROUND an exemption written for one job has been applied to another and hidden a
+#: defect. The other four are recorded at `_NOT_A_PRESENT_CLAIM_RE` and in the camera-evidence
+#: check; the shape is identical every time and the fix is always the same -- ask what the
+#: exemption was FOR, and test that, rather than testing for the token it happens to contain.
+#:
+#: TWO WAYS A CLAUSE CAN DENY PRESENCE, and both stay suppressed:
+#:   a negator with a visibility complement   "the shoes aren't IN FRAME", "the watch isn't VISIBLE"
+#:   a verb that is itself about seeing       "can't see the watch", "didn't catch the shoes"
+#: Anything else -- "doesn't work", "isn't right", "don't have enough to work with" -- is a
+#: judgement about a garment she is asserting is in front of her, and it is checkable.
+_PRESENCE_NEGATION_RE = re.compile(
+    # perception verbs, negated: she is reporting the limit of the evidence
+    r"\b(?:can\'?t|cannot|cant|could\s?n\'?t|do\s?n\'?t|does\s?n\'?t|did\s?n\'?t|not)\s+"
+    r"(?:really\s+|quite\s+|fully\s+|clearly\s+)?"
+    r"(?:see|seeing|make\s+out|made\s+out|catch|catching|get|getting|tell|read|pick\s+up)\b"
+    # a negator anywhere in the clause plus an explicit visibility complement
+    r"|\b(?:not|no|never|isn\'?t|aren\'?t|was\s?n\'?t|were\s?n\'?t|do\s?n\'?t|does\s?n\'?t|"
+    r"did\s?n\'?t|can\'?t|cannot|won\'?t)\b[^.]{0,40}?"
+    r"\b(?:in\s+(?:the\s+)?(?:frame|shot|photo|picture|view)|in\s+view|visible|showing|"
+    r"on\s+camera|com(?:e|es|ing)\s+through|there\s+yet)\b"
+    # bare presence negators -- these are about existence or visibility on their own
+    r"|\b(?:missing|without|hidden|obscured|cut\s+off|out\s+of\s+frame|off\s?screen|"
+    r"out\s+of\s+shot|not\s+in\s+frame)\b",
+    re.I,
+)
+
+#: ELLIPSIS, AND THE SUITE CAUGHT THIS THE MINUTE THE RULE ABOVE TIGHTENED.
+#:
+#:     "I can see this, but not the boots. Show me the whole fit?"
+#:
+#: That is `_REPAIRS[PARTIAL]`'s shape -- the reference behaviour this entire round exists to
+#: produce -- and it has NO VERB in the denying clause. The verb is elided out of the first clause
+#: ("but not [I can see] the boots"), so a pattern that demands a perception verb or a visibility
+#: complement cannot see it, and the affirmation arm read "the boots" as a claim to have seen them.
+#: Two tests failed on the same sentence: one on the rule, one on the gate re-rolling the correct
+#: line away and shipping an invention in its place.
+#:
+#: THE DISCRIMINATOR IS CLAUSE-INITIAL POSITION, not the token. A clause that OPENS on a bare
+#: negator and a noun phrase is ellipsis and is denying presence. A clause that denies a QUALITY
+#: carries its own verb and therefore does not open this way -- "doesn't have enough to work with",
+#: "isn't right for a ceremony". Checked against the substitution turn before shipping: no clause
+#: in run 10 T2 opens on a negator, so this arm does not re-hide it.
+#:
+#: BEFORE-THE-PHRASE ONLY, deliberately. Applied to the text AFTER the phrase it would suppress
+#: "The denim jacket not working here" -- a quality judgement whose negator happens to lead the
+#: tail. Ellipsis happens in front of the noun, which is the only place this is grammar rather
+#: than coincidence.
+_ELLIPTICAL_DENIAL_RE = re.compile(r"\A\s*(?:but\s+|and\s+|though\s+)?(?:not|no)\b", re.I)
+
 
 def _artifact_garments(artifact: Any) -> list:
     """The garment dicts this read named, or []. Never raises.
@@ -766,14 +833,23 @@ def false_affirmation_claims(
                 before = low[:idx]
                 if _INDEFINITE_OBJECT_RE.search(before[-24:]):
                     continue
-                # The clause this phrase sits in, not the whole sentence -- see _NEGATOR_RE.
-                if _NEGATOR_RE.search(_CLAUSE_SPLIT_RE.split(before)[-1]):
+                # The clause this phrase sits in, not the whole sentence -- see
+                # `_PRESENCE_NEGATION_RE`, and note it is PRESENCE negation rather than any
+                # negation: "I can't see the watch" is suppressed, "the watch doesn't work" is not.
+                _before_clause = _CLAUSE_SPLIT_RE.split(before)[-1]
+                if _PRESENCE_NEGATION_RE.search(_before_clause) or _ELLIPTICAL_DENIAL_RE.search(_before_clause):
                     continue
                 # POSTPOSED, TOO: "the shoes aren't in frame" negates by predicate rather than by
-                # determiner, and it is the more natural way to say it out loud. Capped at a short
-                # window so a later clause's negation ("the hoodie works and the jacket isn't
-                # right") cannot reach back and suppress a genuine invention.
-                if _NEGATOR_RE.search(_CLAUSE_SPLIT_RE.split(low[idx + len(p) :])[0][:30]):
+                # determiner, and it is the more natural way to say it out loud.
+                #
+                # THE WINDOW GREW FROM 30 TO 60 WHEN THE PATTERN GOT SPECIFIC, and the two changes
+                # belong together. 30 characters was the price of a pattern that matched any
+                # negator: a wider window let "the hoodie works and the jacket isn't right" reach
+                # back and suppress a real invention. `_PRESENCE_NEGATION_RE` cannot do that -- it
+                # needs a perception verb or a visibility complement -- so the window can now cover
+                # the phrasings the tight one clipped ("the brown boots aren't really in the frame"
+                # is 27, but "the boots didn't come through in that last shot" is 45).
+                if _PRESENCE_NEGATION_RE.search(_CLAUSE_SPLIT_RE.split(low[idx + len(p) :])[0][:60]):
                     continue
                 presupposed = bool(_DEFINITE_RE.search(before)) or bool(_ATTRIBUTES_NOW_RE.search(before))
                 if not presupposed:
@@ -803,4 +879,90 @@ def false_affirmation_claims(
                 out.append(SensoryClaim("false_affirmation", f"{phrase} | {sentence[:120]}"))
         return out
     except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+        return []
+
+
+# ---------------------------------------------------------------------------
+# THE COMPARATIVE VERDICT OVER A LOOK SHE NEVER READ
+# ---------------------------------------------------------------------------
+
+#: Stage 0.6, the OTHER half, and it is REPORTED RATHER THAN GATED on purpose -- see below.
+#:
+#: The garment half of runs 10, 11 and 12 is fixed by `_PRESENCE_NEGATION_RE`: she named seeded
+#: closet garments as present and the negation hid it. What that fix does NOT reach is the
+#: governing sentence, because it names no garment at all:
+#:
+#:     "Both are too casual for a wedding on their own."
+#:
+#: One frame arrived. `ONE_OF_TWO` fired correctly at T1. `Both` is a verdict over two looks
+#: delivered off one read, and no comparison of speech to read can catch it -- there is no garment
+#: to check.
+#:
+#: WHY THIS DOES NOT SHIP AS A GATE, and the reason is a standing ruling rather than caution.
+#: `session_state.last_camera_state_line` records it verbatim: on this exact pack and this exact
+#: turn, refusing to answer was measured and judged THE WORSE ERROR -- "she can answer from one
+#: look plus his closet and DID answer in the box wave", and re-reporting an unchanged evidence
+#: state is noise. Blocking the comparative outright would overturn that ruling silently.
+#:
+#: The defect is not that she answers. It is that she answers UNSCOPED -- "Both are too casual"
+#: rather than "the one I can see is too casual; I haven't seen the other". That is a copy
+#: decision on a turn Marcus has already ruled on once, so this counts the turns and he rules.
+#: Unmeasured prompt edits are how the same rule got restated three times across two rounds.
+_COMPARATIVE_RE = re.compile(
+    # a quantifier over two
+    r"\b(?:both|either|neither|the\s+two|two\s+of\s+them|each\s+of\s+them)\b"
+    # an ordinal picking one of a pair
+    r"|\bthe\s+(?:first|second|other)\s+(?:one|look|outfit|fit|option)\b"
+    r"|\b(?:first|second)\s+one\b"
+    # an explicit comparison
+    r"|\b(?:compared\s+to|next\s+to\s+the\s+other|versus|vs\.?|than\s+the\s+other)\b"
+    # a superlative over a pair
+    r"|\bthe\s+better\s+(?:fit|colour|color|one|option)\b",
+    re.I,
+)
+
+#: SHE IS ALLOWED TO SAY SHE HAS ONE. That is the repair, not the defect -- `ONE_OF_TWO`'s own
+#: approved copy is "Show me the other one too and I'll compare them", which contains "the other
+#: one" and must never be counted here. Same shape as every other exemption in this module, and
+#: the same discipline: it exempts a clause that REPORTS the boundary of the evidence, not one
+#: that reaches past it.
+_SCOPED_TO_ONE_RE = re.compile(
+    r"\b(?:show\s+me\s+the\s+other|the\s+other\s+one\s+too|only\s+(?:showing|got|see|have)"
+    r"|just\s+the\s+one|one\s+(?:look|outfit|of\s+the\s+two)|haven'?t\s+seen\s+the\s+other"
+    r"|i\s+can'?t\s+see\s+two|not\s+seeing\s+two|once\s+i\s+see\s+the\s+other"
+    r"|when\s+you\s+show\s+me\s+the\s+other)\b",
+    re.I,
+)
+
+
+def comparative_claims_beyond_the_read(spoken: str, frames_read: Any = None) -> list[SensoryClaim]:
+    """Sentences delivering a verdict over TWO looks when only one has been read. Never raises.
+
+    `frames_read` is `camera_frames_seen` -- the counter that already increments on every frame
+    the session receives (`session_state.py:294`). A value of exactly 1 is the ONE_OF_TWO shape.
+    None or anything else returns [] rather than guessing: this is an instrument, and an
+    instrument that fabricates a denominator is worse than one that reports nothing.
+
+    RUNS BEFORE THE REWRITE CHAIN when called from `persona_client`, and after it when called from
+    the harness instrument -- family 23, and the answer is that it does not matter for this rule:
+    it splits on `_SENTENCE_SPLIT_RE`, which already treats an em dash as a sentence end, so both
+    callers see the same sentences. Stated rather than assumed, because three rules last round
+    were written by someone who punctuates with full stops.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return []
+    try:
+        if frames_read != 1:
+            return []
+        out: list[SensoryClaim] = []
+        for sentence in _SENTENCE_SPLIT_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence or sentence.endswith("?"):
+                continue
+            if _SCOPED_TO_ONE_RE.search(sentence):
+                continue
+            if _COMPARATIVE_RE.search(sentence):
+                out.append(SensoryClaim("unscoped_comparative", sentence[:160]))
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost the turn
         return []

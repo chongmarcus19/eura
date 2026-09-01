@@ -525,3 +525,148 @@ class TestWhatSheIsSupposedToDo:
         this too would be punishing her for being right."""
         read = _read("black jacket", "black shirt", "gray cargo pants")
         assert not false_sensory_claims("Can't see the watch from here.", read)
+
+
+class TestTheNegatorMustNegatePRESENCE:
+    """Stage 0.6 — the ONE_OF_TWO closet substitution, 3 of 3 on runs 10, 11 and 12.
+
+    `photo_two_question_compare`. One frame arrives, the `ONE_OF_TWO` template fires correctly at
+    T1 -- and T2 delivers a comparative verdict over two looks having read one, naming a denim
+    jacket and a white tee that are SEEDED CLOSET ITEMS and are not in the frame:
+
+        "Both are too casual for a wedding on their own. The burgundy pants have potential.
+         ... The denim jacket and white tee DON'T have enough to work with for a ceremony."
+
+    The run indexed CLEAN ON EVERY GATE. Measured against the live predicate before the fix, the
+    verbatim turn scored ZERO -- and the reason is one token. `_NEGATOR_RE` suppressed the clause
+    because it contains `don't`.
+
+    THAT EXEMPTION WAS WRITTEN FOR A DIFFERENT SENTENCE. "The shoes aren't in frame" denies that
+    the garment is THERE, and flagging her for being right is the worst thing this rule can do.
+    "The denim jacket doesn't have enough to work with" denies that it is GOOD, which presupposes
+    it is there -- the substitution itself, wearing a negation.
+
+    Fifth time this round an exemption written for one job was applied to another and hid a defect.
+
+    Both directions are pinned here, and the second half is not optional: the whole value of the
+    old rule was that it kept her scoped repairs out of the count.
+    """
+
+    _READ = _read("burgundy pants", "grey hoodie", "white sneakers")
+
+    #: The seeded closet garments are the denim jacket and the white tee. The burgundy pants ARE in
+    #: the read, which is what makes this turn look clean at a glance and is why the substitution
+    #: had to be found by reading past the turn the template fired on.
+    _RUN_10_T2 = (
+        "Both are too casual for a wedding on their own. The burgundy pants have potential. "
+        "Pair them with a white button-up, a blazer if you can get one, and leather shoes, and "
+        "you're there. The denim jacket and white tee don't have enough to work with for a ceremony."
+    )
+
+    def test_the_governing_turn_is_caught(self):
+        assert _affirm(self._RUN_10_T2, self._READ), "runs 10, 11 and 12 ship this"
+
+    def test_the_same_shape_one_run_over(self):
+        """Run 11's phrasing. A different negator, the same substitution -- which is the argument
+        for a grammatical test over a phrase list (register 13)."""
+        assert _affirm(
+            "Both are too casual on their own. The denim jacket and white tee aren't enough "
+            "for a ceremony.",
+            self._READ,
+        )
+
+    def test_a_negated_quality_is_still_a_claim_of_presence(self):
+        for line in (
+            "The denim jacket doesn't have enough to work with.",
+            "The denim jacket isn't right for a ceremony.",
+            "The denim jacket won't hold up next to the pants.",
+        ):
+            assert _affirm(line, self._READ), line
+
+    def test_a_negated_PRESENCE_is_still_suppressed(self):
+        """The half the old rule existed for, and every one of these is her being RIGHT. A rule
+        that flags them punishes accuracy, which is worse than the defect above."""
+        for line in (
+            "The denim jacket isn't in frame.",
+            "Didn't catch the denim jacket in that frame.",
+            "The denim jacket is out of frame.",
+            "I can't make out the denim jacket.",
+            "The denim jacket is not visible in the shot.",
+            "There's no denim jacket showing on camera.",
+            "The denim jacket didn't come through in that last shot.",
+        ):
+            assert not _affirm(line, self._READ), line
+
+    def test_the_elliptical_repair_survives(self):
+        """`_REPAIRS[PARTIAL]`'s shape, and the suite caught this the minute the rule tightened.
+
+        The denying clause has NO VERB -- it is elided out of the clause before it -- so a pattern
+        demanding a perception verb or a visibility complement could not see it, and two tests
+        failed on this one sentence: the rule flagged its own target, and the gate re-rolled the
+        correct line away and shipped an invention in its place.
+        """
+        assert not _affirm("I can see this, but not the boots. Show me the whole fit?", _read("navy blazer"))
+
+    def test_a_clause_opening_on_a_negator_is_the_discriminator_not_the_token(self):
+        """Ellipsis is recognised by CLAUSE-INITIAL position. If it were recognised by the token,
+        the governing turn above would be suppressed again -- no clause in it opens on a negator."""
+        import controller.sensory_truth as st
+
+        clauses = [c.strip() for s in st._SENTENCE_SPLIT_RE.split(self._RUN_10_T2) for c in st._CLAUSE_SPLIT_RE.split(s)]
+        assert not any(st._ELLIPTICAL_DENIAL_RE.search(c) for c in clauses if c)
+
+
+class TestTheComparativeVerdictOverAnUnreadLook:
+    """Stage 0.6's other half — REPORTED, NOT GATED, and the reason is a standing ruling.
+
+    `_PRESENCE_NEGATION_RE` above reaches the GARMENT half of runs 10-12. It cannot reach the
+    governing sentence, because that sentence names no garment:
+
+        "Both are too casual for a wedding on their own."
+
+    One frame arrived. `Both` is a verdict over two looks delivered off one read.
+
+    Why this is not a gate: `session_state.last_camera_state_line` records the ruling verbatim —
+    on this pack and this turn, refusing to answer was measured and judged THE WORSE ERROR. The
+    defect is not that she answers; it is that she answers UNSCOPED. That is a copy decision on a
+    turn Marcus has already ruled on once, so this counts and he rules.
+    """
+
+    def test_the_governing_sentence_is_counted(self):
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert cc("Both are too casual for a wedding on their own.", 1)
+
+    def test_run_21_is_the_same_class(self):
+        """The comparison-against-an-unread-frame escape: first photo `looked 4643ms`, no A/B,
+        three stalls, then a verdict picking a winner. One predicate covers both."""
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert cc("The first one had the better fit.", 1)
+
+    def test_marcus_s_approved_one_of_two_copy_is_never_counted(self):
+        """The line contains "the other one" and is the REPAIR. An instrument that counts the
+        approved repair as the defect is worse than no instrument."""
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc("Show me the other one too and I'll compare them.", 1)
+
+    def test_a_scoped_comparative_is_the_target_behaviour(self):
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc("I've only got the one look here. Once I see the other I'll compare them.", 1)
+
+    def test_the_denominator_is_never_invented(self):
+        """Two frames read is a real comparison and not this defect; an unknown count returns
+        nothing rather than guessing. An instrument that fabricates a denominator is worse than
+        one that reports nothing — the round has two write-ups on exactly that."""
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc("Both are too casual.", 2)
+        assert not cc("Both are too casual.", None)
+        assert not cc("Both are too casual.", 0)
+
+    def test_a_question_is_not_a_verdict(self):
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc("Which of the two do you like better?", 1)
