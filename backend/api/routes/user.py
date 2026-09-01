@@ -3,6 +3,7 @@ User management routes for Mira API.
 Handles user profile operations and style preferences.
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -14,6 +15,7 @@ from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
 from services.apple import signin as apple_signin
 from services.onboarding.quiz_taste import normalize_quiz_preferences, synthesize_onboarding_anchor
+from services.mart.daily_refresh import build_candidate_for_user, current_eura_day
 from services.storage import s3_storage
 from services.storage.closet_db import ClosetDatabase
 from services.taste.confidence import ONBOARDING_SESSION, SOURCE_ONBOARDING_QUIZ
@@ -31,6 +33,7 @@ class CompleteOnboardingRequest(BaseModel):
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/user", tags=["User Management"])
+_PROFILE_MART_BUILDS: dict[str, asyncio.Task] = {}
 
 # Initialize models
 user_model = UserModel()
@@ -163,6 +166,39 @@ async def update_style_profile(
     # Bump even when the user chose zero aesthetics: completing the picker with
     # an intentionally empty selection is still a settled onboarding input.
     db.bump_mart_profile_version(user_id)
+
+    # A restatement from a user who has already consumed Mart should not wait a
+    # full day. Build one candidate after the profile transaction; foreground
+    # still owns promotion, and the revision CAS still owns correctness.
+    import utils.config as cfg
+
+    get_daily_context = getattr(db, "get_mart_daily_context", None)
+    if cfg.EURA_DAILY_MART_REFRESH_ENABLED and callable(get_daily_context):
+        context = await asyncio.to_thread(get_daily_context, user_id)
+        if (
+            context
+            and context.get("mart_last_mart_view_at") is not None
+            and context.get("mart_candidate_state") is None
+            and isinstance(context.get("mart_state"), dict)
+            and context["mart_state"].get("feed")
+            and user_id not in _PROFILE_MART_BUILDS
+        ):
+            task = asyncio.create_task(
+                build_candidate_for_user(
+                    user_id,
+                    db=db,
+                    target_day=current_eura_day(),
+                    active_state=context["mart_state"],
+                    baseline_revision=int(context.get("mart_input_revision") or 0),
+                    eligibility_reason="profile_restatement",
+                )
+            )
+            _PROFILE_MART_BUILDS[user_id] = task
+
+            def _clear(_task: asyncio.Task) -> None:
+                _PROFILE_MART_BUILDS.pop(user_id, None)
+
+            task.add_done_callback(_clear)
 
     logger.info(f"Style profile updated for user: {current_user['email']}")
 

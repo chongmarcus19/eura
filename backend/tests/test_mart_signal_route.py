@@ -130,8 +130,11 @@ class _FakeDb:
         return self.outer_state
 
     def apply_mart_state(self, user_id: str, mutate) -> bool:
+        from services.storage.closet_db import MartStateMutation
+
         self.mutate_calls += 1
-        new_state = mutate(self.state)
+        result = mutate(self.state)
+        new_state = result.state if isinstance(result, MartStateMutation) else result
         if new_state is None:
             return False
         self.state = new_state

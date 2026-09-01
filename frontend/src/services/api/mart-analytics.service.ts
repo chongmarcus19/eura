@@ -20,6 +20,7 @@ export type MartEventType =
 interface MartAnalyticsEvent {
   event_type: MartEventType;
   product_id: string;
+  drop_id?: string;
   gap_id?: string;
   session_id?: string;
   metadata?: Record<string, any>;
@@ -32,10 +33,15 @@ const MAX_BUFFER_SIZE = 20;
 
 // ---- State ----
 
-let buffer: MartAnalyticsEvent[] = [];
+const buffer: MartAnalyticsEvent[] = [];
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
 let currentSessionId: string | null = null;
+let activeDropId: string | null = null;
+
+export function setActiveMartDropId(dropId?: string | null): void {
+  activeDropId = dropId || null;
+}
 
 function generateSessionId(): string {
   return `mart_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -95,10 +101,12 @@ export function trackEvent(
   productId: string,
   gapId?: string,
   metadata?: Record<string, any>,
+  displayedDropId?: string | null,
 ): void {
   buffer.push({
     event_type: eventType,
     product_id: productId,
+    drop_id: displayedDropId || activeDropId || undefined,
     gap_id: gapId,
     session_id: currentSessionId ?? undefined,
     metadata,

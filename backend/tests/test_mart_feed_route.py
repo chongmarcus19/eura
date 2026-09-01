@@ -236,7 +236,8 @@ def test_new_drop_is_stamped_with_profile_version(route):
         await _drain(mart_module)
 
     asyncio.run(go())
-    assert db.state["_eura_drop_meta"] == {"profile_version": 7}
+    assert db.state["_eura_drop_meta"]["profile_version"] == 7
+    assert db.state["_eura_drop_meta"]["drop_id"]
 
 
 def test_version_mismatch_rebuilds_instead_of_serving_stale_drop(route):
@@ -254,7 +255,7 @@ def test_version_mismatch_rebuilds_instead_of_serving_stale_drop(route):
 
     asyncio.run(go())
     assert calls and not calls[0]["state"].get("feed")
-    assert db.state["_eura_drop_meta"] == {"profile_version": 2}
+    assert db.state["_eura_drop_meta"]["profile_version"] == 2
 
 
 def test_profile_update_rebuilds_an_unstamped_legacy_drop(route):
@@ -271,7 +272,7 @@ def test_profile_update_rebuilds_an_unstamped_legacy_drop(route):
 
     asyncio.run(go())
     assert calls and not calls[0]["state"].get("feed")
-    assert db.state["_eura_drop_meta"] == {"profile_version": 1}
+    assert db.state["_eura_drop_meta"]["profile_version"] == 1
 
 
 def test_repeat_opens_while_building_do_not_spawn_a_second_build(route):

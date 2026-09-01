@@ -77,6 +77,9 @@ export interface MartLook {
 // ============================================
 
 export interface MartFeedResponse {
+  /** Immutable edition identity used for view and commerce attribution. */
+  drop_id?: string | null;
+  drop_date?: string | null;
   mode: "starter" | "gap";
   item_count: number;
   closet_size: number;
@@ -123,6 +126,15 @@ export interface MartFeedResponse {
    * they cannot see. Empty string (never absent) on a legacy drop — render nothing.
    */
   drop_summary?: string;
+}
+
+export interface MartActivationResponse {
+  promoted: boolean;
+  active_drop_id: string | null;
+  active_drop_date?: string | null;
+  candidate_stale: boolean;
+  candidate_expired: boolean;
+  should_prefetch_mart: boolean;
 }
 
 // ============================================

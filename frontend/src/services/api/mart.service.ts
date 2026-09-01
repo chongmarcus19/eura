@@ -10,7 +10,9 @@ import {
   MartFeedResponse,
   MartSignalResponse,
   MartFeedbackResponse,
+  MartActivationResponse,
 } from "./mart.types";
+import { setActiveMartDropId } from "./mart-analytics.service";
 
 /**
  * Get the product feed (auto-detects starter vs gap mode)
@@ -28,7 +30,10 @@ export async function getFeed(
     if (_pageOneInFlight) return _pageOneInFlight;
     _pageOneInFlight = http.get<MartFeedResponse>("/mart/feed", params);
     try {
-      return await _pageOneInFlight;
+      const response = await _pageOneInFlight;
+      setActiveMartDropId(response.drop_id);
+      _activeDropId = response.drop_id || null;
+      return response;
     } finally {
       _pageOneInFlight = null;
     }
@@ -37,14 +42,19 @@ export async function getFeed(
 }
 
 let _pageOneInFlight: Promise<MartFeedResponse> | null = null;
+let _activeDropId: string | null = null;
 
 /**
  * Add a product to bookmarks
  */
-export async function addBookmark(product: MartProduct): Promise<void> {
+export async function addBookmark(
+  product: MartProduct,
+  sourceDropId?: string | null,
+): Promise<void> {
   await http.post("/mart/bookmarks", {
     product_id: product.product_id,
     product_data: product,
+    source_drop_id: sourceDropId || _activeDropId,
   });
 }
 
@@ -132,11 +142,46 @@ export async function getBookmarks(): Promise<MartProduct[]> {
 let _prefetched = false;
 let _prefetchPromise: Promise<void> | null = null;
 let _prefetchEpoch = 0;
+let _activationPromise: Promise<MartActivationResponse> | null = null;
+let _activationEpoch = 0;
 export function resetPrefetch(): void {
   _prefetchEpoch += 1;
+  _activationEpoch += 1;
   _prefetched = false;
   _prefetchPromise = null;
+  _activationPromise = null;
   _pageOneInFlight = null;
+  _activeDropId = null;
+  setActiveMartDropId(null);
+}
+
+/** Cheap foreground activation. This endpoint never generates a feed. */
+export async function activateDailyMart(): Promise<MartActivationResponse> {
+  if (_activationPromise) return _activationPromise;
+  const activationEpoch = _activationEpoch;
+  const request = http.post<MartActivationResponse>("/mart/foreground", {});
+  _activationPromise = request;
+  try {
+    const result = await request;
+    if (activationEpoch !== _activationEpoch) return result;
+    if (result.promoted) resetPrefetch();
+    if (result.active_drop_id) {
+      _activeDropId = result.active_drop_id;
+      setActiveMartDropId(result.active_drop_id);
+    }
+    return result;
+  } finally {
+    if (_activationPromise === request) _activationPromise = null;
+  }
+}
+
+/** Record a real Mart focus; lazy mount and startup prefetch do not call this. */
+export async function recordMartView(): Promise<void> {
+  const result = await http.post<{ active_drop_id: string | null }>("/mart/view", {});
+  if (result.active_drop_id) {
+    _activeDropId = result.active_drop_id;
+    setActiveMartDropId(result.active_drop_id);
+  }
 }
 export async function prefetchFeed(): Promise<void> {
   if (_prefetched) return;
@@ -186,6 +231,8 @@ export const martService = {
   undoSignal,
   prefetchFeed,
   resetPrefetch,
+  activateDailyMart,
+  recordMartView,
 };
 
 export default martService;

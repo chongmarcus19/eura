@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Asset } from "expo-asset";
 import { ONBOARDING_KEYS } from "./api/config";
-import { prefetchFeed } from "./api/mart.service";
+import { activateDailyMart, prefetchFeed } from "./api/mart.service";
 
 const LOGIN_VIDEO = require("../../assets/login-video/eura-login-loop.mp4");
 
@@ -40,7 +40,8 @@ async function warmReturningUser(): Promise<void> {
   } catch {
     // Prefetch is only an optimization. The backend still validates readiness.
   }
-  await prefetchFeed();
+  const activation = await activateDailyMart();
+  if (activation.should_prefetch_mart) await prefetchFeed();
 }
 
 export async function warmStartupSurface(returningUser: boolean): Promise<void> {

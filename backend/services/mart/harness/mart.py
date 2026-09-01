@@ -2426,6 +2426,9 @@ class Mart:
         # gesture-disliked item ids (TERMINAL excludes). Stored as [title, source] lists so they
         # round-trip through snapshot()/load_state as JSON. Liked terminals derive from saved.
         self.drops_shown: list[list[list[str]]] = []
+        # Monotonic cadence counter. ``drops_shown`` is a bounded identity window in
+        # production persistence and therefore cannot also be the all-time clock.
+        self.drop_count: int = 0
         self.disliked_items: list[list[str]] = []
         # R3 Pass C (C5): the (brand, garment) families a dislike implies — a SOFT demote in
         # rotation, never an exclusion (Marcus R1). Separate from `disliked_items` because that
@@ -2564,6 +2567,7 @@ class Mart:
         self.saved_collection = list(state.get("saved") or [])
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
+        self.drop_count = max(int(state.get("drop_count") or 0), len(self.drops_shown))
         self.disliked_items = [list(x) for x in (state.get("disliked_items") or [])]
         # Absent on any ledger written before C5 -> [] (the `or []` idiom every list bucket uses),
         # so a persisted blob hydrates without a migration.
@@ -3214,6 +3218,7 @@ class Mart:
                 "saved": list(self.saved_collection),
                 "history": list(self.history),
                 "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
+                "drop_count": self.drop_count,
                 "disliked_items": [list(x) for x in self.disliked_items],
                 "disliked_keys": [list(x) for x in self.disliked_keys],
                 "feed": self.feed,
@@ -3285,7 +3290,11 @@ class Mart:
         current rather than as expired. That is the safe direction: serving a wedding one drop too
         long is a mild irrelevance, while silently dropping one the user is counting on is the
         failure they would actually notice."""
-        now = len(self.drops_shown)
+        # ``len(drops_shown)`` remains a useful compatibility clock for old
+        # ledgers and deterministic harnesses that construct the window
+        # directly. Persisted production ledgers use the monotonic counter once
+        # the identity window has been capped.
+        now = max(self.drop_count, len(self.drops_shown))
         return [o for o in self.occasions if now - int(o.get("drop") or 0) < _OCCASION_WINDOW_DROPS]
 
     def exclusion_set(self) -> set[tuple[str, str]]:
@@ -3377,6 +3386,7 @@ class Mart:
     def _record_drop(self) -> None:
         """Log the just-built feed's standalone ids as one drop (the window substrate)."""
         self.drops_shown.append([list(k) for k in _std_shown_ids(self.feed)])
+        self.drop_count += 1
 
     # -- feed regen ---------------------------------------------------------
 
@@ -3887,7 +3897,8 @@ class Mart:
         for occ in fb.occasions:
             key = occ["occasion"].lower()
             self.occasions = [o for o in self.occasions if str(o.get("occasion", "")).lower() != key]
-            self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": len(self.drops_shown)})
+            current_drop = max(self.drop_count, len(self.drops_shown))
+            self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": current_drop})
         # Board id 23/26 — the sentiment, recorded ONLY when the message named nothing.
         #
         # A message that DID name something is already being acted on through its own channel, and

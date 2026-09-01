@@ -70,14 +70,15 @@ async def log_mart_events_batch(
             for event in batch.events:
                 cursor.execute(
                     """
-                    INSERT INTO mart_events (user_id, event_type, product_id, created_at)
-                    VALUES (%s, %s, %s, NOW())
+                    INSERT INTO mart_events (user_id, event_type, product_id, drop_id, created_at)
+                    VALUES (%s, %s, %s, %s, NOW())
                     RETURNING event_id
                 """,
                     (
                         user_id,
                         event.event_type.value,
                         event.product_id,
+                        str(event.drop_id) if event.drop_id else None,
                     ),
                 )
 

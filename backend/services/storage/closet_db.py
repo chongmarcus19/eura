@@ -9,7 +9,8 @@ import re
 import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg2
@@ -25,6 +26,18 @@ from utils.image_utils import compress_image
 from utils.perf import PerfTimer
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MartStateMutation:
+    """Result of a locked Mart mutation.
+
+    ``affects_next_drop`` is deliberately decided by the mutation that saw the locked
+    state. Callers cannot safely infer it from a stale pre-lock read.
+    """
+
+    state: dict | None
+    affects_next_drop: bool = False
 
 # Module-level connection pool (shared across all ClosetDatabase instances)
 _pool: psycopg2.pool.ThreadedConnectionPool | None = None
@@ -218,7 +231,8 @@ class ClosetDatabase:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT onboarding_completed_at, mart_profile_version
+                SELECT onboarding_completed_at, mart_profile_version, mart_input_revision,
+                       mart_active_drop_id, mart_active_drop_date
                 FROM users
                 WHERE user_id = %s
                 """,
@@ -230,6 +244,11 @@ class ClosetDatabase:
             return {
                 "ready": row.get("onboarding_completed_at") is not None,
                 "profile_version": int(row.get("mart_profile_version") or 0),
+                "input_revision": int(row.get("mart_input_revision") or 0),
+                "active_drop_id": str(row.get("mart_active_drop_id")) if row.get("mart_active_drop_id") else None,
+                "active_drop_date": row.get("mart_active_drop_date").isoformat()
+                if row.get("mart_active_drop_date")
+                else None,
             }
 
     def bump_mart_profile_version(self, user_id: str) -> bool:
@@ -240,6 +259,12 @@ class ClosetDatabase:
                 """
                 UPDATE users
                 SET mart_profile_version = mart_profile_version + 1,
+                    mart_input_revision = mart_input_revision + 1,
+                    mart_refresh_requested_at = CURRENT_TIMESTAMP,
+                    mart_candidate_state = NULL,
+                    mart_candidate_input_revision = NULL,
+                    mart_candidate_drop_id = NULL,
+                    mart_candidate_drop_date = NULL,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE user_id = %s
                 """,
@@ -293,17 +318,433 @@ class ClosetDatabase:
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT mart_state FROM users WHERE user_id = %s FOR UPDATE", (user_id,))
+            cursor.execute(
+                "SELECT mart_state, mart_input_revision FROM users WHERE user_id = %s FOR UPDATE",
+                (user_id,),
+            )
             row = cursor.fetchone()
             if row is None:
                 logger.warning(f"apply_mart_state: no users row for user_id={user_id[:8]} — signal not persisted")
                 return False
             current = row.get("mart_state")
-            new_state = mutate(current if isinstance(current, dict) else None)
+            result = mutate(current if isinstance(current, dict) else None)
+            if isinstance(result, MartStateMutation):
+                new_state = result.state
+                affects_next_drop = result.affects_next_drop
+            else:
+                # Transitional compatibility for existing callbacks and test fakes.
+                new_state = result
+                affects_next_drop = False
             if new_state is None:
                 return False  # the caller decided there was nothing to record; lock releases on commit
-            cursor.execute("UPDATE users SET mart_state = %s WHERE user_id = %s", (Json(new_state), user_id))
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_state = %s,
+                    mart_input_revision = mart_input_revision + %s
+                WHERE user_id = %s
+                """,
+                (Json(new_state), 1 if affects_next_drop else 0, user_id),
+            )
             return cursor.rowcount > 0
+
+    def get_mart_daily_context(self, user_id: str) -> dict | None:
+        """Return scalar daily-Mart state plus the active/candidate ledgers."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT mart_state, mart_candidate_state, mart_input_revision,
+                       mart_last_built_input_revision, mart_candidate_input_revision,
+                       mart_active_drop_id, mart_candidate_drop_id,
+                       mart_active_drop_date, mart_candidate_drop_date,
+                       mart_last_app_open_at, mart_last_mart_view_at,
+                       mart_refresh_requested_at, mart_last_candidate_built_at,
+                       onboarding_completed_at, mart_profile_version
+                FROM users WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def save_initial_mart_state_if_current(
+        self,
+        user_id: str,
+        baseline_revision: int,
+        state: dict,
+        drop_id: str,
+        drop_date: date,
+    ) -> bool:
+        """Install a first/recovery active drop without overwriting newer Mart input."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_state = %s,
+                    mart_active_drop_id = %s,
+                    mart_active_drop_date = %s,
+                    mart_last_built_input_revision = %s
+                WHERE user_id = %s
+                  AND mart_input_revision = %s
+                """,
+                (Json(state), drop_id, drop_date, baseline_revision, user_id, baseline_revision),
+            )
+            if cursor.rowcount == 0:
+                return False
+            cursor.execute(
+                """
+                INSERT INTO mart_drop_editions
+                    (drop_id, user_id, drop_date, baseline_input_revision, status, promoted_at)
+                VALUES (%s, %s, %s, %s, 'active', CURRENT_TIMESTAMP)
+                ON CONFLICT (drop_id) DO NOTHING
+                """,
+                (drop_id, user_id, drop_date, baseline_revision),
+            )
+            return True
+
+    def list_daily_mart_candidates(
+        self,
+        target_day: date,
+        limit: int,
+        *,
+        active_max_age_days: int,
+        recent_view_days: int,
+        quiet_minutes: int,
+    ) -> list[dict]:
+        """Select bounded eligible users without loading unrelated JSONB rows."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT user_id, mart_state, mart_input_revision,
+                       CASE
+                         WHEN mart_refresh_requested_at > COALESCE(mart_last_candidate_built_at, '-infinity')
+                           THEN 'explicit_request'
+                         WHEN mart_input_revision > mart_last_built_input_revision THEN 'new_input'
+                         WHEN mart_last_mart_view_at > COALESCE(mart_last_candidate_built_at, '-infinity')
+                           THEN 'consumed_edition'
+                         ELSE 'max_staleness'
+                       END AS eligibility_reason
+                FROM users
+                WHERE onboarding_completed_at IS NOT NULL
+                  AND mart_state ? 'feed'
+                  AND mart_candidate_state IS NULL
+                  AND mart_last_mart_view_at IS NOT NULL
+                  AND (mart_active_drop_date IS NULL OR mart_active_drop_date < %s)
+                  AND (mart_last_app_open_at IS NULL OR
+                       mart_last_app_open_at < CURRENT_TIMESTAMP - (%s * INTERVAL '1 minute'))
+                  AND (
+                    mart_input_revision > mart_last_built_input_revision
+                    OR mart_last_mart_view_at > COALESCE(mart_last_candidate_built_at, '-infinity')
+                    OR mart_refresh_requested_at > COALESCE(mart_last_candidate_built_at, '-infinity')
+                    OR (
+                      mart_active_drop_date < %s - %s
+                      AND mart_last_mart_view_at > CURRENT_TIMESTAMP - (%s * INTERVAL '1 day')
+                    )
+                  )
+                ORDER BY COALESCE(mart_refresh_requested_at, mart_last_mart_view_at) ASC
+                LIMIT %s
+                """,
+                (
+                    target_day,
+                    quiet_minutes,
+                    target_day,
+                    active_max_age_days,
+                    recent_view_days,
+                    max(1, limit),
+                ),
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def save_mart_candidate_if_current(
+        self,
+        user_id: str,
+        baseline_revision: int,
+        target_day: date,
+        drop_id: str,
+        candidate_state: dict,
+        delta: dict,
+    ) -> bool:
+        """Persist the only candidate using the input revision as compare-and-set."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_candidate_state = %s,
+                    mart_candidate_input_revision = %s,
+                    mart_candidate_drop_id = %s,
+                    mart_candidate_drop_date = %s,
+                    mart_last_candidate_built_at = CURRENT_TIMESTAMP,
+                    mart_last_built_input_revision = %s
+                WHERE user_id = %s
+                  AND mart_input_revision = %s
+                  AND mart_candidate_state IS NULL
+                """,
+                (
+                    Json(candidate_state),
+                    baseline_revision,
+                    drop_id,
+                    target_day,
+                    baseline_revision,
+                    user_id,
+                    baseline_revision,
+                ),
+            )
+            if cursor.rowcount == 0:
+                return False
+            cursor.execute(
+                """
+                INSERT INTO mart_drop_editions
+                    (drop_id, user_id, drop_date, baseline_input_revision, status,
+                     kept_count, new_count, dropped_count, moved_count, change_rate)
+                VALUES (%s, %s, %s, %s, 'candidate', %s, %s, %s, %s, %s)
+                ON CONFLICT (drop_id) DO NOTHING
+                """,
+                (
+                    drop_id,
+                    user_id,
+                    target_day,
+                    baseline_revision,
+                    delta.get("kept"),
+                    delta.get("new"),
+                    delta.get("dropped"),
+                    delta.get("moved"),
+                    delta.get("change_rate"),
+                ),
+            )
+            return True
+
+    def record_unchanged_mart_attempt(
+        self,
+        user_id: str,
+        baseline_revision: int,
+        target_day: date,
+        drop_id: str,
+        delta: dict,
+    ) -> bool:
+        """Advance the guarded build watermark for a paid but unchanged candidate."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_last_candidate_built_at = CURRENT_TIMESTAMP,
+                    mart_last_built_input_revision = %s
+                WHERE user_id = %s
+                  AND mart_input_revision = %s
+                  AND mart_candidate_state IS NULL
+                """,
+                (baseline_revision, user_id, baseline_revision),
+            )
+            if cursor.rowcount == 0:
+                return False
+            cursor.execute(
+                """
+                INSERT INTO mart_drop_editions
+                    (drop_id, user_id, drop_date, baseline_input_revision, status,
+                     kept_count, new_count, dropped_count, moved_count, change_rate)
+                VALUES (%s, %s, %s, %s, 'unchanged', %s, %s, %s, %s, %s)
+                ON CONFLICT (drop_id) DO NOTHING
+                """,
+                (
+                    drop_id,
+                    user_id,
+                    target_day,
+                    baseline_revision,
+                    delta.get("kept"),
+                    delta.get("new"),
+                    delta.get("dropped"),
+                    delta.get("moved"),
+                    delta.get("change_rate"),
+                ),
+            )
+            return True
+
+    def record_mart_app_open_and_promote(
+        self,
+        user_id: str,
+        eura_day: date,
+        *,
+        candidate_max_age_days: int,
+        prefetch_recent_days: int,
+        now: datetime | None = None,
+        promotion_enabled: bool = True,
+    ) -> dict:
+        """Record foreground and atomically promote one safe due candidate."""
+        opened_at = now or datetime.now(timezone.utc)
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT mart_candidate_state, mart_input_revision, mart_candidate_input_revision,
+                       mart_candidate_drop_id, mart_candidate_drop_date, mart_last_mart_view_at,
+                       mart_active_drop_id, mart_active_drop_date
+                FROM users WHERE user_id = %s FOR UPDATE
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return {"promoted": False, "active_drop_id": None, "should_prefetch_mart": False}
+
+            last_view = row.get("mart_last_mart_view_at")
+            should_prefetch = bool(last_view and opened_at - last_view <= timedelta(days=prefetch_recent_days))
+            result = {
+                "promoted": False,
+                "active_drop_id": str(row.get("mart_active_drop_id")) if row.get("mart_active_drop_id") else None,
+                "active_drop_date": row.get("mart_active_drop_date").isoformat()
+                if row.get("mart_active_drop_date")
+                else None,
+                "candidate_stale": False,
+                "candidate_expired": False,
+                "should_prefetch_mart": should_prefetch,
+            }
+            candidate = row.get("mart_candidate_state")
+            if not promotion_enabled or not isinstance(candidate, dict):
+                cursor.execute(
+                    "UPDATE users SET mart_last_app_open_at = %s WHERE user_id = %s",
+                    (opened_at, user_id),
+                )
+                return result
+
+            candidate_id = row.get("mart_candidate_drop_id")
+            candidate_date = row.get("mart_candidate_drop_date")
+            stale = row.get("mart_candidate_input_revision") != row.get("mart_input_revision")
+            expired = bool(candidate_date and (eura_day - candidate_date).days > candidate_max_age_days)
+            due = bool(candidate_date and candidate_date <= eura_day)
+            if stale or expired:
+                status_value = "stale" if stale else "expired"
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET mart_last_app_open_at = %s,
+                        mart_candidate_state = NULL,
+                        mart_candidate_input_revision = NULL,
+                        mart_candidate_drop_id = NULL,
+                        mart_candidate_drop_date = NULL,
+                        mart_refresh_requested_at = %s
+                    WHERE user_id = %s
+                    """,
+                    (opened_at, opened_at, user_id),
+                )
+                if candidate_id:
+                    cursor.execute(
+                        """
+                        UPDATE mart_drop_editions
+                        SET status = %s, expired_at = CASE WHEN %s = 'expired' THEN %s ELSE expired_at END
+                        WHERE drop_id = %s
+                        """,
+                        (status_value, status_value, opened_at, candidate_id),
+                    )
+                result["candidate_stale"] = stale
+                result["candidate_expired"] = expired
+                return result
+            if not due:
+                cursor.execute(
+                    "UPDATE users SET mart_last_app_open_at = %s WHERE user_id = %s",
+                    (opened_at, user_id),
+                )
+                return result
+
+            old_active_id = row.get("mart_active_drop_id")
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_last_app_open_at = %s,
+                    mart_state = mart_candidate_state,
+                    mart_active_drop_id = mart_candidate_drop_id,
+                    mart_active_drop_date = mart_candidate_drop_date,
+                    mart_candidate_state = NULL,
+                    mart_candidate_input_revision = NULL,
+                    mart_candidate_drop_id = NULL,
+                    mart_candidate_drop_date = NULL,
+                    mart_refresh_requested_at = NULL
+                WHERE user_id = %s
+                """,
+                (opened_at, user_id),
+            )
+            if old_active_id:
+                cursor.execute(
+                    "UPDATE mart_drop_editions SET status = 'replaced' WHERE drop_id = %s AND status = 'active'",
+                    (old_active_id,),
+                )
+            cursor.execute(
+                "UPDATE mart_drop_editions SET status = 'active', promoted_at = %s WHERE drop_id = %s",
+                (opened_at, candidate_id),
+            )
+            result.update(
+                promoted=True,
+                active_drop_id=str(candidate_id),
+                active_drop_date=candidate_date.isoformat() if candidate_date else None,
+            )
+            return result
+
+    def record_mart_view(self, user_id: str, *, viewed_at: datetime | None = None) -> dict | None:
+        """Record actual Mart focus and return the active edition identity."""
+        at = viewed_at or datetime.now(timezone.utc)
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users SET mart_last_mart_view_at = %s
+                WHERE user_id = %s
+                RETURNING mart_active_drop_id, mart_active_drop_date
+                """,
+                (at, user_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            if row.get("mart_active_drop_id"):
+                cursor.execute(
+                    """
+                    UPDATE mart_drop_editions
+                    SET first_viewed_at = COALESCE(first_viewed_at, %s)
+                    WHERE drop_id = %s
+                    """,
+                    (at, row["mart_active_drop_id"]),
+                )
+            return {
+                "active_drop_id": str(row.get("mart_active_drop_id")) if row.get("mart_active_drop_id") else None,
+                "active_drop_date": row.get("mart_active_drop_date").isoformat()
+                if row.get("mart_active_drop_date")
+                else None,
+            }
+
+    def request_mart_refresh(self, user_id: str, *, affects_next_drop: bool = False) -> bool:
+        """Durably request a candidate and invalidate an older queued baseline."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_input_revision = mart_input_revision + %s,
+                    mart_refresh_requested_at = CURRENT_TIMESTAMP,
+                    mart_candidate_state = NULL,
+                    mart_candidate_input_revision = NULL,
+                    mart_candidate_drop_id = NULL,
+                    mart_candidate_drop_date = NULL
+                WHERE user_id = %s
+                """,
+                (1 if affects_next_drop else 0, user_id),
+            )
+            return cursor.rowcount > 0
+
+    @contextmanager
+    def mart_refresh_run_lock(self):
+        """Hold the session-scoped global daily-Mart advisory lock for one runner."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT pg_try_advisory_lock(hashtext('eura_daily_mart_refresh')) AS acquired")
+            acquired = bool(cursor.fetchone()["acquired"])
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    cursor.execute("SELECT pg_advisory_unlock(hashtext('eura_daily_mart_refresh'))")
 
     def get_user_style_preferences(self, user_id: str) -> dict | None:
         """Get user's style and color preferences from user_style_dna table"""
@@ -774,6 +1215,15 @@ class ClosetDatabase:
             if not has_changes:
                 return False
 
+            # Only content consumed by DbProfileReader invalidates a Mart candidate.
+            # Conviction sidecar timestamp/confidence maintenance below is not itself
+            # recommendation input.
+            mart_projection_changed = (
+                merged_style != existing_style
+                or merged_color != existing_color
+                or merged_dislikes != existing_dislikes
+            )
+
             # --- Conviction sidecar: stamp/reinforce confidence on this write's terms.
             # Applied AFTER the merge and AFTER the un-learn prune, so it can only describe
             # terms that actually ended up stored. Layered on top rather than folded into
@@ -835,6 +1285,15 @@ class ClosetDatabase:
                     signal_count,
                 ),
             )
+            if cursor.rowcount > 0 and mart_projection_changed:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET mart_input_revision = mart_input_revision + 1
+                    WHERE user_id = %s
+                    """,
+                    (user_id,),
+                )
             return cursor.rowcount > 0
 
     # --------------------------------------------------------------------
@@ -2521,7 +2980,13 @@ class ClosetDatabase:
 
     BOOKMARK_LIMIT = 200
 
-    def add_mart_bookmark(self, user_id: str, product_id: str, product_data: dict) -> bool:
+    def add_mart_bookmark(
+        self,
+        user_id: str,
+        product_id: str,
+        product_data: dict,
+        source_drop_id: str | None = None,
+    ) -> bool:
         """Save a product to user's bookmarks. Returns False if at limit."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -2530,11 +2995,11 @@ class ClosetDatabase:
                 return False
             cursor.execute(
                 """
-                INSERT INTO mart_bookmarks (user_id, product_id, product_data)
-                VALUES (%s, %s, %s)
+                INSERT INTO mart_bookmarks (user_id, product_id, product_data, source_drop_id)
+                VALUES (%s, %s, %s, %s)
                 ON CONFLICT (user_id, product_id) DO NOTHING
-            """,
-                (user_id, product_id, Json(product_data)),
+                """,
+                (user_id, product_id, Json(product_data), source_drop_id),
             )
             return True
 

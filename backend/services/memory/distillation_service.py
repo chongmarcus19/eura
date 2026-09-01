@@ -302,6 +302,21 @@ async def distill_session_async(session_id: str, user_id: str):
                         embedding,
                     ),
                 )
+                inserted_distillation = cursor.rowcount > 0
+                mart_relevant = bool(
+                    summary.get("taste_signals")
+                    or summary.get("preference_facts")
+                    or summary.get("soft_rejections")
+                )
+                if inserted_distillation and mart_relevant:
+                    cursor.execute(
+                        """
+                        UPDATE users
+                        SET mart_input_revision = mart_input_revision + 1
+                        WHERE user_id = %s
+                        """,
+                        (user_id,),
+                    )
 
                 # Merge identity_facts into users.known_facts (accumulating)
                 if identity_facts:

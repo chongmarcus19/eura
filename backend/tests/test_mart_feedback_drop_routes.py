@@ -105,17 +105,43 @@ class _FakeDb:
     def __init__(self, state: dict | None = None):
         self.state = state
         self.writes: list[dict] = []
+        self.candidate: dict | None = None
+        self.revision = 0
 
     def get_mart_state(self, user_id: str):
         return self.state
 
     def apply_mart_state(self, user_id: str, mutate) -> bool:
-        new_state = mutate(self.state)
+        from services.storage.closet_db import MartStateMutation
+
+        result = mutate(self.state)
+        new_state = result.state if isinstance(result, MartStateMutation) else result
         if new_state is None:
             return False
+        if isinstance(result, MartStateMutation) and result.affects_next_drop:
+            self.revision += 1
         self.state = new_state
         self.writes.append(new_state)
         return True
+
+    def get_mart_daily_context(self, user_id: str):
+        return {
+            "mart_state": self.state,
+            "mart_candidate_state": self.candidate,
+            "mart_input_revision": self.revision,
+        }
+
+    def save_mart_candidate_if_current(
+        self, user_id, baseline_revision, target_day, drop_id, candidate_state, delta
+    ) -> bool:
+        if self.revision != baseline_revision or self.candidate is not None:
+            return False
+        self.candidate = candidate_state
+        self.writes.append(candidate_state)
+        return True
+
+    def record_unchanged_mart_attempt(self, *args) -> bool:
+        return self.revision == args[1]
 
 
 @pytest.fixture()
@@ -274,6 +300,7 @@ def test_drop_rebuilds_and_persists(route):
 
     assert resp["data"]["building"] is True
     assert len(db.writes) == 1
+    assert db.candidate is db.writes[0], "the rebuilt drop is queued, not written active"
     assert db.writes[0]["turn"] == 1  # commit_drop counted a turn
     assert db.writes[0]["drops_shown"], "the rebuilt drop entered the no-repeat window"
 
@@ -309,13 +336,14 @@ def test_drop_is_discarded_when_a_gesture_landed_mid_rebuild(route):
         moved = json.loads(json.dumps(db.state))
         moved["turn"] = (moved.get("turn") or 0) + 1
         db.state = moved
+        db.revision += 1
         task = mart_module._DROPS_IN_FLIGHT.get(_UID)
         if task:
             await task
 
     asyncio.run(go())
 
-    assert db.writes == [], "the rebuild must not overwrite the gesture"
+    assert db.writes == [], "the candidate must not overwrite the gesture"
     assert db.state["turn"] == (state.get("turn") or 0) + 1
 
 

@@ -136,9 +136,11 @@ class _FakeCursor:
         self._existing = existing_known_facts
         self.known_facts_written = None
         self._last = None
+        self.rowcount = 0
 
     def execute(self, sql, params=None):
         self._last = sql
+        self.rowcount = 1
         if "UPDATE users SET known_facts" in sql:
             self.known_facts_written = json.loads(params[0])
 

@@ -8,7 +8,6 @@ import {
   RefreshControl,
   Linking,
   Modal,
-  AppState,
   ScrollView,
   TextInput,
   AccessibilityInfo,
@@ -111,6 +110,7 @@ export function MartScreen() {
 
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
+  const displayedDropIdRef = useRef<string | null>(null);
   const [items, setItems] = useState<MartProduct[]>([]);
   const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -152,6 +152,7 @@ export function MartScreen() {
   const savedFetchPromiseRef = useRef<Promise<void> | null>(null);
   const hasLoadedSavedItemsRef = useRef(false);
   const previousMartFocusRef = useRef(isFocused);
+  const previousFeedFocusRef = useRef(isFocused);
   const hasPresentedInitialCardsRef = useRef(false);
 
   // Filters
@@ -266,10 +267,6 @@ export function MartScreen() {
     [],
   );
 
-  // Track when feed was last fetched to detect staleness
-  const lastFetchTime = useRef<number>(0);
-  const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
-
   // Server truth for which items are hearted.
   //
   // This used to run on mount and nowhere else, so bookmarkedIds drifted from the
@@ -356,6 +353,7 @@ export function MartScreen() {
 
     try {
       const response = await martService.getFeed(3, 1, retryBuild);
+      displayedDropIdRef.current = response.drop_id || null;
       setFeedData(response);
       setItems(response.items);
       setLooks(response.looks ?? []);
@@ -378,7 +376,6 @@ export function MartScreen() {
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
-      lastFetchTime.current = Date.now();
 
       // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
       setIsBuilding(!!response.building);
@@ -469,6 +466,15 @@ export function MartScreen() {
     };
   }, []);
 
+  // The pager mounts Mart before it is visited. Count only actual focus, and fetch a
+  // promoted edition only after focus is regained so a foreground cannot swap mid-scroll.
+  useEffect(() => {
+    const regainedFocus = isFocused && !previousFeedFocusRef.current;
+    previousFeedFocusRef.current = isFocused;
+    if (isFocused) void martService.recordMartView().catch(() => {});
+    if (regainedFocus) fetchFeed(true);
+  }, [fetchFeed, isFocused]);
+
   // The pager mounts Mart before the user necessarily visits it, so reading the flag is
   // separate from presenting the intro. The user-scoped key lets two accounts sharing one
   // device each receive their own first-visit explanation without replaying it on logout/login.
@@ -532,26 +538,17 @@ export function MartScreen() {
       for (const { item } of viewableItems) {
         if (!impressedIds.current.has(item.product_id)) {
           impressedIds.current.add(item.product_id);
-          trackEvent("impression", item.product_id, item.origin, {
-            mode: item.mode,
-          });
+          trackEvent(
+            "impression",
+            item.product_id,
+            item.origin,
+            { mode: item.mode },
+            displayedDropIdRef.current,
+          );
         }
       }
     },
   ).current;
-
-  // Auto-refresh when app returns to foreground if data is stale
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active" && lastFetchTime.current > 0) {
-        const elapsed = Date.now() - lastFetchTime.current;
-        if (elapsed > STALE_THRESHOLD_MS) {
-          fetchFeed(true);
-        }
-      }
-    });
-    return () => subscription.remove();
-  }, [fetchFeed]);
 
   // Bookmark toggle
   const toggleBookmark = useCallback(async (item: MartProduct) => {
@@ -564,7 +561,13 @@ export function MartScreen() {
     if (bookmarkingIdsRef.current.has(id)) return;
 
     const isBookmarked = bookmarkedIdsRef.current.has(id);
-    trackEvent(isBookmarked ? "unlike" : "like", id, item.origin);
+    trackEvent(
+      isBookmarked ? "unlike" : "like",
+      id,
+      item.origin,
+      undefined,
+      displayedDropIdRef.current,
+    );
     // A bookmark is a shopping action. Taste direction is deliberately expressed by the thumbs
     // controls, so saving something does not silently mean "show me more of this."
 
@@ -585,7 +588,7 @@ export function MartScreen() {
 
     try {
       if (isBookmarked) await martService.removeBookmark(id);
-      else await martService.addBookmark(item);
+      else await martService.addBookmark(item, displayedDropIdRef.current);
     } catch {
       // Revert on failure
       setBookmarkedIds((prev) => {
@@ -663,8 +666,20 @@ export function MartScreen() {
   };
 
   const handleItemPress = useCallback((item: MartProduct) => {
-    trackEvent("card_click", item.product_id, item.origin, { mode: item.mode, brand: item.brand });
-    trackEvent("modal_open", item.product_id, item.origin, { mode: item.mode });
+    trackEvent(
+      "card_click",
+      item.product_id,
+      item.origin,
+      { mode: item.mode, brand: item.brand },
+      displayedDropIdRef.current,
+    );
+    trackEvent(
+      "modal_open",
+      item.product_id,
+      item.origin,
+      { mode: item.mode },
+      displayedDropIdRef.current,
+    );
     setSelectedItem(item);
     // Opening a card is intentionally a weak, implicit signal. It remains fire-and-forget so
     // a network problem never blocks product detail.
@@ -870,11 +885,17 @@ export function MartScreen() {
   const handleBuy = useCallback(async (url: string) => {
     const current = selectedItemRef.current;
     if (current) {
-      trackEvent("buy_click", current.product_id, current.origin, {
-        product_url: url,
-        brand: current.brand,
-        price: current.price,
-      });
+      trackEvent(
+        "buy_click",
+        current.product_id,
+        current.origin,
+        {
+          product_url: url,
+          brand: current.brand,
+          price: current.price,
+        },
+        displayedDropIdRef.current,
+      );
     }
     try {
       await WebBrowser.openBrowserAsync(url);

@@ -315,6 +315,9 @@ async def lifespan(app: FastAPI):
                 "064_add_apple_refresh_token.sql",
                 "065_add_weather_location.sql",
                 "066_add_weather_location_label.sql",
+                # Daily Mart release lifecycle: one queued candidate, revision-guarded
+                # promotion, and edition-level analytics attribution.
+                "067_daily_mart_refresh.sql",
             ]
 
             with db.get_connection() as conn:

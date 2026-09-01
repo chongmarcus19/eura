@@ -438,6 +438,20 @@ EURA_MART_SURFACE_ENABLED = os.getenv("EURA_MART_SURFACE_ENABLED", "").strip().l
     "on",
 )
 
+# Daily Mart releases are independently gated so schema/revision writes can land before
+# candidate generation and promotion are enabled in an environment.
+EURA_DAILY_MART_REFRESH_ENABLED = os.getenv("EURA_DAILY_MART_REFRESH_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+MART_CANDIDATE_MAX_AGE_DAYS = int(os.getenv("MART_CANDIDATE_MAX_AGE_DAYS", "7"))
+MART_ACTIVE_MAX_AGE_DAYS = int(os.getenv("MART_ACTIVE_MAX_AGE_DAYS", "7"))
+MART_RECENT_VIEW_DAYS = int(os.getenv("MART_RECENT_VIEW_DAYS", "30"))
+MART_PREFETCH_RECENT_VIEW_DAYS = int(os.getenv("MART_PREFETCH_RECENT_VIEW_DAYS", "14"))
+MART_REFRESH_QUIET_MINUTES = int(os.getenv("MART_REFRESH_QUIET_MINUTES", "15"))
+
 # =============================================================================
 # Shopify Local Product Index (board #1 — services/shopify/)
 # =============================================================================

@@ -8,6 +8,7 @@ to improve personalization and recommendation quality.
 from datetime import datetime
 from enum import Enum
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field, validator
 
@@ -28,6 +29,7 @@ class MartEventCreate(BaseModel):
 
     event_type: MartEventType
     product_id: str = Field(..., description="Product identifier from shopping API")
+    drop_id: UUID | None = Field(None, description="Active Mart edition UUID")
     gap_id: str | None = Field(None, description="UUID of related closet gap")
     session_id: str | None = Field(None, description="Session ID for funnel tracking")
     metadata: dict[str, Any] | None = Field(

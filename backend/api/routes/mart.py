@@ -12,6 +12,7 @@ import hashlib
 import logging
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +35,10 @@ from services.mart import mart_factory
 # is holding (including the `syn_` hash for rows SerpAPI gave no id), so recomputing it over the
 # stored drop is the only mapping guaranteed to agree with what was served. Read-only use.
 from services.mart.app_feed import _product_id_of, build_app_feed_response
+from services.mart.daily_refresh import build_candidate_for_user, current_eura_day
 from services.mart.harness.mart import SIGNALS as MART_SIGNALS
-from services.storage.closet_db import ClosetDatabase
+from services.mart.persistence import ledger_for_storage
+from services.storage.closet_db import ClosetDatabase, MartStateMutation
 
 logger = logging.getLogger(__name__)
 
@@ -124,15 +127,37 @@ async def _build_drop_in_background(
     user_id: str,
     state: dict[str, Any] | None,
     profile_version: int,
+    baseline_revision: int = 0,
 ) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
     started_at = time.monotonic()
     try:
         mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
         await mart.ensure_feed()
-        ledger = mart.snapshot()["ledger"]
-        ledger[_DROP_META_KEY] = {"profile_version": profile_version}
-        await asyncio.to_thread(db.save_mart_state, user_id, ledger)
+        ledger = ledger_for_storage(mart)
+        drop_id = str(uuid.uuid4())
+        drop_date = current_eura_day()
+        ledger[_DROP_META_KEY] = {
+            "profile_version": profile_version,
+            "drop_id": drop_id,
+            "drop_date": drop_date.isoformat(),
+            "baseline_input_revision": baseline_revision,
+        }
+        save_guarded = getattr(db, "save_initial_mart_state_if_current", None)
+        if callable(save_guarded):
+            wrote = await asyncio.to_thread(
+                save_guarded,
+                user_id,
+                baseline_revision,
+                ledger,
+                drop_id,
+                drop_date,
+            )
+        else:  # legacy test fakes during the additive migration
+            wrote = await asyncio.to_thread(db.save_mart_state, user_id, ledger)
+        if not wrote:
+            logger.warning("[Mart] First drop discarded: input revision moved for user=%s", user_id[:8])
+            return
         _BUILD_FAILURES.discard(user_id)
         logger.info(
             f"[Mart] Drop built + persisted for user={user_id[:8]} "
@@ -182,6 +207,7 @@ async def get_feed(
             else {"ready": True, "profile_version": 0}
         )
         profile_version = int(context.get("profile_version") or 0)
+        baseline_revision = int(context.get("input_revision") or 0)
         state = await asyncio.to_thread(_drop_stale_gender, user_id, state)
         has_drop = isinstance(state, dict) and bool(state.get("feed"))
         stored_version = ((state or {}).get(_DROP_META_KEY) or {}).get("profile_version")
@@ -189,9 +215,13 @@ async def get_feed(
             (stored_version is None and profile_version > 0)
             or (stored_version is not None and int(stored_version) != profile_version)
         )
-        if stale_drop:
+        import utils.config as _cfg
+
+        if stale_drop and not _cfg.EURA_DAILY_MART_REFRESH_ENABLED:
             # Preserve learned feedback/window state, but remove the feed so the
-            # engine cannot hydrate and return the stale drop unchanged.
+            # engine cannot hydrate and return the stale drop unchanged. This is
+            # legacy flag-off behavior; daily mode keeps the active feed available
+            # while the requested candidate builds through the shared path.
             state = dict(state or {})
             state.pop("feed", None)
             has_drop = False
@@ -207,9 +237,13 @@ async def get_feed(
             # `reactions` rides the stored drop only — the building / failed branches have no Mart
             # and therefore no reaction state to report. It is what lets the client's card lock
             # survive a restart; without it every card re-opens for a second, double-counting tap.
+            data = build_app_feed_response(mart.feed, closet_size=closet_size, reactions=mart.reactions())
+            meta = (state or {}).get(_DROP_META_KEY) or {}
+            data["drop_id"] = context.get("active_drop_id") or meta.get("drop_id")
+            data["drop_date"] = context.get("active_drop_date") or meta.get("drop_date")
             return {
                 "success": True,
-                "data": build_app_feed_response(mart.feed, closet_size=closet_size, reactions=mart.reactions()),
+                "data": data,
             }
 
         # A prior background build failed. Do not let an automatic four-second poll start the
@@ -246,7 +280,9 @@ async def get_feed(
 
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:
-            task = asyncio.create_task(_build_drop_in_background(user_id, state, profile_version))
+            task = asyncio.create_task(
+                _build_drop_in_background(user_id, state, profile_version, baseline_revision)
+            )
             _BUILDS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
         building = True
         logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, building=True")
@@ -469,9 +505,7 @@ async def post_signal(
             # ledger. Same reasoning as the miss above: same answer, no turn burned.
             if turn.get("unresolved"):
                 return None
-            ledger = mart.snapshot()["ledger"]
-            ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
-            return ledger
+            return MartStateMutation(ledger_for_storage(mart), affects_next_drop=True)
 
         wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
         logger.info(
@@ -519,12 +553,6 @@ class MartFeedbackRequest(BaseModel):
     """Typed feedback — the only text input the mart takes ("less streetwear, more old-money")."""
 
     message: str
-
-
-def _capped_ledger(mart: Any) -> dict[str, Any]:
-    ledger = mart.snapshot()["ledger"]
-    ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
-    return ledger
 
 
 @router.post("/feedback")
@@ -652,9 +680,9 @@ async def post_feedback(
                 return None
             mart = mart_factory.build_mart(profile, state=locked, feedback_completer=_replay)
             captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False, ack=ack))
-            ledger = _capped_ledger(mart)
+            ledger = ledger_for_storage(mart)
             captured["dirty"] = bool(ledger.get("dirty"))
-            return ledger
+            return MartStateMutation(ledger, affects_next_drop=bool(accepted))
 
         wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
         turn = captured.get("turn") or {}
@@ -687,29 +715,22 @@ async def post_feedback(
         )
 
 
-async def _commit_drop_in_background(user_id: str, state: dict[str, Any]) -> None:
-    """Rebuild the drop, folding in everything accumulated since the last one. Never raises."""
-    baseline_turn = state.get("turn")
+async def _commit_drop_in_background(
+    user_id: str,
+    state: dict[str, Any],
+    baseline_revision: int,
+) -> None:
+    """Build a queued candidate through the same path as the daily runner."""
     try:
-        mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
-        await mart.commit_drop()
-        ledger = _capped_ledger(mart)
-
-        def _mutate(locked: dict[str, Any] | None) -> dict[str, Any] | None:
-            if not isinstance(locked, dict):
-                return None
-            if locked.get("turn") != baseline_turn:
-                # A gesture landed while the sweep was running. Writing now would erase it — see
-                # the section header for why that loses to discarding a rebuild.
-                logger.warning(
-                    f"[Mart] Drop discarded for user={user_id[:8]}: ledger moved during rebuild "
-                    f"(turn {baseline_turn} -> {locked.get('turn')})"
-                )
-                return None
-            return ledger
-
-        wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
-        logger.info(f"[Mart] Drop committed for user={user_id[:8]}, persisted={wrote}")
+        result = await build_candidate_for_user(
+            user_id,
+            db=db,
+            target_day=current_eura_day(),
+            active_state=state,
+            baseline_revision=baseline_revision,
+            eligibility_reason="explicit_request",
+        )
+        logger.info("[Mart] Drop candidate completed user=%s status=%s", user_id[:8], result.status)
     except Exception as e:
         logger.error(f"[Mart] Drop rebuild failed for user={user_id[:8]}: {e}", exc_info=True)
     finally:
@@ -737,15 +758,29 @@ async def post_drop(
 
     user_id = current_user["user_id"]
     try:
-        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        get_daily_context = getattr(db, "get_mart_daily_context", None)
+        context = (
+            await asyncio.to_thread(get_daily_context, user_id)
+            if callable(get_daily_context)
+            else None
+        )
+        state = context.get("mart_state") if context else await asyncio.to_thread(db.get_mart_state, user_id)
         if not (isinstance(state, dict) and state.get("feed")):
             # There is nothing to refresh yet. The FEED route owns the first build (it holds the
             # in-flight guard and the building/poll contract), so send the client there rather
             # than starting a second kind of first build here.
             return {"success": True, "data": {"building": False, "reply": "Open your drop first."}, "error": None}
 
+        if context and isinstance(context.get("mart_candidate_state"), dict):
+            return {
+                "success": True,
+                "data": {"building": False, "queued": True, "reply": "Your next drop is already ready."},
+                "error": None,
+            }
+
         if user_id not in _DROPS_IN_FLIGHT:
-            task = asyncio.create_task(_commit_drop_in_background(user_id, state))
+            baseline_revision = int((context or {}).get("mart_input_revision") or 0)
+            task = asyncio.create_task(_commit_drop_in_background(user_id, state, baseline_revision))
             _DROPS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
         logger.info(f"[Mart] Drop requested - user={user_id[:8]}")
         return {
@@ -765,6 +800,31 @@ async def post_drop(
         )
 
 
+@router.post("/foreground")
+async def post_foreground(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Record a real app foreground and promote one due revision-safe candidate."""
+    import utils.config as cfg
+
+    result = await asyncio.to_thread(
+        db.record_mart_app_open_and_promote,
+        current_user["user_id"],
+        current_eura_day(),
+        candidate_max_age_days=cfg.MART_CANDIDATE_MAX_AGE_DAYS,
+        prefetch_recent_days=cfg.MART_PREFETCH_RECENT_VIEW_DAYS,
+        promotion_enabled=cfg.EURA_DAILY_MART_REFRESH_ENABLED,
+    )
+    return {"success": True, "data": result, "error": None}
+
+
+@router.post("/view")
+async def post_view(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Record actual Mart-screen consumption; prefetch never calls this endpoint."""
+    result = await asyncio.to_thread(db.record_mart_view, current_user["user_id"])
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return {"success": True, "data": result, "error": None}
+
+
 # ---------------------------------------------------------------------------
 # Bookmark endpoints
 # ---------------------------------------------------------------------------
@@ -773,6 +833,7 @@ async def post_drop(
 class BookmarkRequest(BaseModel):
     product_id: str
     product_data: dict[str, Any]
+    source_drop_id: uuid.UUID | None = None
 
 
 @router.post("/bookmarks")
@@ -782,7 +843,8 @@ async def add_bookmark(
 ) -> dict[str, Any]:
     """Save a product to bookmarks. Capped at 200 per user."""
     user_id = current_user["user_id"]
-    ok = db.add_mart_bookmark(user_id, body.product_id, body.product_data)
+    source_drop_id = str(body.source_drop_id) if body.source_drop_id else None
+    ok = db.add_mart_bookmark(user_id, body.product_id, body.product_data, source_drop_id)
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
