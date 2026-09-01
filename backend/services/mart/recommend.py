@@ -1651,18 +1651,18 @@ async def recommend_products(
 def _should_defer_links() -> bool:
     """Return the cards before resolving their retailer links?
 
-    DEFERRING REQUIRES SOMEONE TO DEFER *TO*. `deliver_shop_result` is the only code that resolves
-    afterwards, and it runs behind EURA_SHOP_PUSH_ON_COMPLETE. Roll that flag back on its own,
-    leaving EURA_SHOP_DEFER_LINKS on, and nobody resolves anything: the narration path pushes
-    Google interstitial links forever and leaks the `immersive_token` the deferral deliberately
-    leaves on the card. The deferral is conditional on its resolver actually being about to run,
-    not merely on being asked for.
+    DEFERRING REQUIRES SOMEONE TO DEFER *TO*, and since 2026-09-01 that is unconditional on the
+    async path: `_fire_shop_search`'s done-callback starts the resolve the moment the search
+    lands, concurrently with the coaching LLM, and whoever reveals the cards awaits it under a
+    deadline. So deferral no longer depends on which delivery flag is set — an earlier version
+    coupled this to EURA_SHOP_PUSH_ON_COMPLETE because the pusher was the only resolver, and that
+    is no longer true.
+
+    The sync path is unaffected: it passes `resolve_links=False` and pops the token itself.
     """
     import utils.config as _cfg2
 
-    return bool(getattr(_cfg2, "EURA_SHOP_DEFER_LINKS", False)) and bool(
-        getattr(_cfg2, "EURA_SHOP_PUSH_ON_COMPLETE", False)
-    )
+    return bool(getattr(_cfg2, "EURA_SHOP_DEFER_LINKS", False))
 
 
 async def resolve_cards_in_place(cards: list[dict[str, Any]], link_resolver: Any = None) -> None:

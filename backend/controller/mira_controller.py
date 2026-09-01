@@ -3262,33 +3262,122 @@ class MiraController(
                 "shop_async_search_ms=%d for %r (%d results)", round((time.monotonic() - fired_at) * 1000), query, n
             )
 
-            # DELIVER, don't just stash. Until this line the callback ended here — it wrote the
-            # products onto `_pending_shop` and told nobody, so the cards reached the phone only
-            # when the user next spoke. Prod measured 33 seconds of blank screen after a search
-            # that had finished. See controller/shop_transport for the whole trail.
+            # START RESOLUTION, DO NOT DELIVER. The callback used to push the cards here, which
+            # put them on screen the instant the search finished — 4.6 seconds before she said a
+            # word about them (prod 2026-09-01, 00:09:54.353 cards vs 00:09:58.971 speech). That
+            # is the original 33-second freeze inverted, not fixed: a voice-first stylist reduced
+            # to a search panel that narrates late.
             #
-            # Scheduled rather than awaited: a done-callback is sync and cannot await. Held in
-            # `_pending_bg_tasks` because asyncio keeps only a weak reference to a bare
-            # create_task and the GC will cancel it mid-flight otherwise — the same hazard
-            # `_session_end_tasks` exists for.
+            # It also double-pushed. `peek_pending_shop` is a NON-consuming read, so on a fast
+            # search the handler narrates the same products and `generate_live_response` pushes
+            # them again — two `shop_products` frames for one search, visible in that same log.
+            #
+            # SYNCHRONISE THE REVEAL, NOT THE WORK. Resolution starts now and runs concurrently
+            # with the coaching LLM (~4.5s), which is more than the ~1.2s a resolve costs, so it
+            # is free wall-clock. Whoever reveals the cards awaits this task under a deadline:
+            # the peek-hit path in chat_handlers (cards ride out with her response) or
+            # shop_transport on the bridge path (she has already spoken; cards land when ready).
             try:
                 import utils.config as _cfg
 
-                if getattr(_cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False):
-                    from controller.shop_transport import deliver_shop_result
+                if getattr(_cfg, "EURA_SHOP_DEFER_LINKS", False) and pending["products"]:
+                    from services.mart.recommend import resolve_cards_in_place
 
                     self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
-                    self._pending_bg_tasks.append(
-                        asyncio.create_task(
-                            deliver_shop_result(
-                                getattr(self, "_shop_deliver", None), pending, log_tag=self.state.session_id
-                            )
-                        )
-                    )
-            except Exception:  # noqa: BLE001 — delivery must never cost the results
-                logger.warning("shop_async: deliver scheduling failed", exc_info=True)
+                    _rt = asyncio.create_task(resolve_cards_in_place(pending["products"]))
+                    pending["resolve_task"] = _rt
+                    self._pending_bg_tasks.append(_rt)
+            except Exception:  # noqa: BLE001 — an unresolved link is a worse card, not a lost one
+                logger.warning("shop_async: resolve scheduling failed", exc_info=True)
 
         task.add_done_callback(_done)
+
+    def _schedule_shop_delivery(self) -> None:
+        """Bridge path: deliver the cards to the phone as soon as the search (and its link
+        resolve) finish. Never raises.
+
+        Scheduled by the HANDLER, not the done-callback, and that is deliberate. The callback
+        cannot know whether the peek is about to narrate these same products in the current turn;
+        when it guessed, both pushed and the user got two identical card strips for one search
+        (prod 2026-09-01: `shop_deliver` at 00:09:54.353, `shop_cards` at 00:09:58.971). The
+        handler knows exactly which path it took, so it owns the push.
+
+        Held in `_pending_bg_tasks`: asyncio keeps only a weak reference to a bare create_task and
+        the GC will cancel it mid-flight otherwise.
+        """
+        try:
+            from controller.shop_transport import deliver_shop_result
+
+            pending = self._pending_shop
+            if pending is None:
+                return
+            self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
+            self._pending_bg_tasks.append(
+                asyncio.create_task(
+                    deliver_shop_result(getattr(self, "_shop_deliver", None), pending, log_tag=self.state.session_id)
+                )
+            )
+        except Exception:  # noqa: BLE001 — delivery must never cost the results
+            logger.warning("shop_async: deliver scheduling failed", exc_info=True)
+
+    def _schedule_shop_link_patch(self, query: str) -> None:
+        """Deadline missed: the cards went out with Google links. Push the resolved ones when the
+        resolve task finally lands. Never raises.
+
+        The rare path, and the reason the deadline is safe to have at all — a slow resolver costs
+        a few seconds of interstitial links, not a held turn and not a permanently wrong card.
+        """
+        try:
+            pending = self._pending_shop
+            task = (pending or {}).get("resolve_task")
+            if task is None:
+                return
+            products = (pending or {}).get("products") or []
+            deliver = getattr(self, "_shop_deliver", None)
+            if deliver is None or not products:
+                return
+
+            async def _patch() -> None:
+                try:
+                    await task
+                    await deliver({"type": "shop_products_update", "products": products, "label": query})
+                except Exception:  # noqa: BLE001 — a Google link is a worse card, not a lost one
+                    logger.warning("shop_async: deferred link patch failed", exc_info=True)
+
+            self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
+            self._pending_bg_tasks.append(asyncio.create_task(_patch()))
+        except Exception:  # noqa: BLE001
+            logger.warning("shop_async: link-patch scheduling failed", exc_info=True)
+
+    @staticmethod
+    async def await_shop_resolution(pending: dict | None, deadline: float) -> bool:
+        """Wait up to `deadline` for the concurrent retailer-link resolve. Never raises.
+
+        Returns True when the links are resolved (the cards can be revealed pointing at the
+        retailer), False when the deadline passed or there was nothing to wait for.
+
+        THE DEADLINE IS THE WHOLE POINT. Resolution is a second SerpAPI call per card and it is
+        normally hidden entirely by the coaching LLM's ~4.5s. But a slow resolver must never hold
+        the turn hostage — the caller reveals the cards with Google links on a miss and patches
+        them silently when the task lands. Cards late is the bug we just fixed; cards ugly for a
+        moment is not.
+        """
+        task = (pending or {}).get("resolve_task")
+        if task is None or deadline <= 0:
+            return False
+        if task.done():
+            return not task.cancelled()
+        try:
+            done, _ = await asyncio.wait({task}, timeout=deadline)  # non-cancelling
+        except Exception:  # noqa: BLE001 — never cost the turn its cards
+            return False
+        hit = task in done and not task.cancelled()
+        logger.info(
+            "shop_async: resolve %s (deadline=%.1fs)",
+            "hit" if hit else "miss — revealing with Google links, patch to follow",
+            deadline,
+        )
+        return hit
 
     async def await_pending_shop(self, timeout: float = 20.0) -> list:
         """Harness option-a: await the in-flight shop search, return its products, and

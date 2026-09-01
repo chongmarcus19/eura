@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import pytest
+
 import services.mart.recommend as rec_mod
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
@@ -340,6 +342,20 @@ def _async_self(peek_products=None, tier1=None):
 
     s.peek_pending_shop = _peek
     s._drop_pending_shop = lambda: None
+
+    # The reveal-side wiring the handler now calls. In production these are MiraController methods
+    # and the handler is one of its mixins, so they are always present; the stub has to grow with
+    # the class. Recorded rather than no-op'd so a test can assert WHICH path scheduled a push —
+    # the peek-hit path must never schedule delivery (that was the double-strip bug).
+    s.scheduled_delivery = 0
+    s.scheduled_patch = 0
+    s._schedule_shop_delivery = lambda: setattr(s, "scheduled_delivery", s.scheduled_delivery + 1)
+    s._schedule_shop_link_patch = lambda q: setattr(s, "scheduled_patch", s.scheduled_patch + 1)
+
+    async def _await_resolution(pending, deadline):
+        return True  # resolved inside the deadline — the common case
+
+    s.await_shop_resolution = _await_resolution
     return s
 
 
@@ -930,3 +946,51 @@ async def test_narrator_does_not_inject_the_search_pending_section(monkeypatch):
     assert out["response"] == "The Filson is the one."
     assert "SEARCH STILL RUNNING" not in seen["system"]
     assert "SHOPPING — WHEN COMMERCE IS ACTIVE" in seen["system"]
+
+
+# --------------------------------------------------------------------------------------
+# One search, one card strip — whichever path reveals it
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_peek_hit_reveals_with_her_words_and_schedules_no_second_push(monkeypatch):
+    """THE DOUBLE STRIP. `peek_pending_shop` is a NON-consuming read, so on a fast search the
+    handler narrates the products AND the done-callback used to push the same list — two
+    `shop_products` frames for one search. Prod 2026-09-01 logged both: `shop_deliver` at
+    00:09:54.353 and `shop_cards` at 00:09:58.971.
+
+    On this path the cards ride out in `data["products"]` with her response, which is also the
+    reveal we want: she and the strip land together instead of the cards appearing 4.6s early.
+    So the handler must schedule NO delivery of its own."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    s = _async_self(peek_products=[{"title": "Oxford Shirt", "brand": "Uniqlo"}])
+
+    async def _narrate(query, budget, products, utterance, count=None, over_cap=False):
+        return {"response": "Found a few.", "data": {"products": products}}
+
+    s._narrate_shop_products = _narrate
+
+    out = await ChatHandlersMixin._handle_shop_for_item(s, {"item": "uniqlo shirts"}, "find me uniqlo shirts", {})
+
+    assert out["data"]["products"], "cards ride out WITH her response"
+    assert s.scheduled_delivery == 0, "the response push is the reveal; a second one is the bug"
+
+
+@pytest.mark.asyncio
+async def test_peek_miss_schedules_exactly_one_delivery(monkeypatch):
+    """The bridge path has no response to sync with — she already said "hang tight", and Hume
+    turns one CLM stream into one utterance, so there is no second thing to speak. Here the reveal
+    IS the push, and it is scheduled by the handler (which knows it bridged) rather than by the
+    done-callback (which cannot know whether the peek is about to narrate the same products)."""
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    s = _async_self(peek_products=None)  # cold: peek misses
+
+    out = await ChatHandlersMixin._handle_shop_for_item(s, {"item": "zara shirts"}, "find me zara shirts", {})
+
+    assert out["data"] == {"shop_pending": True, "query": "zara shirts"}
+    assert s.scheduled_delivery == 1, "exactly one push, owned by the path that bridged"

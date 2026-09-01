@@ -161,24 +161,48 @@ async def test_no_phone_is_not_an_error():
 
 
 @pytest.mark.asyncio
-async def test_deferred_links_resolve_after_the_cards_are_up(monkeypatch):
-    """~2.3s of a 10.6s search, and all it changes is where a tap goes. Cards first, links after."""
-    monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", True)
-    resolved: list = []
+async def test_cards_are_revealed_already_resolved_when_the_resolve_beat_them(monkeypatch):
+    """THE COMMON CASE, and the point of the whole redesign. Resolution starts in the
+    done-callback and runs concurrently; by the time the reveal happens it is finished, so the
+    cards go out pointing at the retailer in ONE frame. No update, no second strip, no wait."""
+    import asyncio
 
-    async def _resolve(cards, link_resolver=None):
-        resolved.append(len(cards))
-        for c in cards:
-            c["product_url"] = "https://real-retailer.com/p/1"
+    done_resolve = asyncio.get_running_loop().create_future()
+    done_resolve.set_result(None)
 
-    monkeypatch.setattr("services.mart.recommend.resolve_cards_in_place", _resolve)
+    pending = _pending([{"title": "x", "product_url": "https://real-retailer.com/p/1"}])
+    pending["resolve_task"] = asyncio.ensure_future(done_resolve)
+
     phone = _Phone()
-    await deliver_shop_result(phone, _pending([{"title": "x", "product_url": "https://google/redirect"}]))
+    await deliver_shop_result(phone, pending)
+
+    assert phone.types() == ["shop_products", "shop_done"], "one push, already correct"
+    assert phone.frames[0]["products"][0]["product_url"] == "https://real-retailer.com/p/1"
+
+
+@pytest.mark.asyncio
+async def test_a_slow_resolve_reveals_now_and_patches_after(monkeypatch):
+    """THE DEADLINE PATH. A resolver that misses its window must not hold the cards. They go out
+    with the Google link and the resolved URLs follow on a DISTINCT frame type, which is what
+    tells the phone to amend the strip rather than append a second one."""
+    import asyncio
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_RESOLVE_DEADLINE_SEC", 0.05)
+    products = [{"title": "x", "product_url": "https://google/redirect"}]
+
+    async def _slow():
+        await asyncio.sleep(0.2)
+        products[0]["product_url"] = "https://real-retailer.com/p/1"
+
+    pending = _pending(products)
+    pending["resolve_task"] = asyncio.create_task(_slow())
+
+    phone = _Phone()
+    await deliver_shop_result(phone, pending)
 
     assert phone.types() == ["shop_products", "shop_products_update", "shop_done"]
-    assert resolved == [1]
     assert phone.frames[0]["products"][0]["product_url"] == "https://real-retailer.com/p/1", (
-        "the same list object is updated in place, so the update frame carries the resolved URLs"
+        "same list object, patched in place — the update frame carries the resolved URL"
     )
 
 
@@ -293,27 +317,69 @@ def test_peek_narrows_once_the_push_is_carrying_the_cards():
     assert _peek_default(push=None) == 2.0, "the shipped default has the push on"
 
 
-def test_deferring_links_requires_the_push_that_resolves_them(monkeypatch):
-    """THE OTHER HALF-ENABLED PAIR. `deliver_shop_result` is the only thing that resolves a
-    deferred card. Roll EURA_SHOP_PUSH_ON_COMPLETE back on its own, leaving DEFER_LINKS on, and
-    nobody resolves anything: the narration path pushes Google interstitial links forever and the
-    `immersive_token` the deferral deliberately leaves on the card leaks with them.
-
-    So `recommend_products` defers only when the resolver is actually going to run."""
+def test_deferral_no_longer_depends_on_the_delivery_flag(monkeypatch):
+    """The done-callback now starts the resolve unconditionally (concurrently with the coaching
+    LLM), and the reveal awaits it under a deadline. An earlier version coupled deferral to
+    EURA_SHOP_PUSH_ON_COMPLETE because the pusher was the only thing that resolved; that is no
+    longer where resolution lives, so the coupling would now force needless inline work."""
     from services.mart.recommend import _should_defer_links
 
     monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", True)
+    for push in (True, False):
+        monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", push)
+        assert _should_defer_links(), "the resolve runs from the done-callback either way"
 
-    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False)
-    assert not _should_defer_links(), "nothing downstream would resolve them"
-
-    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
-    assert _should_defer_links(), "the push resolves them; deferring is safe"
-
-
-def test_links_resolve_inline_when_deferral_is_off(monkeypatch):
-    from services.mart.recommend import _should_defer_links
-
-    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
     monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", False)
     assert not _should_defer_links()
+
+
+class _FakeTask:
+    def __init__(self, done=True, cancelled=False):
+        self._done, self._cancelled = done, cancelled
+
+    def done(self):
+        return self._done
+
+    def cancelled(self):
+        return self._cancelled
+
+    def __await__(self):
+        async def _n():
+            return None
+
+        return _n().__await__()
+
+
+@pytest.mark.asyncio
+async def test_resolution_already_finished_is_not_waited_on():
+    """The common case: the coaching LLM's ~4.5s covers the ~1.2s resolve, so by reveal time the
+    task is done and the await costs nothing."""
+    from controller.mira_controller import MiraController
+
+    assert await MiraController.await_shop_resolution({"resolve_task": _FakeTask(done=True)}, 3.0) is True
+
+
+@pytest.mark.asyncio
+async def test_a_slow_resolver_never_holds_the_turn():
+    """THE DEADLINE. A resolve that outlives its window must not hold her response — the caller
+    reveals with Google links and patches after. Cards late is the bug we fixed; cards ugly for a
+    moment is not."""
+    import asyncio
+
+    from controller.mira_controller import MiraController
+
+    slow = asyncio.create_task(asyncio.sleep(5))
+    try:
+        assert await MiraController.await_shop_resolution({"resolve_task": slow}, 0.05) is False
+        assert not slow.cancelled(), "non-cancelling: the patch still needs it to finish"
+    finally:
+        slow.cancel()
+
+
+@pytest.mark.asyncio
+async def test_no_resolve_task_is_not_an_error():
+    """Catalog rows carry no immersive token, so nothing was scheduled — reveal immediately."""
+    from controller.mira_controller import MiraController
+
+    assert await MiraController.await_shop_resolution({}, 3.0) is False
+    assert await MiraController.await_shop_resolution(None, 3.0) is False

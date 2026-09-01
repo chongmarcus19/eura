@@ -908,3 +908,16 @@ EURA_CATALOG_TAXONOMY_PARENT_RETRY = os.getenv("EURA_CATALOG_TAXONOMY_PARENT_RET
 # works; resolution only upgrades it to the retailer's own. DEFAULT ON; set to 0/false to go back
 # to resolving inline before the cards are sent.
 EURA_SHOP_DEFER_LINKS = os.getenv("EURA_SHOP_DEFER_LINKS", "on").strip().lower() in ("1", "true", "yes", "on")
+
+# EURA_SHOP_RESOLVE_DEADLINE_SEC: how long a card reveal waits for retailer-link resolution.
+#
+# Resolution is a second SerpAPI call per surfaced card (~1.2s measured; the shopping response
+# carries NO merchant URL — probed 2026-09-01, the only links on a row are Google's interstitial
+# and SerpAPI's own pre-built follow-up URL, so the second call is the designed path, not a
+# workaround). It starts the moment the search completes and runs concurrently with the coaching
+# LLM's ~4.5s, so by the time she has words to say the links are normally already real.
+#
+# This is the ceiling for the day they are not. On a miss the cards are revealed with Google links
+# and patched silently when the resolve lands — cards LATE is the bug we just fixed, cards ugly for
+# a moment is not. 3s leaves headroom over the measured 1.2s without ever being felt.
+EURA_SHOP_RESOLVE_DEADLINE_SEC = float(os.getenv("EURA_SHOP_RESOLVE_DEADLINE_SEC", "3.0"))

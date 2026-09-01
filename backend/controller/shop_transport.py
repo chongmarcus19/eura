@@ -33,10 +33,15 @@ The spoken half is the phone's job (`shop_pending` / `shop_done` and `sendAssist
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
+
+#: Ceiling on waiting for the background search itself. EURA_SHOP_SEARCH_TIMEOUT already bounds the
+#: search; this only guards against awaiting a task that never settles.
+_DELIVERY_WAIT_SEC = 30.0
 
 # An async "push this to the phone" — returns True when a live handset took it. Mirrors
 # `camera_transport.DeliverFn`; the payload is the whole frame so one seam carries cards, the
@@ -65,8 +70,20 @@ async def deliver_shop_result(
     that degrades to Eura muttering "still working on it" forever is not.
     """
     prefix = f"[{log_tag}] " if log_tag else ""
-    products = pending.get("products") or []
     query = pending.get("query", "")
+
+    # WAIT FOR THE SEARCH, then for its links. Scheduled from the bridge path, which returns at
+    # the peek window (~2s) while the search may still be running — so this task's first job is to
+    # let it finish. Non-cancelling: a failure here must leave the results intact for the
+    # next-turn narration fallback.
+    task = pending.get("task")
+    if task is not None and not task.done():
+        try:
+            await asyncio.wait({task}, timeout=_DELIVERY_WAIT_SEC)
+        except Exception:  # noqa: BLE001 — delivery must never cost the results
+            logger.warning("%sshop_deliver: await search failed | query=%r", prefix, query, exc_info=True)
+
+    products = pending.get("products") or []
     failed = bool(pending.get("error"))
 
     if deliver is None:
@@ -74,6 +91,23 @@ async def deliver_shop_result(
         # narration path still works exactly as it did.
         logger.info("%sshop_deliver: no transport | query=%r", prefix, query)
         return False
+
+    # THE LINKS BEFORE THE REVEAL, under a deadline. Resolution started in the done-callback and
+    # has been running while she said the bridge line, so it is usually finished already. On a miss
+    # the cards still go out — with Google links — and the update below repairs them. A held card
+    # is the bug this module exists for; an interstitial link for a few seconds is not.
+    resolved = False
+    if products:
+        try:
+            import utils.config as _cfg
+
+            from controller.mira_controller import MiraController
+
+            resolved = await MiraController.await_shop_resolution(
+                pending, getattr(_cfg, "EURA_SHOP_RESOLVE_DEADLINE_SEC", 3.0)
+            )
+        except Exception:  # noqa: BLE001 — an unresolved link is a worse card, not a lost one
+            logger.warning("%sshop_deliver: resolve wait failed | query=%r", prefix, query, exc_info=True)
 
     pushed = False
     try:
@@ -83,28 +117,16 @@ async def deliver_shop_result(
         logger.warning("%sshop_deliver: card push failed | query=%r", prefix, query, exc_info=True)
         pushed = False
 
-    if pushed:
-        # NOW resolve the retailer links, with the cards already on screen (EURA_SHOP_DEFER_LINKS).
-        # Awaited rather than spawned: we are already in a background task, nobody is waiting on
-        # us, and awaiting keeps the update strictly after the push it amends.
-        #
-        # A DISTINCT FRAME TYPE, and it took a matching frontend change to actually mean anything.
-        # Resolution rewrites every product URL. The frontend keyed an artifact's identity on those
-        # URLs, so this update read as a whole new card strip — the same five products twice. The
-        # separate type alone did not prevent that: both frames landed in one piece of state, and
-        # the signature came from the state. Fixed on the other side (sessionArtifacts:
-        # `shopArtifactSignature` keys on brand+title, `patchShopArtifactProducts` amends in
-        # place). Keep the type distinct: it is what tells the phone to patch rather than append.
-        try:
-            import utils.config as _cfg
-
-            if getattr(_cfg, "EURA_SHOP_DEFER_LINKS", False):
-                from services.mart.recommend import resolve_cards_in_place
-
-                await resolve_cards_in_place(products)
+    if pushed and not resolved:
+        # Deadline missed. Let the resolve finish and patch the strip in place — a DISTINCT frame
+        # type, which tells the phone to amend the artifact rather than append a second one.
+        task_r = pending.get("resolve_task")
+        if task_r is not None:
+            try:
+                await task_r
                 await deliver({"type": "shop_products_update", "products": products, "label": query})
-        except Exception:  # noqa: BLE001 — an unresolved link is a worse card, not a lost one
-            logger.warning("%sshop_deliver: deferred link resolve failed | query=%r", prefix, query, exc_info=True)
+            except Exception:  # noqa: BLE001
+                logger.warning("%sshop_deliver: deferred link patch failed", prefix, exc_info=True)
 
     if pushed:
         # Only mark it when a handset actually took it. An unmarked slot re-pushes on the narration

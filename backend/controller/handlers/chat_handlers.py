@@ -2698,6 +2698,23 @@ Top colors: {color_summary}.
                     narrated = await self._narrate_shop_products(
                         query, budget_max, products, user_input, count=requested_count, over_cap=shop_over_cap
                     )
+                    # THE REVEAL. The cards go out with these words, not before them — she and the
+                    # strip land together. Pushing at search-completion instead put them on screen
+                    # 4.6s before she spoke, which reads as a search panel with a delayed narrator.
+                    #
+                    # Retailer resolution has been running concurrently since the search finished
+                    # (mira_controller._done), and the narration above just spent ~4.5s on the
+                    # coaching LLM — comfortably more than the ~1.2s a resolve costs — so this
+                    # await is normally already satisfied and adds nothing. The deadline exists for
+                    # the day it is not: reveal with Google links rather than hold her response,
+                    # and shop_transport patches them when the task lands.
+                    from utils.config import EURA_SHOP_RESOLVE_DEADLINE_SEC
+
+                    _resolved = await self.await_shop_resolution(
+                        getattr(self, "_pending_shop", None), EURA_SHOP_RESOLVE_DEADLINE_SEC
+                    )
+                    if not _resolved:
+                        self._schedule_shop_link_patch(query)
                     # Consume the slot ONLY after narration succeeds (review #2): the task is already
                     # done() so this just clears the slot (no cancel).
                     self._drop_pending_shop()
@@ -2711,6 +2728,14 @@ Top colors: {color_summary}.
                     logger.warning(f"shop_for_item: inline narration failed, bridging (results kept): {e}")
             # Cold query (or inline-narration failure): bridge now; the background task +
             # next-turn _narrate_pending_shop stand.
+            #
+            # SHE HAS SPOKEN, SO THE CARDS NO LONGER NEED HER. On this path the reveal is "as soon
+            # as they are ready" — the bridge line already covered the wait, and there is no second
+            # utterance to sync with (Hume turns one CLM stream into one utterance). Delivery is
+            # scheduled HERE rather than in the done-callback so it is unambiguous which path owns
+            # the push: the callback cannot know whether the peek is about to narrate the same
+            # products, and when it guessed, both fired and the user got two identical strips.
+            self._schedule_shop_delivery()
             idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
             return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
 
