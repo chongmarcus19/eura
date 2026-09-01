@@ -40,10 +40,30 @@ class TestTheVetoReadsResolutionStateNotHerWords:
         round's second constraint -- and would also fire on "I don't know if the boots work".
         The veto never sees her reply at all; it takes only resolution state."""
         import inspect
+        import io
+        import tokenize
 
+        # GREP THE CODE, NOT THE PROSE. This guard read the raw source and so fired on a comment
+        # that QUOTED the line it exists to keep out of the logic -- a guard failing on an
+        # accurate description of itself. Strip comments and docstrings first: what is asserted
+        # is that no phrase list is in the executable body, which is what the guard always meant.
         src = inspect.getsource(_referent_is_resolved)
-        assert "don't know" not in src.lower()
-        assert "response" not in src.lower()
+        toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
+        code = " ".join(
+            t.string
+            for i, t in enumerate(toks)
+            if t.type != tokenize.COMMENT
+            and not (
+                t.type == tokenize.STRING and i and toks[i - 1].type in (tokenize.INDENT, tokenize.NEWLINE, tokenize.NL)
+            )
+        ).lower()
+        assert "don't know" not in code
+        assert "response" not in code
+
+        # And the structural half the grep only approximated: her reply is not a parameter, so
+        # the veto CANNOT be a phrase list over it however the body is later rewritten.
+        params = set(inspect.signature(_referent_is_resolved).parameters)
+        assert not (params & {"response", "reply", "assistant_text", "her_reply", "last_response"})
 
 
 class TestItFailsOpen:

@@ -88,6 +88,7 @@ class TestItDoesNotFireOnEverythingElse:
 # ---------------------------------------------------------------------------
 
 import asyncio  # noqa: E402
+import types  # noqa: E402
 
 
 class _FakeLLM:
@@ -108,10 +109,18 @@ class _Handler:
 
     _SCORE_PROMPT = _M._SCORE_PROMPT
     _SCORE_RE = _M._SCORE_RE
+    # D1 added three: the labelled-form parser above, a lenient bare-number fallback, and the
+    # reason. Copied here rather than inheriting the mixin because the mixin drags in the whole
+    # controller; the cost is that this list has to keep up, which is what the next test asserts.
+    _SCORE_RE_LOOSE = _M._SCORE_RE_LOOSE
+    _REASON_RE = _M._REASON_RE
+    _NO_READ = _M._NO_READ
+    _score_read_block = _M._score_read_block
     _render_score_if_asked = _M._render_score_if_asked
 
-    def __init__(self, llm):
+    def __init__(self, llm, verdict=None):
         self.persona_llm = llm
+        self.state = types.SimpleNamespace(get_verdict=lambda: verdict)
 
 
 #: The default coaching turn opens on a NOUN, not an intensifier, so the collision branch is
@@ -121,8 +130,8 @@ class _Handler:
 _PLAIN = "The jacket is doing everything."
 
 
-def _render(reply="8", raises=None, said="rate it out of ten", text=_PLAIN):
-    h = _Handler(_FakeLLM(reply, raises))
+def _render(reply="8", raises=None, said="rate it out of ten", text=_PLAIN, verdict=None):
+    h = _Handler(_FakeLLM(reply, raises), verdict)
     out = asyncio.run(h._render_score_if_asked({"response": text, "data": None}, said))
     return out, h.persona_llm
 
@@ -186,3 +195,132 @@ class TestTheScoreDoesNotCollideWithHerOpener:
     def test_it_is_prepended_not_substituted(self):
         out, _ = _render("7", text="Solid. The tucked shirt is what's holding it.")
         assert out["response"] == "Seven out of ten. Solid. The tucked shirt is what's holding it."
+
+
+class TestD1TheScoreIsAboutTheOutfit:
+    """`rate_out_of_ten` returned EIGHT on every rated turn for two rounds, including on the
+    third-party packs (`416054b3` x3), and that was never a model failure.
+
+    The scorer was handed only "the coach's own assessment of it" and a band table defining 7-8
+    as "a good outfit that works". Her assessment is warm by design -- that is the product -- so
+    the scorer was grading a compliment against a band labelled good. EIGHT WAS THE ARITHMETIC
+    OF THE DESIGN.
+    """
+
+    _READ = {
+        "perception": {
+            "garments": [
+                {"description": "charcoal overcoat"},
+                {"description": "white oxford shirt"},
+                {"description": "black jeans"},
+            ],
+            "framing": {"occluded": ["shoes"]},
+        }
+    }
+
+    def test_the_read_reaches_the_scorer(self):
+        """The whole item. Pre-fix the prompt contained her prose and nothing else."""
+        _, llm = _render("SCORE: 7", verdict=self._READ)
+        sent = llm.calls[0]["prompt"]
+        assert "charcoal overcoat" in sent and "white oxford shirt" in sent
+
+    def test_the_occlusion_reaches_it_too(self):
+        """Scoring an outfit whose shoes were never visible as though they were is the same
+        class of error the sensory rules exist for, one layer down."""
+        _, llm = _render("SCORE: 7", verdict=self._READ)
+        assert "shoes" in llm.calls[0]["prompt"]
+
+    def test_her_tone_is_labelled_as_tone(self):
+        _, llm = _render("SCORE: 7", verdict=self._READ)
+        sent = llm.calls[0]["prompt"]
+        assert "NOT EVIDENCE OF QUALITY" in sent
+        assert "context only" in sent
+
+    def test_the_reason_is_asked_for_before_the_number(self):
+        """A number produced after naming the weakest element is a number about that element; a
+        number produced first is one the reason is then written to justify."""
+        _, llm = _render("SCORE: 7", verdict=self._READ)
+        sent = llm.calls[0]["prompt"]
+        assert sent.index("REASON:") < sent.index("SCORE:")
+
+    def test_a_text_only_rating_says_so_rather_than_faking_a_read(self):
+        """Interpolating an empty read would leave the prompt asserting a photo section with
+        nothing under it, which hands the model back the prose-only question this replaced."""
+        _, llm = _render("SCORE: 6", verdict=None)
+        assert _Handler._NO_READ in llm.calls[0]["prompt"]
+
+    def test_the_labelled_form_parses(self):
+        out, _ = _render("REASON: sneakers fight the coat\nSCORE: 5", verdict=self._READ)
+        assert out["response"].startswith("Call it five.") or "five" in out["response"].lower()
+
+    def test_a_reason_containing_a_digit_does_not_become_the_score(self):
+        """The lenient bare-number fallback would take the 2 out of "2 sizes too big". The
+        labelled parser is tried FIRST for exactly this, and the fallback only when it misses."""
+        out, _ = _render("REASON: jacket is 2 sizes too big\nSCORE: 4", verdict=self._READ)
+        assert "four" in out["response"].lower()
+
+    def test_a_bare_number_still_ships(self):
+        """Lenient on purpose: refusing an unlabelled answer would trade a shipped score for a
+        format preference, and the coaching turn is what the user actually asked about."""
+        out, _ = _render("8", verdict=self._READ)
+        assert "eight" in out["response"].lower()
+
+
+class TestD1TheFixtureSet:
+    """A pack of good outfits cannot falsify a constant, which is why two rounds of measurement
+    could not tell "the scorer works" from "the scorer returns 8".
+
+    These are the three grades the wave fixture set has to contain. They assert the SCORER'S
+    INPUT differs -- the prompt genuinely carries a different outfit each time -- because that is
+    what a unit test can honestly show. Whether the OUTPUT differs is a model question and is
+    answered by the fire, not here; R9's distinct-value count is the instrument for it.
+    """
+
+    _MINIMAL = {
+        "perception": {
+            "garments": [
+                {"description": "navy overcoat"},
+                {"description": "grey merino crewneck"},
+                {"description": "charcoal wool trousers"},
+                {"description": "brown leather derbies"},
+            ],
+            "framing": {"occluded": []},
+        }
+    }
+    _MODERATE = {
+        "perception": {
+            "garments": [
+                {"description": "navy blazer"},
+                {"description": "black graphic t-shirt"},
+                {"description": "blue athletic joggers"},
+                {"description": "white running sneakers"},
+            ],
+            "framing": {"occluded": []},
+        }
+    }
+    _SERIOUS = {
+        "perception": {
+            "garments": [
+                {"description": "brown pinstripe suit jacket, sleeves ending mid-forearm"},
+                {"description": "red plaid flannel shirt"},
+                {"description": "grey sweatpants"},
+                {"description": "black rubber slides with white socks"},
+            ],
+            "framing": {"occluded": []},
+        }
+    }
+
+    def test_each_grade_reaches_the_scorer_as_a_different_outfit(self):
+        prompts = []
+        for v in (self._MINIMAL, self._MODERATE, self._SERIOUS):
+            _, llm = _render("SCORE: 7", verdict=v)
+            prompts.append(llm.calls[0]["prompt"])
+        assert len(set(prompts)) == 3, "the scorer saw the same input three times"
+
+    def test_the_serious_fixture_names_a_problem_the_scorer_can_see(self):
+        """If the defect were only in the model, the fixture would still need to carry something
+        gradeable. Sleeves ending mid-forearm and slides with socks are visible in the read, not
+        inferred from her prose -- which is the point of scoring off the read at all."""
+        _, llm = _render("SCORE: 3", verdict=self._SERIOUS)
+        sent = llm.calls[0]["prompt"]
+        assert "mid-forearm" in sent and "slides" in sent

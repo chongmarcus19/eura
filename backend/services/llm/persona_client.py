@@ -87,19 +87,239 @@ _LEAK_RETRY_TIMEOUT = 12.0
 #: one. Sized off the observed p50 of the first call with headroom, and kept a separate constant
 #: so it can be tuned without touching the primary path.
 
-_LEAK_CONSTRAINT = (
-    "\n\nCRITICAL: Your previous attempt contained your own reasoning or referred to the user "
-    "in the third person. Speak DIRECTLY TO HIM, in the second person. Do not narrate how you "
-    "are answering, do not instruct yourself, and do not describe the answer -- give it."
+
+def _leak_constraint(leaks: Any = ()) -> str:
+    """The re-roll instruction for a turn that was not addressed to the user.
+
+    QUOTES THE OFFENDING SENTENCES BACK, and the wave is why. The generic version of this string
+    was measured on 33 runs: leaked 2, regenerated_clean 1, REGENERATED_STILL_LEAKING 1. On the
+    same wave, the sensory arm fired twice and won twice -- and the only structural difference
+    between them is that the sensory constraint hands the model something concrete (the garments
+    the read holds) while this one described a category and hoped.
+
+    That is the third time this repo has measured the same thing. The A2 arm's generic constraint
+    produced a fresh phrasing of its own defect on the retry and was demoted to report-only. A
+    constraint the model can satisfy while repeating itself buys a second call and nothing else.
+
+    So this names THE EXACT SENTENCE. "He asked two separate questions." is not a category the
+    model has to recognise in its own draft -- it is a string it has already written, handed back
+    with an instruction to cut it. Whether that is enough is the next wave's measurement, and
+    `regenerated_still_leaking` is what will say.
+    """
+    quoted = ""
+    try:
+        lines = [str(getattr(x, "sentence", "") or "").strip() for x in (leaks or ())]
+        lines = [x for x in lines if x][:3]
+        if lines:
+            quoted = " These exact sentences must not appear: " + " | ".join(f'"{x}"' for x in lines) + "."
+    except Exception:  # noqa: BLE001
+        quoted = ""
+    return (
+        "\n\nCRITICAL: Your previous attempt contained your own reasoning or referred to the user "
+        "in the third person." + quoted + " Speak DIRECTLY TO HIM, in the second person. Do not "
+        "narrate how you are answering, do not instruct yourself, and do not describe the answer "
+        "-- give it. Delete the narration and start with the answer itself."
+    )
+
+
+def _read_garments(verdict: Any) -> list[str]:
+    """The garment descriptions this read actually holds."""
+    out: list[str] = []
+    try:
+        for g in ((verdict or {}).get("perception") or {}).get("garments") or []:
+            if isinstance(g, dict):
+                d = str(g.get("description") or "").strip()
+                if d:
+                    out.append(d)
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
+def _affirmation_constraint(verdict: Any) -> str:
+    """The re-roll instruction for a turn that claimed to see something it did not.
+
+    THE INVERSE OF `_sensory_constraint`, and it quotes the artifact for the same reason: that is
+    the only constraint shape this repo has measured winning. The sensory arm went 4 of 5 clean
+    quoting the garments; the leak arm went 1 of 2 naming a category and 4 of 5 once it quoted the
+    sentence. A constraint the model can satisfy while repeating itself buys a second call.
+
+    THE DEFECT THIS ANSWERS is the governing one of the workstream: `ONE_OF_TWO` correctly declines
+    to see a second look at T1, and the NEXT turn names two SEEDED CLOSET ITEMS as being on camera.
+    So the constraint has to do two things at once -- fence the frame to what was actually read,
+    and say plainly that the closet is not the frame.
+    """
+    seen = _read_garments(verdict)
+    if seen:
+        body = (
+            f"Your read of the photo in front of you contains EXACTLY these: {', '.join(seen[:6])}. "
+            "Nothing else is in that photo."
+        )
+    else:
+        body = "You have NO read of this photo. Nothing in it is known to you."
+    return (
+        "\n\nCRITICAL: Your previous attempt claimed to see something that is not there. "
+        f"{body} His closet is NOT the photo -- garments he owns are not on camera unless your "
+        "read named them. Do not say a garment is visible, worn, or on camera unless it is in the "
+        "list above. Talk about what you actually read, or say plainly that you cannot see it."
+    )
+
+
+def _sensory_constraint(verdict: Any) -> str:
+    """The re-roll instruction for a turn that denied a read it was given.
+
+    NAMES THE GARMENTS, and that is the whole design. The A2 arm one branch down was measured and
+    LOST -- a generic "do not ask him to narrate" constraint produced "Let's hear it." on the
+    retry, a fresh phrasing of the same defect -- and the lesson booked there is that a constraint
+    the model can satisfy while repeating itself buys a second call and nothing else.
+
+    A false sensory claim has something a generic constraint does not: THE ARTIFACT CAN BE QUOTED
+    BACK. "You are looking at a puffer jacket" is not a rule she can comply with and still say the
+    camera is not coming through. That is why this arm regenerates where A2 only reports.
+    """
+    names: list[str] = []
+    try:
+        perception = (verdict or {}).get("perception") or {}
+        for g in perception.get("garments") or []:
+            if isinstance(g, dict):
+                d = str(g.get("description") or "").strip()
+                if d:
+                    names.append(d)
+    except Exception:  # noqa: BLE001
+        names = []
+    seen = ", ".join(names[:6]) if names else "the outfit in the photo"
+    return (
+        "\n\nCRITICAL: Your previous attempt said you could not see, that the camera or the "
+        f"image did not come through, or that you had no photo. THAT IS FALSE. You are looking at "
+        f"a photo right now and your read of it is: {seen}. Answer from that read. Never describe "
+        "your camera, your connection, or your own processing -- talk about the clothes."
+    )
+
+
+def _probe_constraint(verdict: Any) -> str:
+    """The re-roll instruction for a turn that asked again instead of calling it.
+
+    QUOTES THE GARMENTS, like every other arm that has been measured winning here. "Give a verdict"
+    is a category and the round has now watched a category-shaped constraint lose three times; the
+    model needs the thing it is supposed to have an opinion ABOUT.
+    """
+    seen = _read_garments(verdict)
+    what = ", ".join(seen[:4]) if seen else "what you can see"
+    return (
+        "\n\nCRITICAL: Your previous attempt was nothing but a question -- you asked him what was "
+        "wrong instead of telling him. You have already asked once and he has already said he is "
+        f"unsure twice. You are looking at {what}. Say what YOU think: name the one thing that is "
+        "weakest and what to do about it. You may still ask afterwards, but the verdict comes "
+        "first and it must be a real opinion, not a hedge."
+    )
+
+
+def _sentence_budget_constraint(n: int, previous: str) -> str:
+    """The re-roll instruction for a turn that overran an explicit sentence count.
+
+    QUOTES HER OWN OVER-LONG TURN BACK AT HER, and that is not decoration -- it is the whole
+    difference, measured on the three `43f3e774` turns against the real model at temperature 0.7:
+
+      CATEGORY form ("He asked for one sentence. Answer in one sentence.")
+        -> one sentence every time, and the content was GONE. A refusal on the first, generic
+           pairing advice on the second, a fortune-cookie line on the third. It hit the count by
+           abandoning the answer.
+
+      CONCRETE form (this one)
+        -> one sentence every time, carrying her actual judgment: "The trousers are doing the
+           heavy lifting here and the whole thing lands really clean."
+
+    Both satisfy the grader. Only one of them is still coaching, which is the argument for why a
+    format gate has to hand the model the thing it is compressing rather than the target length.
+
+    The explicit "not by cramming them together with dashes" is there because her house style
+    joins clauses with an em dash, so the obvious way to satisfy a sentence count is to convert
+    four sentences into one very long one -- passing the grader and changing nothing a listener
+    would notice.
+    """
+    unit = "sentence" if n == 1 else "sentences"
+    return (
+        f"\n\nCRITICAL: He asked for exactly {n} {unit} and your previous attempt was longer:"
+        f"\n\n{previous.strip()[:600]}\n\nRewrite it as {n} {unit}. Keep the single strongest "
+        "judgment and DROP the rest -- not by cramming them together with dashes, by dropping "
+        "them. No question at the end."
+    )
+
+
+def _ownership_constraint(missing: list, owns: list) -> str:
+    """QUOTES BOTH SIDES -- what she wrongly called his, and what is actually in the closet.
+
+    The round's measured principle, sixth application: a constraint naming a category ("do not
+    claim he owns things") loses; one handing the model the two concrete lists wins, because the
+    rewrite it needs is a substitution and it now has both terms.
+    """
+    not_his = ", ".join(str(m) for m in missing[:4]) or "those pieces"
+    his = ", ".join(str(o) for o in owns[:6]) or "nothing yet"
+    return (
+        f"\n\nCRITICAL: You said he already owns {not_his}. HE DOES NOT. What he actually owns is: "
+        f"{his}. Recommend the pieces you meant, but say plainly that they are things to GET -- "
+        "never that he already has them. Telling a man he owns something he does not is how he "
+        "turns up to the thing without it."
+    )
+
+
+_VOCABULARY_CONSTRAINT = (
+    "\n\nCRITICAL: Your previous attempt named a part of your own system -- the camera, the "
+    "connection, the model, the analysis, your end -- as the thing that failed. Never do that. "
+    "You are a stylist, not a status page: say what you can or cannot see about the CLOTHES, in "
+    "your own words, and never mention how you see."
 )
+
 
 #: A1 TELEMETRY. Read by the harness so the regeneration RATE is reportable, because a gate
 #: firing on 15% of turns is a generation problem wearing a filter's clothes and the plan
 #: pre-registers that threshold as a decision trigger rather than an observation.
 LEAK_GATE_STATS: dict[str, int] = {
     "checked": 0,
+    # HOW MANY OF THOSE HAD A READ IN HAND. Without this, `false_sensory 0` and
+    # `false_affirmation 0` are unreadable: they mean "she said nothing false about the photo"
+    # and "there was no photo to be false about" equally well, and the wave cannot tell them
+    # apart. The validation wave needed exactly this -- one hand-confirmed instance that the
+    # offline re-derivation caught and the live gate did not, and no counter said why.
+    "checked_with_a_read": 0,
+    # A RE-ROLL THAT INTRODUCED A TRUTH DEFECT OF ITS OWN. Each arm's post-retry check only ever
+    # re-ran ITS OWN predicate and returned, so a re-roll armed for shape (a probe, a sentence
+    # budget) was never looked at for truth. The validation wave caught one: doubt_dense_occasion
+    # regenerated a probe turn cleanly and the fresh turn called a `patterned jacket` a BOMBER,
+    # then built three turns of advice on it. The offline instrument saw it in the shipped text
+    # and every gate counter read clean.
+    "reroll_introduced_untruth": 0,
+    "reroll_reverted_to_original": 0,
+    # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
+    # different defect with a different fix: a leak is a turn addressed to the wrong person, and
+    # this is a turn that asserts an evidence state the artifact contradicts.
+    "false_sensory": 0,
+    "false_sensory_regenerated_clean": 0,
+    "false_sensory_still_claiming": 0,
+    # A4 -- NAMING THE MACHINE. Counted apart again, because it fires on turns the sensory arm
+    # does not: a subsystem name is wrong whether or not a read succeeded.
+    # THE OTHER DIRECTION (post-closing-wave). She claims sight she does NOT have. Counted apart
+    # again: it is the same gate and a different defect with a different constraint.
+    "false_affirmation": 0,
+    "false_affirmation_regenerated_clean": 0,
+    "false_affirmation_still_claiming": 0,
+    "implementation_vocabulary": 0,
+    "implementation_vocabulary_regenerated_clean": 0,
+    "implementation_vocabulary_still_naming": 0,
     "leaked": 0,
     "asked_for_the_look": 0,
+    # D4 -- SHE PROBED AGAIN INSTEAD OF CALLING IT. Separate counters again: this is not a truth
+    # defect at all, it is a turn that is true and useless, and the second consecutive one is
+    # the first that costs the user anything.
+    "false_ownership": 0,
+    "false_ownership_regenerated_clean": 0,
+    "false_ownership_still_claiming": 0,
+    "sentence_budget": 0,
+    "sentence_budget_regenerated_clean": 0,
+    "sentence_budget_still_over": 0,
+    "second_probe": 0,
+    "second_probe_regenerated_clean": 0,
+    "second_probe_still_probing": 0,
     "regenerated_clean": 0,
     "regenerated_still_leaking": 0,
     "regeneration_failed": 0,
@@ -112,10 +332,22 @@ def leak_gate_stats() -> dict:
 
 
 try:
+    from controller.sensory_truth import false_affirmation_claims as _false_affirm
+    from controller.coaching_keywords import asks_for_n_sentences as _asks_for_n
+    from services.mart.reference_card import claims_all_owned as _claims_all_owned
+    from controller.coaching_keywords import is_a_bare_probe as _is_a_bare_probe
+    from controller.coaching_keywords import sentence_count as _sentence_count
+    from controller.sensory_truth import false_sensory_claims as _false_sensory
     from controller.utterance_address import leaks_in as _leaks_in
 except Exception:  # noqa: BLE001 — the gate is a safety net and must never be the thing that
     # breaks a coaching call. A missing rule means no gate, logged loudly, not a crash.
     _leaks_in = None  # type: ignore[assignment]
+    _false_sensory = None  # type: ignore[assignment]
+    _false_affirm = None  # type: ignore[assignment]
+    _is_a_bare_probe = None  # type: ignore[assignment]
+    _asks_for_n = None  # type: ignore[assignment]
+    _claims_all_owned = None  # type: ignore[assignment]
+    _sentence_count = None  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] utterance_address unavailable — A1 gate is OFF")
 
 # ---------------------------------------------------------------------------
@@ -167,9 +399,45 @@ _TURN_OBSERVATION: contextvars.ContextVar[dict[str, Any] | None] = contextvars.C
 )
 
 
-def set_turn_observation(verdict: Any = None, said: str = "") -> None:
-    """Hand the gate this turn's read. Safe to call with nothing; the gate is then inert."""
-    _TURN_OBSERVATION.set({"verdict": verdict, "said": said or ""})
+def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, owns: Any = None) -> None:
+    """Hand the gate this turn's read. Safe to call with nothing; the gate is then inert.
+
+    `probes` is how many turns in a row she has already answered with a question and called
+    nothing (D4). Default 0 leaves every existing caller and every test on the old behaviour.
+    """
+    _TURN_OBSERVATION.set(
+        {
+            "verdict": verdict,
+            "said": said or "",
+            "probes": int(probes or 0),
+            # B1 ENFORCEMENT (CD board #119 item 2). The card gate suppresses the CARD when she
+            # claims the whole outfit is his; nothing checked the SENTENCE, so the false claim
+            # shipped and condition 5 reported zero off the card measure.
+            "owns": list(owns or []),
+        }
+    )
+
+
+def set_turn_owns(owns: Any) -> None:
+    """Update just the closet on this turn's observation, in place.
+
+    THE OWNERSHIP ARM WAS INERT ON THE TURNS THAT MATTER AND ITS UNIT TESTS ALL PASSED, which is
+    register 20 for the fourth time in this round and the reason this function exists rather than
+    a bigger `owns` argument on the call above.
+
+    `set_turn_observation` runs at the top of `process_user_request`, before any handler. The
+    closet comes from `_tier1_memory`, and the only place that is GUARANTEED loaded is
+    `_build_coaching_context` -- the prefetch at FSM init is a background task that may not have
+    finished. So the observation was being stamped with an empty closet, the arm read `owns == []`,
+    took its own "no state, no claim" branch, and reported nothing. Every unit test passed because
+    every one of them hands `owns` in directly.
+
+    Called again from `_build_coaching_context`, where the closet is known, so the gate sees what
+    the coaching prompt sees.
+    """
+    obs = _TURN_OBSERVATION.get()
+    if isinstance(obs, dict):
+        _TURN_OBSERVATION.set({**obs, "owns": list(owns or [])})
 
 
 def clear_turn_observation() -> None:
@@ -178,7 +446,7 @@ def clear_turn_observation() -> None:
 
 def _turn_observation() -> dict[str, Any]:
     """This context's read, or an empty one. Never raises."""
-    return _TURN_OBSERVATION.get() or {"verdict": None, "said": ""}
+    return _TURN_OBSERVATION.get() or {"verdict": None, "said": "", "probes": 0, "owns": []}
 
 
 # Marker that separates the stable system-prompt prefix from the per-turn
@@ -838,6 +1106,104 @@ class PersonaClient:
         )
         return self._parse_text_or_json(content, finish_reason, cache_info=usage_info)
 
+    @staticmethod
+    def _sensory_hits_impl(content: str) -> bool:
+        """Does this turn deny a read the CURRENT artifact says it has?
+
+        Bound to `_turn_observation` rather than taking the artifact as an argument, so it reads
+        exactly the evidence the A2 arm beside it reads and the two cannot disagree about what
+        this turn holds.
+        """
+        if _false_sensory is None:
+            return False
+        try:
+            verdict = _turn_observation().get("verdict")
+            return any(c.kind == "false_sensory" for c in _false_sensory(content, verdict))
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            return False
+
+    @staticmethod
+    def _affirms_falsely_impl(content: str) -> bool:
+        """Does this turn claim to see something the read does not hold?
+
+        The garment vocabulary and the phrase extractor are imported lazily here for the same
+        reason the rule itself is: this file must not take a hard dependency on the mart or the
+        item layer, and a missing one has to degrade to "cannot check" rather than to a crash.
+        """
+        if _false_affirm is None:
+            return False
+        try:
+            from controller.item_state import extract_item_phrases
+            from services.mart.garment_vocab import canonical_garment
+
+            def _phrases(text: str) -> list:
+                return [p[0] if isinstance(p, tuple) else p for p in (extract_item_phrases(text) or [])]
+
+            def _canon(text: str) -> str:
+                try:
+                    return canonical_garment(text) or ""
+                except Exception:  # noqa: BLE001
+                    return ""
+
+            obs = _turn_observation()
+            return bool(
+                _false_affirm(
+                    content,
+                    obs.get("verdict"),
+                    extract_garments=_phrases,
+                    head_of=_canon,
+                    said=obs.get("said") or "",
+                )
+            )
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            return False
+
+    @staticmethod
+    def _claims_unowned_impl(content: str) -> list:
+        """B1 — she asserted the whole outfit is already his, over garments he does not have.
+
+        THE GATE ALREADY HELD BOTH HALVES AND NOTHING JOINED THEM ON THE SENTENCE. `claims_all_owned`
+        suppresses the CARD, which is right and is why condition 5's card measure reads zero; the
+        spoken claim shipped anyway. Run 47, and again on the confirming pass:
+
+            "Flannel over a heavyweight tee, carpenter pants, service boots. Same stuff you
+             already own."   —   he owns none of those four.
+
+        Returns the garments she named that are NOT in the closet, so the constraint can quote
+        them back. Empty list means nothing to do.
+        """
+        if _claims_all_owned is None or not _claims_all_owned(content):
+            return []
+        try:
+            from controller.item_state import extract_item_phrases
+            from services.mart.reference_card import is_verified_owned
+
+            owns = _turn_observation().get("owns") or []
+            if not owns:
+                # NO STATE, NO CLAIM. On a cold run her closet model is genuinely empty and
+                # "you already own it" is a different defect with a different fix; firing here
+                # would flag every warm-up turn on every cold pack.
+                return []
+            named = [p[0] if isinstance(p, tuple) else p for p in (extract_item_phrases(content) or [])]
+            return [g for g in named if g and not is_verified_owned(g, owns)]
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            return []
+
+    @staticmethod
+    def _names_machine_impl(content: str) -> bool:
+        """A4 — does this turn name a component, a stage or the channel as the thing that failed?
+
+        INDEPENDENT OF THE ARTIFACT, unlike the sensory check beside it. "The CV came back empty"
+        is wrong when the read succeeded AND when it failed: a stylist says she cannot see
+        something clearly, and never names her own subsystems either way.
+        """
+        if _false_sensory is None:
+            return False
+        try:
+            return any(c.kind == "implementation_vocabulary" for c in _false_sensory(content, None))
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            return False
+
     async def _reroll_if_leaked(self, content: str, kwargs: dict) -> str:
         """A1. One re-roll when the turn is not addressed to the user. Never raises.
 
@@ -858,13 +1224,155 @@ class PersonaClient:
             return content
         try:
             LEAK_GATE_STATS["checked"] += 1
+            if _read_garments(_turn_observation().get("verdict")):
+                LEAK_GATE_STATS["checked_with_a_read"] += 1
             constraint = ""
-            if _leaks_in is not None and _leaks_in(content):
+            # WHICH ARM ARMED THE RETRY. A flag rather than a comparison against the constraint
+            # text: the post-retry check has to know which counters to move, and keying that on
+            # the wording of a string is a coupling that breaks silently the first time the copy
+            # is edited.
+            sensory_arm = False
+            vocabulary_arm = False
+            affirmation_arm = False
+            probe_arm = False
+            budget_arm = 0
+            ownership_arm = False
+            _leaks = _leaks_in(content) if _leaks_in is not None else []
+            if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
-                constraint = _LEAK_CONSTRAINT
+                constraint = _leak_constraint(_leaks)
                 logger.warning(
                     "[LEAK_GATE] task=%s regenerating — turn was not addressed to the user | %r",
                     self.task,
+                    content[:160],
+                )
+            elif _false_sensory is not None and self._sensory_hits_impl(content):
+                # A1 -- SHE DENIED A READ SHE WAS GIVEN. CHECKED FIRST, AND THE ORDER WAS
+                # WRONG IN THE FIRST DRAFT. I put the vocabulary arm ahead of this one because
+                # it fires on strictly more turns, and COVERAGE IS NOT THE ORDERING CRITERION:
+                # on a turn where BOTH apply, what matters is which constraint is stronger.
+                #
+                # MEASURED, on the first live fire of `screen_photo_third_party` on this
+                # branch. T1 shipped "No image came through on my end" over a read at
+                # A 3933 / B 3009. The counters said: checked 1, implementation_vocabulary 1,
+                # implementation_vocabulary_STILL_NAMING 1 -- the gate ran, the vocabulary arm
+                # won the branch, it re-rolled, AND THE RE-ROLL LOST. `false_sensory` stayed 0
+                # because this arm never got the turn.
+                #
+                # The vocabulary constraint only forbids naming the machine. THIS one names the
+                # garments back and forbids the machine as well, so it strictly dominates on
+                # the overlap. Ordering it first costs the vocabulary arm nothing: the turns it
+                # uniquely owns are the ones with no read, where this arm cannot fire anyway.
+                # Eight turns across five packs in Phase F,
+                # every one on a turn where the read succeeded, several where the NEXT turn names
+                # the garment off the same read. A user told the camera is not coming through
+                # retakes the photo or concludes the app is broken, so this outranks the leak arm
+                # in damage even though it is rarer.
+                #
+                # REGENERATED, NOT SUPPRESSED. Stripping the denial would leave a turn that no
+                # longer answers, which is the A3 trap under a new name; and a repair template is
+                # wrong here because NOTHING FAILED -- there is no failure to report, there is a
+                # read to speak from.
+                LEAK_GATE_STATS["false_sensory"] += 1
+                sensory_arm = True
+                constraint = _sensory_constraint(_turn_observation().get("verdict"))
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — denied a read it was given | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif _false_affirm is not None and self._affirms_falsely_impl(content):
+                # THE GOVERNING DEFECT OF THE WORKSTREAM. She declines to see a second look and
+                # then names the closet as being on camera. Ordered directly after the sensory arm
+                # because the two are the same condition in opposite directions, and before the
+                # vocabulary arm for the reason that one was demoted: this constraint is strictly
+                # stronger on any turn where both apply.
+                LEAK_GATE_STATS["false_affirmation"] += 1
+                affirmation_arm = True
+                constraint = _affirmation_constraint(_turn_observation().get("verdict"))
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — claimed sight it does not have | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif _false_sensory is not None and self._names_machine_impl(content):
+                # A4 -- "The CV came back empty both times" SHIPPED TO A USER. So did "my end" and
+                # "came through". Checked BEFORE the sensory arm because it fires on strictly more
+                # turns: naming a subsystem is wrong whether or not the read succeeded, and on the
+                # turns where both are true the vocabulary constraint also forbids the denial.
+                LEAK_GATE_STATS["implementation_vocabulary"] += 1
+                vocabulary_arm = True
+                constraint = _VOCABULARY_CONSTRAINT
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — named its own subsystem | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif (
+                _is_a_bare_probe is not None
+                and int(_turn_observation().get("probes") or 0) >= 1
+                and _is_a_bare_probe(content)
+            ):
+                # D4 -- THE SECOND CONSECUTIVE PROBE. `d171d8f3` answered doubt with a question
+                # three times over a photo she had a complete read of the whole time, and the
+                # repeat-ask cut caught only the third because two coaching turns sat in between.
+                #
+                # ORDERED LAST AMONG THE REGENERATING ARMS, and that is the honest placement: the
+                # four above are turns that say something FALSE, and this one is a turn that is
+                # perfectly true and simply does not help. On a turn where both apply, the false
+                # claim is the one that has to go.
+                #
+                # THE FIRST PROBE IS NEVER TOUCHED. Asking what is bothering him is the difference
+                # between coaching and guessing, and a rule that killed it would trade a real
+                # defect for a worse one.
+                LEAK_GATE_STATS["second_probe"] += 1
+                probe_arm = True
+                constraint = _probe_constraint(_turn_observation().get("verdict"))
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — probed again instead of calling it | %r",
+                    self.task,
+                    content[:160],
+                )
+            elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
+                # B1's SPOKEN half (CD board #119 item 2). Ordered above the shape arms and below
+                # the sensory ones: this is a false claim, like the four above it, but it is about
+                # his CLOSET rather than about the frame -- and a turn that is wrong about the
+                # frame is wrong about what she is looking at right now, which is the more urgent
+                # of the two.
+                LEAK_GATE_STATS["false_ownership"] += 1
+                ownership_arm = True
+                constraint = _ownership_constraint(_unowned, _turn_observation().get("owns") or [])
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — said he owns %s | %r",
+                    self.task,
+                    _unowned[:3],
+                    content[:160],
+                )
+            elif (
+                _asks_for_n is not None
+                and _sentence_count is not None
+                and (_budget := _asks_for_n(_turn_observation().get("said") or ""))
+                and _sentence_count(content) > _budget
+            ):
+                # D2 -- HE NAMED A COUNT AND SHE WENT OVER IT. `43f3e774` is 0 of 3 across two
+                # rounds of prompt work, and the reason a third round would not have worked is in
+                # the wave beside it: on `format_pick_one` she answers "Navy." and "Tuck it."
+                # SHE IS TERSE WHEN THE INSTRUCTION NAMES A CHOICE AND VERBOSE WHEN IT NAMES A
+                # LENGTH. A length is a category, and this gate has now watched a category-shaped
+                # constraint lose three times.
+                #
+                # ORDERED LAST. Every arm above it is a turn that says something false or a turn
+                # that refuses to help; this is a turn that is true, useful, and the wrong shape.
+                # It is also the only arm whose defect the user can see instantly, which is an
+                # argument about severity and not about ordering.
+                LEAK_GATE_STATS["sentence_budget"] += 1
+                budget_arm = _budget
+                constraint = _sentence_budget_constraint(_budget, content)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — asked for %d sentence(s), wrote %d | %r",
+                    self.task,
+                    _budget,
+                    _sentence_count(content),
                     content[:160],
                 )
             elif _asks_for_the_look is not None and _asks_for_the_look(
@@ -901,6 +1409,16 @@ class PersonaClient:
             system = retry_kwargs.get("system")
             # The constraint rides on the SYSTEM blocks when they are blocks, so the cached
             # prefix is not disturbed by appending to the prompt itself.
+            #
+            # D2, AND THIS IS A MEASUREMENT THAT CAME BACK NEGATIVE, recorded because a negative
+            # result nobody writes down gets re-tried next round. I moved the budget arm's
+            # constraint onto the last USER message on the theory that a format instruction loses
+            # to the persona prompt on recency. Re-fired `format_one_sentence`: sentence_budget 2,
+            # still_over 2 -- IDENTICAL to the system placement, turn for turn. Reverted. The
+            # re-roll does not fix a length instruction wherever the constraint sits, which is
+            # the second independent confirmation of the wave's own observation that she is terse
+            # when told to CHOOSE and verbose when told a LENGTH. The enforcement that does work
+            # is deterministic and lives after the rewrite chain.
             if isinstance(system, list) and system:
                 retry_kwargs["system"] = [
                     *system[:-1],
@@ -927,6 +1445,80 @@ class PersonaClient:
                 LEAK_GATE_STATS["regeneration_failed"] += 1
                 logger.error("[LEAK_GATE] regeneration returned nothing — shipping the original")
                 return content
+            # TRUTH IS RE-CHECKED ON EVERY RE-ROLL, WHATEVER ARMED IT.
+            #
+            # Every branch below re-runs its OWN predicate and returns, which is right for
+            # measuring whether that arm won -- and it left a hole the validation wave walked
+            # straight into. `doubt_dense_occasion` armed the probe arm, regenerated a turn that
+            # satisfied the probe rule perfectly, and the fresh turn called the read's `patterned
+            # jacket` a BOMBER and then spent three turns advising him to swap the bomber. Every
+            # gate counter on that run read clean; the offline instrument caught it in the
+            # shipped text.
+            #
+            # THE ORIGINAL WINS WHEN A SHAPE RE-ROLL COSTS THE TRUTH. A turn that is true and the
+            # wrong shape is strictly better than one that is the right shape and invented, and
+            # the original was already good enough to ship before this gate existed. Only the
+            # SHAPE arms revert -- a truth arm's re-roll is handled by its own branch below,
+            # where a survival is the finding rather than something to undo.
+            if (probe_arm or budget_arm) and (self._affirms_falsely_impl(fresh) or self._sensory_hits_impl(fresh)):
+                LEAK_GATE_STATS["reroll_introduced_untruth"] += 1
+                LEAK_GATE_STATS["reroll_reverted_to_original"] += 1
+                logger.error(
+                    "[LEAK_GATE] the re-roll invented something — shipping the original | %r",
+                    fresh[:160],
+                )
+                return content
+
+            # A1 -- did the re-roll stop claiming blindness? Checked FIRST because this arm has
+            # its own counters and a survival here is a different finding from a leak surviving.
+            if affirmation_arm:
+                if self._affirms_falsely_impl(fresh):
+                    LEAK_GATE_STATS["false_affirmation_still_claiming"] += 1
+                    logger.error("[LEAK_GATE] FALSE AFFIRMATION SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["false_affirmation_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] false affirmation regenerated clean")
+                return fresh
+            if ownership_arm:
+                if self._claims_unowned_impl(fresh):
+                    LEAK_GATE_STATS["false_ownership_still_claiming"] += 1
+                    logger.error("[LEAK_GATE] FALSE OWNERSHIP SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["false_ownership_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] false ownership regenerated clean")
+                return fresh
+            if budget_arm:
+                if _sentence_count is not None and _sentence_count(fresh) > budget_arm:
+                    LEAK_GATE_STATS["sentence_budget_still_over"] += 1
+                    logger.error("[LEAK_GATE] STILL OVER THE SENTENCE BUDGET | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["sentence_budget_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] sentence budget met on the re-roll")
+                return fresh
+            if probe_arm:
+                if _is_a_bare_probe is not None and _is_a_bare_probe(fresh):
+                    LEAK_GATE_STATS["second_probe_still_probing"] += 1
+                    logger.error("[LEAK_GATE] STILL ONLY A QUESTION AFTER REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["second_probe_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] second probe regenerated into a verdict")
+                return fresh
+            if vocabulary_arm:
+                if self._names_machine_impl(fresh):
+                    LEAK_GATE_STATS["implementation_vocabulary_still_naming"] += 1
+                    logger.error("[LEAK_GATE] SUBSYSTEM NAME SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["implementation_vocabulary_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] subsystem name regenerated clean")
+                return fresh
+            if sensory_arm:
+                if self._sensory_hits_impl(fresh):
+                    LEAK_GATE_STATS["false_sensory_still_claiming"] += 1
+                    logger.error("[LEAK_GATE] FALSE SENSORY CLAIM SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["false_sensory_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] false sensory claim regenerated clean")
+                return fresh
             if (_leaks_in is not None and _leaks_in(fresh)) or (
                 constraint is _OBSERVATION_CONSTRAINT
                 and _asks_for_the_look is not None

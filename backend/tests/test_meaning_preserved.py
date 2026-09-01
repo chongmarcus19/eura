@@ -91,5 +91,13 @@ class TestItSitsBesideProtectTheAsk:
 
         src = Path(__file__).resolve().parents[1] / "controller" / "mira_controller.py"
         body = src.read_text()
-        assert body.count("_rw.protect_the_ask(") == body.count("_rw.preserve_meaning(")
+        # D2's sentence trim is guarded by `protect_the_ask` and DELIBERATELY NOT by
+        # `preserve_meaning`. It removes meaning on purpose -- he asked for one sentence -- so
+        # pairing it with the meaning guard would revert it every time and leave a stage that
+        # cannot do anything. Named here rather than exempted by a looser count, so a site
+        # appearing somewhere nobody reasoned about still fails this test.
+        _ASK_ONLY = ('_rw.protect_the_ask(final_response, _trimmed, "sentence_budget")',)
+        ask_only = sum(body.count(site) for site in _ASK_ONLY)
+        assert ask_only == len(_ASK_ONLY), ask_only
+        assert body.count("_rw.protect_the_ask(") - ask_only == body.count("_rw.preserve_meaning(")
         assert body.count("_rw.preserve_meaning(") >= 9

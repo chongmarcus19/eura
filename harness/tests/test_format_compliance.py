@@ -176,7 +176,72 @@ class TestTheMeasurement:
         )
         d = out.to_dict()
         assert d["measured"] == 2 and d["complied"] == 1 and d["rate"] == 0.5
-        assert d["by_instruction"]["rate_out_of_ten"] == {"of": 2, "ok": 1}
+        row = d["by_instruction"]["rate_out_of_ten"]
+        assert row["of"] == 2 and row["ok"] == 1
+        # R9 (Phase G, W0.4) — the row gained two keys and this assertion was an exact-dict
+        # comparison, so it went red the moment they landed. That is the assertion doing its job:
+        # a new key on a reported row is a change to what a reader is told, and it should not be
+        # possible to add one silently. Named here rather than loosened to a subset check.
+        assert row["distinct_leads"] == 2, (
+            "two different opening clauses, so two distinct answers"
+        )
+
+
+class TestABehaviourThatNeverVariesIsNotAPassingBehaviour:
+    """R9 (Phase G, W0.4) — condition 7's headline improvement wraps a content failure.
+
+    `rate_out_of_ten` went 0/3 to 3/3 and was reported as the round's format success. EVERY OUTFIT
+    IN THE WAVE SCORED EIGHT OUT OF TEN, including the third-party packs. The field was populated,
+    the instruction was obeyed, and the instrument was satisfied — by a constant.
+
+    Measured on the real run: `coach-format_rate_out_of_ten-warm-416054b3` reports rate 1.0 and
+    distinct_leads 1.
+    """
+
+    def test_a_constant_scores_a_perfect_rate_and_one_distinct_lead(self):
+        out = _fc.measure(
+            [
+                _Turn(
+                    n=1,
+                    eura="Eight out of ten. Really solid. The button-down is what's making it.",
+                    format_check={"instruction": "rate_out_of_ten"},
+                ),
+                _Turn(
+                    n=2,
+                    eura="Eight out of ten. Really solid. The cargos are what's making it.",
+                    format_check={"instruction": "rate_out_of_ten"},
+                ),
+                _Turn(
+                    n=3,
+                    eura="Eight out of ten. Really strong. That jacket is doing everything.",
+                    format_check={"instruction": "rate_out_of_ten"},
+                ),
+            ]
+        )
+        d = out.to_dict()
+        assert d["rate"] == 1.0, "the format instruction was obeyed every time"
+        assert d["by_instruction"]["rate_out_of_ten"]["distinct_leads"] == 1, (
+            "three replies, one answer — the whole point of R9. Comparing whole replies would "
+            "report three and hide the constant"
+        )
+        assert d["min_distinct_leads"] == 1
+
+    def test_genuine_variety_is_not_punished(self):
+        out = _fc.measure(
+            [
+                _Turn(
+                    n=1,
+                    eura="Six out of ten. The proportions are fighting.",
+                    format_check={"instruction": "rate_out_of_ten"},
+                ),
+                _Turn(
+                    n=2,
+                    eura="Nine out of ten. Nothing to change.",
+                    format_check={"instruction": "rate_out_of_ten"},
+                ),
+            ]
+        )
+        assert out.to_dict()["by_instruction"]["rate_out_of_ten"]["distinct_leads"] == 2
 
 
 class TestTheInstructionShipped:

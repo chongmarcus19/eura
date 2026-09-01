@@ -748,6 +748,31 @@ def get_audit_report(date: str | None = None, format: str = "html",
 
 
 @mcp.tool()
+def release_box() -> dict:
+    """END A MANIFEST HERE. Clears the keep-up marker so the box stops itself, and runs nothing.
+
+    `keep_up=False` rides on the last run of a wave and clears the marker as the FIRST thing that
+    run does on the box. In the Phase F wave the last run was refused by run_coach's own pre-flight
+    before any ssh happened, so the marker was never cleared and the box idled until it was stopped
+    by hand. Every argument run_coach validates is another way for the last run to leave the box up.
+
+    This takes no arguments, so there is nothing about it to refuse. Fire it after the final
+    `keep_up=True` run instead of setting `keep_up=False` on a run that can fail.
+    """
+    try:
+        cfg = _cfg()
+        host = ec2_lifecycle.resolve_host(cfg)
+        if not host:
+            # NOT AN ERROR. No host means no box, which means nothing is running up a bill —
+            # the state this tool exists to reach. Reporting it as a failure would have a
+            # caller retry a manifest tail that is already done.
+            return {"released": True, "note": "no running instance — nothing to release"}
+        return ssh_runner.release_box(cfg, host)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
 def run_coach(
     persona: str = "smoke_jordan",
     turns: int = 6,
@@ -882,6 +907,26 @@ def run_coach(
         # wiser. A pack name is the easiest thing in this signature to typo.
         from harness.coach_drive import PACKS
 
+        # SHARED WITH `eura_mcp._resolve_photo` (Phase G, W0.5). Imported here rather than at
+        # module scope because `backend/` is not on the path from the repo root, and reported
+        # rather than swallowed: a pre-flight that silently loses half its resolver is the defect
+        # this fixes.
+        try:
+            import sys as _sys
+            from pathlib import Path as _P
+
+            _backend = str(_P(__file__).resolve().parents[2] / "backend")
+            if _backend not in _sys.path:
+                _sys.path.insert(0, _backend)
+            from eura_mcp.photo_paths import resolve_local as _resolve_local
+        except Exception as _e:  # noqa: BLE001
+            return {
+                "error": (
+                    f"pre-flight cannot import the photo resolver it must agree with "
+                    f"({type(_e).__name__}: {_e}). Refusing to fire rather than guess at paths."
+                )
+            }
+
         if pack:
             if pack not in PACKS:
                 return {
@@ -941,8 +986,22 @@ def run_coach(
         for n, (fname, folder) in sorted(planned_photos.items()):
             if not folder:
                 # A local path is legitimate; a bare filename with nowhere to look is not.
-                if Path(fname).is_file():
-                    photo_checks[f"turn {n}"] = {"photo": fname, "source": "local path"}
+                #
+                # W0.5 (Phase G) — THIS ASKS THE RESOLVER THAT WILL RUN, rather than
+                # reimplementing its first branch. It used to be `Path(fname).is_file()`, which is
+                # one of the TWO candidates `eura_mcp._resolve_photo` tries, and the missing one is
+                # the backend-relative branch. `nonfashion_black_frame` and
+                # `nonfashion_text_screenshot` pin `data/diagnostic_nonfashion/...`; both files
+                # were tracked and on the branch; both runs were rejected HERE, by the guard that
+                # exists to protect them, and the round report booked it as a behaviour finding
+                # about A10. Register entry 19.
+                _local = _resolve_local(fname)
+                if _local:
+                    photo_checks[f"turn {n}"] = {
+                        "photo": fname,
+                        "source": "local path",
+                        "path": _local,
+                    }
                     continue
                 return {
                     "error": (

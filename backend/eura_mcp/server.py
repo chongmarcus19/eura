@@ -955,6 +955,21 @@ async def send_message(
     # T4 — stage attribution for the turn that just ran, from the real path.
     out["context_timings"] = diagnostics.context_timings()
 
+    # F6 (Phase G, W0.7) -- THE RESOLVED SHOP QUERY, ON EVERY SHOP TURN.
+    #
+    # The handler already computes it and already returns it as `data["query"]`. Nothing forwarded
+    # it, so the provenance of a search had to be INFERRED from `shop_grade` and the products it
+    # returned -- which is how the Phase F report ended up unable to say whether A3's veto had
+    # fired, passed, or never run, on the one condition that turns on exactly that.
+    #
+    # Recorded on every turn that resolved one, INCLUDING turns that returned nothing, and that is
+    # the point: with no query on the record, "the search was never run" and "the search came back
+    # empty" are the same artifact. Same argument as `shop_enabled` one field over.
+    if isinstance(data, dict) and data.get("query"):
+        out["shop_query"] = str(data.get("query"))
+        if data.get("budget_max") is not None:
+            out["shop_budget_max"] = data.get("budget_max")
+
     products = data.get("products") if isinstance(data, dict) else None
     if products:
         # Text-only by design: stash the turn (bakes images to disk at capture), and
@@ -1175,9 +1190,16 @@ def _resolve_photo(ref: str, folder: str | None = None) -> str:
     would risk two different byte strings for one logical photo — which is precisely what the
     frame-hash comparison exists to detect, so it would surface as a spurious verdict_active=False.
     """
-    for candidate in (Path(ref), _BACKEND / ref):
-        if candidate.is_file():
-            return str(candidate)
+    # ONE CANDIDATE LIST, SHARED WITH THE HARNESS PRE-FLIGHT (Phase G, W0.5). This used to be an
+    # inline tuple, and `run_coach`'s pre-flight checked only the FIRST of its two branches -- so a
+    # pack pinning a backend-relative path was rejected before it ever fired, by a guard meant to
+    # protect it. See `photo_paths` for the whole account. Behaviour here is unchanged: same
+    # candidates, same order.
+    from eura_mcp.photo_paths import resolve_local
+
+    local = resolve_local(ref)
+    if local:
+        return local
 
     from board_mcp.pipeline_inspect import load_image
 

@@ -273,6 +273,21 @@ _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_impr
 #: handler the route was written into.
 _READ_DEPENDENT_INTENTS = _RATING_FLOW_INTENTS | frozenset({"check_compatibility"})
 
+#: A1/A3 (Phase G, wave 1) — THE INTENTS WHOSE HANDLERS ALREADY SPEAK THE CAMERA-STATE LINE.
+#:
+#: `_rate_or_analyze_outfit` calls `camera_state_repair` inside `_narrate_rating_coaching`, with
+#: more context than the dispatch seam has — a stashed rating, a fork verdict, the occasion gate.
+#: Running the check again before dispatch would pre-empt that richer path with a poorer one, so
+#: these three are exempt and everything else is covered.
+#:
+#: `suggest_improvements` IS DELIBERATELY NOT IN THIS SET even though it is in
+#: `_RATING_FLOW_INTENTS`. Its handler is `selection_handlers._handle_improvement_suggestions`,
+#: which reaches only `_followup_scope_repair`; the file says so itself at its own line 174 —
+#: "this door is not gated at all". The four Phase F stale-frame comparison turns all classify as
+#: `suggest_improvements`, so exempting it on the strength of the set it belongs to would leave
+#: A2's own instances uncovered. Membership in a set is not evidence that a caller runs.
+_CAMERA_STATE_HANDLED_BY_HANDLER = frozenset({"rate_outfit", "analyze_outfit", "coaching_read"})
+
 # 2026-05-27: Fix 2 — multi-intent → single-intent routing priority. When the
 # classifier returns multiple intents (e.g. ['small_talk', 'fashion_question']),
 # we prefer the fashion-relevant one as primary and run ONE handler. The
@@ -418,6 +433,21 @@ class _SkipHeardExtraction(Exception):
     conditional would put the skip and the import guard on different indentation levels and
     make it easy for the next edit to reorder them. Raised and caught three lines apart.
     """
+
+
+def _owns_for_gate(controller) -> list:
+    """What the internal closet says he HAS, for the ownership arm. Never raises.
+
+    Returns [] on any doubt, and the arm treats [] as "no state, no claim" — a cold run has a
+    genuinely empty closet model and firing there would flag every warm-up turn on every cold
+    pack for a different defect with a different fix.
+    """
+    try:
+        from controller import item_state as _items
+
+        return list(_items.state_summary(controller._item_states()).get("owns") or [])
+    except Exception:  # noqa: BLE001 — a gate must never cost the turn
+        return []
 
 
 class MiraController(
@@ -1231,6 +1261,12 @@ class MiraController(
             set_turn_observation(
                 self.state.get_verdict() if hasattr(self.state, "get_verdict") else None,
                 user_input,
+                probes=int(getattr(self.state, "consecutive_doubt_probes", 0) or 0),
+                # B1's SPOKEN half needs the closet to check the claim against (CD board #119).
+                # Same reason the verdict is set here rather than threaded through every handler
+                # signature: the gate lives in `PersonaClient` and this is the one seam every
+                # turn crosses.
+                owns=_owns_for_gate(self),
             )
         except Exception:  # noqa: BLE001 — a gate must never cost the turn
             logger.debug("A2: turn observation unavailable", exc_info=True)
@@ -1804,6 +1840,35 @@ class MiraController(
                         # a stale state like BUILDING_OUTFIT during casual conversation.
                         self.fsm.transition(EuraState.IDLE)
 
+                # === THE CAMERA-STATE LINE, WHERE ROUTING BEGINS (Phase G, wave 1) ===
+                #
+                # MOVED HERE FROM `_execute_handler`, AND THE MOVE IS THE FIX. I put it at
+                # dispatch because that is where the handler map is, and the wave said the
+                # handler map is not where every turn goes: `unclear` returns at the branch
+                # BELOW THIS ONE, before dispatch is ever reached, and so does
+                # `clarification_response`.
+                #
+                # MEASURED, on `photo_two_question_compare` across the wave. The scope telemetry
+                # printed THREE lines in a FIVE-turn run — T2, T3, T4 — and T1 and T5 are both
+                # `unclear`. T1 IS THE TURN THE STATE WAS BUILT FOR, and `ONE_OF_TWO` fired in
+                # ZERO of 33 runs because of it. `8ffabed3` T2, "can you not see it", is also
+                # `unclear`, so this path carries A1 instances too.
+                #
+                # That is the THIRD time this round I have put code in a path the target turn does
+                # not take, and the second time inside the fix for the first. The defect was never
+                # "the handlers do not call the repair" — it is that THE PHOTO IS INVISIBLE TO
+                # ROUTING, so the check belongs where routing begins, not one layer inside it.
+                #
+                # ORDERED BEFORE the unclear branch and AFTER nothing, so every route is covered.
+                _camera_line = await self._camera_state_line(intents, user_input)
+                if _camera_line:
+                    self._drop_enrichment_task()
+                    _camera_line = self._take_camera_marker(_camera_line)
+                    self.state.add_to_history(user_input, _camera_line, ["camera_state"])
+                    if return_full_result:
+                        return {"response": _camera_line, "data": None}
+                    return _camera_line
+
                 # Phase 0: clarification_response was the bridge into outfit generation,
                 # which is no longer routed. A stale `pending_clarification` on a
                 # session that pre-dated the deploy could otherwise reach
@@ -1892,11 +1957,20 @@ class MiraController(
                 #
                 # TEXT IS EXCLUDED: it waits for the fork by design (#488) and reports the
                 # failure when it does not come back.
+                # HE ANSWERED THE QUESTION THE REPAIR ASKED, SO THE BRIDGE HAS NO STANDING.
+                # `9af7b3d3` and `a8bc6027` both took "it's a navy blazer and grey trousers" and
+                # answered "One sec, looking at this now" -- THIS bridge, promising a read that had
+                # already failed at 57ms and was never coming. Seven instances across the wave.
+                # Board #49: user_supplied outranks. A complete textual fallback is the fallback
+                # working, and bridging over it is the one move that wastes it.
+                from controller.coaching_keywords import supplied_the_outfit
+
                 _pending_read = (
                     self.modality != "text"
                     and intents
                     and intents[0].get("intent") in _READ_DEPENDENT_INTENTS
                     and self._evidence_is_pending()
+                    and not supplied_the_outfit(user_input)
                 )
                 if _pending_read:
                     logger.info(
@@ -1937,6 +2011,38 @@ class MiraController(
                 # use) but `combine_responses` is no longer reachable from this
                 # code path. `responses` always has len == 1 after Fix 2.
                 final_response = responses[0]["response"] if responses else format_error_response("api_error")
+
+                # D4 -- COUNT THE PROBES. Written here rather than in the gate because the gate
+                # sees one turn and this is a property of the sequence: `d171d8f3` probed on T2,
+                # T4 and T6 with a coaching turn in between each, which is exactly what the
+                # existing repeat-ask cut cannot see. Reset on any turn that calls something, so
+                # "consecutive" means what it says.
+                #
+                # AFTER the gate, not before: this counts what actually SHIPS, so a turn the gate
+                # already re-rolled into a verdict correctly resets the count instead of arming
+                # the next turn against a line the user never heard.
+                # COUNTED OVER DOUBT TURNS, NOT OVER ALL TURNS, and the local fire is what
+                # taught this. My first version incremented on any bare probe and reset on any
+                # other turn -- so on `doubt_dense_fit` it never fired: he says he is unsure (T4,
+                # probe), then ASKS ABOUT THE SHIRT (T5, a verdict, counter reset), then says he
+                # is unsure again (T6, probe, counted as the first). Two bare probes on two doubt
+                # turns and the arm stayed dark, which is the same blind spot the repeat-ask cut
+                # has and the reason this item exists.
+                #
+                # A turn where he changes the subject is not evidence she answered his doubt. So
+                # the counter only moves on turns where he expresses doubt, and is untouched
+                # otherwise -- "consecutive" means consecutive DOUBT turns.
+                try:
+                    from controller.coaching_keywords import expresses_doubt, is_a_bare_probe
+
+                    if expresses_doubt(user_input):
+                        self.state.consecutive_doubt_probes = (
+                            int(getattr(self.state, "consecutive_doubt_probes", 0) or 0) + 1
+                            if is_a_bare_probe(final_response)
+                            else 0
+                        )
+                except Exception:  # noqa: BLE001 — a counter must never cost the turn
+                    logger.debug("D4: probe count unavailable", exc_info=True)
 
                 # 3b. Post-processing: rewrite assertive phrasing on
                 # conversational-only wardrobe items ("your navy blazer" →
@@ -2414,6 +2520,41 @@ class MiraController(
                 # referent for next turn's "that works") and which occasion she just
                 # proposed for.
                 self._observe_eura_item_state(final_response)
+
+                # D2 — LAST, AND AFTER THE CHAIN, because the chain is what makes the count real:
+                # `reduce_em_dash_density` turns her dashes into full stops, so a turn that is one
+                # sentence when generated is two by the time anyone hears it. The re-roll gate
+                # runs upstream of all of this and cannot see that; on the first fire it reported
+                # sentence_budget 3, regenerated_clean 3, while the harness grader reported
+                # format_compliance 0 of 3 on the same three turns.
+                #
+                # THE RE-ROLL IS STILL TRIED FIRST AND THIS IS THE FALLBACK. A re-roll produces a
+                # fresh complete turn and can say the whole thing in one sentence, which beats any
+                # cut. It just does not win here: two placements of the constraint, two fires,
+                # four fires and four survivals between them.
+                #
+                # An amputation, which this round otherwise refuses on principle. The difference
+                # is what he asked for -- cutting a sentence off a turn he wanted whole destroys
+                # the answer; cutting one off a turn where he said "one sentence only" IS the
+                # answer. `trim_to_sentence_budget` never leaves him holding a fragment.
+                try:
+                    from controller.coaching_keywords import (
+                        asks_for_n_sentences,
+                        trim_to_sentence_budget,
+                    )
+
+                    _budget = asks_for_n_sentences(user_input)
+                    if _budget:
+                        _trimmed = trim_to_sentence_budget(final_response, _budget)
+                        if _trimmed != final_response:
+                            logger.info(
+                                "[D2] trimmed to %d sentence(s) after the re-roll did not: %r",
+                                _budget,
+                                final_response[:120],
+                            )
+                            final_response = _rw.protect_the_ask(final_response, _trimmed, "sentence_budget")
+                except Exception:  # noqa: BLE001 — a format fix must never cost the answer
+                    logger.debug("D2: sentence trim unavailable", exc_info=True)
 
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]
@@ -3807,6 +3948,19 @@ class MiraController(
         # relationship. `taste_identity` deliberately does NOT count: a taste anchor is
         # evidence about what he LIKES, never about his frame, and admitting it would
         # licence "you've got the tall lean frame for it" from a style label.
+        from controller.look_state import subject_is_third_party
+
+        # B1 — RE-STAMP THE CLOSET ON THE TURN OBSERVATION NOW THAT IT IS KNOWN. See
+        # `persona_client.set_turn_owns`: the observation is set at the top of the turn, before
+        # tier1 memory is guaranteed loaded, so the ownership arm was reading an empty closet and
+        # silently taking its "no state, no claim" branch on exactly the turns the defect occurs.
+        try:
+            from services.llm.persona_client import set_turn_owns
+
+            set_turn_owns(_owns_for_gate(self))
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("B1: closet unavailable for the ownership arm", exc_info=True)
+
         _kf = profile.get("known_facts") if isinstance(profile.get("known_facts"), dict) else {}
         self._has_body_facts = bool(
             _kf.get("body_notes")
@@ -3815,7 +3969,15 @@ class MiraController(
             # of the session once a photo has landed — the licence is that she can see him now.
             # `camera_frames_seen` is a session-lifetime counter and reading it here would take
             # the arm dark on every later text turn, which is the gap the arm exists to close.
-            or getattr(self.state, "frame_seen_this_turn", False)
+            # B3 -- BUT ONLY IF THE FRAME IS HIM. The HUMAN-1 licence is "she can see him
+            # now"; a `screen_photo_third_party` turn satisfies `frame_seen_this_turn` with a
+            # photo of his FRIEND and takes the body arm dark just the same, so an invented
+            # body claim about the user ships licensed by somebody else's photo. Same rule the
+            # closet-ingest refusal reads, so the two cannot drift apart.
+            or (
+                getattr(self.state, "frame_seen_this_turn", False)
+                and not subject_is_third_party(getattr(self.state, "get_verdict", lambda: None)())
+            )
         )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by
@@ -4072,6 +4234,150 @@ class MiraController(
     # ============================================
     # HANDLER ROUTING (Private)
     # ============================================
+
+    async def _camera_state_line(self, intents: list, user_input: str) -> str:
+        """The deterministic camera-state line for this turn, or "" when none is owed.
+
+        WHY THIS IS NOT IN `_execute_handler`. It was, for one wave, and `ONE_OF_TWO` fired in zero
+        of 33 runs because `unclear` and `clarification_response` both return before dispatch is
+        reached. Turn 1 of a comparison pack classifies as `unclear`, and turn 1 is the turn the
+        state exists for.
+
+        THREE THINGS IT DEFERS TO, in order:
+
+        1. `_RATING_FLOW_INTENTS` — their handler runs the same check with more context (a stashed
+           rating, a fork verdict, the occasion gate). Pre-empting it would swap a better answer
+           for a worse one.
+        2. A READ IN FLIGHT — `_evidence_is_pending` is the bridge's state, and it is more specific
+           than anything here: the read has not come back YET, which is not the same as a read that
+           failed. Running ahead of it would put a repair in front of a turn that is about to have
+           an answer.
+        3. A TURN THAT IS NOT ABOUT THE LOOK — `look_state` is session-scoped, so without this an
+           unrelated question three turns after a failed read gets that read's repair.
+
+        Never raises: a repair check must never cost the turn.
+        """
+        try:
+            from controller.coaching_keywords import asks_about_her_sight, implies_a_new_frame
+            from controller.handlers.rating_handlers import camera_state_repair
+
+            intent = intents[0].get("intent") if intents else "unclear"
+
+            # A FRAME THAT PRODUCED NOTHING AT ALL LEAVES `look_state` AS None, AND None IS "NO
+            # OPINION" RATHER THAN "NOTHING CAME BACK".
+            #
+            # `_record_look_state` is only reached from the reasoner's own paths. When the reasoner
+            # never runs — `5a107985` and `cc18c0e9` both carry a frame and NO verdict and NO error
+            # — nothing ever stamps a state, so `_look_repair` has nothing to key on and returns "".
+            # That is why the black frame answered "can you not see it" with "Yeah, I can see you":
+            # not a bad state, an ABSENT one.
+            #
+            # A frame in hand, no verdict, and nothing in flight is a read that failed. It is not
+            # NO_IMAGE — the image arrived — so it takes the analysis-failure line, which is the
+            # one that does not blame his photo.
+            # CHECKED BEFORE THE RATING-PATH EXEMPTION, and the order is the fix. The first
+            # version sat after it, so `analyze_outfit` — which the exemption skips because its
+            # handler normally does this better — never reached it. Its handler cannot: `_look_repair`
+            # keys on `look_state`, and the whole point of this case is that NOTHING STAMPED ONE.
+            # `nonfashion_scenery` T2 then said "I can see those pieces on camera" about burgundy
+            # pants and a denim jacket, ON A PHOTO OF A LAKE, with no read at all.
+            #
+            # An absent evidence state is a hard fact about the turn, not a question of which
+            # repair is better phrased, so it outranks the exemption.
+            if True:
+                try:
+                    from controller.look_state import LookState, repair_line
+
+                    _has_frame = bool(getattr(self.state, "current_frame", None))
+                    _has_verdict = bool(getattr(self.state, "latest_verdict", None))
+                    _stamped = getattr(self.state, "look_state", None) is not None
+                    if _has_frame and not _has_verdict and not _stamped and not self._evidence_is_pending():
+                        logger.info("[LOOK_STATE] frame with no verdict and nothing in flight — read failed")
+                        return repair_line(LookState.INVALID_MODEL_OUTPUT)
+                except Exception:  # noqa: BLE001
+                    logger.debug("[LOOK_STATE] unstamped-frame check skipped", exc_info=True)
+
+            if intent in _CAMERA_STATE_HANDLED_BY_HANDLER:
+                return ""
+            if self.modality != "text" and self._evidence_is_pending():
+                return ""
+            about_the_look = (
+                intent in _READ_DEPENDENT_INTENTS
+                or bool(getattr(self.state, "frame_seen_this_turn", False))
+                or implies_a_new_frame(user_input)
+                or asks_about_her_sight(user_input)
+            )
+            logger.info(
+                "[LOOK_STATE] scope | intent=%s read_dep=%s frame_now=%s new_frame=%s "
+                "asks_sight=%s state=%s frames_seen=%s about=%s",
+                intent,
+                intent in _READ_DEPENDENT_INTENTS,
+                getattr(self.state, "frame_seen_this_turn", None),
+                implies_a_new_frame(user_input),
+                asks_about_her_sight(user_input),
+                getattr(self.state, "look_state", None),
+                getattr(self.state, "camera_frames_seen", None),
+                about_the_look,
+            )
+            # THE FOURTH ROUTE, AND IT IS NARROW ON PURPOSE — THE WIDE VERSION REGRESSED.
+            #
+            # A comparison question over a session that has seen a frame is about the look whatever
+            # the classifier called the turn, and the classifier called turn 1 `unclear`, which is
+            # how `ONE_OF_TWO` stayed dark for a whole wave. So the turn has to be admitted.
+            #
+            # MY FIRST VERSION ADMITTED IT TO THE WHOLE CHAIN and a fire caught the cost within
+            # minutes: `photo_two_question_compare` T4, "is the watch right for this, and what
+            # would you change first", got "I can see this, but not the watch -- show me the whole
+            # fit?" from `_scope_repair`. The box wave answered it. A REFUSAL REPLACED AN ANSWER
+            # and dropped the second half of his question with it. `scope_covers` says exactly this
+            # in its own docstring: a false not-covered is the worse error by a distance.
+            #
+            # So this route runs ONLY the check whose guard justified it. And it goes through the
+            # SAME repeat guard below rather than returning early -- the first narrowing returned
+            # early and re-opened the loop it had just closed, on the very next fire.
+            # SAME RULING, SAME PLACE. A camera-state repair on a turn where he has just described
+            # the outfit tells him she still cannot see something he has already handed over in
+            # words. `photo_single_item` answers "I can see this, but not the tee" to "I'm in black
+            # jeans and a grey tee" -- the tee is in the sentence. Board #49: user_supplied outranks.
+            from controller.coaching_keywords import supplied_the_outfit
+
+            if supplied_the_outfit(user_input):
+                logger.info("[LOOK_STATE] repair suppressed — he described the outfit in words")
+                return ""
+
+            if about_the_look:
+                line = camera_state_repair(self.state, user_input)
+            else:
+                from controller.handlers.rating_handlers import _one_of_two_repair
+
+                line = _one_of_two_repair(self.state, user_input)
+
+            # SPOKEN ONCE PER EVIDENCE STATE. The same line, at the same frame count, is the same
+            # fact told twice — and the second telling costs a turn she could have answered.
+            # Measured twice: with the routing fixed, turn 1 correctly said "I've got one look, not
+            # two" and turn 2 said it again over a wedding question she can answer from one look.
+            #
+            # KEYED ON LINE **AND** FRAME COUNT, not the line alone: after a new frame arrives the
+            # same line can be true again, and suppressing it then would leave her silent on a
+            # state that genuinely recurred.
+            if line:
+                _seen = getattr(self.state, "camera_frames_seen", None)
+                if line == getattr(self.state, "last_camera_state_line", None) and _seen == getattr(
+                    self.state, "last_camera_state_seq", None
+                ):
+                    logger.info("[LOOK_STATE] repair suppressed — already said at this frame count")
+                    return ""
+                self.state.last_camera_state_line = line
+                self.state.last_camera_state_seq = _seen
+                logger.info(
+                    "[LOOK_STATE] repair spoken before routing | intent=%s state=%s",
+                    intent,
+                    getattr(self.state, "look_state", None),
+                )
+            return line
+        except Exception:  # noqa: BLE001 — a repair check must never cost the turn
+            logger.debug("[LOOK_STATE] camera-state check skipped", exc_info=True)
+            return ""
 
     async def _execute_handler(self, intent: str, params: dict, user_input: str, context: dict) -> dict:
         """

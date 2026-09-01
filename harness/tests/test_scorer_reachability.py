@@ -66,6 +66,13 @@ TEXT = "text"
 #: or assembled from a sub-module, where null never means "not applicable" — it only ever means
 #: the wiring broke. Every new instrument field from this round joins it with its class named.
 EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
+    "spoken_false_ownership": (
+        (PHOTO, TEXT),
+        "condition 5's SPOKEN half (CD board #119). B1's enforcement suppresses the card, so a "
+        "turn asserting he already owns garments he does not own logs `claimed_all_owned`, ships "
+        "the sentence, and reports zero on the card measure. Read off reference_card_outcomes, "
+        "which is on every turn -- so a text run measures it as honestly as a photo run.",
+    ),
     "coverage": (
         (PHOTO, TEXT),
         "injected from controller.look_state; null only ever meant the import failed. "
@@ -111,6 +118,23 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
 #: where that is written down rather than left to be inferred from an absence of callers.
 INSTRUMENT_ONLY: dict[str, tuple[str, str]] = {
     "coverage": (PHOTO, "scope_exceeded"),
+    # F1 (Phase G, W0.2) -- A1's exit criterion is read off this SUB-FIELD, so the non-null table
+    # above cannot see it. It can go dark two ways its parent cannot: the `controller.sensory_truth`
+    # import swallow, and a `measure()` signature that silently drops the injected argument, which
+    # would leave `image_consumption` fully populated and this key absent. The key must be present
+    # and an INTEGER, because zero is a measurement and an absent key is not. This row is what keeps
+    # F1 from becoming the next built-but-not-routed instrument -- and the class it counts was
+    # undercounted 3 against 8 in the last wave precisely because nothing reported it separately.
+    "image_consumption": (PHOTO, "false_sensory_claims"),
+}
+
+#: F2 (Phase G, W0.3) -- fields that are legitimately None on the FIXTURE runs and must still have
+#: a writer. `leak_gate` is None on both fixtures because they were fired before the counters were
+#: wired to the turn artifact, and None there is the CORRECT answer -- an absent instrument and a
+#: gate that never fired are different findings. `test_field_writers` covers "nothing writes it";
+#: this records why a null here is not the failure the table above is looking for.
+NULL_ON_FIXTURES_BY_DESIGN = {
+    "leak_gate": "pre-dates the wiring; the wave-1 fire is the first run that can carry it",
 }
 
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
@@ -341,6 +365,13 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         "rule_31_arms_live": (
             {"colour": {"live": 4, "dark": 0}, "body": {"live": 0, "dark": 4}},
             "rule 3.1",
+        ),
+        # CD board #119. The card half of condition 5 is enforced and the spoken half is not, so
+        # a reader who sees only the card line concludes the condition is clean. This asserts the
+        # spoken count reaches the console on its own.
+        "spoken_false_ownership": (
+            ["T3: heavyweight tee, carpenter pants, service boots"],
+            "spoken ownership",
         ),
     }
 

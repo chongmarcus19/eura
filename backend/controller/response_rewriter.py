@@ -484,7 +484,17 @@ _THE_ASK_RE = re.compile(
     # OF THE FIVE A4 REPAIR TEMPLATES WERE INVISIBLE TO THIS PATTERN, one of them board-approved
     # copy. Anchored on the question mark so it stays the ASK family and not any sentence
     # containing "one more": "one more layer would help" is a suggestion, not a request to look.
-    r"|\bone\s+more(?:\s+\w+)?\s*\?",
+    r"|\bone\s+more(?:\s+\w+)?\s*\?"
+    # "Try the camera again?" — Marcus's NOT_CLOTHING_EMPTY line (board #116). THE GUARD WIDENED
+    # RATHER THAN THE COPY REWRITTEN, and that is the opposite of the choice made for the
+    # NOT_CLOTHING line one round earlier, on purpose: that wording was mine and cheap to change
+    # to something the guard already knew, this wording is FINAL COPY from Marcus and the guard
+    # is the thing that should move. Register 12 is about the two drifting apart, not about which
+    # one gives way.
+    #
+    # Anchored on the question mark for the same reason `one more?` is: "the camera again" inside
+    # a statement is not a request. "Try the camera again?" is.
+    r"|\b(?:try|check)\s+(?:the\s+)?camera\s+again\s*\?",
     re.I,
 )
 
@@ -2557,6 +2567,17 @@ _PERSONAL_ATTRIBUTE_PATTERNS = [
         re.I,
     ),
     re.compile(r"\byour\s+(?:colou?ring|complexion|skin\s*tone|undertone|skin)\b", re.I),
+    # B2 WIDENED (Phase G, board #112). The list was scoped to BODY and SKIN nouns, and Codex
+    # found the same claim shipping under a different one: "navy and grey aren't YOUR PALETTE".
+    # A palette is a colour-analysis fact about him -- it needs `has_color_analysis` exactly as
+    # `your complexion` does -- and it walked past a list that had never heard the word.
+    #
+    # CD's ruling is the general form: widen to ANY unsupported personal attribute or the same
+    # defect ships under a different noun. These are the appearance nouns a colour analysis
+    # licenses; taste nouns are deliberately NOT here, because what he LIKES is not a fact about
+    # his body and `taste_identity` already grounds it.
+    re.compile(r"\b(?:aren'?t|isn'?t|not|are|is)\s+your\s+(?:palette|colou?rs|season|tones?)\b", re.I),
+    re.compile(r"\byour\s+(?:palette|colou?r\s+season|best\s+colou?rs)\b", re.I),
     re.compile(r"\b(?:made|built|cut)\s+for\s+(?:you|your\s+\w+)\b", re.I),
     re.compile(r"\bflatters?\s+(?:you|your)\b", re.I),
     re.compile(r"\bagainst\s+your\s+(?:skin|colou?ring|complexion)\b", re.I),

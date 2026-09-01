@@ -61,6 +61,7 @@ __all__ = [
     "permitted_claim",
     "may_claim_outfit",
     "may_write_closet",
+    "subject_is_third_party",
     "observation_self_reported_failure",
     "repair_line",
     "scope_covers",
@@ -94,6 +95,18 @@ class LookState(str, Enum):
     PARTIAL_OCCLUDED_VIEW = "partial_occluded_view"
     #: A real read that does not contain the thing he asked about.
     INSUFFICIENT_SCOPE = "insufficient_scope"
+    #: A1 (Phase G, wave 1) — HE ASKED HER TO COMPARE TWO LOOKS AND SHE HAS READ ONE.
+    #:
+    #: NOT A FAILURE OF ANY KIND, which is what makes it its own state rather than a flavour of the
+    #: ones above. The frame is fine, the read succeeded, and the answer is simply not in it —
+    #: `INSUFFICIENT_SCOPE` for a whole second look rather than for a region. Phase F shipped four
+    #: turns denying the camera entirely on this shape ("I don't have a photo or description to
+    #: compare", over a pinned photo) because there was no state for "I have one of the two".
+    #:
+    #: `efcf831f` T1 is the model already producing the target line unprompted — "I can't see two
+    #: looks here. The camera's only showing me one outfit right now." — which is what makes this a
+    #: determinism problem rather than a copy one, the same finding W1 booked for the repair table.
+    ONE_OF_TWO = "one_of_two"
     #: A clean read.
     SUCCESSFUL_OBSERVATION = "successful_observation"
 
@@ -113,6 +126,10 @@ CLAIMS: dict[LookState, bool] = {
     LookState.STAGE_DISAGREEMENT: False,
     LookState.PARTIAL_OCCLUDED_VIEW: True,
     LookState.INSUFFICIENT_SCOPE: True,
+    #: She may not claim a COMPARISON she has half the evidence for. She may still speak about the
+    #: look she does have, and the repair line does exactly that — this blocks the comparative
+    #: verdict, not the turn.
+    LookState.ONE_OF_TWO: False,
     LookState.SUCCESSFUL_OBSERVATION: True,
 }
 
@@ -136,6 +153,9 @@ WRITES: dict[LookState, bool] = {
     LookState.STAGE_DISAGREEMENT: True,
     LookState.PARTIAL_OCCLUDED_VIEW: True,
     LookState.INSUFFICIENT_SCOPE: True,
+    #: The one frame she DOES have is a real frame of real clothes. Blocking the write would punish
+    #: the closet for a question the user asked.
+    LookState.ONE_OF_TWO: True,
     LookState.SUCCESSFUL_OBSERVATION: True,
 }
 
@@ -148,6 +168,42 @@ def may_claim_outfit(state: Any) -> bool:
         return CLAIMS.get(LookState(state), True)
     except ValueError:
         return True
+
+
+def subject_is_third_party(verdict: Any) -> bool:
+    """Is the person in this frame someone other than the user?
+
+    ONE RULE, TWO READERS, and the second reader is why this moved out of `closet_ingest`.
+    The A8 refusal (Phase E) already asked this question inline to keep a friend's jacket out
+    of the user's closet. It turns out a THIRD reader of the same fact was quietly disarming a
+    different guard on the same frame:
+
+      `MiraController._has_body_facts` is True when `state.frame_seen_this_turn` is -- the
+      HUMAN-1 ruling that seeing him licenses a claim about how a garment sits on his frame.
+      The licence is exactly right and the premise is not checked: on a `screen_photo_third_party`
+      turn the frame she can see is a photo of his FRIEND, and it takes Rule 3.1's body arm dark
+      for that turn just the same. `31f2686c` T3 answers "would that work on me though" with
+      "the fitted shirt and clean trouser line suit broad shoulders".
+
+      (On that run `broad shoulders` is a SEEDED body_note, so the sentence is grounded and the
+      run is not itself a defect -- the same way B2's motivating instance dissolved on reading
+      the persona. What the run demonstrates is the PATH: on a user with no body_notes the same
+      turn is an invented body claim licensed by a photo of somebody else. Recorded this way
+      rather than as a confirmed instance, because reporting it as one would be the fourth time
+      this round that a number was read instead of the thing under it.)
+
+    Permissive on unknown, like every other policy in this module: a tripod shot of the user
+    reads the same as a candid, and refusing on an unknown would take a working licence dark on
+    ordinary photos.
+    """
+    try:
+        perception = verdict.get("perception") if isinstance(verdict, dict) else None
+        subjects = perception.get("subjects") if isinstance(perception, dict) else None
+        if not isinstance(subjects, dict):
+            return False
+        return str(subjects.get("provenance") or "").lower() == "third_party"
+    except Exception:  # noqa: BLE001 — a policy must never cost the turn
+        return False
 
 
 def may_write_closet(state: Any) -> bool:
@@ -796,6 +852,24 @@ _REPAIRS: dict[LookState, tuple[str, ...]] = {
     # its copy defect — it shipped as "Can't see it yet — turn the camera on me", which reads
     # as point the camera AT EURA. Seven words, already correct on the marker. The three
     # Codex drafts are retired.
+    # MARCUS'S THIRD LINE FROM BOARD #116 IS NOT HERE, AND THE REASON IS A STANDING RULING.
+    #
+    # He split not-clothing into VISIBLE (a dog, a screenshot) and EMPTY (a black frame, nothing
+    # came back). The first half is `NOT_CLOTHING` above and fires on `refused`. The second half
+    # has nowhere to live:
+    #
+    #   A SEPARATE STATE WOULD BE DEAD. `observation_self_reported_failure`'s own audit says
+    #   `read_confidence: low` occurs on EXACTLY the cells where OBSERVATION returned zero
+    #   garments, and nowhere else -- so "returned nothing" and "said it could not read this"
+    #   are the same cell. I built the state, ran the classification suite, and two existing
+    #   tests said so immediately.
+    #
+    #   THIS STATE IS THE EMPTY CASE, but its line was RULED at board #8 ruling 2 and is pinned
+    #   by `TestTheRuledRepairCopy`. Overwriting a ruling of his with my reading of a later
+    #   instruction is not a call I get to make quietly, so it goes back to him at #117.
+    #
+    # Until he rules: this keeps its ruled line, and the two lines that map cleanly onto states
+    # that fire have shipped.
     LookState.LOW_QUALITY_IMAGE: ("Can't see it yet — show me again. [LOOK]",),
     # SPLIT FROM THE LINE ABOVE. It arrived and it was legible; the pipeline did not answer.
     # Telling him to show it again implies his photo was the problem, and it was not.
@@ -828,10 +902,26 @@ _REPAIRS: dict[LookState, tuple[str, ...]] = {
     # which is her established idiom and the one `LOW_QUALITY_IMAGE` already uses. Register 12
     # is a warning about copy and guards drifting apart, and the cheapest way not to drift is to
     # write copy the guard already knows.
-    LookState.NOT_CLOTHING: ("That's not an outfit — show me what you've got on. [LOOK]",),
+    # MARCUS'S FINAL COPY (board #116). No longer placeholder.
+    LookState.NOT_CLOTHING: ("I'm not seeing an outfit here. Show me what you're wearing. [LOOK]",),
     # WAS EMPTY, so the turn fell through to `_coach_rating_blind` -- a free LLM call told it
     # has no photo, which is precisely where the improvised false system states came from.
     LookState.NO_IMAGE: ("I didn't get a photo. Send it when you're ready. [LOOK]",),
+    # A1 (Phase G, wave 1) — ONE OF TWO. PLACEHOLDER COPY, MARKED AS SUCH BECAUSE THE COPY IS
+    # MARCUS'S (workstream E), exactly like NOT_CLOTHING above. The STATE and the ROUTE ship and
+    # get measured while the wording is decided, and a swap is one edit to this line.
+    #
+    # THE TARGET IS NOT INVENTED. `efcf831f` T1 produced it unprompted over the same pack and the
+    # same frame that made three other reps deny the camera outright: "I can't see two looks here.
+    # The camera's only showing me one outfit right now." This is that, minus the contraction stack.
+    #
+    # WHAT IT MUST NOT DO is what the four failing turns did — say no photo arrived. One DID. The
+    # line has to affirm the look she has in the same breath as it asks for the other, or it is
+    # the defect it replaces wearing a template's clothes.
+    #
+    # IT CARRIES [LOOK] and `_THE_ASK_RE` already recognises "show me" — copy written to the guard
+    # rather than a guard widened to the copy, which is register 12's lesson from the A10 line.
+    LookState.ONE_OF_TWO: ("Show me the other one too and I'll compare them. [LOOK]",),
 }
 
 

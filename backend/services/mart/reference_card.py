@@ -423,6 +423,13 @@ class Outcome:
     SHOP_OWNS_SURFACE = "shop_owns_surface"
     LOOK_FORBIDS_CLAIMS = "look_forbids_claims"
     USER_PHOTO_PRIMARY = "user_photo_primary"
+    #: B1 (Phase G, wave 1) -- THE SENTENCE SAID HE ALREADY OWNS ALL OF IT.
+    #:
+    #: Distinct from ALREADY_OWNED, which is PER GARMENT and resolved against his closet. This is
+    #: a claim about the WHOLE outfit, made in the sentence itself, and it is the one the closet
+    #: check cannot see: "nothing different from what you already wear" names no garment, so every
+    #: per-garment check passes and three buy-links ship under a sentence saying he owns them.
+    CLAIMED_ALL_OWNED = "claimed_all_owned"
     NO_GARMENT = "no_garment"
     INTERROGATIVE = "interrogative"
     RECAP = "recap"
@@ -540,9 +547,35 @@ _NOT_A_GARMENT_RE = re.compile(
     r"\b(?:lace|laces|shoelace|shoelaces|insole|insoles|inserts?|shoe\s+trees?|polish"
     r"|cleaner|cleaning\s+kit|care\s+kit|protector|spray|brush|deodoriser|deodorizer"
     r"|hanger|hangers|garment\s+bag|shoe\s+horn|replacement\s+\w+|refill|gift\s+card"
+    # C3 — the stationery and homeware a lifestyle brand's catalogue carries beside its clothes.
+    # `722d09b8` rendered a KATO PEN for `[CARD] jeans`. Phase E rendered laces for white
+    # sneakers, and `ac352162` a shoe brush. All three came from one catalogue path, and the
+    # answer is not a source blocklist -- it is that this filter has to know what it is looking at.
+    r"|pen|pens|pencil|notebook|journal|candle|mug|tote\s+bag\s+print|poster|print"
     r"|sticker|stickers|patch|patches|keychain|lanyard)\b",
     re.I,
 )
+
+
+def product_is_not_a_garment(title: str) -> bool:
+    """C3 — is this retrieved product a care item, an accessory or homeware rather than clothing?
+
+    APPLIED TO THE PRODUCT'S OWN TITLE, which is the half that was missing. The class already
+    existed and already listed `brush` and `polish`; it was only ever checked against the phrase
+    SHE said, never against what the catalogue returned. So "brown shoes" retrieved a shoe brush
+    and passed, because the phrase is a garment even when the product is not.
+
+    NORMALISED FIRST, because product titles are not sentences. The real one that shipped is
+    `1024x1024-PremiumBrush-Brown-1.jpg` -- hyphenated, camel-cased, no spaces -- and `\bbrush\b`
+    does not match inside `PremiumBrush`. Splitting on case transitions and punctuation is what
+    turns a filename into something a word-boundary pattern can read.
+    """
+    try:
+        t = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(title or ""))
+        t = re.sub(r"[^A-Za-z0-9]+", " ", t)
+        return bool(_NOT_A_GARMENT_RE.search(t))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def recent_user_text(user_input: str, conversation_history: list[dict] | None) -> str:
@@ -722,6 +755,24 @@ _SWAP_RE = re.compile(
 _CLAUSE_END = r"[^.!?:;\u2014\u2013]*"
 _CLAUSE_END_TIGHT = r"[^.!?:;,\u2014\u2013]*"
 
+#: C4 — CONTRASTIVE SUBSTITUTION, AND IT SCOPES BACKWARD.
+#:
+#: `722d09b8` T3 shipped `[CARD] jeans` under "just worn together INSTEAD OF DEFAULTING TO JEANS
+#: every time" -- a card illustrating the exact thing she told him to stop doing. Three reasons the
+#: existing classes missed it: `instead` is in no pattern (`_NEGATION_RE` is a closed verb list plus
+#: a closed adverbial list); `_POSTPOSED_NEGATION_RE` is auxiliary-anchored and `instead of` is a
+#: preposition; and both scope FORWARD from the negator while the garment sits after it here.
+#:
+#: So this is its own class rather than a word added to an existing one: a contrastive preposition
+#: whose OBJECT is the rejected garment. The object follows the preposition, so the span runs
+#: forward from `instead of` -- which is the opposite direction from `_NEGATION_RE` and the reason
+#: bolting it on would not have worked.
+_CONTRASTIVE_RE = re.compile(
+    r"\b(?:instead\s+of|rather\s+than|in\s+place\s+of|as\s+opposed\s+to|not\s+just)\s+" + _CLAUSE_END_TIGHT,
+    re.I,
+)
+
+
 _NEGATION_RE = re.compile(
     # verb + determiner. The determiner is required: without it "drop" matches inside
     # "drop-shoulder tee", which is a silhouette word and a real recommendation.
@@ -807,6 +858,21 @@ _TITLE_MENS = re.compile(r"\bm[ae]n(?:'|\u2019)?s\b", re.IGNORECASE)
 
 _MODIFIER_STOP = frozenset(
     {
+        # C3 — RELATIVE AND WH-WORDS STOP THE MODIFIER WALK.
+        #
+        # `ac352162` shipped a card titled "occasion where brown shoes" -- a fragment of her own
+        # sentence, "the one OCCASION WHERE BROWN SHOES actually beat black". The walk takes up to
+        # three tokens leftward from the head noun and stops only on punctuation and this set, and
+        # `where` was in neither, so it crossed a RELATIVE-CLAUSE BOUNDARY and swallowed the clause.
+        # A relative pronoun is a syntactic wall: nothing left of it modifies the noun right of it.
+        "where",
+        "when",
+        "which",
+        "who",
+        "whose",
+        "that",
+        "why",
+        "how",
         "a",
         "an",
         "the",
@@ -1140,6 +1206,24 @@ def _best_row(rows: list[dict], phrase: str, ctx: Any = None) -> dict | None:
     from services.mart.style_context import brand_taste_tags
 
     usable = [r for r in rows if isinstance(r, dict) and (r.get("image_url") or "").strip()]
+    # C3 — DROP CARE PRODUCTS, STATIONERY AND HOMEWARE BEFORE SCORING, not after.
+    #
+    # `query_local_products` filters on `canonical_category`, so a query for "brown shoes" returns
+    # everything a footwear brand's catalogue files under footwear -- INCLUDING ITS SHOE BRUSH.
+    # `ac352162` carded that brush, `722d09b8` carded a KATO PEN for `jeans`, and Phase E carded
+    # laces for white sneakers. Three instances, one shape.
+    #
+    # THE FIX IS NOT A SOURCE BLOCKLIST, and that is worth stating because the source was the
+    # obvious suspect: all three came from one catalogue path. But a lifestyle brand selling both a
+    # jacket and a candle is not a bad source -- the filter simply has to know what it is looking
+    # at. `_NOT_A_GARMENT_RE` already knew; it was only ever asked about HER phrase, never about
+    # what the catalogue returned.
+    #
+    # Filtered rather than rejected outright: dropping these leaves the real garments in the pool,
+    # where rejecting the whole lookup would card nothing at all.
+    _clothing = [r for r in usable if not product_is_not_a_garment(str(r.get("title") or ""))]
+    if _clothing:
+        usable = _clothing
     if not usable:
         return None
     tokens = [t.lower() for t in _WORD_RE.findall(phrase)][:-1]  # drop the head noun
@@ -1214,6 +1298,11 @@ def extract_garments(response_text: str) -> list[str]:
         for t in _token_span(m):
             suppressed.setdefault(t, "negated")
     for m in _POSTPOSED_NEGATION_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "negated")
+    # C4 — the contrastive class. Same outcome as a negation: she is telling him NOT to reach for
+    # this, so a card selling it argues with the sentence beside it.
+    for m in _CONTRASTIVE_RE.finditer(text):
         for t in _token_span(m):
             suppressed.setdefault(t, "negated")
     for m in _ATTRIBUTED_OWNERSHIP_RE.finditer(text):
@@ -1527,6 +1616,75 @@ def note_suppressed(outcome: str, reason: str = "") -> None:
     _log(outcome, reason)
 
 
+#: B1 -- A GLOBAL OWNERSHIP QUANTIFIER. A claim that the OUTFIT AS A WHOLE is already his.
+#:
+#: THE FIRST VERSION WAS A PHRASE LIST WEARING A RULE'S CLOTHES, AND THE FIRST LIVE FIRE PROVED IT.
+#: I built it from the three instances in the wave -- nothing different from what you already wear,
+#: same stuff you already own, you've got the pieces -- and one local run of `exploration` produced
+#: a FOURTH phrasing it could not see:
+#:
+#:     Heavyweight tee, carpenter pants, boots. EXACTLY WHAT YOU ALREADY OWN.
+#:     [CARD] heavyweight tee   [CARD] carpenter pants   carded cards=2
+#:
+#: Same defect, same turn shape, two buy-links, invisible. That is register entry 13 landing on my
+#: own work inside the round that booked it, and it was caught by FIRING rather than by testing --
+#: which is the tell Phase F named four times.
+#:
+#: SO THE RULE IS COMPOSITIONAL RATHER THAN ENUMERATED. A global ownership claim is a TOTALITY
+#: WORD standing next to an OWNERSHIP PREDICATE, in either order, within one clause:
+#:
+#:   TOTALITY    nothing / all / everything / same / exactly / just / only / the pieces / the whole
+#:   OWNERSHIP   you own / you have / you've got / you already wear / yours
+#:
+#: "Exactly what you already own" is `exactly` + `you already own`. "Same stuff you already own" is
+#: `same` + `you already own`. "You've got the pieces" is `the pieces` + `you've got`. One rule,
+#: four phrasings, and the fifth costs nothing.
+#:
+#: WHAT KEEPS IT NARROW is the totality word. "You've got a watch on already" has the ownership
+#: predicate and no totality, so it stays a per-garment observation and still cards -- which is the
+#: measurement that matters, because over-firing here suppresses legitimate commerce.
+_TOTALITY = (
+    r"(?:nothing|not\s+a\s+thing|all|everything|every\s+piece|same|exactly|just|only"
+    r"|the\s+pieces|the\s+whole\s+\w+|anything\s+else)"
+)
+_OWNERSHIP = (
+    r"(?:you\s+(?:already\s+)?(?:own|have|wear)|you(?:'ve|\s+have)\s+(?:already\s+)?got"
+    r"|(?:is|are|it'?s|they'?re)\s+(?:all\s+)?(?:already\s+)?yours"
+    r"|in\s+your\s+closet|in\s+your\s+rotation)"
+)
+
+#: EITHER ORDER, WITHIN ONE CLAUSE. The totality can lead ("nothing different from what you already
+#: wear") or trail ("you've got the pieces"), and a clause boundary between them means they are
+#: about different things.
+_CLAUSE = r"[^.!?;:,\u2014\u2013]{0,40}"
+_CLAIMS_ALL_OWNED_RE = re.compile(
+    rf"\b{_TOTALITY}\b{_CLAUSE}\b{_OWNERSHIP}\b" rf"|\b{_OWNERSHIP}\b{_CLAUSE}\b{_TOTALITY}\b",
+    re.I,
+)
+
+
+def claims_all_owned(response_text: str) -> bool:
+    """B1 — does this sentence assert the whole outfit is already his? Never raises.
+
+    Checked per SENTENCE so a global claim in one breath does not license cards in another, and an
+    interrogative is exempt outright: "is there any chance you have a belt?" carries the verb and
+    asserts nothing, and counting it punishes the thing she is supposed to do when she does not
+    know. That false-positive class is what took the phantom-ownership count to 23.
+    """
+    if not response_text or not isinstance(response_text, str):
+        return False
+    try:
+        for sentence in re.split(r"(?<=[.!?])\s+", response_text):
+            sentence = sentence.strip()
+            if not sentence or sentence.endswith("?"):
+                continue
+            if _CLAIMS_ALL_OWNED_RE.search(sentence):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 -- a gate check must never cost the turn
+        return False
+
+
 def _log(outcome: str, phrase: str, extra: str = "") -> None:
     logger.info("[REFCARD] outcome=%s phrase=%r%s", outcome, (phrase or "")[:60], extra)
     try:
@@ -1632,6 +1790,21 @@ async def resolve_reference_cards(
     # Gate first — every check here is pure text and costs nothing, so a reply that survives none
     # of them never touches the database.
     survivors: list[str] = []
+    # B1 (Phase G, wave 1) — SHE SAID HE ALREADY OWNS ALL OF IT. NO CARD MAY SHIP.
+    #
+    # Checked ONCE for the whole turn rather than per garment, because the claim is about the whole
+    # outfit and the per-garment checks below are structurally unable to see it: "nothing different
+    # from what you already wear" names no garment, so `is_verified_owned` is asked about
+    # `heavyweight tee` and answers no, correctly, and the card ships under a sentence saying he
+    # owns it. On `90602c49` T3 that produced ONE already_owned and THREE carded on one turn, with
+    # the contradiction printed in the gate's own log.
+    #
+    # THE GATE ALREADY HELD BOTH HALVES OF THIS AND NOTHING JOINED THEM. Family 3.
+    if claims_all_owned(response_text):
+        for phrase in garments:
+            _log(Outcome.CLAIMED_ALL_OWNED, phrase)
+        return []
+
     for phrase in garments:
         if _is_interrogative(response_text, phrase):
             _log(Outcome.INTERROGATIVE, phrase)

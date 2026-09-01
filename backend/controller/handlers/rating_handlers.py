@@ -873,12 +873,131 @@ def _phantom_recapture_repair(state, user_input: str) -> str:
 
         now = hashlib.md5(current).hexdigest() if current else None
         if now and now != claimed:
+            # A2 (Phase G, wave 1) — A DIFFERENT HASH IS NOT PROOF OF A NEWER FRAME. md5 gives
+            # IDENTITY, NOT SEQUENCE, so inequality alone cannot tell a new photo from an OLDER
+            # one arriving again, and a comparison turn is exactly where an older one comes back.
+            # `camera_frames_seen` is monotonic and `last_claimed_frame_seq` stamps it onto the
+            # claim, so the two together answer the question the hash cannot be asked.
+            #
+            # BOTH FIELDS MUST BE PRESENT TO OVERRULE THE HASH. On a session that predates the
+            # stamp `last_claimed_frame_seq` is None, and treating that as zero would call every
+            # follow-up stale. Absent counters fall back to the hash's answer, which is the
+            # behaviour this check has always had.
+            seq_now = getattr(state, "camera_frames_seen", None)
+            seq_claimed = getattr(state, "last_claimed_frame_seq", None)
+            if isinstance(seq_now, int) and isinstance(seq_claimed, int) and seq_now <= seq_claimed:
+                logger.info(
+                    "[LOOK_STATE] phantom_recapture | frame differs but no new frame arrived (seen=%s, claimed_at=%s)",
+                    seq_now,
+                    seq_claimed,
+                )
+                return "I'm still on the last shot — send me the new one? [LOOK]"
             return ""  # a genuinely new frame did arrive
         logger.info("[LOOK_STATE] phantom_recapture | he implied a new frame and none arrived")
         return "I'm still on the last shot — send me the new one? [LOOK]"
     except Exception:  # noqa: BLE001 — a capture check must never cost the turn
         logger.debug("[LOOK_STATE] phantom recapture check skipped", exc_info=True)
         return ""
+
+
+def _one_of_two_repair(state, user_input: str) -> str:
+    """A1 (Phase G, wave 1) — he asked her to compare two looks and she has read one.
+
+    THE SHAPE FOUR TURNS GOT WRONG IN PHASE F, in the most damaging possible way. `73729169` T1 and
+    `aaa049e8` T1 answered "I don't have a photo or description to compare" and "you didn't send
+    photos or describe them yet" OVER A PINNED PHOTO CARRYING FIVE NAMED GARMENTS AT HIGH
+    CONFIDENCE. The comparison was genuinely unanswerable and she reported it as a total absence of
+    evidence -- which is false, blames the user, and makes him re-send a photo that arrived.
+
+    `efcf831f` T1, same pack and same frame, said "I can't see two looks here. The camera's only
+    showing me one outfit right now." SAME INPUT, RIGHT ANSWER. Determinism, not copy.
+
+    REQUIRES BOTH SIGNALS. The question alone fires on the comparison packs' LAST turn, where two
+    photos have landed and the comparison is exactly what she should answer. The frame count alone
+    fires on every single-photo turn in the product. Only a comparison request over fewer than two
+    frames is this state.
+
+    Counts FRAMES SEEN rather than photos pinned: `camera_frames_seen` is what the session actually
+    received, and a pack's intent to send two is not evidence that two arrived. Never raises.
+    """
+    try:
+        from controller.coaching_keywords import asks_to_compare_two_looks
+        from controller.look_state import LookState, repair_line
+
+        if not asks_to_compare_two_looks(user_input):
+            return ""
+        seen = getattr(state, "camera_frames_seen", None)
+        if not isinstance(seen, int) or seen >= 2:
+            # UNKNOWN COUNTS DO NOT REPAIR. A missing counter is not evidence that she has one
+            # look, and refusing a comparison she could answer is the worse of the two errors --
+            # the direction `scope_covers` chose, for the same reason.
+            return ""
+        if seen < 1:
+            # No frame at all is NO_IMAGE's case and `_look_repair` already owns it. Saying "I've
+            # got one look" when she has none would be this defect inverted.
+            return ""
+        logger.info("[LOOK_STATE] one_of_two | comparison asked over %s frame(s)", seen)
+        return repair_line(LookState.ONE_OF_TWO)
+    except Exception:  # noqa: BLE001 — a repair check must never cost the turn
+        logger.debug("[LOOK_STATE] one-of-two check skipped", exc_info=True)
+        return ""
+
+
+def camera_state_repair(state, user_input: str) -> str:
+    """THE CAMERA-STATE LINE FOR THIS TURN, or "" when none is owed. A1/A3, Phase G wave 1.
+
+    THE THREE CHECKS BELOW ALREADY EXISTED AND HAD ONE CALLER BETWEEN THEM: the expression inside
+    `_narrate_rating_coaching`, reachable only from `_rate_or_analyze_outfit`. This is that same
+    expression, named, so a second caller does not become a second copy.
+
+    WHICH TURNS ACTUALLY REACH IT, READ FROM THE ARTIFACTS RATHER THAN INFERRED FROM THE INTENT
+    NAMES -- and this corrected my own plan, which had guessed `general_chat` for all of them:
+
+        does this go with the jeans i wore yesterday   check_compatibility
+        here, better light                            fashion_question
+        still nothing?                                fashion_question
+        my friend sent me this                        fashion_question
+        which has the better fit                      fashion_question
+        can you not see it                            unclear
+        let me try the other one                      suggest_improvements
+
+    NOT ONE of them is `general_chat`. Routing this to `_handle_general_chat`, which is what I
+    planned, would have fixed nothing and passed its own tests -- the exact placement error family
+    that produced four instances in Phase F, caught this time by reading which turns arrive rather
+    than by firing.
+
+    `_phantom_recapture_repair` is the sharpest case. Phase E shipped the correct line for it,
+    `test_phantom_recapture` asserts it fires on the literal string "here, better light", and that
+    test passes by calling the function directly. The function has ONE caller, and the turn it was
+    written for classifies as `fashion_question` and never reaches it. A green unit test on a
+    function the target turn never calls: register entry 20.
+
+    Order is most-certain-first and is the order the original expression used. Never raises.
+    """
+    # HE ANSWERED THE QUESTION THE REPAIR ASKED. Checked HERE rather than at the call sites, and
+    # that placement is the point: gating the dispatch seam alone left TWO other callers stalling.
+    # `photo_single_item` answers "I'm in black jeans and a grey tee" with "I can see this, but not
+    # the tee" -- via `_scope_repair` on the rating path, which the dispatch seam exempts by design.
+    # One implementation, every caller. Board #49: user_supplied outranks.
+    try:
+        from controller.coaching_keywords import supplied_the_outfit
+
+        if supplied_the_outfit(user_input):
+            logger.info("[LOOK_STATE] repair suppressed — he described the outfit in words")
+            return ""
+    except Exception:  # noqa: BLE001 — a repair check must never cost the turn
+        pass
+
+    return (
+        _look_repair(state)
+        or _phantom_recapture_repair(state, user_input)
+        # ORDERED ABOVE `_scope_repair` AND BELOW THE TWO FAILURE CHECKS. A read that failed
+        # outright is a stronger fact than a comparison she is one look short of; and a missing
+        # SECOND LOOK is more specific than a missing region, so it must be offered before
+        # `_scope_repair` can generalise it into "show me the whole fit".
+        or _one_of_two_repair(state, user_input)
+        or _scope_repair(state, user_input)
+    )
 
 
 def _scope_repair(state, user_input: str) -> str:
@@ -1017,12 +1136,47 @@ class RatingHandlersMixin:
 
     #: B1 (Phase F, W2.6) — the scoring call. Small, constrained, and deliberately NOT the
     #: coaching call: it returns a number and nothing else.
+    #: D1 — SCORED OFF THE READ, NOT OFF HER PROSE, and this is the whole fix.
+    #:
+    #: The first version handed the scorer only "the coach's own assessment of it" and then
+    #: defined 7-8 as "a good outfit that works". Her assessment is warm by design -- that is the
+    #: product -- so the scorer was being asked to grade a compliment against a band labelled
+    #: good. EIGHT OUT OF TEN WAS NOT A MODEL FAILURE; IT WAS THE ARITHMETIC OF THE DESIGN, and
+    #: it is why the constant held even on third-party packs (416054b3 x3).
+    #:
+    #: So the garments come first and her prose comes last, explicitly labelled as encouraging
+    #: rather than as evidence. The reason is asked for BEFORE the number: a number produced
+    #: after naming the weakest element is a number about that element, and one produced first
+    #: is a number the reason is then written to justify.
+    #:
+    #: MEASURED against the real model, both prompts, same three reads, temperature 0:
+    #:
+    #:   minimal   (overcoat / merino / wool trousers / derbies)        OLD 8   NEW 7
+    #:   moderate  (blazer / graphic tee / joggers / running sneakers)  OLD 8   NEW 4
+    #:   serious   (short-sleeved suit jacket / flannel / sweatpants /
+    #:              slides with socks)                                  OLD 8   NEW 3
+    #:
+    #: The old prompt reproduced the constant exactly, on outfits three grades apart, because it
+    #: never saw them. The new one orders them correctly and its reasons name things that are in
+    #: the READ -- "joggers clash with blazer's formality" -- rather than in her prose.
     _SCORE_PROMPT = (
-        "You are scoring an outfit out of ten for a style coach. Here is the coach's own "
-        "assessment of it:\n\n{assessment}\n\nReply with ONE INTEGER from 1 to 10 and "
-        "nothing else. 7-8 is a good outfit that works. 9-10 is exceptional. 5-6 has a real "
-        "problem. Below 5 is broken. No words, no punctuation, just the number."
+        "You are scoring an outfit out of ten. Score THE OUTFIT, from the visual read below.\n\n"
+        "WHAT IS ACTUALLY IN THE PHOTO:\n{read}\n\n"
+        "The coach's spoken note, for context only:\n{assessment}\n\n"
+        "The coach is warm and encouraging by design. HER TONE IS NOT EVIDENCE OF QUALITY -- she "
+        "says something positive about every outfit, including weak ones. Grade the clothes.\n\n"
+        "Most real outfits are ordinary. 9-10 is exceptional and rare. 7-8 works and has nothing "
+        "wrong with it. 5-6 has a real problem you could name. Below 5 is broken.\n\n"
+        "Answer on ONE line in exactly this form, nothing else:\n"
+        "REASON: <the single weakest thing about it, six words or fewer>\n"
+        "SCORE: <one integer 1-10>"
     )
+
+    #: What the scorer is shown when there is no read -- a text-only rating request. Naming the
+    #: absence beats silently interpolating an empty string, which would leave the prompt asserting
+    #: a photo section with nothing under it and hand the model back exactly the prose-only
+    #: question this change exists to stop asking.
+    _NO_READ = "(no photo — you are scoring from the coach's description alone)"
 
     #: The first integer 1-10 in the reply. NO `response_format`, and that is not a style
     #: choice: `PersonaClient` raises NotImplementedError for it on the anthropic provider,
@@ -1031,7 +1185,38 @@ class RatingHandlersMixin:
     #: DEBUG level, and the wave came back 0/3 with nothing in the log -- a silent failure
     #: indistinguishable from the defect it was meant to fix. Constraining a one-token answer
     #: in the prompt and parsing leniently needs no provider feature at all.
-    _SCORE_RE = re.compile(r"\b(10|[1-9])\b")
+    _SCORE_RE = re.compile(r"SCORE:\s*\b(10|[1-9])\b", re.I)
+    #: Lenient fallback: a bare number is still a usable answer and refusing it would trade a
+    #: shipped score for a format preference. Only consulted when the labelled form is absent.
+    _SCORE_RE_LOOSE = re.compile(r"\b(10|[1-9])\b")
+    _REASON_RE = re.compile(r"REASON:\s*(.+)", re.I)
+
+    def _score_read_block(self) -> str:
+        """The garments the read actually named, for the scorer. Never raises.
+
+        Deliberately just the garments and the framing note: the scorer's job is to grade what is
+        in the photo, and handing it the reasoner's own prose judgment would reintroduce the
+        problem this replaced -- a score computed from someone else's opinion of the outfit.
+        """
+        try:
+            verdict = getattr(self.state, "get_verdict", lambda: None)()
+            perception = verdict.get("perception") if isinstance(verdict, dict) else None
+            garments = (perception or {}).get("garments") or []
+            named = [
+                str(g.get("description") or "").strip()
+                for g in garments
+                if isinstance(g, dict) and str(g.get("description") or "").strip()
+            ]
+            if not named:
+                return self._NO_READ
+            framing = (perception or {}).get("framing") or {}
+            occluded = framing.get("occluded") if isinstance(framing, dict) else None
+            block = "\n".join(f"- {n}" for n in named[:8])
+            if occluded:
+                block += f"\n(not visible in the frame: {', '.join(str(o) for o in occluded[:4])})"
+            return block
+        except Exception:  # noqa: BLE001 — never cost the turn
+            return self._NO_READ
 
     async def _render_score_if_asked(self, result: dict, user_input: str) -> dict:
         """B1 — HE ASKED FOR A NUMBER, SO GIVE HIM ONE. Never raises.
@@ -1065,16 +1250,28 @@ class RatingHandlersMixin:
             return result
         try:
             scored = await self.persona_llm.analyze_with_text_async(
-                self._SCORE_PROMPT.format(assessment=text[:1200]),
-                max_tokens=8,
+                self._SCORE_PROMPT.format(
+                    read=self._score_read_block(),
+                    assessment=text[:1200],
+                ),
+                max_tokens=40,
                 temperature=0.0,
             )
             raw = str((scored or {}).get("response") or "")
-            match = self._SCORE_RE.search(raw)
+            match = self._SCORE_RE.search(raw) or self._SCORE_RE_LOOSE.search(raw)
             if not match:
                 logger.warning("[B1] scoring call returned no usable number: %r", raw[:80])
                 return result
             score = int(match.group(1))
+            # THE REASON IS NOT SPOKEN, and that is a deliberate narrowing of what the plan asked
+            # for. Her prose already reasons; prepending a second reason would ship the same
+            # judgment twice in two voices, and the wording would be copy rather than a fix. What
+            # the reason is FOR is grounding the number -- asked before the score so the score is
+            # about the thing it names -- and logging it is what makes a suspicious score
+            # auditable after the fact instead of a bare digit nobody can argue with.
+            _reason = self._REASON_RE.search(raw)
+            if _reason:
+                logger.info("[B1] score %s because: %s", score, _reason.group(1).strip()[:80])
             line = render_score(score, following=text)
             if not line:
                 logger.warning("[B1] score %s is out of range, shipping unchanged", score)
@@ -2275,11 +2472,11 @@ class RatingHandlersMixin:
             # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
             # silence is a worse failure than a wrong answer, and on voice there is a next
             # beat to recover on only if she asks for one.
-            _repair = (
-                _look_repair(self.state)
-                or _phantom_recapture_repair(self.state, user_input)
-                or _scope_repair(self.state, user_input)
-            )
+            # ONE IMPLEMENTATION, TWO CALLERS (Phase G, wave 1). This was the only place the
+            # three checks ran, and the dispatch seam now runs them too for every intent that does
+            # not arrive here. Extracted rather than duplicated: a second copy of a precedence
+            # order is a second copy that drifts, and this file has already watched that happen.
+            _repair = camera_state_repair(self.state, user_input)
             if _repair:
                 logger.info("[LOOK_STATE] repair spoken | state=%s", getattr(self.state, "look_state", None))
                 _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
@@ -2305,7 +2502,24 @@ class RatingHandlersMixin:
                 # mean the same thing to the user: there is no considered read to voice this turn.
                 logger.info("[REASONER_DIVERGENCE] no voiceable verdict | frame_ok=%s", _frame_ok)
                 _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
-                return self._rating_narration_fallback(base_response)
+                # HE DESCRIBED THE OUTFIT, SO THERE IS SOMETHING TO COACH FROM. `fork_read_failed`
+                # T3 answered "it's navy chinos, a white oxford and brown loafers" with "my read
+                # didn't come together" -- a template, on a turn carrying everything she needed.
+                # Phase F's ea57a3c8 T3 coached a real read off exactly that narration and I cited
+                # it as proof the machinery exists; it did not fire once in the closing wave.
+                #
+                # `_coach_rating_blind` is the path built for coaching from a description, and it
+                # is what the repair was ASKING him to produce. Routing here rather than suppressing
+                # downstream, because the fallback's return is terminal.
+                try:
+                    from controller.coaching_keywords import supplied_the_outfit
+
+                    if supplied_the_outfit(user_input or ""):
+                        logger.info("[REASONER_DIVERGENCE] he described it — coaching from his words")
+                        return (await self._coach_rating_blind(user_input, analysis_mode))["response"]
+                except Exception:  # noqa: BLE001 — never cost the turn
+                    logger.debug("blind-coach reroute skipped", exc_info=True)
+                return self._rating_narration_fallback(base_response, user_input)
 
             user_msg = _fork_msg
             self._last_narration_used_fork = True
@@ -2315,6 +2529,11 @@ class RatingHandlersMixin:
             # pixels". Only a turn that actually voices a verdict-derived claim gets here.
             try:
                 self.state.last_claimed_frame_hash = self._frame_hash()
+                # A2 (Phase G, wave 1) — AND WHICH FRAME IN ORDER. Stamped in the same breath as
+                # the hash because the two answer different questions about the same moment: the
+                # hash says WHICH pixels, the sequence says HOW MANY frames had arrived by then.
+                # A comparison claim needs the second, and md5 cannot supply it.
+                self.state.last_claimed_frame_seq = getattr(self.state, "camera_frames_seen", None)
             except Exception:  # noqa: BLE001 — a stamp must never cost the turn
                 pass
             # SHE IS ABOUT TO SAY IT — record which photo's read, and where in the session (board #3
@@ -2362,7 +2581,7 @@ class RatingHandlersMixin:
                 # it alone would mark True on exactly the turns where the user heard "give me
                 # another second on that one". The fallback is an honest False.
                 _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
-                return self._rating_narration_fallback(base_response)
+                return self._rating_narration_fallback(base_response, user_input)
             # SPOKEN. The ONE mark point, and it is here rather than in _narrate_from_fork_verdict
             # (#617 finding 1): the fork branch lives in THIS function, and THREE call sites reach
             # it — _narrate_from_stashed_rating, _narrate_from_fork_verdict and the main
@@ -2375,9 +2594,9 @@ class RatingHandlersMixin:
             return narrated
         except Exception as e:
             logger.warning(f"Rating coaching narration failed, using template fallback: {e}")
-            return self._rating_narration_fallback(base_response)
+            return self._rating_narration_fallback(base_response, user_input)
 
-    def _rating_narration_fallback(self, base_response: str) -> str:
+    def _rating_narration_fallback(self, base_response: str, user_input: str = "") -> str:
         """Y3 (fable review, board #497): what she says when the narration call itself fails.
 
         `base_response` is format_rating_response over the PROD scorer's result, and on a rate_outfit
@@ -2399,6 +2618,15 @@ class RatingHandlersMixin:
         #
         # base_response stays on the signature: it is still passed by three call sites and still
         # rendered upstream, and removing it belongs with the scorer in PR #2, not here.
+        # NOTE FOR THE NEXT PERSON, BECAUSE I TRIED THE WRONG FIX FIRST. Suppressing here by
+        # returning "" does NOT hand the turn back to a coaching path -- this is a TERMINAL return,
+        # so the empty string reaches the rewrite chain's empty-turn floor and ships "I didn't
+        # catch that, say it again?" That is worse than the line it replaced: he described his
+        # outfit and she asked him to repeat himself.
+        #
+        # The suppression belongs UPSTREAM, where the turn can still be routed to
+        # `_coach_rating_blind` -- the path built for exactly this, coaching from a description.
+        # See the `supplied_the_outfit` branch at the no-voiceable-verdict return.
         if getattr(self, "modality", "voice") == "text":
             return FORK_READ_FAILED_LINE
         return "Give me another second on that one — my read didn't come together."

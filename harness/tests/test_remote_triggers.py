@@ -410,3 +410,82 @@ def test_scripted_persona_default_is_unchanged():
 
     first = asyncio.run(_ScriptedVLLM().generate([]))
     assert "first date, wine bar" in first
+
+
+class TestTheManifestSentinel:
+    """F5 (Phase G, W0.6) — the box did not stop itself, and the reason is not the watchdog.
+
+    `keep_up=False` clears `/tmp/.harness_keep_up` as the first thing that run does ON THE BOX. It
+    rides on the last run of a manifest. In the Phase F wave that run was `nonfashion_black_frame`,
+    which `run_coach` refused in its own pre-flight before any ssh — so the clear never ran, the
+    marker from the previous `keep_up=True` run survived, and the box idled until it was stopped by
+    hand. The shutdown was hung on a run that could fail, in the one place that skips the clear.
+
+    `release_box` takes no arguments, so there is nothing about it to refuse.
+    """
+
+    def test_release_box_is_exposed_as_a_tool(self):
+        from harness.remote_mcp import server as srv
+
+        assert hasattr(srv, "release_box"), "the manifest sentinel is not exposed"
+
+    def test_it_takes_no_arguments_which_is_the_whole_point(self):
+        import inspect
+
+        from harness.remote_mcp import server as srv
+
+        fn = getattr(srv.release_box, "fn", srv.release_box)
+        params = [p for p in inspect.signature(fn).parameters]
+        assert params == [], (
+            f"release_box takes {params} — every argument is a way for the last run of a wave to "
+            "be refused before it reaches the box, which is the defect it exists to remove"
+        )
+
+    def test_it_clears_the_marker_the_watchdog_reads(self):
+        import inspect
+
+        from harness.auto_shutdown import KEEP_UP_MARKER
+        from harness.remote_mcp import ssh_runner
+
+        src = inspect.getsource(ssh_runner.release_box)
+        assert str(KEEP_UP_MARKER) in src, (
+            "release_box does not clear the path auto_shutdown actually reads — two names for one "
+            "marker is how this silently stops working"
+        )
+
+    def test_it_reads_the_shape_run_ssh_actually_returns(self):
+        """IT SHIPPED BROKEN AND THE SUITE WAS GREEN. `run_ssh` returns a STRING; `release_box`
+        called `.get()` on it. Every test above asserts the tool's SHAPE — no arguments, right
+        path, missing host handled — and none of them execute the ssh branch, so the bug survived
+        to its FIRST REAL FIRING: the sentinel at the end of a 56-run wave raised
+        AttributeError and left the box holding its keep-up marker. F5 reproduced the failure
+        F5 exists to prevent.
+
+        This drives the real code path with both return shapes, so neither can break it again.
+        """
+        from unittest import mock
+
+        from harness.remote_mcp import ssh_runner
+
+        for shape in ("released\n", {"rc": 0, "stdout": "released\n"}):
+            with mock.patch.object(ssh_runner, "run_ssh", return_value=shape):
+                out = ssh_runner.release_box(object(), "host")
+            assert out["released"] is True, (
+                f"the sentinel cannot read {type(shape).__name__}"
+            )
+
+        with mock.patch.object(ssh_runner, "run_ssh", return_value="permission denied"):
+            assert ssh_runner.release_box(object(), "host")["released"] is False
+
+    def test_no_running_instance_is_released_not_failed(self):
+        """No box means no bill, which is the state this reaches. Reporting it as an error would
+        have a caller retry a manifest tail that is already done."""
+        from unittest import mock
+
+        from harness.remote_mcp import server as srv
+
+        fn = getattr(srv.release_box, "fn", srv.release_box)
+        with mock.patch.object(srv.ec2_lifecycle, "resolve_host", return_value=None):
+            out = fn()
+        assert out.get("released") is True
+        assert not out.get("error")

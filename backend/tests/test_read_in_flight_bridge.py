@@ -102,10 +102,17 @@ class TestTheBridgeIsReachedWithoutCameraActive:
         from controller import mira_controller
 
         src = inspect.getsource(mira_controller)
-        i = src.index("_evidence_is_pending()\n                )")
-        window = src[max(0, i - 900) : i]
+        # PINNED ON THE PROPERTY, NOT THE SYNTAX -- AND THIS IS THE THIRD TEST THIS ROUND TO NEED
+        # THAT CORRECTION. It used to index on the literal "_evidence_is_pending()\n                )"
+        # and went red the moment a fourth condition joined the predicate. What it protects is that
+        # the guard is assembled BEFORE dispatch out of the frame-state and the intent set; the
+        # exact spelling of the conjunction is not the property.
+        i = src.index("_pending_read = (")
+        window = src[i : i + 900]
         assert "_READ_DEPENDENT_INTENTS" in window
         assert 'self.modality != "text"' in window
+        assert "_evidence_is_pending()" in window
+        assert src.index("_pending_read = (") < src.index("handlers.get(intent")
 
     def test_check_compatibility_is_read_dependent(self):
         """The intent that broke the first attempt. It is NOT in `_RATING_FLOW_INTENTS`, which

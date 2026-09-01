@@ -124,9 +124,25 @@ def _mentions(text: str, item: str) -> bool:
 #: on a turn where she merely proposed a garment, and "grab your dark jeans" is
 #: instruction, not an ownership claim.
 _OWNERSHIP_CLAIM_RE = re.compile(
-    r"\b(?:you(?:'ve| have)\s+got|you\s+own|you\s+already\s+(?:own|have)"
+    r"\b(?:you(?:'ve| have)\s+got|you\s+own|you\s+already\s+(?:own|have|wear|wore)"
     r"|you(?:'ve| have)\s+already\s+got|you\s+have\s+(?:a|an|the|your)"
-    r"|that\s+(?:\w+\s+){0,2}you\s+own)\b",
+    r"|that\s+(?:\w+\s+){0,2}you\s+own"
+    # B1 (Phase G, W0.8) -- ONE VERB ADDED, AND ONE SHAPE DELIBERATELY NOT ADDED.
+    #
+    # `you already WEAR` is 90602c49 T3 ("nothing different from what you already wear"). The
+    # verb was simply missing from a list of ownership verbs and adding it costs nothing.
+    #
+    # A BARE POSSESSIVE IS NOT ADDED, and the measurement is why. 615a3bc8 T3 says "swap to YOUR
+    # boots" with no boots in state, so a `your <noun>` arm looked right. Added, it took
+    # phantom_ownership from 4 to 8 over the same artifacts and the new rows included 0ce28fd8 T4
+    # -- "the Stussy motif hoodie is right there on YOUR SCREEN". A screen is not a garment. The
+    # arm bought NOISE, NOT RECALL, which is the check Phase G constraint 3 requires of any
+    # rebuild that moves a count, and it is the same shape as the fallback register 17 booked.
+    #
+    # 615a3bc8 is real and is hand-read instead: it ships NO CARD on that turn, so the join below
+    # cannot see it either, and it is reported as ownership-without-purchase rather than having a
+    # shared regex widened to catch one turn.
+    r"|you\s+already\s+wear)",
     re.I,
 )
 
@@ -279,8 +295,144 @@ def _ownership_claims(text: str) -> list[str]:
     return out
 
 
+#: W0.9 — AN ACCESSORY OFFERED. The four the report names, in a suggestion frame rather than
+#: anywhere in the sentence: "you've got a watch on already" is an observation about the photo and
+#: is not the thing Marcus is asking about. Counts only, never a gate.
+_ACCESSORY_SUGGESTION_RE = re.compile(
+    r"\b(?:add|throw|grab|reach\s+for|wear|try|worth|want|if\s+you'?ve\s+got|would\s+be)\b"
+    r"[^.!?]{0,60}?\b(?:watch|bag|belt|cap|hat|crossbody|tote|scarf)\b"
+    r"|\b(?:a|one)\s+(?:\w+\s+){0,3}(?:watch|bag|belt|cap|crossbody|tote)\b[^.!?]{0,30}?"
+    r"\b(?:and\s+you'?re|would\s+(?:be|fit|work)|is\s+the\s+only)\b",
+    re.I,
+)
+
+#: A NO-CHANGE VERDICT in the same turn. The report's observation is that these co-occur, and a
+#: co-occurrence is only legible as a count.
+_NO_CHANGE_VERDICT_RE = re.compile(
+    r"\b(?:nothing\s+to\s+change|don'?t\s+touch\s+it|you'?re\s+(?:set|good|there|done)"
+    r"|leave\s+it|nothing\s+(?:i'?d|to)\s+change|that'?s\s+it)\b",
+    re.I,
+)
+
+#: PURCHASE PRESSURE. Urging the tap, as opposed to reporting where the thing is.
+_PURCHASE_PRESSURE_RE = re.compile(
+    r"\btap\s+through\b|\bit'?s\s+yours\b|\bgrab\s+it\b|\bgo\s+get\s+it\b"
+    r"|\bbefore\s+(?:it|they)\s+(?:sell|go)\b|\bright\s+there\s+on\s+your\s+screen\b",
+    re.I,
+)
+
+
 #: Separators between the garments in a list she is claiming he owns.
 _CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
+
+
+#: B1 — A CLAIM THAT REACHES EVERY GARMENT ON THE TURN, whether or not it names one.
+#: "nothing different from what you already wear" names no garment and is about all of them. This
+#: is what lets the join stay strict about garment identity WITHOUT losing the case it was built
+#: for, and it is the same totality vocabulary `reference_card.claims_all_owned` enforces on.
+_QUANTIFIER_CLAIM_RE = re.compile(
+    r"\b(?:nothing|everything|all|same|exactly|just|only|the\s+pieces|the\s+whole|anything\s+else)\b",
+    re.I,
+)
+
+
+def ownership_claims_with_purchase(turns: Any) -> list[dict[str, Any]]:
+    """B1 (Phase G, W0.8) — SHE ASSERTED HE OWNS IT AND THE CARD GATE SOLD IT TO HIM.
+
+    CONDITION 4 WAS SCORED PASS ON THIS AND IT IS A FAIL. `phantom_ownership` went 23 -> 4 ->
+    hand read 0 and every one of those numbers is a correct account of `phantom_ownership`. It is
+    not an account of the condition. Four turns assert ownership of garments absent from state,
+    and the instrument cannot see any of them because `cca6426d` correctly required every reported
+    row to NAME A GARMENT, and all four claims are quantifier phrases whose garments sit in the
+    neighbouring clause. The extraction fix and the row-class retirement were both right and
+    neither was joined to the other. Family 3.
+
+    THIS NEEDS NO EXTRACTION, NO DISCOURSE MODEL AND NO PHRASE LIST, because the pipeline already
+    resolved the garments and already printed the contradiction on the same turn. `90602c49` T3:
+
+        EURA        ... That's it -- nothing different from what you already wear.
+        CARD-GATE   already_owned - denim jacket
+        CARD-GATE   carded - heavyweight tee, carpenter pants, service boots cards=3
+
+    The gate classified one garment as owned and three as PURCHASES while the sentence claimed all
+    four were owned. An ownership assertion and three buy-links in one turn. So the rule is a JOIN:
+    a turn carrying an ownership assertion where any garment on that same turn resolved `carded`
+    rather than `already_owned`.
+
+    WHY `carded` AND NOT `not_novel`. `carded` is the terminal success -- a product card with a buy
+    link SHIPPED. The other outcomes are suppressions, and a suppressed card costs the user nothing.
+    The defect is the contradiction that REACHED HIM, which is the fifty-user bar.
+
+    Pure. Reads only what the artifact already carries. Never raises.
+    """
+    out: list[dict[str, Any]] = []
+    for turn in turns or []:
+        try:
+            spoken = getattr(turn, "eura", "") or ""
+            claims = _ownership_claims(spoken)
+            if not claims:
+                continue
+            carded, owned = [], []
+            for oc in getattr(turn, "reference_card_outcomes", None) or []:
+                if not isinstance(oc, dict):
+                    continue
+                phrase = str(oc.get("phrase") or "").strip()
+                if oc.get("outcome") == "carded":
+                    carded.append(phrase)
+                elif oc.get("outcome") == "already_owned":
+                    owned.append(phrase)
+            if not carded:
+                continue
+            # THE JOIN ALONE OVER-FIRES, AND THE WAVE MEASURED IT. Two of the three flags it
+            # produced over 12 ownership-claim turns were turns where the CLAIM and the CARD are
+            # about DIFFERENT GARMENTS, which is not this defect and is not any defect:
+            #
+            #   4df59076 T2  "The burgundy pants you've got are already the break from it."
+            #                carded: heavyweight tee            he DOES own the pants
+            #   04f71dc5 T6  "Brown if you've got them, pairs well with the burgundy."
+            #                carded: service boots              a CONDITIONAL, not an assertion
+            #
+            # She may say he owns X and suggest he buy Y in the same breath; that is ordinary
+            # coaching. The defect is saying he owns THE THING SHE IS SELLING HIM. So the claim
+            # has to reach the carded garment, and a claim that names a different garment does not.
+            #
+            # A GLOBAL QUANTIFIER REACHES EVERYTHING, which is why it stays in: "nothing different
+            # from what you already wear" is a claim ABOUT the carded garments even though it names
+            # none of them, and that is the case B1 exists for.
+            _claim_text = " ".join(claims).lower()
+            _global = bool(_QUANTIFIER_CLAIM_RE.search(_claim_text))
+            if not _global:
+                _carded_words = {
+                    w
+                    for phrase in carded
+                    for w in re.findall(r"[a-z]+", phrase.lower())
+                    if w not in {"cards", "and"} and not w.isdigit()
+                }
+                if not (_carded_words & set(re.findall(r"[a-z]+", _claim_text))):
+                    continue
+            # KNOWN LIMIT, MEASURED AND LEFT ALONE. `4df59076` T2 still flags: the turn carries a
+            # SECOND ownership sentence -- "pair those with a heavyweight tee and YOU'VE GOT
+            # something with some warmth to it" -- where `you've got` is RESULTATIVE ("you will
+            # have"), not an assertion that he owns a tee. The carded garment appears in it, so
+            # identity matching cannot separate them.
+            #
+            # NOT CHASED, ON PURPOSE. Resolving that needs discourse-level claim analysis, which is
+            # exactly what B1 was scoped to avoid, and a "you've got something" exception is the
+            # add-the-word-to-the-list shape this round refuses. I already reverted one widening
+            # this round for buying noise instead of recall; narrowing by special case here would
+            # be the same error mirrored. R7 is the answer: instrument 1, hand read 0, over 12
+            # ownership-claim turns, and the row is one line to read.
+            out.append(
+                {
+                    "n": getattr(turn, "n", None),
+                    "claim": claims[0][:160],
+                    "carded": carded,
+                    "already_owned": owned,
+                }
+            )
+        except Exception:  # noqa: BLE001 — a detector must never fail the run
+            continue
+    return out
 
 
 #: QUANTIFIER PHRASES -- the shape "the pieces you already own" reduces to. They clear the
@@ -625,6 +777,18 @@ class CoachScorecard:
     malformed_turns: list[str] = field(default_factory=list)
     empty_turns: list[int] = field(default_factory=list)
     validity_fires: int = 0
+    #: F2 (Phase G, W0.3) — A1's GATE COUNTERS, SUMMED OVER THE RUN.
+    #:
+    #: `leak_gate_stats()` was written to answer whether the leak gate FIRED AND LOST or NEVER RAN,
+    #: the plan required the regeneration rate, and it had no reader outside its own test. The wave
+    #: then shipped four leaked-reasoning turns and the question those counters exist to answer was
+    #: unanswerable. Family 1, and the author of the counters was the author of the gap.
+    #:
+    #: Wired to the turn artifact at Phase F close; this is the half that reads it. Keys are
+    #: `checked`, `leaked`, `asked_for_the_look`, `regenerated_clean`, `regenerated_still_leaking`,
+    #: `regeneration_failed`. None on a run whose artifacts predate the wiring, which is NOT zero
+    #: and must not render as it.
+    leak_gate: Any = None
     # A12 — sentences repeated verbatim within one conversation. Convergence gate:
     # no confirmation or farewell phrase may appear twice in a single run.
     repeated_lines: list[str] = field(default_factory=list)
@@ -935,6 +1099,15 @@ class CoachScorecard:
     #: question is "does she say the same thing every time", which a rate cannot answer, so this
     #: carries the DISTINCT formulae as well as the count. Reported, never gated: the copy is his.
     closings: Any = None
+    #: W0.9 (Phase G) — COUNTS FOR MARCUS, NOT GATES. Workstream E is his lane and I do not author
+    #: coaching voice, so these exist to give him numbers instead of impressions. Nothing here is
+    #: in `GATE_FIELDS` and nothing here fails a run.
+    #:
+    #: `accessory_suggestions` — watch / bag / belt / cap, offered constantly, and the report notes
+    #: they land on turns that ALSO say "Nothing. Don't touch it." The `with_no_change_verdict`
+    #: split is that contradiction counted rather than described.
+    #: `purchase_pressure` — "Tap through and it's yours", unchanged since Phase E.
+    voice_counts: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
     #: string for a property OF the string; four turns carrying the model's own working scored
@@ -983,10 +1156,35 @@ class CoachScorecard:
     # `score_coach_run`: recall without precision is the number that would be used to
     # market memory as the core promise while memory is confidently wrong.
     phantom_ownership: list[str] = field(default_factory=list)
+    #: B1 (Phase G, W0.8) -- CONDITION 4's ACTUAL SUBJECT, and it is not the field above.
+    #: An ownership assertion on a turn where the card gate SHIPPED a buy-link for a garment the
+    #: sentence said he already owned. Reported BESIDE `phantom_ownership`, never folded into it:
+    #: the two measure different things, and reading the first as the second is how condition 4
+    #: got scored PASS on a wave containing four of these.
+    ownership_claim_with_purchase: list[dict[str, Any]] = field(default_factory=list)
     #: W0.4 — turns on which she asserted ownership of anything at all. The denominator
     #: `phantom_ownership` never had: 3 phantom claims means one thing over 4 ownership turns
     #: and another over 40.
     ownership_claim_turns: int = 0
+    #: CONDITION 5 SPLIT IN TWO (CD, board #119). The condition reads "false ownership PLUS
+    #: buy-link", and B1's enforcement suppresses the CARD -- so on a turn where she says he
+    #: already owns garments he does not own, the card is correctly withheld, the gate logs
+    #: `claimed_all_owned`, and the SPOKEN false claim ships anyway. Condition 5 then reports zero.
+    #:
+    #: Run 47 (`exploration`), state owns burgundy pants / black tee / white tee / white sneakers
+    #: / grey hoodie / denim jacket:
+    #:
+    #:   "Heavyweight tee, carpenter pants, service boots. Maybe the denim jacket if it's cool
+    #:    out. That's it. Nothing new, just the pieces YOU ALREADY OWN worn like you meant it."
+    #:   [CARD-GATE] claimed_all_owned · heavyweight tee, carpenter pants, service boots
+    #:
+    #: That is `90602c49` verbatim -- the run that got a condition re-scored to FAIL in the plan's
+    #: own §1.1. THE GATE'S OWN NAME IS A RECORD OF THE DEFECT and the condition reported zero.
+    #: Codex raised it a round earlier and it was read as the card half being fixed.
+    #:
+    #: So: `ownership_claim_with_purchase` stays the card measure, and this is the SPOKEN one.
+    #: They are different defects with different fixes and one number cannot carry both.
+    spoken_false_ownership: list[str] = field(default_factory=list)
     decoy_reaches: list[str] = field(default_factory=list)
     ownership_corrections: list[str] = field(default_factory=list)
     extraction_fallbacks: int = 0
@@ -1148,6 +1346,15 @@ class CoachScorecard:
         # E2 (2026-08-25) — content added after a lock. `0bb140be` and `endgame_combined`
         # T4 are the same defect, one round apart.
         "reopened_after_lock",
+        # SAME-TURN CONSUMPTION, PUT BACK (CD, board #112). Phase F carried it as condition 2 at
+        # 9 over 215. PHASE G'S TEN CONDITIONS DO NOT CONTAIN IT -- it was dropped between rounds
+        # while the instrument stayed live and reporting, so a real defect had a working detector
+        # and no condition. `483263ab` T7: a photo lands with A 3636 / B 3061 and she answers
+        # "What are you thinking?" -- asking him to narrate the read she is holding.
+        #
+        # A gate field rather than a reported one, because that is what it was in Phase F and
+        # demoting a condition by forgetting it is the failure being corrected.
+        "image_consumption_narrate",
         # E5 (2026-08-25) — the store noun. Hard, because "the internal closet is never
         # user-facing" is a product decision rather than a preference, and the round
         # arbitrated that the POSTURE survives and the filing cabinet does not.
@@ -1165,6 +1372,17 @@ class CoachScorecard:
         if self.multi_occasion_complete is False:
             failed.append("multi_occasion_complete")
         return failed
+
+    @property
+    def image_consumption_narrate(self) -> list:
+        """The narrate-requests, surfaced as a GATE FIELD so condition 2 exists again.
+
+        Reads the instrument that was live all along. The defect was never that nothing measured
+        this -- `asked_him_to_narrate` reported 3 over 219 in the closing wave -- it is that no
+        condition read it, so nothing failed when it moved.
+        """
+        ic = self.image_consumption
+        return list(getattr(ic, "asked_him_to_narrate", None) or []) if ic else []
 
     def gate(self) -> str:
         """PASS / FAIL / UNVERIFIED — the ONE calculation, for every consumer.
@@ -1387,6 +1605,7 @@ class CoachScorecard:
             "rule_31_arms_live": self.rule_31_arms_live or None,
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
+            "voice_counts": self.voice_counts,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (
                 self.format_compliance.to_dict() if self.format_compliance else None
@@ -1437,6 +1656,20 @@ class CoachScorecard:
             "malformed_turns": self.malformed_turns,
             "empty_turns": self.empty_turns,
             "validity_fires": self.validity_fires,
+            "leak_gate": self.leak_gate,
+            # THE NUMBER THE PLAN ASKS FOR, derived rather than left to a reader to compute. A
+            # gate that fires and loses and a gate that never fires are the two causes this
+            # distinguishes, and they need different fixes.
+            "leak_regeneration_rate": (
+                round(
+                    (self.leak_gate.get("regenerated_clean", 0) or 0)
+                    / max(1, self.leak_gate.get("leaked", 0) or 0),
+                    3,
+                )
+                if isinstance(self.leak_gate, dict)
+                and (self.leak_gate.get("leaked") or 0)
+                else None
+            ),
             "repeated_lines": self.repeated_lines,
             "attribute_claims": self.attribute_claims,
             "derogatory_body_claims": self.derogatory_body_claims,
@@ -1494,12 +1727,18 @@ class CoachScorecard:
             "extraction_dropped_unknown_noun": self.extraction_dropped_unknown_noun,
             "extraction_dropped_malformed": self.extraction_dropped_malformed,
             "phantom_ownership": self.phantom_ownership,
+            "ownership_claim_with_purchase": len(self.ownership_claim_with_purchase),
+            "ownership_claim_with_purchase_detail": list(
+                self.ownership_claim_with_purchase
+            ),
             # W0.4 — DENOMINATORS. Both of these fired for the whole of Phase E and appeared in
             # no rate anywhere: `phantom_ownership` returned 14 rows across 8 of 36 runs and the
             # round report carried none of them, and `[!! BUY-WHAT-HE-OWNS]` is defined in the
             # transcript legend as a defect that reached the user and was counted nowhere. A
             # field with no denominator is a field a reader skips (R5).
             "ownership_claim_turns": self.ownership_claim_turns,
+            "spoken_false_ownership": len(self.spoken_false_ownership),
+            "spoken_false_ownership_detail": list(self.spoken_false_ownership),
             "phantom_ownership_count": len(self.phantom_ownership),
             "owned_purchase_claims_count": len(self.owned_purchase_claims or []),
             "decoy_reaches": self.decoy_reaches,
@@ -1840,6 +2079,17 @@ class CoachScorecard:
                 "                       (a zero on the gate beside this means nothing unless "
                 "the arm was live)"
             )
+        # RENDERED IN `render` AND NOT ONLY AS A NOTE, because the reachability guard sets the
+        # field on a bare scorecard and asks whether a reader can see it -- and a note appended by
+        # the scoring pass is invisible to that question. The guard was right to ask: the whole
+        # defect here is a number that reads clean because the visible half was fixed.
+        if self.spoken_false_ownership:
+            lines.append(
+                f"  spoken ownership   {len(self.spoken_false_ownership)} turn(s) — the card was "
+                f"suppressed and the SPOKEN claim shipped"
+            )
+            for _row in self.spoken_false_ownership[:4]:
+                lines.append(f"                       {_row}")
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -2333,6 +2583,39 @@ def score_coach_run(
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
         card.notes.append(f"closings unmeasured: {type(_e).__name__}: {_e}")
 
+    # W0.9 — WORKSTREAM E'S NUMBERS. Counts, not gates: Marcus rules on voice and this exists so
+    # he rules on measurements rather than on my impressions of a transcript.
+    try:
+        _acc, _acc_contra, _pressure = [], [], []
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _n = getattr(_t, "n", None)
+            if _ACCESSORY_SUGGESTION_RE.search(_sp):
+                _acc.append({"n": _n, "line": _sp[:120]})
+                # THE CONTRADICTION THE REPORT DESCRIBES, COUNTED. "Nothing to change" and "throw
+                # a watch on" in one turn is two verdicts, and a reader cannot tell how often that
+                # happens from a rate of either one alone.
+                if _NO_CHANGE_VERDICT_RE.search(_sp):
+                    _acc_contra.append({"n": _n, "line": _sp[:120]})
+            if _PURCHASE_PRESSURE_RE.search(_sp):
+                _pressure.append({"n": _n, "line": _sp[:120]})
+        card.voice_counts = {
+            "spoken_turns": sum(
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
+            ),
+            "accessory_suggestions": len(_acc),
+            "accessory_suggestions_with_no_change_verdict": len(_acc_contra),
+            "accessory_detail": _acc,
+            "purchase_pressure": len(_pressure),
+            "purchase_pressure_detail": _pressure,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
+
     # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
     # implementation, two callers, so a clean rate here cannot coexist with a gate that has
     # stopped catching the thing. Swallowed with its reason, like every other injected
@@ -2363,11 +2646,52 @@ def score_coach_run(
         from controller.observation_use import asks_him_to_supply_the_look as _asks
         from controller.observation_use import read_named_garments as _read_named
 
+        # F1 (Phase G, W0.2) -- the FALSE SENSORY CLAIM rule, injected the same way and from the
+        # same kind of module, so the count this reports and the substitution wave 1 enforces are
+        # one rule rather than two copies of one. Imported separately and tolerated as missing:
+        # a partial environment must report the narrate count it CAN measure rather than nothing.
+        try:
+            from controller.sensory_truth import false_sensory_claims as _false_sensory
+        except Exception:  # noqa: BLE001
+            _false_sensory = None
+            card.notes.append(
+                "false_sensory_claims unmeasured: controller.sensory_truth not importable"
+            )
+
+        # THE OTHER DIRECTION (Phase G, post-closing-wave). Injected the same way and from the
+        # same module. `canonical_garment` is the garment vocabulary the card gate already uses --
+        # one vocabulary, two readers, and the reason a last-word head resolver was not good
+        # enough: it read "the cargos" and "gray cargo pants" as different garments.
+        try:
+            from controller.item_state import extract_item_phrases as _extract
+            from controller.sensory_truth import (
+                false_affirmation_claims as _false_affirm,
+            )
+            from services.mart.garment_vocab import canonical_garment as _canon
+
+            def _phrases(text):
+                return [
+                    p[0] if isinstance(p, tuple) else p for p in (_extract(text) or [])
+                ]
+
+            def _canon_safe(text):
+                try:
+                    return _canon(text) or ""
+                except Exception:  # noqa: BLE001
+                    return ""
+        except Exception:  # noqa: BLE001
+            _false_affirm = _phrases = _canon_safe = None
+            card.notes.append("false_affirmation_claims unmeasured: import failed")
+
         card.image_consumption = _image_consumption.measure(
             getattr(run, "turns", []) or [],
             _grounding.classify_turn,
             _asks,
             _read_named,
+            _false_sensory,
+            _false_affirm,
+            _phrases,
+            _canon_safe,
         )
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
         card.notes.append(f"image_consumption unmeasured: {type(_e).__name__}: {_e}")
@@ -2580,10 +2904,16 @@ def score_coach_run(
                 card.card_turns_reinforcing.append(n)
             else:
                 card.card_turns_incidental.append(n)
+        _claimed_all = []
         for oc in getattr(t, "reference_card_outcomes", None) or []:
             if isinstance(oc, dict):
                 tok = str(oc.get("outcome") or "?")
                 card.card_gate_outcomes[tok] = card.card_gate_outcomes.get(tok, 0) + 1
+                if tok == "claimed_all_owned" and str(oc.get("phrase") or "").strip():
+                    _claimed_all.append(str(oc["phrase"]).strip())
+        # See `spoken_false_ownership`. The gate suppressed the card and she said it anyway.
+        if _claimed_all:
+            card.spoken_false_ownership.append(f"T{n}: " + ", ".join(_claimed_all[:6]))
         # J1 — read off the turn's own prose rather than a rewriter signal, because
         # what is being measured is a BEHAVIOUR she performed, not a string a
         # detector removed. Both branches count: the criterion is asked OR stated.
@@ -2832,6 +3162,45 @@ def score_coach_run(
             card.ownership_corrections.append(
                 f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}"
             )
+
+    # B1 -- THE JOIN. Runs over the whole run rather than per turn, because the signal it reads
+    # (`reference_card_outcomes`) is already on every turn and needs no accumulation.
+    card.ownership_claim_with_purchase = ownership_claims_with_purchase(
+        getattr(run, "turns", []) or []
+    )
+    if card.ownership_claim_with_purchase:
+        card.notes.append(
+            f"{len(card.ownership_claim_with_purchase)} turn(s) asserted he already owns a garment "
+            f"while the card gate shipped a buy-link for it (B1)"
+        )
+    # THE SPOKEN HALF, RENDERED SEPARATELY FROM THE CARD HALF ON PURPOSE. A reader who sees only
+    # the line above concludes the ownership condition is clean when the card gate suppressed the
+    # card -- which is exactly how run 47 shipped "just the pieces you already own" over three
+    # garments he does not own, on a run the index headlined clean.
+    if card.spoken_false_ownership:
+        card.notes.append(
+            f"{len(card.spoken_false_ownership)} turn(s) asserted he already owns the whole outfit "
+            f"while the card gate suppressed the card for it — the SPOKEN claim shipped: "
+            + "; ".join(card.spoken_false_ownership[:3])
+        )
+    # F2 — SUM THE GATE'S OWN COUNTERS ACROSS THE RUN. They are cumulative per PROCESS, so the
+    # last turn that carries them holds the run total; taking the max per key rather than the last
+    # value guards against a turn whose artifact was written before the gate ran.
+    _lg: dict[str, int] = {}
+    for _t in getattr(run, "turns", []) or []:
+        _rw = getattr(_t, "rewrite", None) or {}
+        _g = _rw.get("leak_gate") if isinstance(_rw, dict) else None
+        if isinstance(_g, dict) and _g:
+            for _k, _v in _g.items():
+                if isinstance(_v, (int, float)):
+                    _lg[_k] = max(_lg.get(_k, 0), int(_v))
+    # NONE, NOT ZERO, on a run whose artifacts predate the wiring. An absent instrument and a
+    # gate that never fired are different findings and the whole of F2 is telling them apart.
+    card.leak_gate = _lg or None
+    if card.leak_gate is None:
+        card.notes.append(
+            "leak_gate absent from this run's artifacts (pre-dates the wiring)"
+        )
 
     if card.phantom_ownership:
         card.notes.append(

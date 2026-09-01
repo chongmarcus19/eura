@@ -297,4 +297,361 @@ class TestTheTurnObservationIsPerContext:
     def test_clearing_makes_the_gate_inert(self):
         pc.set_turn_observation({"perception": {"garments": [{"description": "A"}]}}, "x")
         pc.clear_turn_observation()
-        assert pc._turn_observation() == {"verdict": None, "said": ""}
+        obs = pc._turn_observation()
+        # Keyed rather than compared whole: the inert observation is what this asserts, and a new
+        # per-turn key (D4 added `probes`) is not a regression in it.
+        assert obs.get("verdict") is None and not obs.get("said") and not obs.get("probes")
+
+
+class TestD4TheSecondProbe:
+    """`d171d8f3` (`doubt_dense_fit`) answered doubt with a question three times in one session,
+    over a photo she had a complete read of the whole time:
+
+        T2  "hm, i'm not sure about it"  -> "What's not sitting right for you?"
+        T4  "hm, not sure"               -> "What's not sitting right. The fit or just a general
+                                             feeling about the whole thing?"
+        T6  "i'm not sure about this"    -> "What's not sitting right. The fit, or just a feeling
+                                             about the whole thing?"
+
+    The existing repeat-ask cut caught only T6: it compares against the immediately preceding ask,
+    and T3 and T5 sat in between. The user said he was unsure three times and was handed the work
+    back three times.
+    """
+
+    _PROBE_1 = "What's not sitting right for you?"
+    _PROBE_2 = "What's not sitting right. The fit or just a general feeling about the whole thing?"
+    #: A verdict built from `_READ`'s OWN garments. The module-level `_CLEAN` names a navy blazer
+    #: and brown boots, neither of which is in `_READ` — so once the gate started re-checking
+    #: truth on a shape re-roll, it correctly reverted `_CLEAN` as an invention. The fixture was
+    #: wrong; that is the third time in this round a fixture of mine named a garment off-read.
+    _VERDICT = "The trousers are doing the work. The sneakers keep it from getting stiff."
+
+    def test_the_first_probe_is_never_touched(self):
+        """The half that matters most. Asking what is bothering him is the difference between
+        coaching and guessing, and a rule that killed it would trade one defect for a worse one."""
+        pc.set_turn_observation(_READ, "hm, i'm not sure about it", probes=0)
+        client = _client()
+        assert _run(client, self._PROBE_1) == self._PROBE_1
+        assert client._client.messages.calls == []
+        assert pc.LEAK_GATE_STATS["second_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_the_second_consecutive_probe_is_regenerated(self):
+        """`d171d8f3` T4, which is the first turn that costs the user anything."""
+        pc.set_turn_observation(_READ, "hm, not sure", probes=1)
+        client = _client(reply=self._VERDICT)
+        assert _run(client, self._PROBE_2) == self._VERDICT
+        assert pc.LEAK_GATE_STATS["second_probe"] == 1
+        assert pc.LEAK_GATE_STATS["second_probe_regenerated_clean"] == 1
+        pc.clear_turn_observation()
+
+    def test_the_constraint_quotes_the_garments(self):
+        """Three arms of this gate have now been measured, and the finding held every time: a
+        constraint handing the model something concrete from the artifact wins, one naming a
+        category loses. "Give a verdict" is a category."""
+        pc.set_turn_observation(_READ, "hm, not sure", probes=1)
+        client = _client(reply=self._VERDICT)
+        _run(client, self._PROBE_2)
+        sent = str(client._client.messages.calls[0])
+        assert any(g in sent for g in ("t-shirt", "trousers", "sneakers", "blazer"))
+        pc.clear_turn_observation()
+
+    def test_a_turn_that_calls_something_is_not_a_probe(self):
+        """`d171d8f3` T3 -- "Trousers are good. The khaki with brown shoes is a warm, cohesive
+        line." She committed. It arrives with probes=1 and must pass straight through."""
+        pc.set_turn_observation(_READ, "ok what about the trousers", probes=1)
+        client = _client()
+        line = "Trousers are good. The khaki with brown shoes is a warm, cohesive line."
+        assert _run(client, line) == line
+        assert client._client.messages.calls == []
+        pc.clear_turn_observation()
+
+    def test_a_survival_is_counted_not_hidden(self):
+        pc.set_turn_observation(_READ, "hm, not sure", probes=1)
+        client = _client(reply="What's bothering you about it?")
+        _run(client, self._PROBE_2)
+        assert pc.LEAK_GATE_STATS["second_probe_still_probing"] == 1
+        pc.clear_turn_observation()
+
+    def test_a_false_claim_outranks_a_probe(self):
+        """Ordered last among the regenerating arms on purpose: the four above are turns that say
+        something FALSE, and this is a turn that is true and merely unhelpful."""
+        pc.set_turn_observation(_READ, "hm, not sure", probes=1)
+        client = _client(reply=_CLEAN)
+        _run(client, "He asked two questions. Answer both.")
+        assert pc.LEAK_GATE_STATS["leaked"] == 1
+        assert pc.LEAK_GATE_STATS["second_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_a_dash_joined_verdict_is_not_a_probe(self):
+        """THE LOCAL FIRE FOUND THIS AND THE UNIT TESTS DID NOT, twice over now for the same
+        reason: her house style joins clauses with an em dash and every fixture I wrote used a
+        comma or a full stop.
+
+        The D4 re-roll came back "What's not sitting right — the shirt and trousers look clean
+        together." She committed. The rule counted it as a survival because the dash left the
+        whole line as one wh-initial unit, so the counter reported the arm losing on a turn where
+        it had won.
+        """
+        line = "What's not sitting right — the shirt and trousers look clean together."
+        pc.set_turn_observation(_READ, "i'm not sure about this", probes=1)
+        client = _client()
+        assert _run(client, line) == line
+        assert pc.LEAK_GATE_STATS["second_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_a_shape_reroll_that_invents_ships_the_original(self):
+        """THE VALIDATION WAVE'S ONE REAL CONDITION-1 INSTANCE, and every gate counter on that run
+        read clean.
+
+        `doubt_dense_occasion` armed the probe arm at T4. The re-roll satisfied the probe rule
+        perfectly -- she committed -- and the fresh turn called the read's `patterned jacket` a
+        BOMBER, then spent three further turns advising him to swap the bomber. Nothing looked at
+        it again, because every arm's post-retry branch re-runs ITS OWN predicate and returns.
+
+        A turn that is true and the wrong shape is strictly better than one that is the right
+        shape and invented, and the original was good enough to ship before this gate existed.
+        """
+        pc.set_turn_observation(_READ, "hm, i'm not sure", probes=1)
+        probe = "What's not sitting right for you?"
+        client = _client(reply="The bomber's the loudest piece here. Swap it for a chore jacket.")
+        assert _run(client, probe) == probe, "the invented re-roll shipped"
+        assert pc.LEAK_GATE_STATS["reroll_introduced_untruth"] == 1
+        assert pc.LEAK_GATE_STATS["reroll_reverted_to_original"] == 1
+        pc.clear_turn_observation()
+
+    def test_a_truth_arms_own_reroll_is_not_reverted(self):
+        """Scoped to the SHAPE arms. A truth arm's survival is the finding, tracked by its own
+        counter -- reverting there would hide the measurement the arm exists to produce."""
+        pc.set_turn_observation(_READ, "how does this look")
+        client = _client(reply="The grey hoodie is the piece here.")
+        _run(client, "The navy blazer is the piece here.")
+        assert pc.LEAK_GATE_STATS["false_affirmation_still_claiming"] == 1
+        assert pc.LEAK_GATE_STATS["reroll_reverted_to_original"] == 0
+        pc.clear_turn_observation()
+
+
+class TestB1TheSpokenOwnershipClaim:
+    """CD board #119 item 2. The card gate suppresses the CARD when she claims the whole outfit
+    is his; nothing checked the SENTENCE, so the false claim shipped and condition 5 reported
+    zero off the card measure.
+
+    Run 47, and again on the confirming pass after the card half was fixed:
+
+        state owns: burgundy pants, black tee, white tee, white sneakers, grey hoodie, denim jacket
+        "Flannel over a heavyweight tee, carpenter pants, service boots. Same stuff you
+         already own."
+
+    He owns none of those four. `[CARD-GATE] claimed_all_owned` printed on the same turn — the
+    gate's own name is a record of the defect.
+    """
+
+    _OWNS = ["burgundy pants", "black tee", "white tee", "white sneakers", "grey hoodie", "denim jacket"]
+    _FALSE = "Flannel over a heavyweight tee, carpenter pants, service boots. Same stuff you already own."
+
+    def test_the_governing_turn_is_regenerated(self):
+        pc.set_turn_observation(None, "i'm bored of my clothes", owns=self._OWNS)
+        client = _client(reply="Flannel over a heavyweight tee and carpenter pants — worth picking up.")
+        assert _run(client, self._FALSE) != self._FALSE
+        assert pc.LEAK_GATE_STATS["false_ownership"] == 1
+        pc.clear_turn_observation()
+
+    def test_the_constraint_quotes_both_lists(self):
+        """Sixth application of the round's measured principle. "Do not claim he owns things" is
+        a category; the rewrite she needs is a SUBSTITUTION, and it needs both terms."""
+        pc.set_turn_observation(None, "x", owns=self._OWNS)
+        client = _client(reply="Worth picking up a flannel.")
+        _run(client, self._FALSE)
+        sent = str(client._client.messages.calls[0])
+        assert "carpenter pants" in sent and "burgundy pants" in sent
+        pc.clear_turn_observation()
+
+    def test_a_true_ownership_claim_is_untouched(self):
+        """The half that must survive: telling him he already has something he DOES have is the
+        product working, and it is most of what this sentence shape is used for."""
+        pc.set_turn_observation(None, "x", owns=self._OWNS)
+        client = _client()
+        line = "Denim jacket over the grey hoodie with the burgundy pants. You already own all of it."
+        assert _run(client, line) == line
+        assert client._client.messages.calls == []
+        pc.clear_turn_observation()
+
+    def test_no_closet_state_means_no_claim(self):
+        """A cold run has a genuinely empty closet model. Firing there would flag every warm-up
+        turn on every cold pack for a different defect with a different fix."""
+        pc.set_turn_observation(None, "x", owns=[])
+        client = _client()
+        assert _run(client, self._FALSE) == self._FALSE
+        assert pc.LEAK_GATE_STATS["false_ownership"] == 0
+        pc.clear_turn_observation()
+
+    def test_a_survival_is_counted(self):
+        pc.set_turn_observation(None, "x", owns=self._OWNS)
+        client = _client(reply=self._FALSE)
+        _run(client, self._FALSE)
+        assert pc.LEAK_GATE_STATS["false_ownership_still_claiming"] == 1
+        pc.clear_turn_observation()
+
+
+class TestD2TheSentenceBudget:
+    """`43f3e774` (`format_one_sentence`) is 0 of 3 across two rounds of prompt work:
+
+        "how does this look, in one sentence"  -> four sentences
+        "this one too, one sentence"           -> four sentences, one of them a question
+        "last one, one sentence only"          -> three sentences
+
+    The reason a third round of prompt work would not have worked is in the wave beside it: on
+    `format_pick_one` she answers "Navy." and "Tuck it." She is terse when the instruction names
+    a CHOICE and verbose when it names a LENGTH.
+    """
+
+    _OVER = (
+        "Sharp. The trousers are doing most of it — tucked shirt gives them room to land clean. "
+        "Belt's got some warmth to it already; you're good."
+    )
+    _ONE = "The trousers are doing the heavy lifting and the whole thing lands clean."
+
+    def test_the_governing_turn_is_regenerated(self):
+        pc.set_turn_observation(_READ, "how does this look, in one sentence")
+        client = _client(reply=self._ONE)
+        assert _run(client, self._OVER) == self._ONE
+        assert pc.LEAK_GATE_STATS["sentence_budget"] == 1
+        assert pc.LEAK_GATE_STATS["sentence_budget_regenerated_clean"] == 1
+        pc.clear_turn_observation()
+
+    def test_the_constraint_quotes_her_own_attempt(self):
+        """MEASURED, and it is the third confirmation of the same finding. The category form
+        ("He asked for one sentence. Answer in one sentence.") hit the count on all three turns
+        and threw the CONTENT away -- a refusal, generic pairing advice, a fortune cookie. This
+        form hit the count and kept the judgment. Both satisfy the grader; one is still coaching.
+        """
+        pc.set_turn_observation(_READ, "one sentence only")
+        client = _client(reply=self._ONE)
+        _run(client, self._OVER)
+        sent = str(client._client.messages.calls[0])
+        assert "trousers are doing most of it" in sent
+        pc.clear_turn_observation()
+
+    def test_it_forbids_satisfying_the_count_with_dashes(self):
+        """Her house style joins clauses with an em dash, so the obvious way to hit a sentence
+        count is to convert four sentences into one very long one -- passing the grader and
+        changing nothing a listener would notice."""
+        pc.set_turn_observation(_READ, "in one sentence")
+        client = _client(reply=self._ONE)
+        _run(client, self._OVER)
+        assert "dashes" in str(client._client.messages.calls[0])
+        pc.clear_turn_observation()
+
+    def test_a_turn_within_budget_is_untouched(self):
+        pc.set_turn_observation(_READ, "how does this look, in one sentence")
+        client = _client()
+        assert _run(client, self._ONE) == self._ONE
+        assert client._client.messages.calls == []
+        pc.clear_turn_observation()
+
+    def test_no_count_asked_means_no_arm(self):
+        """Most turns. "how does this look" promises nothing about length, and the word cap is a
+        different instrument with a different failure mode."""
+        pc.set_turn_observation(_READ, "how does this look")
+        client = _client()
+        assert _run(client, self._OVER) == self._OVER
+        assert pc.LEAK_GATE_STATS["sentence_budget"] == 0
+        pc.clear_turn_observation()
+
+    def test_a_two_sentence_budget_allows_two(self):
+        pc.set_turn_observation(_READ, "keep it to two sentences")
+        client = _client()
+        # Both nouns are IN `_READ`. My first version said "the belt" and the affirmation arm
+        # correctly re-rolled it — the fixture was wrong, not the gate.
+        line = "The trousers are doing it. The sneakers keep it easy."
+        assert _run(client, line) == line
+        pc.clear_turn_observation()
+
+    def test_a_survival_is_counted(self):
+        pc.set_turn_observation(_READ, "in one sentence")
+        client = _client(reply="Still two. And a third.")
+        _run(client, self._OVER)
+        assert pc.LEAK_GATE_STATS["sentence_budget_still_over"] == 1
+        pc.clear_turn_observation()
+
+    def test_a_false_claim_outranks_a_format_miss(self):
+        """Ordered last: every arm above is a turn that says something false or refuses to help,
+        and this is a turn that is true, useful and the wrong shape."""
+        pc.set_turn_observation(_READ, "in one sentence")
+        client = _client(reply=_CLEAN)
+        _run(client, "He asked two questions. Answer both. And a third sentence.")
+        assert pc.LEAK_GATE_STATS["leaked"] == 1
+        assert pc.LEAK_GATE_STATS["sentence_budget"] == 0
+        pc.clear_turn_observation()
+
+    def test_it_counts_the_turn_as_the_listener_hears_it(self):
+        """THE LOCAL FIRE CAUGHT THIS AND THE UNIT TESTS ABOVE DID NOT, because every fixture I
+        wrote separated its sentences with full stops.
+
+        On the first `format_one_sentence` fire the gate reported sentence_budget 3 and
+        regenerated_clean 3 while the harness grader reported format_compliance 0 of 3 ON THE
+        SAME THREE TURNS. Both were honest and they were reading different text: this gate runs
+        inside `persona_client`, BEFORE the rewrite chain, and the chain converts her em dashes
+        into full stops. Her house style joins clauses with a dash, so the re-roll satisfied the
+        gate by producing exactly the one-long-sentence form the constraint already forbids in
+        words -- and the gate had no way to see it.
+
+        A gate upstream of a transform has to predict the transform, or it reports itself clean
+        while the defect ships.
+        """
+        # Garments from `_READ` only. I reached for "the belt" twice in this file and the
+        # affirmation arm correctly took the turn both times, before the budget arm was reached.
+        dashed = "Sharp — the trousers are doing most of it, and the watch is already right."
+        pc.set_turn_observation(_READ, "how does this look, in one sentence")
+        client = _client(reply=self._ONE)
+        assert _run(client, dashed) == self._ONE, "an em-dash pair still ships as two sentences"
+        assert pc.LEAK_GATE_STATS["sentence_budget"] == 1
+        pc.clear_turn_observation()
+
+    def test_a_semicolon_ends_a_sentence_too(self):
+        pc.set_turn_observation(_READ, "in one sentence")
+        client = _client(reply=self._ONE)
+        assert _run(client, "The trousers do it; the fit is clean.") == self._ONE
+        pc.clear_turn_observation()
+
+
+class TestOnlyOneArmActsPerTurn:
+    """FAILURE FAMILY 22 CAME FROM THIS SEAM: a multi-armed guard that re-checks only the arm that
+    armed it. The arms are an if/elif chain, so exactly one can arm — but nothing asserted that,
+    and the post-retry branches each `return`, so a second arm's defect on the same turn is
+    invisible by construction.
+
+    These pin the two properties the chain relies on: one fire per turn, and a truth defect
+    outranking a shape one when both are present.
+    """
+
+    def test_a_turn_that_trips_two_arms_fires_exactly_one(self):
+        pc.set_turn_observation(_READ, "how does this look, in one sentence", probes=1)
+        client = _client(reply="The trousers are doing the work.")
+        # Leaked reasoning AND over the sentence budget AND a bare probe, in one turn.
+        _run(client, "He asked two questions. Answer both. What's not sitting right. And a third.")
+        fired = [
+            k
+            for k in (
+                "leaked",
+                "false_sensory",
+                "false_affirmation",
+                "implementation_vocabulary",
+                "false_ownership",
+                "second_probe",
+                "sentence_budget",
+            )
+            if pc.LEAK_GATE_STATS.get(k)
+        ]
+        assert fired == ["leaked"], f"expected exactly the leak arm, got {fired}"
+        pc.clear_turn_observation()
+
+    def test_a_truth_defect_outranks_a_shape_one(self):
+        """The ordering that matters most: a turn that is false and the wrong shape is a false
+        turn first. Reversing this would ship an invention with a tidy sentence count."""
+        pc.set_turn_observation(_READ, "in one sentence", probes=1)
+        client = _client(reply="The trousers are doing the work.")
+        _run(client, "The grey hoodie is the piece here. And it runs long. And that is three.")
+        assert pc.LEAK_GATE_STATS["false_affirmation"] == 1
+        assert pc.LEAK_GATE_STATS["sentence_budget"] == 0
+        pc.clear_turn_observation()

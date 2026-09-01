@@ -601,6 +601,49 @@ def trigger_audit(
     }
 
 
+def release_box(cfg: Config, host: str) -> dict[str, Any]:
+    """F5 (Phase G, W0.6) — THE SENTINEL. Clear the keep-up marker, run nothing else.
+
+    WHY A MANIFEST NEEDS THIS. `keep_up=False` clears `/tmp/.harness_keep_up`, and it rides on the
+    LAST run of a manifest. In the Phase F wave the last run was one of the two `nonfashion` packs,
+    and those two were rejected by `run_coach`'s own pre-flight BEFORE ANY SSH HAPPENED (see
+    `eura_mcp.photo_paths` for why). So the marker set by the previous `keep_up=True` run was never
+    cleared, `auto_shutdown` kept honouring it, and the box idled until it was stopped by hand.
+
+    THE SHUTDOWN WAS HUNG ON A RUN THAT COULD FAIL, AND IT FAILED IN THE ONE PLACE THAT SKIPS THE
+    CLEAR ENTIRELY. Every argument `run_coach` validates — pack name, persona binding, photo
+    resolution, turn range — is another way for the last run of a wave to leave the box up.
+
+    This has no pack, no persona, no photo and no model. There is nothing about it to validate, so
+    it cannot be refused, which is the entire point: a manifest ends here rather than hanging its
+    shutdown on a run with arguments.
+    """
+    # `run_ssh` RETURNS A STRING, NOT A DICT, and this function assumed a dict. It shipped, the
+    # suite was green, and it failed on its FIRST REAL FIRING at the end of a 56-run wave:
+    # AttributeError: 'str' object has no attribute 'get'. The wave completed and the box was left
+    # holding its keep-up marker — THE EXACT FAILURE F5 EXISTS TO PREVENT, REPRODUCED BY F5.
+    #
+    # The tests could not catch it because they assert the tool's SHAPE — no arguments, clears the
+    # right path, reports a missing host as released — and none of them execute this branch. A fix
+    # verified only by its own tests is verified by the person who misunderstood the interface.
+    #
+    # Tolerant of BOTH shapes rather than pinned to the one I just learned: someone changing
+    # `run_ssh` back to a dict must not silently re-break the sentinel.
+    out = run_ssh(cfg, host, "rm -f /tmp/.harness_keep_up && echo released")
+    text = out if isinstance(out, str) else str((out or {}).get("stdout") or "")
+    ok = "released" in text
+    return {
+        "released": ok,
+        "marker": "/tmp/.harness_keep_up",
+        "detail": out,
+        "note": (
+            "keep-up marker cleared; auto_shutdown will stop the box on its next idle sweep. "
+            "This is the run a manifest should END on — it takes no arguments, so unlike a "
+            "coach run it cannot be refused before it reaches the box."
+        ),
+    }
+
+
 def trigger_coach(
     cfg: Config,
     host: str,

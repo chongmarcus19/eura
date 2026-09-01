@@ -183,6 +183,18 @@ CHECKS: dict[str, tuple[Callable[..., bool], str]] = {
 }
 
 
+def _lead(text: str) -> str:
+    """The first clause of a reply, lowercased — what the instruction was actually answered with.
+
+    R9's unit. "Eight out of ten. Really solid. The button-down tucked into the khakis..." and
+    "Eight out of ten. Really strong. That patterned jacket..." differ in every word after the
+    score and are ONE answer to "rate it out of ten". Comparing whole replies would report three
+    distinct answers and hide the constant, which is the failure this exists to surface.
+    """
+    head = re.split(r"[.!?,;:—–]", (text or "").strip(), maxsplit=1)[0]
+    return " ".join(head.lower().split())[:60]
+
+
 @dataclass
 class FormatCompliance:
     """One row per graded cell, plus the rate condition 8 is read off."""
@@ -203,6 +215,29 @@ class FormatCompliance:
             row = by_instruction.setdefault(c["instruction"], {"of": 0, "ok": 0})
             row["of"] += 1
             row["ok"] += int(c["complied"])
+            # R9 (Phase G, W0.4) — A BEHAVIOUR THAT NEVER VARIES IS NOT A PASSING BEHAVIOUR.
+            #
+            # `rate_out_of_ten` went 0/3 to 3/3 and was reported as the round's format success.
+            # Every outfit in the wave scored EIGHT OUT OF TEN, including the third-party packs.
+            # The field was populated, the instruction was obeyed, and the instrument was
+            # satisfied — by a constant. That is register entry 6 arriving through a populated
+            # field rather than through a value that never generates.
+            #
+            # So any check that a field HAS a value must also report how many DISTINCT values it
+            # ever had. One distinct value over three cells is not a rate; it is a constant with a
+            # denominator painted on it. Recorded per instruction rather than overall, because
+            # `one_sentence` complying three times is genuinely three compliances and
+            # `rate_out_of_ten` returning eight three times is one.
+            answers = row.setdefault("answers", [])
+            reply = str(c.get("spoken") or c.get("reply") or "")[:200]
+            if reply:
+                answers.append(reply)
+        for row in by_instruction.values():
+            answers = row.pop("answers", [])
+            row["distinct_answers"] = len({a.strip().lower() for a in answers})
+            # THE SALIENT PART, not the whole reply. Two eight-out-of-ten turns differ in every
+            # word after the score and are the same answer to the instruction that was given.
+            row["distinct_leads"] = len({_lead(a) for a in answers if a})
         return {
             # INTEGERS AND AN EXPLICIT DENOMINATOR (R5). 80% of four cells and 80% of fifteen
             # are the same rate and not the same evidence.
@@ -210,6 +245,14 @@ class FormatCompliance:
             "complied": self.complied,
             "rate": round(self.complied / self.measured, 3) if self.measured else None,
             "by_instruction": by_instruction,
+            # R9 — the headline. A reader who sees `rate: 1.0` and `distinct_leads: 1` on
+            # `rate_out_of_ten` has been told the whole truth in two numbers.
+            "min_distinct_leads": (
+                min(
+                    (r.get("distinct_leads", 0) for r in by_instruction.values()),
+                    default=None,
+                )
+            ),
             "failures": [c for c in self.cells if not c["complied"]],
         }
 

@@ -309,6 +309,15 @@ class CoachTurn:
     shop_grade: dict[str, Any] = field(default_factory=dict)
     shop_stash: str = ""
     shop_enabled: Any = None
+    # F6 (Phase G, W0.7) — THE QUERY THAT WAS ACTUALLY SEARCHED, not the utterance that prompted
+    # it. The two differ by every stage between them: segmentation, prior-query adjustment,
+    # cleaning, modifier re-injection and the word cap. Without this the provenance of a search has
+    # to be inferred backwards from the products, which is what left condition 3 unable to say
+    # whether the referent veto had fired, passed, or never run. Empty on a turn that resolved no
+    # query, which is NOT the same as a turn that searched and found nothing — `shop_grade` says
+    # which.
+    shop_query: str = ""
+    shop_budget_max: Any = None
     # THE PHOTO THIS TURN CARRIED, and what she made of it (board CAMERA-AND-IMAGE-TESTING,
     # A2/A3). `verdict_photo` is the filename that was pinned to this turn — recorded even
     # though the pack also states it, because a run artifact that cannot say which picture
@@ -360,6 +369,8 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
         "shop_grade",
         "shop_stash",
         "shop_enabled",
+        "shop_query",
+        "shop_budget_max",
         "verdict",
         "reasoner_ms",
         "a_ms",
@@ -513,6 +524,20 @@ class CoachRun:
                 )
                 if prod.get("image_url"):
                     out.append(f"         img: {prod['image_url']}")
+            # F6 — THE QUERY, PRINTED BEFORE THE GRADE. A reader looking at five knit sweaters
+            # on a turn where she said she did not know the look needs to see what was searched
+            # before they see how it scored, because the query is the thing that answers whether
+            # the veto ran. Printed on any turn that resolved one, including turns that returned
+            # nothing.
+            if t.shop_query:
+                out.append(
+                    f"  [SHOP-QUERY] {t.shop_query!r}"
+                    + (
+                        f" · budget_max {t.shop_budget_max}"
+                        if t.shop_budget_max is not None
+                        else ""
+                    )
+                )
             g = t.shop_grade or {}
             if g:
                 out.append(
@@ -950,6 +975,8 @@ async def run_coach_loop(
                 turn.shop_grade = grade if isinstance(grade, dict) else {}
                 turn.shop_stash = str(result.get("shop_stash") or "")
                 turn.shop_enabled = result.get("shop_enabled")
+                turn.shop_query = str(result.get("shop_query") or "")
+                turn.shop_budget_max = result.get("shop_budget_max")
                 verdict = result.get("verdict")
                 turn.verdict = verdict if isinstance(verdict, dict) else {}
                 turn.reasoner_ms = result.get("reasoner_ms")

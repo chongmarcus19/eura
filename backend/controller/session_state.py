@@ -140,6 +140,29 @@ class SessionState:
     deflect was a dead end without it: she asks what they're hunting for, they tell her, and the
     answer routes somewhere else. Session-only."""
 
+    consecutive_doubt_probes: int = 0
+    """D4 — how many turns in a row she has answered with a question and called nothing.
+
+    `d171d8f3` did it three times in one session over a photo she had a complete read of the whole
+    time; the repeat-ask cut caught only the third, because it compares against the immediately
+    preceding ask and two coaching turns sat in between. ONE probe is correct and must survive --
+    asking what is bothering him is the difference between coaching and guessing. It is the second
+    consecutive one, with no verdict in between, that hands the work back.
+
+    Incremented at the ship seam when the turn is a bare probe, reset to zero on any turn that is
+    not, and reset when a new frame arrives -- a new photo is a new question.
+    """
+
+    shop_pick_clarified: bool = False
+    """C2 — a purchase deictic has already been asked about once this stash.
+
+    The rule that resolves "send me the link" against the shown picks asks ONE question when it
+    genuinely cannot tell which product is meant. This is what stops it asking twice: a user who
+    answers a clarification and still does not resolve needs a link, not a second question, so the
+    second pass fails open onto the pre-existing behaviour. Reset wherever `last_shop_products` is
+    rewritten -- a new stash is a new referent and the old ask does not carry over.
+    """
+
     last_shop_products: list[dict] = field(default_factory=list)
     """Compact stash (title/brand/source/price/product_url) of the picks narrated on the most
     recent NON-EMPTY shop turn (board Problem 7 — purchase facilitation). Two jobs: (1) gates the
@@ -230,6 +253,33 @@ class SessionState:
     #: a hash NEWER than this one, or the language asserting a new capture is the only thing
     #: that changed.
     last_claimed_frame_hash: str | None = None
+    #: A2 (Phase G, wave 1) — WHICH FRAME, IN ORDER, THE LAST CLAIM WAS ABOUT.
+    #:
+    #: THE HASH CANNOT ANSWER THIS AND THAT IS WHY THIS FIELD EXISTS. `last_claimed_frame_hash`
+    #: gives IDENTITY, not SEQUENCE: md5 has no ordering, so "is the current frame NEWER than the
+    #: one she last spoke about" is not a question the hash can be asked. Comparing hashes for
+    #: inequality is a weaker and different guarantee — it cannot tell a new frame from an older
+    #: one arriving again, which is exactly the case a comparison turn creates.
+    #:
+    #: The value is `camera_frames_seen` at the moment of the claim. That counter already
+    #: increments on every frame the session receives; the gap was that nothing stamped it onto a
+    #: claim, so there was no way to ask whether a second look had actually landed.
+    #:
+    #: None means she has never voiced a verdict-derived claim, which is NOT the same as zero.
+    last_claimed_frame_seq: int | None = None
+    #: A1 (Phase G, wave 1) — THE LAST CAMERA-STATE LINE SPOKEN, AND THE FRAME COUNT WHEN IT WAS.
+    #:
+    #: A deterministic repair with no repeat guard becomes a loop, and one fire measured it. With
+    #: the routing fixed, `photo_two_question_compare` said "I've got one look, not two" on turn 1
+    #: — correct — AND AGAIN ON TURN 2, over "would either work for a wedding, or are both too
+    #: casual", which she can answer from one look plus his closet and DID answer in the box wave.
+    #:
+    #: Re-reporting an evidence state that has not changed is noise, and refusing a question she
+    #: could answer is the worse of the two errors — the direction `scope_covers` already chose.
+    #: So a camera-state line is spoken ONCE PER EVIDENCE STATE: the same line does not repeat
+    #: until a new frame arrives and the count moves.
+    last_camera_state_line: str | None = None
+    last_camera_state_seq: int | None = None
     #: HUMAN-1 (ruled 2026-08-28) — HOW MANY FRAMES SHE HAS ACTUALLY SEEN THIS SESSION.
     #:
     #: `_has_body_facts` has read this since it was written and nothing ever set it, so its
@@ -613,6 +663,11 @@ class SessionState:
         self.current_frame = frame_data
         self.frame_timestamp = datetime.now()
         self.frame_provenance = provenance
+        # D4 — a new photo is a new question. The probe count arms the gate against a stylist who
+        # keeps handing the work back over ONE piece of evidence; a fresh frame is her being
+        # handed more, and carrying the count across it would force a verdict on a look she has
+        # legitimately only just asked her first question about.
+        self.consecutive_doubt_probes = 0
         # A2 (board CAMERA-AND-IMAGE-TESTING) — WHEN, on a monotonic clock. `frame_timestamp`
         # above is a wall-clock datetime for display; this is for arithmetic against the
         # turn clock, and a wall clock can step backwards under NTP mid-measurement.

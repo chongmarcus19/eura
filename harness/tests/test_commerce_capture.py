@@ -342,3 +342,64 @@ def test_the_commerce_pack_uses_explicit_search_language():
     verbs = ("look for", "find ", "pull up", "show me options", "where can i get", "search for")
     opener = PACKS["shop_live"]["replies"][0].lower()
     assert any(v in opener for v in verbs), "shop_live's opener has no explicit search verb"
+
+
+class TestTheResolvedShopQueryIsOnTheRecord:
+    """F6 (Phase G, W0.7) — the provenance of a search was inferred, and one condition turned on it.
+
+    The handler computes the query and returns it as `data["query"]`; nothing forwarded it, so
+    `run.json` carried the products and the grade and not the thing that produced them. The Phase F
+    report could only say A3's veto "fired and passed" by re-deriving the predicate by hand, on the
+    one condition whose whole subject is which query ran.
+
+    The utterance is not the query. Between them sit segmentation, prior-query adjustment, cleaning,
+    modifier re-injection and a word cap, and `last_shop_query` persistence means turn 3's search
+    can be shaped by turn 1's noun.
+    """
+
+    def test_the_turn_carries_the_field(self):
+        from harness.coach_loop import CoachTurn
+
+        t = CoachTurn(n=1, said="", eura="")
+        assert hasattr(t, "shop_query")
+        assert hasattr(t, "shop_budget_max")
+
+    def test_it_is_serialised_into_run_json(self):
+        from harness.coach_loop import CoachTurn
+
+        t = CoachTurn(n=1, said="", eura="")
+        t.shop_query = "graphic hoodie"
+        t.shop_budget_max = 200
+        d = t.__dict__
+        assert d.get("shop_query") == "graphic hoodie"
+        assert d.get("shop_budget_max") == 200
+
+    def test_it_is_not_swallowed_by_the_payload_backstop(self):
+        """A promoted field that stays in `payload` is a field two readers disagree about."""
+        from harness.coach_loop import PAYLOAD_SKIP
+
+        assert "shop_query" in PAYLOAD_SKIP
+        assert "shop_budget_max" in PAYLOAD_SKIP
+
+    def test_the_mcp_forwards_it(self):
+        """R4 — the writer. The handler has always had it; the seam is what dropped it."""
+        import inspect
+        import sys
+        from pathlib import Path
+
+        backend = str(Path(__file__).resolve().parents[2] / "backend")
+        if backend not in sys.path:
+            sys.path.insert(0, backend)
+        from eura_mcp import server as _srv
+
+        src = inspect.getsource(_srv)
+        assert '"shop_query"' in src, "the MCP no longer forwards the resolved query"
+
+    def test_the_transcript_prints_it(self):
+        """A field only a script can read is a field a human reviewer never sees, and this round's
+        governing finding is that the transcripts carry what the scorecards miss."""
+        import inspect
+
+        from harness import coach_loop
+
+        assert "[SHOP-QUERY]" in inspect.getsource(coach_loop.CoachRun.transcript)

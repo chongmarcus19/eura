@@ -84,7 +84,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         assert code.count("_rw.note_stage(") == 9, code.count("_rw.note_stage(")
 
     def test_every_instrumented_stage_also_enforces_the_invariant(self):
-        """Nine chain stages, plus ONE named site outside the chain.
+        """Nine chain stages, plus the named sites outside the chain.
 
         The tenth is J7's `cut_camera_invite` in `_take_camera_marker`, and it is where the
         board #8 repair line actually lost its second half — downstream of the chain, so the
@@ -94,7 +94,16 @@ class TestTheChainCanAttributeItsOwnEdits:
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        _OUTSIDE_THE_CHAIN = ('_rw.protect_the_ask(cleaned, _cut, "cut_camera_invite")',)
+        _OUTSIDE_THE_CHAIN = (
+            '_rw.protect_the_ask(cleaned, _cut, "cut_camera_invite")',
+            # D2's deterministic sentence trim, after the chain because the chain is what turns
+            # her em dashes into full stops and therefore what decides the count. Registered here
+            # deliberately, which is what this list is for -- and it is guarded by
+            # `protect_the_ask` ALONE, not by `preserve_meaning`: the trim removes meaning ON
+            # PURPOSE (he asked for one sentence), so pairing it with the meaning guard would
+            # revert it every time and give us a stage that cannot do anything.
+            '_rw.protect_the_ask(final_response, _trimmed, "sentence_budget")',
+        )
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
         assert code.count("_rw.protect_the_ask(") == 9 + outside

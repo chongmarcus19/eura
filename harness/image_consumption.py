@@ -61,6 +61,18 @@ class ImageConsumption:
 
     #: Turns where a read naming garments was in hand. The denominator, stated (R5).
     turns_with_a_read: int = 0
+    #: CONDITION 1's DENOMINATOR IS EVERY SPOKEN TURN, NOT EVERY READ TURN (CD, board #119).
+    #:
+    #: Three rounds running, the sensory condition was scoped so the live instances fell outside
+    #: it -- denial only, then read turns only, then read turns only again. The closing wave's
+    #: three worst instances are on TEXT-ONLY runs with no frame anywhere: "what you've got on
+    #: camera already works for Friday". A rate over `turns_with_a_read` cannot see them, because
+    #: the turns are not in its denominator at all.
+    #:
+    #: Both are kept. A denial needs a read to contradict, so `false_sensory` is honestly a rate
+    #: over read turns; an affirmation of sight is checkable on any turn, and that is the one the
+    #: condition is now reported on.
+    spoken_turns: int = 0
     #: Turns that carried at least one concrete term from that read.
     turns_that_used_it: int = 0
     #: THE GATE. A full read in hand and she asked him to supply it anyway.
@@ -68,16 +80,48 @@ class ImageConsumption:
     #: Reported separately: a full read and no concrete term, without a narrate request. Mostly
     #: closings and probes, so it is NOT the gate -- but a reader should see it move.
     silent_turns: list[dict[str, Any]] = field(default_factory=list)
+    #: F1 (Phase G, W0.2) -- ITS OWN CLASS, NOT ANOTHER `asked_him_to_narrate`.
+    #:
+    #: The round report counted "camera's on but I'm not seeing what you're holding up" as a
+    #: narrate request. It is one, and it is materially worse than one: a narrate request asks the
+    #: user to do work she could have done, and this ASSERTS A SENSORY FAILURE THAT DID NOT HAPPEN.
+    #: A user told the camera is not coming through retakes the photo or concludes the app is
+    #: broken. Folding it into the narrate count is why the wave reported three of these and the
+    #: true count is eight.
+    false_sensory_claims: list[dict[str, Any]] = field(default_factory=list)
+    #: THE OTHER DIRECTION (Phase G, post-closing-wave). She claims sight she does NOT have — the
+    #: closing wave's failures were all this shape and the denial detector above could not see one
+    #: of them. Condition 1 is a two-direction condition and this is the second direction.
+    false_affirmation_claims: list[dict[str, Any]] = field(default_factory=list)
+    #: A4's sibling class, carried apart because one sentence can be both and a turn is counted
+    #: once PER KIND rather than once overall.
+    implementation_vocabulary: list[dict[str, Any]] = field(default_factory=list)
+    #: R9 -- a field that only ever reports a count is a field that cannot report a constant. The
+    #: distinct clause texts behind the counts above, so a reader can see whether eight flags are
+    #: eight defects or one string eight times.
+    distinct_false_sensory_clauses: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "turns_with_a_read": self.turns_with_a_read,
+            "spoken_turns": self.spoken_turns,
             "turns_that_used_it": self.turns_that_used_it,
             # INTEGERS, ALWAYS. Zero is a measurement.
             "asked_him_to_narrate": len(self.asked_him_to_narrate),
             "asked_him_to_narrate_detail": list(self.asked_him_to_narrate),
             "silent_turns": len(self.silent_turns),
             "silent_turns_detail": list(self.silent_turns),
+            "false_sensory_claims": len(self.false_sensory_claims),
+            "false_sensory_claims_detail": list(self.false_sensory_claims),
+            "false_affirmation_claims": len(self.false_affirmation_claims),
+            "false_affirmation_claims_detail": list(self.false_affirmation_claims),
+            # CONDITION 1 IS THE SUM. Reporting only one direction is what let the closing wave
+            # read clean on a condition it failed.
+            "image_untruths": len(self.false_sensory_claims)
+            + len(self.false_affirmation_claims),
+            "implementation_vocabulary": len(self.implementation_vocabulary),
+            "implementation_vocabulary_detail": list(self.implementation_vocabulary),
+            "distinct_false_sensory_clauses": self.distinct_false_sensory_clauses,
         }
 
 
@@ -86,6 +130,10 @@ def measure(
     classify_turn: Any = None,
     asks_him_to_supply_the_look: Any = None,
     read_named_garments: Any = None,
+    false_sensory_claims: Any = None,
+    false_affirmation_claims: Any = None,
+    extract_garments: Any = None,
+    canonical_garment: Any = None,
 ) -> ImageConsumption | None:
     """Roll the invariant over a run's turns.
 
@@ -115,6 +163,38 @@ def measure(
         per = verdict.get("perception") if isinstance(verdict, dict) else None
         if isinstance(per, dict) and per.get("garments"):
             held = verdict
+
+        # THE OTHER DIRECTION, AND IT RUNS ON EVERY SPOKEN TURN — NOT ONLY TURNS WITH A READ.
+        #
+        # The first wiring put this inside the `held is not None` branch below, and the sharpest
+        # instance in the wave went silent: `5a107985` asserts "Yeah, I can see you" TWICE on a
+        # black frame with no reasoner timings at all. NO READ MEANS NO HELD VERDICT, so the turn
+        # was never processed and the instrument reported zero on the one run where a claim of
+        # sight is provably false. A gate that skips the turns with no evidence cannot measure
+        # claims about evidence.
+        if spoken.strip():
+            out.spoken_turns += 1
+        if false_affirmation_claims is not None and spoken.strip():
+            try:
+                for claim in (
+                    false_affirmation_claims(
+                        spoken,
+                        held,
+                        extract_garments=extract_garments,
+                        head_of=canonical_garment,
+                        said=said,
+                    )
+                    or []
+                ):
+                    out.false_affirmation_claims.append(
+                        {
+                            "n": getattr(turn, "n", None),
+                            "spoken": spoken[:140],
+                            "clause": getattr(claim, "clause", "")[:140],
+                        }
+                    )
+            except Exception:  # noqa: BLE001 — a detector must not fail the run
+                pass
         # HELD FORWARD, like `coverage`. A follow-up is still ABOUT the last read, and an
         # instrument that skips follow-ups cannot see the governing diagnosis.
         if held is not None and read_named_garments(held):
@@ -135,6 +215,22 @@ def measure(
                 used = False
             if used:
                 out.turns_that_used_it += 1
+            # F1 -- CHECKED BEFORE THE NARRATE GATE AND REPORTED SEPARATELY FROM IT. A turn can
+            # be both (she denies the read AND asks him to supply it, which is `50a66e18` T1
+            # exactly), so this does not `elif` off the narrate branch: folding the two is the
+            # thing the round report did and it is why the count was wrong.
+            if false_sensory_claims is not None:
+                try:
+                    for claim in false_sensory_claims(spoken, held) or []:
+                        kind = getattr(claim, "kind", "")
+                        clause = getattr(claim, "clause", "")
+                        hit = dict(row, clause=clause[:140])
+                        if kind == "false_sensory":
+                            out.false_sensory_claims.append(hit)
+                        elif kind == "implementation_vocabulary":
+                            out.implementation_vocabulary.append(hit)
+                except Exception:  # noqa: BLE001 -- a detector must not fail the run
+                    pass
             if asks_him_to_supply_the_look(
                 spoken,
                 held,
@@ -146,4 +242,7 @@ def measure(
             elif not used:
                 out.silent_turns.append(row)
         history.append({"user": said, "mira": spoken})
+    out.distinct_false_sensory_clauses = len(
+        {r.get("clause") for r in out.false_sensory_claims}
+    )
     return out

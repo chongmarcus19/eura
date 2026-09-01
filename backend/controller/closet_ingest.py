@@ -298,10 +298,14 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
             # ruling: a tripod shot of the user reads the same as a candid, and refusing on an
             # unknown would quietly stop the closet learning from ordinary photos -- which is
             # how a working feature goes silent.
+            # LIFTED TO `look_state.subject_is_third_party` (B3). It was inline here and a
+            # SECOND guard on the same frame needed the same fact -- the body-claim licence in
+            # `_has_body_facts` -- so a copy would have been the third-party question answered
+            # in two places by two authors, which is failure family 3's exact shape.
+            from controller.look_state import subject_is_third_party
+
             _v = getattr(getattr(controller, "state", None), "get_verdict", lambda: None)()
-            _per = _v.get("perception") if isinstance(_v, dict) else None
-            _subj = _per.get("subjects") if isinstance(_per, dict) else None
-            if isinstance(_subj, dict) and str(_subj.get("provenance") or "").lower() == "third_party":
+            if subject_is_third_party(_v):
                 logger.info("[CLOSET_INGEST] refused | reason=subject_is_not_the_user")
                 return False
 

@@ -664,6 +664,52 @@ def _drop_wrong_category(products, query: str) -> list:
         return list(products or [])
 
 
+#: C1 — A LOOK REFERENCE THAT WAS NEVER RESOLVED.
+#:
+#: He points at a LOOK ("I want this look", "how do I dress like this") rather than naming a
+#: garment. That is a referent the classifier cannot supply, because there is nothing in the
+#: utterance to extract -- and the classifier supplies one anyway, from context, which is how
+#: `recreate_the_look` shipped five knitwear products on the turn she said she did not know what
+#: look they were dressing for. BOTH REPS. She explicitly defers the retrieval -- "before I pull
+#: something" -- and the retrieval completes in the same turn.
+#:
+#: A DEICTIC WITH NO LOOK BEHIND IT. `this look`, `that look`, `like this`, `his fit` -- pointing
+#: words whose target is an OUTFIT rather than a piece.
+_LOOK_DEICTIC_RE = re.compile(
+    r"\b(?:this|that|the)\s+(?:look|fit|outfit|style|vibe)\b"
+    r"|\b(?:dress|look)\s+like\s+(?:this|that|him|her|them)\b"
+    r"|\blike\s+(?:this|that)\s*$"
+    r"|\brecreate\s+(?:this|that|the\s+look)\b",
+    re.I,
+)
+
+
+def look_reference_is_unresolved(user_input: str, held_read: str = "") -> bool:
+    """C1 — he is pointing at a LOOK and nothing has resolved which one. Never raises.
+
+    THE VETO ALREADY EXISTED AND PASSED, and this is why. `_referent_is_resolved` returns True on
+    ANY of four groundings, and two of them are effectively always on: the classifier's own
+    `extracted_item` short-circuits BEFORE the utterance is ever inspected, and `prior_query` reads
+    `last_shop_query`, which is deliberately never cleared fire-time -- SO ONCE ANY SEARCH SUCCEEDS
+    IN A SESSION THE VETO IS DISARMED FOR THE REST OF IT.
+
+    So this sits ABOVE the four rather than beside them: a look he has pointed at and never
+    identified is unresolved no matter what noun the classifier inferred from context.
+
+    A HELD READ RESOLVES IT, which is the whole negative side. `shop_cam_source_it` asks "where can
+    I get this" over a photo she is looking at -- the look IS the frame, the referent is resolved,
+    and it must still return five products.
+    """
+    if not user_input:
+        return False
+    try:
+        if held_read and str(held_read).strip():
+            return False  # she is looking at the look he means
+        return bool(_LOOK_DEICTIC_RE.search(user_input))
+    except Exception:  # noqa: BLE001 — a veto check must never cost the turn
+        return False
+
+
 def _referent_is_resolved(
     user_input: str,
     *,
@@ -681,6 +727,11 @@ def _referent_is_resolved(
     `extract_item_phrases` is reused rather than a garment word list being written here -- the
     round's second constraint, and the reason `_is_searchable` stopped being one.
     """
+    # C1 — ABOVE THE FOUR GROUNDINGS. An unresolved LOOK reference is not rescued by the
+    # classifier inferring a garment from context; that inference is exactly what shipped five
+    # sweaters under "I don't know what look we're actually dressing for".
+    if look_reference_is_unresolved(user_input, held_read):
+        return False
     if held_read:
         return True  # she is looking at it
     if prior_query and str(prior_query).strip():
@@ -1343,6 +1394,23 @@ class ChatHandlersMixin:
         # retailer + price readback isn't truncated. Deterministic stash fallback if the LLM fails.
         if params.get("product_purchase_intent"):
             from controller.eura_persona import get_system_prompt
+            from controller.shop_pick import clarification_line, resolve_shop_pick
+
+            # C2 — WHICH pick. `0ce28fd8` T4 answered "ok, send me the link" with the Stussy at
+            # $140 after a T2 deictic ("yeah that one") that resolved to nothing; the Stussy was
+            # simply narrated first. Nothing in this branch identified a product -- the stash
+            # carries no id and no index, and the deictic was left to the model against a rendered
+            # list. So resolve it here, and when it genuinely cannot be resolved, ask once.
+            _stash = list(getattr(self.state, "last_shop_products", None) or [])
+            _her_last = ""
+            for _ex in reversed(getattr(self.state, "conversation_history", None) or []):
+                if isinstance(_ex, dict) and _ex.get("mira"):
+                    _her_last = str(_ex["mira"])
+                    break
+            _pick, _ambiguous = resolve_shop_pick(user_input, _stash, her_last_turn=_her_last)
+            if _ambiguous and not getattr(self.state, "shop_pick_clarified", False):
+                self.state.shop_pick_clarified = True
+                return {"response": clarification_line(_stash), "data": None}
 
             coaching_ctx = await self._build_coaching_context(user_input)
             system_msg = get_system_prompt(
@@ -1359,6 +1427,17 @@ class ChatHandlersMixin:
                 "NOT run a new search. One or two lines.\n\n"
                 "Your response:"
             )
+            if _pick:
+                # NAME THE ROW, do not describe the task. The measured finding of this round is
+                # that a constraint handing the model something concrete from the artifact wins
+                # and one naming a category loses; "the product they mean" is a category.
+                _bits = " · ".join(
+                    str(_pick.get(k) or "").strip() for k in ("title", "brand", "source", "price") if _pick.get(k)
+                )
+                user_msg = user_msg.replace(
+                    "Your response:",
+                    f"THE PRODUCT THEY MEAN IS THIS ONE, and no other on the list: {_bits}\n\nYour response:",
+                )
             try:
                 result = await self.persona_llm.analyze_with_text_async(
                     prompt=user_msg,
@@ -1372,7 +1451,8 @@ class ChatHandlersMixin:
                 logger.warning(f"LLM failed for purchase facilitation, using stash fallback: {e}")
                 response_text = ""
             if not response_text:
-                response_text = _purchase_fallback_line(getattr(self.state, "last_shop_products", None))
+                # The resolved row, not products[0] -- the fallback picked positionally too.
+                response_text = _purchase_fallback_line([_pick] if _pick else _stash)
             return {"response": response_text, "data": None}
 
         chat_type = classify_chat_type(user_input)
@@ -2475,6 +2555,7 @@ Top colors: {color_summary}.
         # must not route against them, and the async-bridge turn must read products_shown=False
         # (old picks gone, new not yet arrived). Repopulated at narration in _narrate_shop_products.
         self.state.last_shop_products = []
+        self.state.shop_pick_clarified = False  # C2 — new stash, new referent
 
         # Requested product count (board commerce P4) — parse from the ORIGINAL utterance so the
         # async path (which narrates on a LATER turn) still honors the count stated now:
@@ -3055,6 +3136,7 @@ Top colors: {color_summary}.
             logger.info("[SHOP] result set unchanged (%s) — narrating without redrawing", _sig)
         self.state.last_shop_result_sig = _sig or getattr(self.state, "last_shop_result_sig", None)
         self.state.last_shop_products = _compact_shop_products(products)
+        self.state.shop_pick_clarified = False  # C2 — new stash, new referent
         # Board R3 P2 — stash the cleaned query so the NEXT turn can resolve an adjustment
         # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
         # from a context-less utterance. Same shared narrator -> carries on all three result paths

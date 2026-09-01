@@ -27,6 +27,7 @@ from controller.coaching_keywords import (  # noqa: E402
     cut_camera_invite,
     strip_camera_invocation,
 )
+from controller.handlers.rating_handlers import camera_state_repair  # noqa: F401
 from controller.handlers.rating_handlers import (  # noqa: E402
     _build_fork_rating_user_msg,
     _look_repair,
@@ -151,11 +152,23 @@ class TestTheNarratorGateActuallyGates:
         # assignment text to the chain's opening, because pinning one arm's spelling made this
         # test fail when a second arm was added beside it — and the property it exists for,
         # that the gate runs BEFORE the verdict message is built, was never in question.
-        gate = src.index("_repair = (")
+        #
+        # PHASE G, WAVE 1 — AND THE SAME FRAGILITY BIT AGAIN, ONE LAYER UP. The comment above
+        # moved this assertion off one arm's spelling and onto the chain's opening text, and the
+        # chain has now been EXTRACTED to `camera_state_repair` so the dispatch seam can call the
+        # same precedence order instead of copying it. `_repair = (` no longer exists here.
+        #
+        # So the assertion moves once more, onto the property and off the syntax entirely: the
+        # gate runs before the verdict message is built, and the arms are asserted where they now
+        # live rather than where they used to be inlined.
+        gate = src.index("_repair = camera_state_repair(")
         build = src.index("_fork_msg = _build_fork_rating_user_msg(")
         assert gate < build, "the W1 gate runs after the verdict message is built"
-        assert "_look_repair(" in src[gate:build]
-        assert "_phantom_recapture_repair(" in src[gate:build]
+
+        chain = inspect.getsource(camera_state_repair)
+        assert "_look_repair(" in chain
+        assert "_phantom_recapture_repair(" in chain
+        assert "_scope_repair(" in chain
 
 
 class TestScopeIsPerQuestionNotPerFrame:

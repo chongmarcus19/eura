@@ -74,7 +74,11 @@ def test_every_fallback_site_goes_through_the_helper():
     no-verdict return that replaced the score-derived message. Fixing some and not others would leave
     the invariant broken a fraction of the time."""
     src = inspect.getsource(RatingHandlersMixin._narrate_rating_coaching)
-    assert src.count("_rating_narration_fallback(base_response)") == 3
+    # THE SIGNATURE GAINED `user_input` so the fallback can tell whether he has already described
+    # the outfit in words -- `fork_read_failed` T3 answered "it's navy chinos, a white oxford and
+    # brown loafers" with "my read didn't come together". The PROPERTY this protects is that all
+    # three sites go through the helper, not the exact argument list.
+    assert src.count("_rating_narration_fallback(base_response, user_input)") == 3
     assert "return base_response" not in src
 
 

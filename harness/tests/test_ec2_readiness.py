@@ -432,3 +432,83 @@ def test_await_vllm_gives_up_and_returns_last_status(monkeypatch):
     monkeypatch.setattr(ssh_runner, "run_ssh", lambda cfg, host, cmd, timeout=45: _status_payload("000"))
     st = ssh_runner.await_vllm(_cfg(), "1.2.3.4", timeout_s=0, poll_s=0)
     assert st["vllm_serving"] is False
+
+
+class TestThePreFlightAgreesWithTheResolverThatRuns:
+    """W0.5 (Phase G) — REGISTER ENTRY 19.
+
+    `nonfashion_black_frame` and `nonfashion_text_screenshot` were reported in the Phase F round as
+    having died on turn 1 naming a missing image, and the finding was booked against A10: two of
+    four not-clothing frames never fired. Neither file was missing. Both were tracked, both were on
+    the wave branch, and `eura_mcp._resolve_photo` resolves both -- it tries the bare ref and then
+    the ref relative to `backend/`.
+
+    `run_coach`'s pre-flight checked only the FIRST of those two candidates. So a guard whose entire
+    purpose is to stop a run firing with an unresolvable image REJECTED TWO RUNS WHOSE IMAGES WERE
+    RESOLVABLE, and the rejection was read as a behaviour finding about the product.
+
+    A guard that predicts what another function will do has to ask that function. This asserts that
+    it does, for every image every pack pins -- so the next locally-pinned pack cannot be rejected
+    by a resolver that has drifted from the one that runs.
+    """
+
+    def _packs_with_local_pins(self):
+        from harness.coach_drive import PACKS
+
+        out = []
+        for name, spec in PACKS.items():
+            if spec.get("photo_folder"):
+                continue  # a Drive name, resolved against Drive, not against disk
+            for turn, fname in (spec.get("images") or {}).items():
+                out.append((name, turn, str(fname)))
+        return out
+
+    def test_there_is_at_least_one_locally_pinned_pack(self):
+        """If this goes to zero the test below is vacuously green, which is how a guard stops
+        guarding without anyone noticing."""
+        assert self._packs_with_local_pins(), (
+            "no pack pins a local path — this guard is now dark"
+        )
+
+    def test_every_locally_pinned_image_resolves(self):
+        import sys
+        from pathlib import Path
+
+        backend = str(Path(__file__).resolve().parents[2] / "backend")
+        if backend not in sys.path:
+            sys.path.insert(0, backend)
+        from eura_mcp.photo_paths import resolve_local
+
+        unresolved = [
+            (pack, turn, fname)
+            for pack, turn, fname in self._packs_with_local_pins()
+            if not resolve_local(fname)
+        ]
+        assert not unresolved, (
+            "these packs pin a local image the resolver cannot find, so run_coach will refuse "
+            f"them before they fire: {unresolved}"
+        )
+
+    def test_the_pre_flight_uses_the_shared_resolver_and_not_its_own_check(self):
+        """R4. The bug was one `Path(fname).is_file()` where two candidates were needed, and it
+        would come back the moment someone simplified this line."""
+        import inspect
+
+        from harness.remote_mcp import server as _srv
+
+        src = inspect.getsource(_srv)
+        assert "eura_mcp.photo_paths" in src, (
+            "the pre-flight no longer imports the shared resolver — it is predicting what "
+            "_resolve_photo does instead of asking it, which is exactly register entry 19"
+        )
+
+    def test_the_two_runs_that_never_fired_now_pass_dry_run(self):
+        """The motivating instances, by name (R6)."""
+        from harness.remote_mcp.server import run_coach
+
+        fn = getattr(run_coach, "fn", run_coach)
+        for pack in ("nonfashion_black_frame", "nonfashion_text_screenshot"):
+            result = fn(pack=pack, persona="rugged_casual", dry_run=True)
+            assert not result.get("error"), (
+                f"{pack} still refused: {result.get('error')}"
+            )

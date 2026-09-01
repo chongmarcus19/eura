@@ -1588,6 +1588,157 @@ def implies_a_new_frame(text: str) -> bool:
     return not focal_target(text)
 
 
+#: A1 (Phase G, wave 1) — A COMPARISON OF TWO LOOKS.
+#:
+#: THE FIRST DRAFT REQUIRED A COMPARATIVE **AND** AN EXPLICIT PLURALITY WORD, AND IT MISSED TWO OF
+#: THE FOUR REAL UTTERANCES. "which has the better fit, and which has the better colour" contains
+#: no "two", no "both" and no plural look-noun -- the plurality is carried entirely by `which`
+#: selecting among a set. And "and would either work for a wedding, or are both too casual" has the
+#: plurality and no comparative at all, and is still unanswerable on one look. Both were measured
+#: against the real utterances before this rule was rewritten, not after.
+#:
+#: So the rule is two ROUTES to the same fact, not one conjunction:
+#:
+#:   SELECTION  a wh-selector or a compare verb, over something two-place -- either a comparative
+#:              ("better", "more X than") or an explicit plurality. "which ... better" qualifies on
+#:              the comparative alone, which is what the first draft could not see.
+#:   PLURALITY  an explicit two-place quantifier in a QUESTION. "would either work" asks about two
+#:              things she has one of, whether or not it ranks them.
+#:
+#: A STATEMENT IS NEVER THIS. "both of those work" carries the plurality and asks nothing.
+_SELECTS_RE = re.compile(r"\bwhich\b|\bcompare\b|\bversus\b|\bvs\.?\b|\bprefer\b|\bpick\b|\bchoose\b", re.I)
+
+#: A COMPARATIVE presupposes a comparand, which is what makes it two-place without a plural noun.
+_COMPARATIVE_RE = re.compile(
+    r"\bbetter\b|\bworse\b|\bmore\s+\w+\s+than\b|\bless\s+\w+\s+than\b|\bstronger\b|\bsharper\b",
+    re.I,
+)
+
+#: TWO-NESS, explicit. A closed class: the two-place quantifiers, the ordinals that presuppose a
+#: first, and the plural forms of the nouns that name a look.
+_TWO_LOOKS_RE = re.compile(
+    r"\btwo\b|\bboth\b|\beither\b|\bneither\b|\bthe\s+other\b|\bthe\s+first\b"
+    r"|\bthe\s+second\b|\b(?:looks|outfits|options|fits)\b",
+    re.I,
+)
+
+#: A QUESTION FRAME. NOT just a question mark -- SPOKEN TRANSCRIPTS DROP IT, and two of the four
+#: real utterances have none. A leading wh-word or auxiliary is the same speech act.
+_ASKS_TO_COMPARE_RE = re.compile(
+    r"\?\s*$|^\s*(?:and\s+|so\s+|ok\s+|okay\s+)?"
+    r"(?:which|what|compare|tell|pick|choose|would|will|are|is|do|does|did|can|could|should)\b",
+    re.I,
+)
+
+
+#: A1 (Phase G, wave 1) — HE IS ASKING ABOUT HER SIGHT, not about the clothes.
+#:
+#: "still nothing?" and "can you not see it" are turns ABOUT the read, on packs where the read had
+#: just failed, and they classify as `fashion_question` and `unclear` respectively. Without this
+#: they would fall outside the dispatch repair's scope and keep the improvised answer that made
+#: them defects. A closed class: a question whose subject is her perception or the transmission.
+_ASKS_ABOUT_SIGHT_RE = re.compile(
+    r"\b(?:can|could|did|do|are)\s+(?:you|u)\s+(?:\w+\s+){0,2}?"
+    r"(?:see|seeing|get|got|read|make\s+out|catch|pick\s+up|there)\b"
+    r"|\bstill\s+(?:nothing|no\s+luck|not\s+working|can'?t)\b"
+    r"|\bany(?:thing)?\s+(?:coming\s+through|there|yet)\b"
+    r"|\bdid\s+(?:it|that|the\s+photo)\s+(?:come\s+through|send|go\s+through|work)\b",
+    re.I,
+)
+
+
+#: "it's the navy pair", "I'm in black jeans", "I've got the grey tee on", "wearing the boots".
+#: A copular or possessive frame introducing what he HAS ON — the construction people use to
+#: answer "what are you wearing", which is the question the repair asked.
+_SUPPLYING_CONSTRUCTION_RE = re.compile(
+    r"\b(?:it'?s|these\s+are|those\s+are|that'?s|i'?m\s+(?:in|wearing)|i'?ve\s+got|i\s+have"
+    r"|i'?m\s+rocking|got\s+(?:on|the)|wearing)\b",
+    re.I,
+)
+
+
+def supplied_the_outfit(text: str, extract_garments: Any = None) -> bool:
+    """Did he just describe what he is wearing, in enough detail to coach from? Never raises.
+
+    THE COMPLETE TEXTUAL FALLBACK. When a read fails she asks him to narrate, and the product
+    depends on the next turn USING what he says. The Phase G closing wave shows it does not:
+    `9af7b3d3` and `a8bc6027` both take "it's a navy blazer and grey trousers" and answer "One sec,
+    looking at this now" -- the read-in-flight bridge, promising a read that already failed and
+    will never arrive. `photo_single_item` does the same with "black jeans and a grey tee".
+
+    So this exists to STOP the repair machinery, not to start any. Board #49: `user_supplied`
+    outranks. Once he has answered the question the repair asked, the repair has no standing.
+
+    TWO GARMENTS, NOT ONE, and the threshold is the point. One garment is a focal question --
+    "what about the shoes" -- and answering it from a failed read is exactly the scoped repair.
+    Two or more in one turn is a description of a fit, which is what she asked him for.
+    """
+    if not text:
+        return False
+    try:
+        if extract_garments is None:
+            from controller.item_state import extract_item_phrases as extract_garments  # noqa: PLC0415
+        found = [p[0] if isinstance(p, tuple) else p for p in (extract_garments(text) or [])]
+        n = len({str(p).strip().lower() for p in found if str(p).strip()})
+        if n >= 2:
+            return True
+        # ONE GARMENT COUNTS WHEN HE IS ANSWERING RATHER THAN ASKING, and the grammar separates
+        # those better than the count does.
+        #
+        # A5, live 3 of 3 on `photo_flat_garment` in the 56-run wave (CD board #119):
+        #
+        #     USER  ok, it's the navy pair with the white sneakers
+        #     EURA  I can see this, but not the sneakers — show me the whole fit?
+        #
+        # He just told her. The extractor gets one garment from that turn ("navy pair" is not a
+        # garment noun), so the two-garment threshold read an ANSWER as a focal question and
+        # shipped the scoped repair asking for the very thing he had named.
+        #
+        # The threshold's stated reason still holds for its own case: "what about the shoes" is a
+        # focal question and answering it from a failed read is exactly what the scoped repair is
+        # for. So the test is the CONSTRUCTION, not the count — a supplying copular ("it's the
+        # navy pair", "I'm in black jeans", "I've got the grey tee on") is an answer; an
+        # interrogative or a bare noun phrase is not.
+        return bool(n and _SUPPLYING_CONSTRUCTION_RE.search(text) and not text.strip().endswith("?"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def asks_about_her_sight(text: str) -> bool:
+    """Is this turn a question about what she can see, rather than about the clothes? Never raises.
+
+    Used to decide whether a camera-state repair is IN SCOPE for a turn, never to decide what the
+    repair says. A turn asking whether she can see is a turn where reporting her evidence state is
+    the answer, not a digression from it.
+    """
+    if not text:
+        return False
+    try:
+        return bool(_ASKS_ABOUT_SIGHT_RE.search(text))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def asks_to_compare_two_looks(text: str) -> bool:
+    """Is he asking her to weigh one look against another? Never raises.
+
+    Used WITH THE FRAME COUNT, never alone. The question is only unanswerable when she has read
+    fewer than two looks; asking it after two photos is exactly what the comparison packs test her
+    on, and firing there would refuse a question she can answer.
+    """
+    if not text:
+        return False
+    try:
+        t = text.strip()
+        if not _ASKS_TO_COMPARE_RE.search(t):
+            return False
+        if _SELECTS_RE.search(t) and (_COMPARATIVE_RE.search(t) or _TWO_LOOKS_RE.search(t)):
+            return True
+        return bool(_TWO_LOOKS_RE.search(t))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def occasion_scope(text: str) -> str:
     """The occasion this turn narrows to, or "".
 
@@ -2302,3 +2453,209 @@ def is_purchase_question(text: str) -> bool:
 def is_post_purchase_doubt(text: str) -> bool:
     """True when he has already bought it and is asking whether he should have."""
     return bool(text and isinstance(text, str) and _POST_PURCHASE_DOUBT_RE.search(text))
+
+
+# ----------------------------------------------------------------------------------------------
+# D4 — SHE PROBED INSTEAD OF CALLING IT, AGAIN.
+#
+# `d171d8f3` (`doubt_dense_fit`) is the instance and the shape is that a doubt turn is answered
+# with a question rather than a judgment, three times in one session:
+#
+#   T2  "hm, i'm not sure about it"        -> "What's not sitting right for you?"
+#   T4  "hm, not sure"                     -> "What's not sitting right. The fit or just a
+#                                             general feeling about the whole thing?"
+#   T6  "i'm not sure about this"          -> "What's not sitting right. The fit, or just a
+#                                             feeling about the whole thing?"
+#
+# The repeat-ask cut caught only the third, because it compares against the immediately preceding
+# ask and T3 and T5 sat in between. The user expressed doubt three times and was handed the work
+# back three times, over a photo she had a complete read of the whole time.
+#
+# ONE PROBE IS CORRECT AND MUST SURVIVE. Asking what is bothering him is exactly right the first
+# time -- it is the difference between coaching and guessing. It is the SECOND consecutive one,
+# with no verdict in between, that is the defect.
+#
+# A rule, not a phrase list (the round's second constraint). "What's not sitting right" is one
+# phrasing of an unbounded set, and the wave already contains three variants of it. What actually
+# identifies the shape is that the whole turn is interrogative: she committed to nothing.
+#: An interrogative opener. `d171d8f3` T4 and T6 both ship the question with a full stop rather
+#: than a question mark ("What's not sitting right. The fit, or..."), so punctuation alone misses
+#: two of the three instances -- the mood has to be read off the opening word.
+_PREFACE = r"^\s*(?:so\s+|and\s+|ok(?:ay)?,?\s+|but\s+)?"
+_WH_OPENER_RE = re.compile(_PREFACE + r"(?:what|which|why|how|where|who|whose|when)\b", re.I)
+
+
+def is_a_bare_probe(spoken: str) -> bool:
+    """True when the whole turn is a question and nothing was called.
+
+    Deliberately strict: ONE declarative clause is enough to make this not a bare probe, because a
+    turn that says "the trousers are good, but what's bothering you about the top?" HAS committed
+    to something. The defect is the turn that commits to nothing at all.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return False
+    try:
+        units: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
+            # CLAUSE, NOT SENTENCE. "The trousers are good, but what's bothering you about the
+            # top?" is one sentence ending in a question mark and it is NOT a bare probe -- she
+            # called the trousers. Split the contrastive clause off so the declarative half is
+            # judged on its own.
+            #
+            # `, but`, `;` AND THE EM DASH split. The dash was missing at first and the local fire
+            # found it: the D4 re-roll came back "What's not sitting right — the shirt and
+            # trousers look clean together.", which IS a verdict with a question attached, and the
+            # rule counted it as a survival because the dash left the whole thing as one
+            # wh-initial unit. Her house style joins clauses with a dash, so a clause rule that
+            # does not split on one is reading a different sentence from the one she said.
+            #
+            # ", or" still does not split: it would cut "The fit, or just a feeling about the
+            # whole thing?" in half and lose the question mark that identifies both halves, which
+            # is two of the three motivating instances.
+            units += [u.strip() for u in re.split(r",\s*but\b|[;—–]", sentence) if u.strip()]
+        if not units:
+            return False
+        for u in units:
+            if _WH_OPENER_RE.match(u):
+                continue  # a wh-clause is a question with or without the punctuation
+            # OTHERWISE THE PUNCTUATION HAS TO SAY SO. An auxiliary opener is not enough on its
+            # own: "Have fun tonight." opens on `have` and is an imperative -- and it is her
+            # actual closing line on this very run, so an aux-opener rule would have flagged the
+            # one turn in the transcript that does the right thing. (I wrote that rule first,
+            # then left it in as a branch that could not change the answer, which is worse.)
+            if u.endswith("?"):
+                continue
+            return False
+        return True
+    except Exception:  # noqa: BLE001 — a rule must never cost the turn
+        return False
+
+
+# ----------------------------------------------------------------------------------------------
+# D2 — HE ASKED FOR ONE SENTENCE AND GOT FOUR.
+#
+# `43f3e774` (`format_one_sentence`) is 0 of 3 across two rounds of prompt work:
+#
+#   "how does this look, in one sentence"  -> four sentences
+#   "this one too, one sentence"           -> four sentences, one of them a question
+#   "last one, one sentence only"          -> three sentences
+#
+# THE ROUTING OBSERVATION THAT MAKES THIS TRACTABLE, and it is the reason a fourth round of
+# prompt work would not have worked either: on `format_pick_one` she answers "Navy." and "Tuck
+# it." She is terse when the instruction names a CHOICE and verbose when it names a LENGTH. A
+# length is a category, and this round has now watched a category-shaped constraint lose three
+# times in the re-roll gate. So the enforcement quotes her own over-long turn back at her.
+_SENTENCE_WORDS = {
+    "one": 1,
+    "a": 1,
+    "single": 1,
+    "1": 1,
+    "two": 2,
+    "2": 2,
+    "three": 3,
+    "3": 3,
+}
+
+_ASKS_FOR_N_RE = re.compile(
+    r"\b(?:in|just|only|keep\s+it\s+to|make\s+it|give\s+me)?\s*"
+    r"(one|a|single|two|three|1|2|3)\s+(?:short\s+)?(?:sentence|sentences|line|lines)\b",
+    re.I,
+)
+#: "one sentence only" / "one line max" — the quantity leads and the limiter trails.
+_ASKS_FOR_N_TRAILING_RE = re.compile(
+    r"\b(one|a|single|two|three|1|2|3)\s+(?:sentence|sentences|line|lines)\s+(?:only|max|maximum|please)\b",
+    re.I,
+)
+
+
+def asks_for_n_sentences(text: str) -> int | None:
+    """How many sentences he asked for, or None. Never raises.
+
+    Scoped to an explicit COUNT. "keep it short" and "quickly" are density requests and belong to
+    the word cap, which is a different instrument with a different failure mode; folding them in
+    here would have this rule firing on turns where no specific number was ever promised.
+    """
+    if not text or not isinstance(text, str):
+        return None
+    try:
+        m = _ASKS_FOR_N_TRAILING_RE.search(text) or _ASKS_FOR_N_RE.search(text)
+        return _SENTENCE_WORDS.get(m.group(1).lower()) if m else None
+    except Exception:  # noqa: BLE001 — a rule must never cost the turn
+        return None
+
+
+#: An em dash and a semicolon END a sentence here, and getting this wrong is the most instructive
+#: mistake of the item.
+#:
+#: I first wrote this splitter to treat the em dash as JOINING, reasoning that her house style
+#: writes "The trousers are doing most of it — tucked shirt gives them room" as one breath. The
+#: local fire settled it: the gate reported sentence_budget 3, regenerated_clean 3, while the
+#: harness grader reported format_compliance 0 of 3 ON THE SAME THREE TURNS. Both were reading
+#: honestly and they were reading DIFFERENT TEXT.
+#:
+#: This gate runs inside `persona_client`, BEFORE the rewrite chain. The chain converts her em
+#: dashes to full stops, so what ships to the listener is two sentences whatever the generated
+#: string looked like. A gate upstream of a transform has to predict the transform or it is
+#: measuring a string nobody hears -- and it was reporting itself clean the whole time.
+#:
+#: With this, `sentence_count` and `harness/format_compliance._sentences` agree on the shipped
+#: text, which is what the claim of one question and two readers was always supposed to mean.
+_TERMINAL_RE = re.compile(r"(?<=[.!?])\s+|\s*[—–;]\s*")
+
+
+def sentence_count(spoken: str) -> int:
+    """Sentences in a turn, counted as the LISTENER will hear them. See `_TERMINAL_RE`."""
+    if not spoken or not isinstance(spoken, str):
+        return 0
+    try:
+        return len([s for s in _TERMINAL_RE.split(spoken.strip()) if s.strip()])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def overruns_the_sentence_budget(spoken: str, said: str) -> bool:
+    """He named a count and she went over it."""
+    n = asks_for_n_sentences(said)
+    return bool(n) and sentence_count(spoken) > n
+
+
+#: A sentence that carries no judgment on its own -- an opener, an interjection, a hand-off.
+#: "Sharp." is the exact case: on the second `format_one_sentence` fire the re-roll produced
+#: "Sharp. The shirt fit is what's holding the whole thing together." and a naive keep-the-first-N
+#: would have shipped the word "Sharp." as the whole answer. The substantive half is the second
+#: sentence, and it is a good one-sentence reply on its own.
+_BARE_OPENER_RE = re.compile(r"^\s*[A-Za-z' ]{1,24}[.!]?\s*$")
+
+
+def trim_to_sentence_budget(spoken: str, n: int) -> str:
+    """The first `n` sentences that actually say something. Never raises; returns `spoken` on any
+    doubt, because shipping the long answer beats shipping a mangled one.
+
+    DETERMINISTIC, AND ONLY AFTER THE RE-ROLL HAS BEEN TRIED AND LOST. That order matters: a
+    re-roll produces a fresh complete turn and can say the whole thing in one sentence, which is
+    strictly better than any cut. This is the fallback for when it does not, and on
+    `format_one_sentence` it did not -- twice, from both constraint placements.
+
+    This IS an amputation, which the round has otherwise avoided on principle (the A3 trap). The
+    difference is what the user asked for: cutting a sentence off a turn he wanted whole destroys
+    the answer, and cutting one off a turn where he said "one sentence only" is the answer. The
+    guard that keeps it honest is `_BARE_OPENER_RE` -- never leave him holding a fragment.
+    """
+    try:
+        if not spoken or not isinstance(spoken, str) or not n or n < 1:
+            return spoken
+        parts = [p.strip() for p in _TERMINAL_RE.split(spoken.strip()) if p.strip()]
+        if len(parts) <= n:
+            return spoken
+        substantive = [p for p in parts if not _BARE_OPENER_RE.match(p)]
+        kept = (substantive or parts)[:n]
+        if not kept:
+            return spoken
+        # CAPITALISE THE SURVIVOR. Dropping "Sharp — " off the front leaves "the trousers do most
+        # of it.", which reads as a fragment on the page and, more to the point, is not how she
+        # would have started the sentence if she had written it as the whole answer.
+        kept = [k[0].upper() + k[1:] if k and k[0].islower() else k for k in kept]
+        out = " ".join(k if k[-1] in ".!?" else k + "." for k in kept)
+        return out or spoken
+    except Exception:  # noqa: BLE001
+        return spoken
