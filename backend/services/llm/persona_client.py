@@ -385,6 +385,56 @@ class PersonaClient:
             for label, b in zip(labels, cached)
         )
 
+    @staticmethod
+    def _cache_block_sizes(system_blocks: list[dict] | None) -> str:
+        """`core:49812,tail:39104,session:24301,total:113217` — characters per system block.
+
+        WHAT THIS ADDS, STATED NARROWLY, because the total was NOT missing: `stage=prompt_assembly`
+        in controller/eura_persona.py has logged `chars=` for the whole assembled prompt all along.
+        What no instrument carried is the SPLIT — core vs conditional tail vs the per-turn suffix —
+        and the split is what makes trimming decidable. A total that grew tells you to act; it does
+        not tell you where, and the three blocks have completely different economics (the two cached
+        ones are read at 0.1x, the suffix is re-read at full price on every single turn).
+
+        WHY IT IS WORTH ADDING NOW. PROMPT_CACHE_THRASH.md measured the cached prefix at ~17.9k
+        tokens on 2026-07-23 with EURA_SHOP_ENABLED=true. A driven turn on 2026-09-01 measured
+        28,323 with shop OFF — 58% growth in five weeks. A prompt grows one well-argued section at
+        a time and no single diff looks large, so the series matters more than any one reading.
+
+        EMITTED BEFORE `finish=`, WHICH IS NOT COSMETIC. `scripts/cache_thrash_audit._CALL` pins a
+        strict field sequence from `finish=` through `input_tok=`, and then takes prefix_hash with
+        `.*` to end of record on its documented invariant that prefix_hash is LAST. Both ends are
+        therefore closed, and both failures are SILENT — the regex keeps matching and quietly loses
+        attribution rather than erroring:
+          - appended AFTER prefix_hash -> lands inside the hashes group and is fed to
+            `_split_hashes`, surviving today only by luck (`_HASH_PAIR` wants exactly 8 hex chars,
+            so a block sized in [10000000, 99999999] would register as a bogus hash).
+          - inserted BETWEEN input_tok and prefix_hash -> the optional hash group stops matching,
+            the line still parses, and per-block attribution silently becomes {} forever.
+        The span between `stage=coaching_llm` and `finish=` is absorbed by a non-greedy `.*?`, so
+        it is the one slot that costs the audit nothing. Tests pin both ends.
+
+        CHARACTERS, NOT TOKENS, on purpose: this runs on the voice path, so it must not import a
+        tokenizer or make a counting call. cache_read/cache_write on the same log line already
+        carry the exact token counts for the cached blocks — chars are here to attribute the
+        total ACROSS blocks (including the uncached per-turn suffix, which no token field
+        reports) and to make growth visible over time. ~3.5-4 chars/token is the usual ratio.
+
+        The uncached SESSION CONTEXT block is labelled `session` and counted in `total`: it is
+        re-read at full price every single turn, so leaving it out would understate the per-turn
+        cost of the thing most likely to be quietly growing.
+        """
+        if not system_blocks:
+            return ""
+        cached = [b for b in system_blocks if b.get("cache_control")]
+        labels = _CACHE_BLOCK_LABELS.get(len(cached)) or tuple(f"b{i}" for i in range(len(cached)))
+        parts = [f"{label}:{len(b.get('text') or '')}" for label, b in zip(labels, cached)]
+        volatile = sum(len(b.get("text") or "") for b in system_blocks if not b.get("cache_control"))
+        if volatile:
+            parts.append(f"session:{volatile}")
+        parts.append(f"total:{sum(len(b.get('text') or '') for b in system_blocks)}")
+        return ",".join(parts)
+
     # 2026-05-27: Fix 14 — temperature variation. Coaching responses at 0.7
     # were nearly identical across sessions ("That's actually the sweet spot"
     # appeared verbatim three sessions in a row). The temperature sweep
@@ -578,6 +628,8 @@ class PersonaClient:
             # rather than being invalidated, which is a different fix.
             prefix_hashes = self._cache_prefix_hashes(system_blocks)
             _hashes = f" | prefix_hash={prefix_hashes}" if prefix_hashes else ""
+            block_sizes = self._cache_block_sizes(system_blocks)
+            _sizes = f" | prompt_chars={block_sizes}" if block_sizes else ""
             # I2 — the raw generation length as DATA, not only as a log line. The empty
             # spoken turns in the 2026-08-20 batch were hypothesised to be zero-length
             # generations; settling that needs resp_chars on the turn record a reviewer
@@ -601,7 +653,7 @@ class PersonaClient:
                 pass
             logger.info(
                 f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
-                f"model={model or self.model} | resp_chars={len(content)} | "
+                f"model={model or self.model} | resp_chars={len(content)}{_sizes} | "
                 f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_cache}{_hashes}"
             )
             # The same numbers onto the turn record. cache_write next to the
@@ -617,6 +669,10 @@ class PersonaClient:
                     "finish_reason": finish_reason,
                     "resp_chars": len(content),
                     **({"prefix_hash": prefix_hashes} if prefix_hashes else {}),
+                    # Beside prefix_hash for the same reason it exists: the hash says WHICH block
+                    # moved, this says how big it was when it did. Growth is only legible as a
+                    # series, so it has to land on the turn record, not just the log line.
+                    **({"prompt_chars": block_sizes} if block_sizes else {}),
                     **(
                         {
                             "cache_read": cache_info["cache_read"],

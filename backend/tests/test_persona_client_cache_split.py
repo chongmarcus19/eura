@@ -326,3 +326,83 @@ def test_audit_names_the_block_that_moved():
     assert audit._moved_blocks({"hashes": {"core": "aaaaaaaa", "tail": "cccccccc"}}, prev) == ["tail"]
     assert audit._moved_blocks({"hashes": {"core": "dddddddd", "tail": "bbbbbbbb"}}, prev) == ["core"]
     assert audit._moved_blocks({"hashes": {}}, prev) == []
+
+
+# ---------------------------------------------------------------------------
+# prompt_chars — per-block sizes beside the hashes
+# ---------------------------------------------------------------------------
+
+
+def _sized_blocks(core: str, tail: str, session: str) -> list[dict]:
+    return [
+        {"type": "text", "text": core, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": tail, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": session},
+    ]
+
+
+def test_block_sizes_split_core_tail_and_the_uncached_suffix():
+    """The SPLIT is the point. `stage=prompt_assembly` already logs the total; what it cannot
+    say is which of the three blocks grew, and they have different economics — the two cached
+    blocks are read at 0.1x, the suffix is re-read at full price every turn."""
+    out = PersonaClient._cache_block_sizes(_sized_blocks("a" * 100, "b" * 40, "c" * 25))
+
+    assert out == "core:100,tail:40,session:25,total:165"
+
+
+def test_block_sizes_counts_the_uncached_suffix_in_the_total():
+    """Leaving the per-turn block out would understate exactly the thing most likely to be
+    quietly growing — it is paid in full on every turn, not once per session."""
+    out = PersonaClient._cache_block_sizes(_sized_blocks("a" * 10, "b" * 10, "c" * 500))
+
+    assert "session:500" in out and out.endswith("total:520")
+
+
+def test_block_sizes_handles_the_single_cached_block_fallback():
+    """Non-coaching prompts have no SESSION CONTEXT marker -> one block, labelled `prefix`."""
+    one = [{"type": "text", "text": "x" * 77, "cache_control": {"type": "ephemeral"}}]
+
+    assert PersonaClient._cache_block_sizes(one) == "prefix:77,total:77"
+
+
+def test_block_sizes_is_empty_when_there_are_no_blocks():
+    assert PersonaClient._cache_block_sizes(None) == ""
+    assert PersonaClient._cache_block_sizes([]) == ""
+
+
+def test_prefix_hash_is_still_the_LAST_field_on_the_pipeline_line():
+    """THE REGRESSION THIS PINS, which I shipped and backed out before it landed.
+
+    `cache_thrash_audit._CALL` captures prefix_hash with `.*` to end of record, on the invariant
+    written into its own comment: prefix_hash is the last field on the line. prompt_chars appended
+    AFTER it lands inside the hashes group and gets fed to `_split_hashes`, which survives today
+    only by luck — `_HASH_PAIR` wants exactly 8 hex chars, so a block sized in
+    [10000000, 99999999] would register as a bogus hash named `core` or `total`.
+
+    Asserting on the source is deliberate: the failure is an ORDERING one, and a test that builds
+    its own string cannot see the order the f-string actually emits.
+    """
+    import inspect
+
+    from services.llm import persona_client
+
+    src = inspect.getsource(persona_client)
+
+    assert "resp_chars={len(content)}{_sizes}" in src, "prompt_chars must sit in the .*? span before finish="
+    assert "{_cache}{_hashes}" in src, "prefix_hash must stay LAST — see cache_thrash_audit._CALL"
+    assert "{_sizes}{_hashes}" not in src, "prompt_chars between input_tok and prefix_hash kills attribution"
+
+
+def test_audit_still_parses_the_line_with_prompt_chars_present():
+    """End to end: the real audit regex, against a line carrying the new field."""
+    audit = _audit_module()
+    line = (
+        _LINE.replace(
+            "resp_chars=120", "resp_chars=120 | prompt_chars=core:49812,tail:39104,session:24301,total:113217"
+        )
+        + " | prefix_hash=core:16a123b7,tail:90a4a5df"
+    )
+    match = audit._CALL.search(line)
+
+    assert match and int(match["read"]) == 17900
+    assert audit._split_hashes(match["hashes"]) == {"core": "16a123b7", "tail": "90a4a5df"}
