@@ -740,6 +740,23 @@ def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
+#: STAGE 0.6 — DID THE USER ACTUALLY ASK A TWO-LOOK QUESTION ON THIS TURN?
+#:
+#: The denominator for `unscoped_comparatives`, and it exists because the first version did not
+#: have one. A nine-run wave returned zero on two entire packs; the hand read says the zero is
+#: real and says nothing, because those packs never pose a comparison at the one-look point.
+#: Counting their turns reported the defect at 2 over 30 when it is 4 over 6.
+#:
+#: Read off the USER's turn, never hers. Whether the question was asked is a fact about him.
+_COMPARATIVE_ASK_RE = __import__("re").compile(
+    r"\b(?:both|either|neither|the\s+two|which\s+(?:one|of\s+(?:the\s+)?(?:two|them|these)))\b"
+    r"|\bwhich\s+has\s+the\s+better\b"
+    r"|\b(?:first|second|other)\s+(?:one|look|outfit|fit)\b"
+    r"|\bcompare\s+(?:them|the\s+two|these)\b",
+    __import__("re").I,
+)
+
+
 @dataclass
 class CoachScorecard:
     persona_id: str = ""
@@ -2114,7 +2131,8 @@ class CoachScorecard:
         if _uc.get("one_look_turns"):
             lines.append(
                 f"  one-look verdict   {_uc.get('count', 0)} unscoped comparative(s) over "
-                f"{_uc.get('one_look_turns', 0)} turn(s) with ONE look read — reported, not gated"
+                f"{_uc.get('comparative_asks', 0)} two-look question(s) asked on one look "
+                f"({_uc.get('one_look_turns', 0)} one-look turn(s) total) — reported, not gated"
             )
             for _row in (_uc.get("detail") or [])[:4]:
                 lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
@@ -2655,7 +2673,7 @@ def score_coach_run(
     try:
         from controller.sensory_truth import comparative_claims_beyond_the_read as _comparative
 
-        _rows, _seen, _one_look = [], 0, 0
+        _rows, _seen, _one_look, _asked = [], 0, 0, 0
         for _t in getattr(run, "turns", []) or []:
             if getattr(_t, "verdict", None):
                 _seen += 1
@@ -2664,15 +2682,28 @@ def score_coach_run(
                 continue
             if _seen == 1:
                 _one_look += 1
+                if _COMPARATIVE_ASK_RE.search(getattr(_t, "said", "") or ""):
+                    _asked += 1
             for _c in _comparative(_sp, _seen):
                 _rows.append({"n": getattr(_t, "n", None), "frames_read": _seen, "line": _c.clause[:160]})
         card.unscoped_comparatives = {
             "spoken_turns": sum(
                 1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()
             ),
-            # The turns the rule can even fire on, beside the numerator (R5). Zero flags over zero
-            # one-look turns and zero over twenty are the same number and not the same finding.
+            # TWO DENOMINATORS, AND THE SECOND IS THE ONE THE RATE IS READ OFF.
+            #
+            # `one_look_turns` is every turn with exactly one frame read. It is the wrong
+            # denominator and a nine-run wave proved it: `photo_two_in_one` and
+            # `photo_reversed_comparison` returned 0 over 18 one-look turns, and the hand read
+            # says the zero is REAL AND UNINFORMATIVE -- the user never poses a two-look question
+            # at that point in those packs, so every one of her lines there is a singular verdict
+            # about the one look she has. The defect CANNOT occur on those turns.
+            #
+            # Rolling them into the denominator reports 2 over 30. The honest number is 4 over 6.
+            # A rate over a population the defect cannot occur in is condition 1's failure three
+            # rounds running, and I had rebuilt it here in miniature.
             "one_look_turns": _one_look,
+            "comparative_asks": _asked,
             "count": len(_rows),
             "detail": _rows,
         }
