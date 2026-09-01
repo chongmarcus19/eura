@@ -3292,6 +3292,47 @@ class MiraController(
 
         task.add_done_callback(_done)
 
+    async def _narrate_for_delivery(self, pending: dict) -> str:
+        """Her real sentence about what the search found, for the phone to speak on delivery.
+
+        WHY THIS EXISTS. `deliver_shop_result` used to carry a hardcoded "Alright — few up on
+        screen." That line was a placeholder from the progress-beat work, and it is the wrong
+        thing for a stylist to say: it announces a UI event instead of having an opinion. She used
+        to name the pieces and say which one she would pick, and on the peek-hit path she still
+        does — this restores the same behaviour on the bridge path.
+
+        IT HAS TO COME FROM HERE, not from a later CLM turn. Hume collapses one CLM stream into
+        one utterance, so the backend cannot make her speak again inside a turn that has already
+        answered. The phone's `sendAssistantInput` seam is the only path, and it needs finished
+        text — so the coaching LLM runs here and its words ride out on the `shop_done` frame.
+
+        Runs while the retailer-link resolve is still in flight (both start when the search lands),
+        so it costs no wall-clock the delivery was not already spending. Returns "" on any failure
+        and the caller falls back to the canned line — a plain announcement beats silence.
+        """
+        try:
+            products = pending.get("products") or []
+            if not products:
+                return ""
+            self.state.shop_cards_already_shown = True
+            narrated = await self._narrate_shop_products(
+                pending.get("query", ""),
+                pending.get("budget_max"),
+                products,
+                pending.get("query", ""),
+                count=pending.get("narrate_count"),
+                over_cap=pending.get("over_cap", False),
+            )
+            text = ((narrated or {}).get("response") or "").strip()
+            if text:
+                # Spoken here, so a later turn must not say it again. `_narrate_pending_shop`
+                # reads this flag before deciding to narrate.
+                pending["narrated"] = True
+            return text
+        except Exception:  # noqa: BLE001 — a canned line beats a lost delivery
+            logger.warning("shop_async: delivery narration failed", exc_info=True)
+            return ""
+
     def _schedule_shop_delivery(self) -> None:
         """Bridge path: deliver the cards to the phone as soon as the search (and its link
         resolve) finish. Never raises.
@@ -3311,12 +3352,24 @@ class MiraController(
             pending = self._pending_shop
             if pending is None:
                 return
-            self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
-            self._pending_bg_tasks.append(
-                asyncio.create_task(
-                    deliver_shop_result(getattr(self, "_shop_deliver", None), pending, log_tag=self.state.session_id)
+
+            async def _run() -> bool:
+                # Let the search land first — the bridge returns at the peek window, usually before
+                # the search is done — then narrate WHILE the link resolve (started in the
+                # done-callback) is still in flight. Two waits overlapped, not stacked.
+                _t = pending.get("task")
+                if _t is not None and not _t.done():
+                    await asyncio.wait({_t}, timeout=30.0)
+                beat = await self._narrate_for_delivery(pending)
+                return await deliver_shop_result(
+                    getattr(self, "_shop_deliver", None),
+                    pending,
+                    log_tag=self.state.session_id,
+                    beat=beat,
                 )
-            )
+
+            self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
+            self._pending_bg_tasks.append(asyncio.create_task(_run()))
         except Exception:  # noqa: BLE001 — delivery must never cost the results
             logger.warning("shop_async: deliver scheduling failed", exc_info=True)
 
@@ -3482,6 +3535,14 @@ class MiraController(
         a handler-style dict, or None to let the normal turn proceed."""
         pending = self._pending_shop
         if not pending:
+            return None
+        if pending.get("narrated"):
+            # Already spoken on delivery (bridge path): the phone said her real sentence about
+            # these exact products through sendAssistantInput. Saying it again next turn is the
+            # repetition this path exists to avoid. Checked before anything else — a slot that has
+            # been spoken is finished regardless of this turn's intent.
+            logger.info("shop_async: slot already narrated on delivery — not repeating")
+            self._pending_shop = None
             return None
         if intent in self._NARRATION_DEFER_INTENTS:
             return None  # this intent gets its own answer; products wait a turn

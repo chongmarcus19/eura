@@ -383,3 +383,48 @@ async def test_no_resolve_task_is_not_an_error():
 
     assert await MiraController.await_shop_resolution({}, 3.0) is False
     assert await MiraController.await_shop_resolution(None, 3.0) is False
+
+
+# --------------------------------------------------------------------------------------
+# She says what she found, not that a UI event happened
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_delivery_beat_is_her_narration_not_a_ui_announcement():
+    """ "Alright — few up on screen" announces a UI event. A stylist names the pieces and says
+    which one she would pick — which is exactly what she does when the search is fast enough to
+    narrate inline. This makes the bridge path sound the same."""
+    phone = _Phone()
+    her_words = "Two that stand out — the Textured Stretch Chino at $60, or the Straight-Fit in navy at $80."
+
+    await deliver_shop_result(phone, _pending([{"title": "Chino", "brand": "Zara"}]), beat=her_words)
+
+    done = [f for f in phone.frames if f["type"] == "shop_done"][0]
+    assert done["beat"] == her_words
+    assert "up on screen" not in done["beat"], "the placeholder must not survive when she has words"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_narration_still_says_something():
+    """The canned line is the FALLBACK, not the default. Narration that throws returns "" and the
+    cards must still land with an announcement — a plain sentence beats silence."""
+    phone = _Phone()
+
+    await deliver_shop_result(phone, _pending([{"title": "Chino"}, {"title": "Trouser"}]), beat="")
+
+    done = [f for f in phone.frames if f["type"] == "shop_done"][0]
+    assert done["beat"] == "Alright — few up on screen."
+
+
+@pytest.mark.asyncio
+async def test_narrating_on_delivery_stops_the_next_turn_repeating_it(monkeypatch):
+    """She spoke these products through sendAssistantInput when the cards landed. If the slot
+    survives, `_narrate_pending_shop` says the same thing again on the user's next utterance."""
+    from controller.mira_controller import MiraController
+
+    c = MiraController.__new__(MiraController)
+    c._pending_shop = {"query": "zara shirts", "products": [{"title": "x"}], "narrated": True, "fired_at": 0.0}
+
+    assert await c._narrate_pending_shop("anything", "general_chat") is None
+    assert c._pending_shop is None, "slot consumed — nothing left to re-narrate"
