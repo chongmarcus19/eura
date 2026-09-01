@@ -1,74 +1,88 @@
-import React, { useEffect, useRef } from "react";
-import { View, Animated } from "react-native";
+import React, { useEffect, useState } from "react";
+import { View } from "react-native";
+import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
+
 import { useTheme } from "../../theme/ThemeContext";
+import { AppText as Text } from "../ui/AppText";
+
+/**
+ * Chat requests are currently one synchronous HTTP round-trip, so there is no server-side stage
+ * stream to render here. These intentionally describe Eura's effort without claiming a specific
+ * tool or result that may not be part of the turn.
+ *
+ * The first line appears immediately; subsequent lines only surface when a request is genuinely
+ * taking a while. Keeping the final line stable avoids looping back to "thinking" during a long
+ * request, which makes progress feel as though it restarted.
+ */
+export const CHAT_PROGRESS_STAGES = [
+  { afterMs: 0, text: "Eura is thinking..." },
+  { afterMs: 3_500, text: "Working through the details..." },
+  { afterMs: 7_500, text: "Checking a few directions..." },
+  { afterMs: 12_000, text: "Pulling it together..." },
+  { afterMs: 18_000, text: "Taking a little longer — still on it..." },
+] as const;
 
 export function TypingIndicator() {
   const { colors } = useTheme();
-  const dot1 = useRef(new Animated.Value(0)).current;
-  const dot2 = useRef(new Animated.Value(0)).current;
-  const dot3 = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useReducedMotion();
+  const [stageIndex, setStageIndex] = useState(0);
 
   useEffect(() => {
-    const animate = (dot: Animated.Value, delay: number) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(delay),
-          Animated.timing(dot, { toValue: 1, duration: 300, useNativeDriver: true }),
-          Animated.timing(dot, { toValue: 0, duration: 300, useNativeDriver: true }),
-        ]),
-      );
+    const timers = CHAT_PROGRESS_STAGES.slice(1).map((stage, index) =>
+      setTimeout(() => setStageIndex(index + 1), stage.afterMs),
+    );
 
-    const a1 = animate(dot1, 0);
-    const a2 = animate(dot2, 150);
-    const a3 = animate(dot3, 300);
-    a1.start();
-    a2.start();
-    a3.start();
+    return () => timers.forEach(clearTimeout);
+  }, []);
 
-    return () => {
-      a1.stop();
-      a2.stop();
-      a3.stop();
-    };
-  }, [dot1, dot2, dot3]);
-
-  const dotStyle = (anim: Animated.Value) => ({
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: colors.mutedForeground,
-    marginHorizontal: 2,
-    opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }),
-    transform: [
-      {
-        translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }),
-      },
-    ],
-  });
+  const status = CHAT_PROGRESS_STAGES[stageIndex].text;
 
   return (
     <View
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={status}
+      accessibilityLiveRegion="polite"
       style={{
         alignItems: "flex-start",
-        marginVertical: 4,
         marginHorizontal: 16,
+        marginTop: 8,
+        marginBottom: 4,
       }}
     >
-      <View
+      <Animated.View
+        key={stageIndex}
+        entering={reduceMotion ? undefined : FadeIn.duration(220)}
         style={{
-          backgroundColor: colors.secondary,
-          borderRadius: 18,
-          borderBottomLeftRadius: 4,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
+          maxWidth: "85%",
           flexDirection: "row",
           alignItems: "center",
+          gap: 8,
+          paddingHorizontal: 4,
+          paddingVertical: 6,
         }}
       >
-        <Animated.View style={dotStyle(dot1)} />
-        <Animated.View style={dotStyle(dot2)} />
-        <Animated.View style={dotStyle(dot3)} />
-      </View>
+        <View
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: 3.5,
+            backgroundColor: colors.primary,
+          }}
+        />
+        <Text
+          style={{
+            color: colors.mutedForeground,
+            fontSize: 14,
+            lineHeight: 20,
+            fontWeight: "500",
+          }}
+        >
+          {status}
+        </Text>
+      </Animated.View>
     </View>
   );
 }

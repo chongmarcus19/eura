@@ -33,7 +33,7 @@ export function MessageInput({
   bottomInset = 0,
   onFocusInput,
 }: MessageInputProps) {
-  const { colors } = useTheme();
+  const { colors, colorScheme } = useTheme();
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
 
   return (
@@ -90,6 +90,10 @@ export function MessageInput({
           onFocus={onFocusInput}
           placeholder="Message Eura..."
           placeholderTextColor={colors.mutedForeground}
+          // Match iOS's keyboard host surface to Eura's explicit in-app theme. Without this,
+          // the system can keep a light backdrop behind a dark rounded keyboard, producing white
+          // corner wedges even when every React view underneath is correctly themed.
+          keyboardAppearance={colorScheme}
           multiline
           maxLength={2000}
           style={{

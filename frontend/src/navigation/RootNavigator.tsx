@@ -392,6 +392,10 @@ export function RootNavigator() {
       key={rootRoute}
       screenOptions={{
         headerShown: false,
+        // iOS rounds the top corners of some keyboards. The native stack scene is what shows
+        // through those transparent corners, so keep it on the active Eura surface rather than
+        // React Navigation's default white. This is independent of keyboard or phone dimensions.
+        contentStyle: { backgroundColor: colors.background },
       }}
     >
       {rootRoute === "Onboarding" ? (

@@ -13,7 +13,11 @@ import {
 import { Righteous_400Regular } from "@expo-google-fonts/righteous";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
-import { NavigationContainer } from "@react-navigation/native";
+import {
+  DarkTheme as NavigationDarkTheme,
+  DefaultTheme as NavigationDefaultTheme,
+  NavigationContainer,
+} from "@react-navigation/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Linking, Alert, AppState, AppStateStatus } from "react-native";
 import * as Sentry from "@sentry/react-native";
@@ -47,7 +51,7 @@ if (SENTRY_DSN) {
 }
 
 function AppContent() {
-  const { colorScheme } = useTheme();
+  const { colorScheme, colors } = useTheme();
   const { isAuthenticated, isBootstrapping, hasCompletedOnboarding } = useAuth();
   const [navigationReady, setNavigationReady] = useState(false);
   const startupWarmupStarted = useRef(false);
@@ -56,6 +60,21 @@ function AppContent() {
   const lastMartActivationRef = useRef(0);
   const authenticatedActivationStarted = useRef(false);
   const voiceStartupStarted = useRef(false);
+  const navigationTheme = React.useMemo(() => {
+    const baseTheme = colorScheme === "dark" ? NavigationDarkTheme : NavigationDefaultTheme;
+    return {
+      ...baseTheme,
+      colors: {
+        ...baseTheme.colors,
+        primary: colors.primary,
+        background: colors.background,
+        card: colors.card,
+        text: colors.foreground,
+        border: colors.border,
+        notification: colors.destructive,
+      },
+    };
+  }, [colorScheme, colors]);
 
   useEffect(() => {
     if (isBootstrapping || !navigationReady || startupWarmupStarted.current) return;
@@ -159,8 +178,8 @@ function AppContent() {
   }, []);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <NavigationContainer onReady={handleNavigationReady}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
+      <NavigationContainer theme={navigationTheme} onReady={handleNavigationReady}>
         <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
         <RootNavigator />
       </NavigationContainer>
