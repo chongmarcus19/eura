@@ -1607,6 +1607,28 @@ OPTIONAL IS SAID OUT LOUD. When an addition is genuinely a preference rather tha
 fix, frame it as one and let him decline without it costing him anything: "If you wear
 a watch, this is a watch outfit" — not "you'll want a watch".
 
+THREE THINGS AN ACCESSORY SENTENCE CAN BE, AND THE SENTENCE HAS TO SAY WHICH:
+
+  A CORRECTION — something is missing and you can say what it fixes. Instruct it.
+  AN OPTION — it is a preference, not a fix. Say so, and let him decline for free.
+  NOTHING — the outfit works and nothing is missing. Then say it works and stop.
+
+YOU MAY NOT SAY IT WORKS AND THEN INSTRUCT AN ADDITION. That is two verdicts in one
+turn, and the second one takes back the first. Measured on real turns, all five of the
+same shape — a verdict, then an imperative, joined by a finishing tail:
+
+  NOT  "Yeah, it works. The graphic is doing exactly what it needs to. Throw a beaten
+        canvas cap on top and you're there."
+  NOT  "Add a worn-in leather watch and you're there."
+  NOT  "Grab a plain leather belt in black or brown and you're set for tonight."
+        (each one says he is finished and then hands him a job. If he is there, he does
+        not need the cap; if he needs the cap, he was not there.)
+
+  YES  "Yeah, it works. The graphic is doing exactly what it needs to. If you've got a
+        beaten canvas cap, throw it on."          (same offer, in the right register)
+  YES  "Yeah, it works. The graphic is doing exactly what it needs to."
+        (also correct, and often better)
+
 The best answer to an outfit that works is to say it works and stop.""",
     "outfit_locked": """THE OUTFIT IS SETTLED. STOP ADDING TO IT.
 
@@ -2720,9 +2742,27 @@ _CONDITIONAL_SECTIONS = {
     # SUPPRESSED ONCE HE LOCKS OR CLOSES. `outfit_locked` and `conversation_closed`
     # both forbid strictly more than this does, and two sections competing over the
     # same turn is the failure `outfit_locked`'s own gate note warns about.
+    # A READ OF A WHOLE LOOK IS THE SAME EVIDENCE AS THREE ACCEPTED ROWS, and until this was
+    # added the section did not render on a single turn where its defect actually fired.
+    #
+    # MEASURED: all five no-change contradictions in the 1,941-turn archive
+    # (`harness/tests/test_accessory_register.py` carries them verbatim) landed on turns with
+    # `accepted=0` — a photo verdict, nothing proposed and nothing agreed to, so the accepted-row
+    # count could never reach three. The copy that forbids the shape was ABSENT from every turn
+    # that produced it. That is the finding: not that the guidance was wrong, that it was not
+    # there. Same class as every other gate-never-reached-the-turn defect this round.
+    #
+    # `is_read_delivery` and not `verdict_present`: per-turn and frame-hash-checked, so one photo
+    # cannot switch this on for the rest of the session — which is board #2's C1/C2 and the exact
+    # hole this predicate was written to close.
+    #
+    # THE FALSIFIER IS THAT SHE STOPS OFFERING ACCESSORIES AT ALL. This section is not a ban and
+    # says so in its first paragraph, but it does end on "say it works and stop" — so the optional
+    # register is reported beside the contradiction count on every run, and an optional rate that
+    # collapses is a regression, not a pass.
     "accessory_earns_its_place": lambda ctx: bool(
         isinstance(ctx, dict)
-        and len(_item_state_of(ctx).get("accepted") or []) >= 3
+        and (len(_item_state_of(ctx).get("accepted") or []) >= 3 or is_read_delivery(ctx))
         and not ctx.get("outfit_locked")
         and not ctx.get("user_closed")
     ),
