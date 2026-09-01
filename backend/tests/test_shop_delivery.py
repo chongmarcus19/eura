@@ -428,3 +428,57 @@ async def test_narrating_on_delivery_stops_the_next_turn_repeating_it(monkeypatc
 
     assert await c._narrate_pending_shop("anything", "general_chat") is None
     assert c._pending_shop is None, "slot consumed — nothing left to re-narrate"
+
+
+# --------------------------------------------------------------------------------------
+# Hume rejects a long assistant_input (W0108)
+# --------------------------------------------------------------------------------------
+
+
+def test_speech_is_clipped_to_humes_ceiling_on_a_sentence_boundary():
+    """PROD 2026-09-01, error W0108: "Long AssistantInput message detected (350 > 256 characters).
+    Long assistant messages without associated assistant audio input can cause voice
+    hallucinations." Her narration is written for the CLM path, where length is free; spoken
+    through sendAssistantInput it has to fit."""
+    from controller.shop_transport import ASSISTANT_INPUT_LIMIT, clip_for_speech
+
+    real = (
+        "Two that stand out — the Textured Stretch Chino at $60 if you want something with a "
+        "little character, or the Straight-Fit with tabs in dark navy at $80 if you want something "
+        "cleaner and more versatile. Both are worth testing as a proof-of-concept before "
+        "committing to a better pair. Which direction — casual or something you could dress up?"
+    )
+    out = clip_for_speech(real)
+
+    assert len(out) <= ASSISTANT_INPUT_LIMIT
+    assert out.endswith("."), "whole sentences — a human is about to say this out loud"
+    assert "$60" in out and "$80" in out, "both picks survive; the trailing question is what goes"
+
+
+def test_short_copy_is_left_exactly_alone():
+    from controller.shop_transport import clip_for_speech
+
+    assert clip_for_speech("Alright — few up on screen.") == "Alright — few up on screen."
+
+
+def test_one_enormous_sentence_still_produces_a_sendable_frame():
+    """Should not happen, but a rejected frame is silence — cut at a word boundary rather than
+    hand Hume something it will refuse."""
+    from controller.shop_transport import ASSISTANT_INPUT_LIMIT, clip_for_speech
+
+    out = clip_for_speech("word " * 200)
+    assert 0 < len(out) <= ASSISTANT_INPUT_LIMIT
+    assert not out.endswith("wor"), "cut on a word boundary, not mid-word"
+
+
+@pytest.mark.asyncio
+async def test_the_delivered_beat_never_exceeds_the_ceiling():
+    """Clipped at the boundary, not at the producer, so every path that reaches
+    sendAssistantInput is covered — narration, the canned fallback, and anything added later."""
+    from controller.shop_transport import ASSISTANT_INPUT_LIMIT
+
+    phone = _Phone()
+    await deliver_shop_result(phone, _pending([{"title": "x"}]), beat="A sentence. " * 40)
+
+    done = [f for f in phone.frames if f["type"] == "shop_done"][0]
+    assert 0 < len(done["beat"]) <= ASSISTANT_INPUT_LIMIT

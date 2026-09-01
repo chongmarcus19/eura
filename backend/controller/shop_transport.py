@@ -35,9 +35,44 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
+
+#: Hume rejects an `assistant_input` longer than this and warns that long assistant messages
+#: "can cause voice hallucinations" (error W0108, seen in prod 2026-09-01 at 350 chars). Her
+#: narration is written for the CLM path, where length is fine; spoken through the phone's
+#: sendAssistantInput seam it has to fit.
+ASSISTANT_INPUT_LIMIT = 256
+
+
+def clip_for_speech(text: str, limit: int = ASSISTANT_INPUT_LIMIT) -> str:
+    """Trim spoken copy to Hume's assistant_input ceiling, on a sentence boundary.
+
+    WHOLE SENTENCES, because a human is about to say this out loud. Cutting mid-clause is worse
+    than saying less — her narration leads with the picks and closes with a question, so the
+    leading sentences are the part worth keeping.
+
+    Falls back to a word boundary only when even the first sentence is too long, which should not
+    happen but must not produce a rejected frame if it does.
+    """
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+
+    kept = ""
+    for part in re.findall(r"[^.!?]*[.!?]+|[^.!?]+$", text):
+        if len(kept) + len(part) > limit:
+            break
+        kept += part
+    kept = kept.strip()
+    if kept:
+        return kept
+
+    # Not even one sentence fits. Cut at the last word boundary under the limit.
+    return text[:limit].rsplit(" ", 1)[0].strip()
+
 
 #: Ceiling on waiting for the background search itself. EURA_SHOP_SEARCH_TIMEOUT already bounds the
 #: search; this only guards against awaiting a task that never settles.
@@ -152,6 +187,12 @@ async def deliver_shop_result(
         _line = beat or ("Alright — few up on screen." if len(products) > 1 else "Alright — one up on screen.")
         if not beat:
             logger.warning("%sshop_deliver: falling back to the canned beat | query=%r", prefix, query)
+        # CLIPPED AT THE BOUNDARY, not at the producer, so every path that reaches
+        # sendAssistantInput is safe — the narration, the canned fallback, and anything added later.
+        _full = len(_line)
+        _line = clip_for_speech(_line)
+        if len(_line) < _full:
+            logger.info("%sshop_deliver: beat clipped %d -> %d chars", prefix, _full, len(_line))
     try:
         await deliver(
             {

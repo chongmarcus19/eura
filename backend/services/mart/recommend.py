@@ -1681,5 +1681,18 @@ async def resolve_cards_in_place(cards: list[dict[str, Any]], link_resolver: Any
     except Exception:  # noqa: BLE001 — a card with a Google link beats no card
         logger.warning("[SHOP] link_resolution_failed cards=%d", len(cards), exc_info=True)
     finally:
+        # COUNT WHAT ACTUALLY RESOLVED. Three paths inside resolve_retailer_links leave a card on
+        # its Google link and every one of them is silent by design: no immersive token, a resolver
+        # that returned None (Google knows the product but lists no store link), or a per-item
+        # exception. Graceful, but it meant "the last two cards didn't resolve" (prod 2026-09-01)
+        # left no trace at all. `retailer_url` is the marker the resolver sets on success, so this
+        # counts outcomes rather than re-deriving them.
+        _hit = sum(1 for c in cards if c.get("retailer_url"))
+        if _hit < len(cards):
+            logger.info(
+                "[SHOP] link_resolution resolved=%d of %d — the rest keep their Google link",
+                _hit,
+                len(cards),
+            )
         for c in cards:
             c.pop("immersive_token", None)
