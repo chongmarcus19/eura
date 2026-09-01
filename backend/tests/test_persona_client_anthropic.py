@@ -12,6 +12,7 @@ Live API behavior (cache hits, latency) is covered by the comprehensive
 harness at backend/tests/harness/comprehensive_harness.py.
 """
 
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ def test_anthropic_system_blocks_splits_at_marker():
 
     assert len(blocks) == 2
     assert blocks[0]["text"] == prefix
-    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert blocks[0]["cache_control"]["type"] == "ephemeral"
     assert blocks[1]["text"] == _SESSION_CONTEXT_MARKER + suffix
     assert "cache_control" not in blocks[1]
 
@@ -51,7 +52,7 @@ def test_anthropic_system_blocks_falls_back_when_marker_absent():
 
     assert len(blocks) == 1
     assert blocks[0]["text"] == system
-    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert blocks[0]["cache_control"]["type"] == "ephemeral"
 
 
 # ---------------------------------------------------------------------------
@@ -171,3 +172,75 @@ async def test_anthropic_branch_response_format_raises():
                 response_format={"type": "json_object"},
             )
         create_mock.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The two instruments, end to end through analyze_with_text_async
+#
+# The unit tests in test_persona_client_cache_split.py pin `_anthropic_system_blocks`
+# and `_cache_block_sizes` in isolation. Neither proves the values SURVIVE THE TRIP:
+# that the TTL reaches the request body, and that prompt_chars reaches the log line.
+# Both are the entire point of their respective changes, and both would fail silently.
+# ---------------------------------------------------------------------------
+
+
+def _client_with(create_mock, task="persona_response"):
+    with patch.object(PersonaClient, "__init__", lambda self, task: None):
+        client = PersonaClient.__new__(PersonaClient)
+        client.task = task
+        client.provider = "anthropic"
+        client.model = "claude-sonnet-4-6"
+        client._client = SimpleNamespace(messages=SimpleNamespace(create=create_mock))
+        return client
+
+
+_SYS = "PERSONALITY\nyou are eura\n\n---\n\nSESSION CONTEXT\nMode: voice"
+
+
+@pytest.mark.asyncio
+async def test_the_ttl_actually_reaches_the_request_body(monkeypatch):
+    """The TTL is worth nothing if it stops at the helper. Assert on what messages.create was
+    handed — a block built correctly but dropped before the wire is the silent version of this
+    change not shipping at all."""
+    import services.llm.persona_client as pc_mod
+
+    monkeypatch.setattr(pc_mod, "_CACHE_TTL", "1h")
+    create = AsyncMock(return_value=_mock_anthropic_response(text="ok"))
+
+    await _client_with(create).analyze_with_text_async(prompt="hi", system_message=_SYS, max_tokens=50)
+
+    sent = create.await_args.kwargs["system"]
+    cached = [b for b in sent if b.get("cache_control")]
+    assert cached, "no cache_control block reached the request"
+    assert all(b["cache_control"] == {"type": "ephemeral", "ttl": "1h"} for b in cached)
+
+
+@pytest.mark.asyncio
+async def test_the_default_ttl_reaches_the_request_body_without_the_field(monkeypatch):
+    """The other half: 5m must send a bare ephemeral block, not `ttl: "5m"`."""
+    import services.llm.persona_client as pc_mod
+
+    monkeypatch.setattr(pc_mod, "_CACHE_TTL", "5m")
+    create = AsyncMock(return_value=_mock_anthropic_response(text="ok"))
+
+    await _client_with(create).analyze_with_text_async(prompt="hi", system_message=_SYS, max_tokens=50)
+
+    sent = create.await_args.kwargs["system"]
+    assert all(b["cache_control"] == {"type": "ephemeral"} for b in sent if b.get("cache_control"))
+
+
+@pytest.mark.asyncio
+async def test_prompt_chars_is_actually_emitted_on_the_pipeline_line(caplog):
+    """The instrument exists to be READ. A helper that returns the right string but never makes it
+    onto the log line is the failure this catches — and it is invisible in unit tests."""
+    create = AsyncMock(return_value=_mock_anthropic_response(text="ok"))
+
+    with caplog.at_level(logging.INFO):
+        await _client_with(create).analyze_with_text_async(prompt="hi", system_message=_SYS, max_tokens=50)
+
+    line = next((r for r in caplog.messages if "stage=coaching_llm" in r), None)
+    assert line, "no [PIPELINE] stage=coaching_llm line was emitted"
+    assert "prompt_chars=" in line, line
+    # The uncached suffix is counted, and the total is the whole system prompt — not just the
+    # cached half, which is the number someone trimming the prompt would actually act on.
+    assert "session:" in line and f"total:{len(_SYS)}" in line, line

@@ -192,6 +192,43 @@ _SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
 # `prompts.eura_coaching_system.build_coaching_prompt`.
 _SECTION_SEPARATOR = "\n\n---\n\n"
 
+
+# Prompt-cache TTL. "1h" opts into the extended cache; anything else leaves the field off and
+# takes Anthropic's 5-minute default. Env-controlled (EURA_PROMPT_CACHE_TTL) because the right
+# answer FLIPS WITH TRAFFIC and the flip must not need a deploy.
+#
+# THE ECONOMICS, WHICH ARE NOT "LONGER IS BETTER". A cache read is ~0.1x base input either way,
+# but the WRITE is 1.25x at 5 minutes and 2x at one hour. Break-even is 2 reads at 5m and 3 at 1h,
+# so a longer TTL is a straight 60% surcharge on every write it fails to save.
+#
+# WHY IT WINS TODAY. The core block is `_CORE_SECTIONS` joined — user-INDEPENDENT, byte-identical
+# for everyone, and Anthropic's cache is org-scoped. So this one prefix is shared by every session
+# of every user. With no ambient traffic (no users until 2026-09-04; founders drive every session)
+# it goes cold in the gaps and each session's first coaching turn re-writes ~19.5k tokens. An hour
+# collapses a morning of sessions onto one write.
+#
+# WHY IT STOPS WINNING. The same shared-prefix fact reverses at volume: once somebody hits the core
+# every few minutes, the 5-minute entry never expires on its own, the extended TTL saves nothing,
+# and every write that does happen costs 2x instead of 1.25x. REVISIT WHEN REAL TRAFFIC ARRIVES —
+# the tell is cache_write on the [PIPELINE] stage=coaching_llm line going quiet by itself.
+def _normalize_cache_ttl(raw: str | None) -> str:
+    """Env string -> "1h" or "5m". A PURE function so the env contract is testable without
+    `importlib.reload`: reloading this module swaps `PersonaClient` and `LAST_CALL_CAPTURE` for
+    fresh objects while other modules (eura_mcp.diagnostics, the rewrite-snapshot tests) still
+    hold the old ones — an order-dependent flake to buy one assertion."""
+    return "1h" if (raw or "").strip().lower() == "1h" else "5m"
+
+
+_CACHE_TTL = _normalize_cache_ttl(os.getenv("EURA_PROMPT_CACHE_TTL", "1h"))
+
+
+# One dict per block, never a shared literal: these go into a request body and a caller mutating
+# one in place would silently retag the others. Reads the module global at CALL time so a test can
+# set it without reconstructing anything.
+def _cache_control() -> dict:
+    return {"type": "ephemeral", "ttl": "1h"} if _CACHE_TTL == "1h" else {"type": "ephemeral"}
+
+
 # Label per cache_control block, keyed by how many blocks carry one. Two is the
 # coaching shape (core + conditional tail); one is the fallback. Anything else gets
 # positional labels — see _cache_prefix_hashes.
@@ -341,7 +378,7 @@ class PersonaClient:
         """
         if _SESSION_CONTEXT_MARKER not in system_message:
             return [
-                {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": system_message, "cache_control": _cache_control()},
             ]
 
         stable, volatile = system_message.split(_SESSION_CONTEXT_MARKER, 1)
@@ -353,13 +390,13 @@ class PersonaClient:
         # block is rejected by the API.
         if core and stable.startswith(core) and len(stable) > len(core):
             return [
-                {"type": "text", "text": core, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": stable[len(core) :], "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": core, "cache_control": _cache_control()},
+                {"type": "text", "text": stable[len(core) :], "cache_control": _cache_control()},
                 volatile_block,
             ]
 
         return [
-            {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": stable, "cache_control": _cache_control()},
             volatile_block,
         ]
 

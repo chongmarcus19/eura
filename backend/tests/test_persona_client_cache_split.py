@@ -30,6 +30,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import services.llm.persona_client as pc_mod
 from prompts.eura_coaching_system import build_coaching_prompt
 from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
 
@@ -107,8 +108,8 @@ def test_real_coaching_prompt_splits_into_three_blocks():
     core, tail, volatile = blocks
     assert core["text"], "core block is empty"
     assert tail["text"], "conditional tail block is empty"
-    assert core["cache_control"] == {"type": "ephemeral"}
-    assert tail["cache_control"] == {"type": "ephemeral"}
+    assert core["cache_control"]["type"] == "ephemeral"
+    assert tail["cache_control"]["type"] == "ephemeral"
     assert "cache_control" not in volatile, "the per-turn block must never be cached"
     assert volatile["text"].startswith(_SESSION_CONTEXT_MARKER)
 
@@ -192,7 +193,7 @@ def test_falls_back_to_one_breakpoint_when_core_is_underivable(monkeypatch):
     blocks = _blocks()
 
     assert len(blocks) == 2
-    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert blocks[0]["cache_control"]["type"] == "ephemeral"
     assert "cache_control" not in blocks[1]
 
 
@@ -220,7 +221,7 @@ def test_no_empty_block_when_nothing_conditional_renders(monkeypatch):
 def test_non_coaching_prompt_still_caches_whole_thing():
     blocks = PersonaClient._anthropic_system_blocks("a prompt with no session divider")
     assert len(blocks) == 1
-    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert blocks[0]["cache_control"]["type"] == "ephemeral"
 
 
 # ---------------------------------------------------------------------------
@@ -406,3 +407,64 @@ def test_audit_still_parses_the_line_with_prompt_chars_present():
 
     assert match and int(match["read"]) == 17900
     assert audit._split_hashes(match["hashes"]) == {"core": "16a123b7", "tail": "90a4a5df"}
+
+
+# ---------------------------------------------------------------------------
+# Cache TTL — extended (1h) vs the 5-minute default
+# ---------------------------------------------------------------------------
+
+
+def _ttl_of(blocks: list[dict]) -> list:
+    return [b["cache_control"].get("ttl") for b in blocks if b.get("cache_control")]
+
+
+def test_every_cached_block_carries_the_ttl(monkeypatch):
+    """Both breakpoints or neither. One block on 1h and the other on 5m means the tail expires
+    out from under a still-live core, which is a write nobody would think to look for."""
+    monkeypatch.setattr(pc_mod, "_CACHE_TTL", "1h")
+    blocks = _blocks()
+
+    assert _ttl_of(blocks) == ["1h", "1h"]
+
+
+def test_default_ttl_leaves_the_field_off_entirely(monkeypatch):
+    """NOT `ttl: "5m"`. Anthropic's default is 5 minutes and the field is optional; sending it
+    explicitly is a shape we have not verified, and the cheap write is the one we want by default
+    at volume anyway."""
+    monkeypatch.setattr(pc_mod, "_CACHE_TTL", "5m")
+    blocks = _blocks()
+
+    assert _ttl_of(blocks) == [None, None]
+    assert all(b["cache_control"] == {"type": "ephemeral"} for b in blocks if b.get("cache_control"))
+
+
+def test_an_unrecognised_ttl_falls_back_to_the_cheap_write(monkeypatch):
+    """A typo in Railway must not silently buy the 2x write premium. Only the literal "1h" opts in."""
+    for value in ("1hr", "60m", "", "true", "3600", "1 h"):
+        monkeypatch.setattr(pc_mod, "_CACHE_TTL", value)
+        assert _ttl_of(_blocks()) == [None, None], f"{value!r} should not opt into the extended TTL"
+
+
+def test_the_env_value_is_normalised_before_it_is_compared():
+    """`EURA_PROMPT_CACHE_TTL="1H "` in Railway must still opt in — a stray case or space in a
+    dashboard field should not quietly cost the extended TTL its whole purpose.
+
+    Tests the PURE normaliser rather than reloading the module: `importlib.reload` swaps
+    `PersonaClient` and `LAST_CALL_CAPTURE` for fresh objects while eura_mcp.diagnostics and the
+    rewrite-snapshot tests still hold the old ones, which is an order-dependent flake to buy one
+    assertion."""
+    assert pc_mod._normalize_cache_ttl("1H ") == "1h"
+    assert pc_mod._normalize_cache_ttl("1h") == "1h"
+    assert pc_mod._normalize_cache_ttl(None) == "5m", "unset env must take the cheap write"
+    for miss in ("1hr", "60m", "", "true", "3600", "1 h"):
+        assert pc_mod._normalize_cache_ttl(miss) == "5m", f"{miss!r} must not opt in"
+
+
+def test_each_block_gets_its_own_cache_control_dict(monkeypatch):
+    """A shared literal would let a caller mutating one block's cache_control retag the others —
+    these dicts go straight into a request body."""
+    monkeypatch.setattr(pc_mod, "_CACHE_TTL", "1h")
+    blocks = _blocks()
+    cached = [b for b in blocks if b.get("cache_control")]
+
+    assert cached[0]["cache_control"] is not cached[1]["cache_control"]
