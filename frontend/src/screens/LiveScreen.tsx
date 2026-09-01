@@ -63,7 +63,7 @@ import {
   shopArtifactSignature,
   type SessionArtifact,
 } from "../components/live/sessionArtifacts";
-import { shouldExpireReferenceArtifact } from "../components/live/referenceExpiry";
+import { getVoiceStatus } from "../components/live/voiceStatus";
 import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
 import * as Haptics from "expo-haptics";
 import { EURA_AUDIO } from "../assets/euraAudio";
@@ -198,7 +198,6 @@ export function LiveScreen() {
     connectionStatus,
     error,
     agentState,
-    userTurnId,
     agentTranscript,
     userTranscript,
     agentAudioLevel,
@@ -532,11 +531,8 @@ export function LiveScreen() {
       title: referenceCards.length === 1 ? "What I mean" : "Visual references",
       cards: [...referenceCards],
       createdAt: Date.now(),
-      // WHICH TURN THESE BELONG TO. The expiry below compares against this instead of against the
-      // transcript string, because the transcript moves for reasons that are not a new user turn.
-      turnId: userTurnId,
     });
-  }, [nextArtifactId, recordArtifact, referenceCards, userTurnId]);
+  }, [nextArtifactId, recordArtifact, referenceCards]);
 
   useEffect(() => {
     if (!visualizationResult?.success || !visualizationResult.image) return;
@@ -562,31 +558,6 @@ export function LiveScreen() {
     }
     wasSessionActiveRef.current = isSessionActive;
   }, [isSessionActive]);
-
-  // Reference cards belong to the turn that produced them. The backend pushes them only on the
-  // turns that card, so without this a card from four turns ago sits on screen while she talks
-  // about something else — a picture of the wrong thing is worse than no picture.
-  //
-  // KEYED ON THE TURN, NOT THE TRANSCRIPT STRING. The old rule expired on any change to
-  // `userTranscript`, which moves for three reasons that are not a new user turn — interims, our
-  // own injected prompts, and (because the mic stays open while she speaks) a cough mid-answer
-  // arriving as a genuine final. The result was that her own cards vanished while she was still
-  // describing them, and the stage showed "Show 3 artifacts" instead. See referenceExpiry for why
-  // the `speaking` clause is the part that actually closes it.
-  useEffect(() => {
-    if (activeArtifact?.kind !== "reference") return;
-    if (
-      !shouldExpireReferenceArtifact({
-        artifactTurnId: activeArtifact.turnId,
-        currentTurnId: userTurnId,
-        agentIsSpeaking: agentState === "speaking",
-      })
-    ) {
-      return;
-    }
-    dismissReferenceCards();
-    setActiveArtifactId(null);
-  }, [activeArtifact, agentState, dismissReferenceCards, userTurnId]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
   const [idleVoicePromptIndex, setIdleVoicePromptIndex] = useState(0);
@@ -677,23 +648,20 @@ export function LiveScreen() {
     opacity: idleVoicePromptOpacity.value,
   }));
 
-  const voiceStatusText = isShowingEura
-    ? "Eura's looking..."
-    : connectionStatus === "error"
-      ? "Tap the orb to try again"
-      : connectionStatus === "disconnected" && !isSessionActive
-        ? IDLE_VOICE_PROMPTS[idleVoicePromptIndex]
-        : connectionStatus === "connecting"
-          ? "Eura is getting ready..."
-          : isVoiceSuspended && !isAudioEnabled
-            ? "Mic off — unmute and she picks up where you left off"
-            : agentState === "listening"
-              ? "I'm listening..."
-              : agentState === "thinking"
-                ? "Let me think..."
-                : agentState === "speaking"
-                  ? "Speaking..."
-                  : "Tap the orb to end";
+  // Hume's `listening` state only describes its audio turn. Sidecar work can continue after Hume
+  // has finished a bridge line and gone back to listening, so pending commerce/outfit work must
+  // take precedence or the screen falsely tells the user Eura is waiting for more speech.
+  const { text: voiceStatusText, isProcessing: isVoiceProcessing } = getVoiceStatus({
+    connectionStatus,
+    agentState,
+    isSessionActive,
+    isShowingEura,
+    isVoiceSuspended,
+    isAudioEnabled,
+    isOutfitLoading,
+    hasShopPending: !!shopPending,
+    idlePrompt: IDLE_VOICE_PROMPTS[idleVoicePromptIndex],
+  });
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -1524,9 +1492,7 @@ export function LiveScreen() {
                         exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
                         style={{ alignItems: "center", width: "100%" }}
                       >
-                        {(connectionStatus === "connecting" ||
-                          isShowingEura ||
-                          isOutfitLoading) && (
+                        {isVoiceProcessing && (
                           <HangerLoader
                             size={18}
                             color={colors.primary}
@@ -1550,14 +1516,6 @@ export function LiveScreen() {
                     )
                   ) : null}
                 </View>
-
-                {isOutfitLoading && !activeArtifact && (
-                  <Animated.View entering={FadeIn} style={{ alignItems: "center", marginTop: 12 }}>
-                    <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                      Putting your outfit together...
-                    </Text>
-                  </Animated.View>
-                )}
 
                 {outfitLoadingTimedOut && !activeArtifact && (
                   <Animated.View entering={FadeIn} style={{ alignItems: "center", marginTop: 12 }}>

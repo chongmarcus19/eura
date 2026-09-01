@@ -26,8 +26,6 @@ export type SessionArtifact =
       title: string;
       cards: ReferenceCard[];
       createdAt: number;
-      /** The user turn these cards belong to. See components/live/referenceExpiry. */
-      turnId: number;
     }
   | {
       id: string;
