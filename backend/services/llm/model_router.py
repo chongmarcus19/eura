@@ -202,7 +202,20 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # SEPARATE routes (env: MODEL_ROUTE_NEED_GENERATION / MODEL_ROUTE_FEED_JUDGE) so each
     # is tuned/reverted independently. The per-ITEM grader (batch_scoring) STAYS on mini —
     # the sweep showed swapping it is a no-op on output, and it's the highest-volume call.
-    "need_generation": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    #
+    # NEED-GEN MOVED TO gpt-5.6-terra (mart cost pass). It is the larger of the two frontier calls
+    # on the live feed path — ~2000 output tokens per regen against the judge's ~600 — and it is a
+    # GENERATION task, so the one thing terra cannot do (temperature != 1; the API refuses with
+    # "Only the default (1)") costs least here: need-gen already ran at 0.5, and the adaptation
+    # DROPS the parameter rather than failing, so this now generates at 1.0. Expect more varied
+    # queries run-to-run; that is the trade, and it is visible in the feed reports.
+    #
+    # THE JUDGE STAYS ON SONNET, deliberately, and not out of caution. It runs at temperature 0.0
+    # because it is the calibration instrument every eval report in evals/ is scored against —
+    # pinning it at 1.0 makes it worse at its only job and silently breaks comparison with every
+    # historical report. #138/#140 also already measured the cheap tier here: mini and haiku rate
+    # every feed an 8. Move this one only against a labelled set, if at all.
+    "need_generation": {"provider": "openai", "model": "gpt-5.6-terra"},
     "feed_judge": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Sim harness (board #283 / SIM_HARNESS_PLAN §2.4 Stage 4). sim_user_roleplay = the programmatic
     # user PLAYING the persona per turn (utterances, not judgment) — mini is plenty for in-character
@@ -283,7 +296,7 @@ def get_provider_for_task(task: str) -> str:
     return get_route(task)["provider"]
 
 
-def get_client(task: str) -> Any:
+def get_client(task: str, *, timeout: float | None = None) -> Any:
     """
     Return an LLM client configured for the given task.
 
@@ -315,7 +328,11 @@ def get_client(task: str) -> Any:
     # Lazy import so the router module loads even without openai installed
     from openai import AsyncOpenAI
 
-    kwargs: dict[str, Any] = {"api_key": api_key, "timeout": 20.0}
+    # 20.0s is tuned for chat-sized gpt-4o-mini calls and is NOT universal: a newer/reasoning model
+    # on a longer stage times out and RETRIES rather than failing, which reads as a hang (the
+    # #505/#506 regression, written up in services/llm/phases.py). Callers on those routes pass
+    # their own ceiling; nobody who does not gets a behaviour change.
+    kwargs: dict[str, Any] = {"api_key": api_key, "timeout": timeout if timeout is not None else 20.0}
     if provider_config["base_url"]:
         kwargs["base_url"] = provider_config["base_url"]
 

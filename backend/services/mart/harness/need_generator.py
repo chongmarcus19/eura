@@ -102,12 +102,21 @@ def _season_guidance(profile: dict[str, Any]) -> str:
 
 
 async def _default_completer(prompt: str) -> str:
-    # Routes through task_completer so the need_generation task can point at an Anthropic
-    # model (sonnet) — the OpenAI-only get_client path can't. Provider-agnostic; the
-    # injectable `completer` seam (used in tests) sits in front of this.
+    # Routes through task_completer so the need_generation task can point at either provider —
+    # the OpenAI-only get_client path can't reach Anthropic. Provider-agnostic; the injectable
+    # `completer` seam (used in tests) sits in front of this.
+    #
+    # 3000, NOT 2000, since the route moved to gpt-5.6-terra. On a reasoning model the ceiling is
+    # `max_completion_tokens` and REASONING TOKENS COUNT AGAINST IT — a measured MEDIAN 21% of
+    # completion on a comparable stage, 46% on the worst case (model_router.reasoning_tokens_from).
+    # At 2000 that leaves the JSON ~1080 tokens on a bad draw. THIS FAILS SILENTLY AND THAT IS THE
+    # POINT OF THE HEADROOM: `_parse_needs_payload` cannot parse truncated JSON, `generate_needs`
+    # is documented to return [] rather than raise, and an empty need list reads downstream as a
+    # thin feed, not as a broken call. A ceiling is not billed — only emitted tokens are — so the
+    # extra 1000 costs nothing on any route and buys the reasoning budget its own room.
     from services.llm.task_completer import complete
 
-    return await complete(_GEN_TASK, prompt, max_tokens=2000, temperature=0.5)
+    return await complete(_GEN_TASK, prompt, max_tokens=3000, temperature=0.5)
 
 
 def _safe_graph() -> Any:

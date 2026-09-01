@@ -301,9 +301,12 @@ def test_the_shipped_models_are_what_we_measured():
 
     assert VERDICT_MODEL == "gpt-4o", "THE READ: stabler reads, 3x faster, temperature controllable (#153)"
     assert FIT_MODEL == "gpt-5.6-terra", "THE TASTE: unchanged on purpose — one stage at a time (#149)"
-    # THE ROOM runs PARALLEL to THE READ and finishes inside its shadow, so swapping it saves ZERO
-    # wall clock (#548). If someone "completes the migration" here they pay a probe for nothing.
-    assert SITUATION_MODEL == "claude-sonnet-4-6", "THE ROOM is parallel — swapping it buys no latency"
+    # THE ROOM moved Sonnet -> gpt-4o for COST, not latency. #548's argument still holds and is
+    # unchanged: THE ROOM runs PARALLEL to THE READ and finishes inside its shadow, so the swap buys
+    # ZERO wall clock in either direction — nobody should re-litigate this one for speed. What made
+    # it safe to move is the bounded failure mode: run_situation defaults occasion_fit='on' on a
+    # parse miss, so a weaker read here loses an occasion veto and can never invent one.
+    assert SITUATION_MODEL == "gpt-4o", "THE ROOM: moved for cost; the latency argument is a wash"
 
 
 def test_the_shared_coaching_read_route_was_NOT_touched():

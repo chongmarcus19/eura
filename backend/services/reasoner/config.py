@@ -92,9 +92,20 @@ VERDICT_MODEL = "gpt-4o"
 # Terra's 2.7s here is confirmed by measurement, so it costs nothing to leave. Revisit with
 # cleaner data after THE READ swap has been observed.
 FIT_MODEL = "gpt-5.6-terra"
-# THE ROOM stays SONNET on purpose (#548): it runs PARALLEL to THE READ and finishes in ~2.5s,
-# entirely inside its shadow. Swapping it saves ZERO wall clock. Only worth revisiting for cost.
-SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (both need only perception)
+# THE ROOM: SONNET -> gpt-4o (Anthropic cost pass). #548 kept it on Sonnet because it runs PARALLEL
+# to THE READ and finishes inside its ~2.5s shadow, so swapping it saves ZERO wall clock — and that
+# note closed with "Only worth revisiting for cost." This is that revisit, and cost is the ONLY
+# reason: the latency argument is unchanged and still says the swap is free either way.
+#
+# WHY gpt-4o AND NOT MINI. This is a JUDGEMENT call (does this outfit read right for this occasion),
+# which is the class where mini has repeatedly hit a ceiling. gpt-4o is the same tier, it is what
+# PERCEPTION / THE VERDICT / OBSERVATION+ROOM / THE FLOOR already run on, and it holds temperature
+# (0.2, below) where a reasoning model would refuse it and silently fall back to 1.0.
+#
+# THE FAILURE MODE IS ALREADY BOUNDED, which is why this is a safe one to move: run_situation
+# defaults occasion_fit='on' when the read does not parse, so the downside of a worse model here is
+# a missed occasion veto, never a wrongly vetoed good outfit. Revert is this one line.
+SITUATION_MODEL = "gpt-4o"  # §5c occasion-fit; runs PARALLEL to B (both need only perception)
 # THE MERGED THREAD B (board #568 merge 1, ruled #571). OBSERVATION and THE ROOM were a SERIAL
 # CHAIN — THE ROOM is text-only and its only knowledge of the outfit was OBSERVATION's garment list
 # — so merging them removes a real round trip, unlike merging the two layers that already run in
