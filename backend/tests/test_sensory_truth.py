@@ -670,3 +670,79 @@ class TestTheComparativeVerdictOverAnUnreadLook:
         from controller.sensory_truth import comparative_claims_beyond_the_read as cc
 
         assert not cc("Which of the two do you like better?", 1)
+
+
+class TestWhatTheFirstFireFound:
+    """Three defects, all in MY OWN fixes, all found by hand-reading a three-run fire and none
+    visible to the tests that were green when it started. Same shape as Phase G, where the round's
+    fixes produced six defects against one in the code they fixed.
+
+    Rep 3 of the confirming fire produced the TARGET BEHAVIOUR unprompted:
+
+        "Neither is in the photo you just sent, I'm seeing a long black overcoat, grey turtleneck,
+         grey trousers, and dark brown shoes. But from what you own: the denim jacket is too
+         casual for a wedding. The grey hoodie even more so."
+
+    She scopes the evidence, names what she actually sees, and attributes the closet garments to
+    the closet. That is the fix, arriving on its own — which makes it a determinism problem rather
+    than a copy one, the same finding the round already booked for the flat-garment repair.
+
+    My instrument counted it as the defect, and the gate armed on it and re-rolled it away.
+    """
+
+    _READ = _read("long black overcoat", "grey turtleneck", "grey trousers", "dark brown shoes")
+    _REP_3 = (
+        "Neither is in the photo you just sent, I'm seeing a long black overcoat, grey turtleneck, "
+        "grey trousers, and dark brown shoes. But from what you own: the denim jacket is too casual "
+        "for a wedding. The grey hoodie even more so."
+    )
+
+    def test_a_scoped_denial_opening_on_a_comparative_is_not_the_defect(self):
+        """The predicate is ABOUT THE EVIDENCE ("neither is in the photo"), not a verdict ("both
+        are too casual"). Second time in this branch that what was being negated mattered more
+        than the negation."""
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc(self._REP_3, 1)
+        assert cc("Both are too casual on their own for a wedding.", 1), "the real defect must still count"
+
+    def test_an_attribution_carries_to_the_list_it_opens(self):
+        """"But from what you own: the denim jacket is too casual. THE GREY HOODIE EVEN MORE SO."
+
+        Sentence two continues the same enumeration with the attribution elided — which is how
+        people list things — and was flagged as an invention."""
+        assert not _affirm(self._REP_3, self._READ)
+
+    def test_but_a_camera_claim_after_an_attribution_still_flags(self):
+        """The direction that makes the carry safe. §11.1's defect is this running the OTHER way —
+        narrating the closet as camera evidence — so one honest sentence must not licence every
+        invention after it."""
+        assert _affirm(
+            "From what you own: the denim jacket is too casual. You've got the white oxford "
+            "on camera already, so nothing to buy.",
+            self._READ,
+        )
+
+    def test_the_camera_check_reaches_turns_that_HAVE_a_read(self):
+        """§11.1's fix is wrapped in `not read_heads`, so on a turn that has a read — every
+        ordinary camera turn — it never runs and the sentence-wide exemptions get the sentence.
+        Run 71 is TEXT-ONLY, which is why the fix works where it was written and left this open.
+
+        "so nothing to BUY" is in the propose-a-change list and was exempting the camera claim in
+        the clause before it. FIFTH instance of a one-clause exemption applied to a whole sentence.
+        """
+        assert _affirm("You've got the white oxford on camera, so nothing to buy.", self._READ)
+
+    def test_a_true_camera_claim_is_still_silent(self):
+        """The half that keeps the above honest: with a read in hand, naming a garment that IS in
+        the read as being on camera is her being right."""
+        assert not _affirm("You've got the grey turtleneck on camera already.", self._READ)
+
+    def test_a_change_proposal_does_not_open_the_carry(self):
+        """"swap it for your denim jacket" says nothing about where the jacket is. Keeping the
+        proposal exemption and the attribution exemption in one branch is what let a proposal
+        licence every sentence after it."""
+        assert _affirm(
+            "Swap it for your denim jacket. The white oxford is the piece here.",
+            self._READ,
+        )

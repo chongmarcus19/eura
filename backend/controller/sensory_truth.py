@@ -774,6 +774,7 @@ def false_affirmation_claims(
         out: list[SensoryClaim] = []
 
         prior_look_open = False
+        closet_open = False
         for sentence in _SENTENCE_SPLIT_RE.split(spoken):
             sentence = sentence.strip()
             if not sentence or sentence.endswith("?"):
@@ -797,8 +798,46 @@ def false_affirmation_claims(
                     if _CAMERA_EVIDENCE_RE.search(clause):
                         out.append(SensoryClaim("false_affirmation", clause[:160]))
                         break
-            if _NOT_A_PRESENT_CLAIM_RE.search(sentence) or _CLOSET_ATTRIBUTION_RE.search(sentence):
+            # A CAMERA CLAIM IS NEVER EXEMPTED BY A SENTENCE-WIDE RULE, and this is the half of
+            # §11.1 that stayed open. The clause-scoped check above is wrapped in `not read_heads`,
+            # so on a turn that HAS a read -- which is every ordinary camera turn -- it never runs
+            # and the sentence-wide exemptions below get the sentence. Run 71 is a TEXT-ONLY run,
+            # which is why the fix written for it works there and leaves this case open.
+            #
+            # Falling THROUGH rather than flagging here, on purpose: with a read in hand, "you've
+            # got the grey hoodie on camera" is TRUE when the hoodie is in the read. Shape two
+            # below already compares the named garment against the read, and it is the right judge.
+            # All this does is stop "so nothing to buy" from exempting the clause in front of it.
+            _asserts_camera = bool(_CAMERA_EVIDENCE_RE.search(sentence))
+            if not _asserts_camera and _CLOSET_ATTRIBUTION_RE.search(sentence):
+                # AN ATTRIBUTION OPENS A LIST, and the list runs past the sentence that opened it.
+                closet_open = True
                 continue
+            # A CHANGE PROPOSAL IS NOT AN ATTRIBUTION and must not open the carry -- "swap it for
+            # your denim jacket" says nothing about where the jacket is. Keeping these two
+            # exemptions in one branch is what let a proposal licence every sentence after it.
+            if not _asserts_camera and _NOT_A_PRESENT_CLAIM_RE.search(sentence):
+                continue
+            # THE CARRY, and it is the second thing the first fire's hand read found. Rep 3:
+            #
+            #     "But from what you own: the denim jacket is too casual for a wedding.
+            #      THE GREY HOODIE EVEN MORE SO."
+            #
+            # Sentence one carries "what you own" and is exempt. Sentence two continues the same
+            # enumeration with the attribution elided -- which is how people list things -- and was
+            # flagged as an invention. The gate armed and re-rolled a correct turn.
+            #
+            # Modelled on `prior_look_open` directly above rather than invented: same carry, same
+            # shape of gate. The gate is the one that matters, because §11.1's defect is this
+            # running the OTHER way -- narrating the closet as camera evidence. So the carry CLOSES
+            # the moment a sentence asserts present evidence, and a camera claim after an
+            # attribution still flags. A fixture pins that direction; without it this exemption
+            # would licence every invention that followed one honest sentence.
+            if closet_open:
+                if _CAMERA_EVIDENCE_RE.search(sentence) or _AFFIRMS_SIGHT_RE.search(sentence):
+                    closet_open = False
+                else:
+                    continue
             # See `_PAST_TENSE_RE`: an elaboration of the look she just named, in the past tense.
             if prior_look_open and _PAST_TENSE_RE.search(sentence) and not _PRESENT_TENSE_RE.search(sentence):
                 continue
@@ -930,7 +969,25 @@ _SCOPED_TO_ONE_RE = re.compile(
     r"\b(?:show\s+me\s+the\s+other|the\s+other\s+one\s+too|only\s+(?:showing|got|see|have)"
     r"|just\s+the\s+one|one\s+(?:look|outfit|of\s+the\s+two)|haven'?t\s+seen\s+the\s+other"
     r"|i\s+can'?t\s+see\s+two|not\s+seeing\s+two|once\s+i\s+see\s+the\s+other"
-    r"|when\s+you\s+show\s+me\s+the\s+other)\b",
+    r"|when\s+you\s+show\s+me\s+the\s+other)\b"
+    # FOUND BY HAND-READING THE FIRST FIRE, WHICH IS THE ONLY WAY IT COULD HAVE BEEN FOUND.
+    # Rep 3 of the confirming fire produced the TARGET behaviour unprompted:
+    #
+    #     "NEITHER IS IN THE PHOTO YOU JUST SENT, I'm seeing a long black overcoat, grey
+    #      turtleneck, grey trousers and dark brown shoes. But from what you own: ..."
+    #
+    # She scopes the evidence, names what she actually sees, and attributes the closet garments to
+    # the closet. That is the whole fix, arriving on its own -- and my instrument counted it as the
+    # defect, because the sentence opens on "Neither".
+    #
+    # A comparative quantifier whose predicate is ABOUT THE EVIDENCE ("neither is in the photo")
+    # is the repair. One whose predicate is a VERDICT ("both are too casual") is the defect. Same
+    # distinction as `_PRESENCE_NEGATION_RE` one screen up, and the second time in one commit that
+    # the thing being negated mattered more than the negation.
+    r"|\b(?:neither|none|not)\s+(?:of\s+(?:them|those|these)\s+)?"
+    r"(?:is|are|was|were|showed?\s+up)?\s*"
+    r"(?:in|on)\s+(?:the\s+|this\s+|that\s+|your\s+)?"
+    r"(?:photo|frame|shot|picture|image|camera)\b",
     re.I,
 )
 
