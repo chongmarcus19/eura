@@ -116,7 +116,9 @@ async function shouldPrepareVoice(): Promise<boolean> {
   } catch {
     return false;
   }
-  const policy = process.env.EXPO_PUBLIC_VOICE_PREPARE_POLICY ?? "disabled";
+  // Defaults to app_open: preparation is what removes the per-user cold cost from
+  // the first turn, and it opens no Hume session and no microphone.
+  const policy = process.env.EXPO_PUBLIC_VOICE_PREPARE_POLICY ?? "app_open";
   if (policy === "app_open") return true;
   if (policy !== "recent_voice") return false;
   try {

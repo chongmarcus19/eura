@@ -21,7 +21,8 @@ _singleflight = asyncio.Lock()
 
 
 def _enabled() -> bool:
-    return os.getenv("EURA_VOICE_WARM_KEEPALIVE", "").strip().lower() in {"1", "true", "yes"}
+    """On by default. Set EURA_VOICE_WARM_KEEPALIVE=false to stop the periodic refresh."""
+    return os.getenv("EURA_VOICE_WARM_KEEPALIVE", "true").strip().lower() in {"1", "true", "yes"}
 
 
 async def warm_controller_import() -> str:

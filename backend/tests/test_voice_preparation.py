@@ -164,10 +164,18 @@ async def test_cold_and_prepared_snapshots_render_identical_coaching_inputs():
 
 
 @pytest.mark.asyncio
-async def test_prepare_route_is_dark_by_default(monkeypatch):
+async def test_prepare_route_is_on_by_default(monkeypatch):
     from api.routes import voice
 
     monkeypatch.delenv("EURA_VOICE_PREPARE_ENABLED", raising=False)
+    assert voice._prepare_enabled() is True
+
+
+@pytest.mark.asyncio
+async def test_prepare_route_can_be_disabled(monkeypatch):
+    from api.routes import voice
+
+    monkeypatch.setenv("EURA_VOICE_PREPARE_ENABLED", "false")
     with pytest.raises(HTTPException) as exc:
         await voice.prepare_voice(current_user={"user_id": "u1"})
     assert exc.value.status_code == 404

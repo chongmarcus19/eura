@@ -33,7 +33,8 @@ class VoicePrepareRequest(BaseModel):
 
 
 def _prepare_enabled() -> bool:
-    return os.getenv("EURA_VOICE_PREPARE_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    """On by default. Set EURA_VOICE_PREPARE_ENABLED=false to disable the endpoint."""
+    return os.getenv("EURA_VOICE_PREPARE_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
 
 
 @router.get("/hume-token")

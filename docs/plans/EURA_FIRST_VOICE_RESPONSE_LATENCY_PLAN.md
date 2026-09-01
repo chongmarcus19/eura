@@ -9,17 +9,29 @@
 Implemented on `codex/eura-first-voice-latency`:
 
 - Phase 0 backend and frontend stage telemetry, durable turn attribution, first-turn/app-session markers, and a default-off delayed-chunk Hume streaming probe.
-- Phase 1 shared startup warmkeeper with single-flight refresh, strong lifecycle ownership, jitter, and `EURA_VOICE_WARM_KEEPALIVE` default-off.
-- Phase 2 authenticated preparation endpoint, bounded 90-second single-flight registry, explicit loader manifest, atomic CLM/camera adoption, live-controller precedence, profile/style invalidation, and a default-off frontend trigger policy.
+- Phase 1 shared startup warmkeeper with single-flight refresh, strong lifecycle ownership, jitter, and `EURA_VOICE_WARM_KEEPALIVE` **on by default**.
+- Phase 2 authenticated preparation endpoint, bounded 90-second single-flight registry, explicit loader manifest, atomic CLM/camera adoption, live-controller precedence, profile/style invalidation, and a frontend trigger policy defaulting to `app_open`.
 - Token prefetch after eligible authenticated startup without opening a microphone, WebSocket, sidecar, or Hume voice session.
 - Phase 4's pure 1.8-second gate scaffold and default-off feature flag. Playback, copy, and PCM assets are intentionally not implemented until voice-spec approval and the physical-iPhone AEC/VAD gate pass.
 
-Dark rollout controls:
+Rollout controls. The two latency paths ship **on**; the two experiments ship **off**:
 
-- `EURA_VOICE_WARM_KEEPALIVE=1` enables the global shared refresh loop.
-- `EURA_VOICE_PREPARE_ENABLED=1` enables the backend preparation endpoint.
-- `EXPO_PUBLIC_VOICE_PREPARE_POLICY=app_open|recent_voice` selects an eligible frontend trigger; unset/`disabled` performs token prefetch only.
-- `EURA_HUME_STREAM_PROBE=1` enables the server-side half of the probe, which additionally requires `stream_probe=1` on the CLM request.
+On by default, each disabled by setting the value to `false`/`disabled`:
+
+- `EURA_VOICE_WARM_KEEPALIVE` — global shared refresh loop. One byte-identical cached
+  coaching request per replica per `EURA_VOICE_WARM_INTERVAL_SEC` (default 2700s).
+- `EURA_VOICE_PREPARE_ENABLED` — backend preparation endpoint.
+- `EXPO_PUBLIC_VOICE_PREPARE_POLICY` — `app_open` (default) prepares on every
+  authenticated app open; `recent_voice` restricts it to users who used voice in the
+  last 7 days; `disabled` performs token prefetch only.
+
+Off by default, and deliberately so:
+
+- `EURA_HUME_STREAM_PROBE=1` — server half of the diagnostic probe; also requires
+  `stream_probe=1` on the CLM request. It returns a synthetic delayed response, so it
+  is a manual measurement tool, never a production setting.
+- `FeatureFlags.ENABLE_FIRST_TURN_ACKNOWLEDGMENT` — gate scaffold only. Playback,
+  copy, and PCM assets are not implemented; enabling it does nothing.
 
 Verification completed locally: 42 targeted backend tests passed with 1 existing expected xfail; TypeScript passed; changed frontend files passed ESLint with warnings only and Prettier. Promotion is still blocked on the production identity trace, Hume partial-audio result, measured four-condition latency distribution, and physical-iPhone validation described below. No seconds-saved claim should be made until those gates are complete.
 
@@ -293,7 +305,7 @@ Device verification:
 ## Rollout and rollback
 
 1. Ship Phase 0 telemetry first and collect a baseline.
-2. Follow the Phase 0 branch: test scoped streaming first when its gate passes; otherwise enable the shared warmkeeper in development, then one production instance. Roll back warming via `EURA_VOICE_WARM_KEEPALIVE=0`.
+2. Follow the Phase 0 branch: test scoped streaming first when its gate passes. The shared warmkeeper and preparation are enabled by default from this branch; roll either back via `EURA_VOICE_WARM_KEEPALIVE=false` or `EURA_VOICE_PREPARE_ENABLED=false` (and `EXPO_PUBLIC_VOICE_PREPARE_POLICY=disabled` on the client) without a code change.
 3. Ship `/voice/prepare` dark, then enable one preparation-trigger policy for internal accounts. Compare preparation hit rate, open-to-tap ratio, expiry/staleness, replica misses, and DB/threadpool pressure before 10%, 50%, and 100% rollout.
 4. Promote only if cold p50/p95 improves without increased errors, controller leaks, DB pool pressure, or Hume minutes per app open.
 5. Ship the local acknowledgment last under its own flag; disable independently if overlap or repetition is reported.
