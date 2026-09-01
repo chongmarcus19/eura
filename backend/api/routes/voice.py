@@ -12,9 +12,12 @@ to do with either — it is called over plain HTTPS before any socket exists.
 from __future__ import annotations
 
 import logging
+import os
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 
 from api.auth import get_current_user
 from services.hume.access_token import HumeTokenError, get_access_token
@@ -22,6 +25,15 @@ from services.hume.access_token import HumeTokenError, get_access_token
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/voice", tags=["Voice"])
+
+
+class VoicePrepareRequest(BaseModel):
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+def _prepare_enabled() -> bool:
+    return os.getenv("EURA_VOICE_PREPARE_ENABLED", "").strip().lower() in {"1", "true", "yes"}
 
 
 @router.get("/hume-token")
@@ -54,5 +66,58 @@ async def hume_token(force_refresh: bool = False, current_user: dict = Depends(g
     return {
         "success": True,
         "data": {"access_token": token, "expires_in": expires_in},
+        "error": None,
+    }
+
+
+@router.post("/prepare")
+async def prepare_voice(
+    request: VoicePrepareRequest | None = None,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Warm user-specific coaching state without opening voice or writing history."""
+    if not _prepare_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Voice preparation disabled",
+            headers={"X-Error-Code": "VOICE_PREPARE_DISABLED"},
+        )
+
+    from api.routes.hume import prepare_voice_controller
+    from services.voice.preparation import registry
+
+    user_id = current_user["user_id"]
+    location = None
+    if request and request.latitude is not None and request.longitude is not None:
+        location = f"{request.latitude:.4f},{request.longitude:.4f}"
+    started = time.monotonic()
+    try:
+        entry, outcome = await registry.prepare(
+            user_id,
+            lambda: prepare_voice_controller(user_id, location=location),
+        )
+    except Exception as exc:
+        logger.warning("[VOICE_PREPARE] outcome=error user=%s error=%s", user_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice preparation unavailable",
+            headers={"X-Error-Code": "VOICE_PREPARE_FAILED"},
+        ) from exc
+
+    logger.info(
+        "[VOICE_PREPARE] outcome=%s user=%s instance=%s latency_ms=%.1f manifest=%s",
+        outcome,
+        user_id,
+        entry.instance_id,
+        (time.monotonic() - started) * 1000,
+        entry.manifest,
+    )
+    return {
+        "success": True,
+        "data": {
+            "outcome": outcome,
+            "expires_in": max(0, round(entry.expires_at - time.monotonic())),
+            "instance_id": entry.instance_id,
+        },
         "error": None,
     }

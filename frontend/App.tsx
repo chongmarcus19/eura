@@ -25,6 +25,7 @@ import * as pinterestService from "./src/services/api/pinterest.service";
 import { warmOnboardingAssets, warmStartupSurface } from "./src/services/startupWarmup";
 import { waitWithinStartupBudget } from "./src/services/startupWarmupBudget";
 import { activateDailyMart, prefetchFeed } from "./src/services/api/mart.service";
+import { prefetchVoiceStartup } from "./src/services/api/voice.service";
 
 // Keep the native Eura launch screen in place while fonts and the saved session
 // are restored. Calling this at module scope prevents a blank frame before React
@@ -54,6 +55,7 @@ function AppContent() {
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
   const lastMartActivationRef = useRef(0);
   const authenticatedActivationStarted = useRef(false);
+  const voiceStartupStarted = useRef(false);
 
   useEffect(() => {
     if (isBootstrapping || !navigationReady || startupWarmupStarted.current) return;
@@ -81,6 +83,18 @@ function AppContent() {
         if (activation.should_prefetch_mart) return prefetchFeed();
       })
       .catch(() => {});
+  }, [hasCompletedOnboarding, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !hasCompletedOnboarding) {
+      voiceStartupStarted.current = false;
+      return;
+    }
+    if (voiceStartupStarted.current) return;
+    voiceStartupStarted.current = true;
+    // Token prefetch is always cheap and opens no Hume session. Full per-user
+    // preparation remains controlled by EXPO_PUBLIC_VOICE_PREPARE_POLICY.
+    void prefetchVoiceStartup().catch(() => {});
   }, [hasCompletedOnboarding, isAuthenticated]);
 
   useEffect(() => {

@@ -118,6 +118,10 @@ async def update_profile(
 
     logger.info(f"Profile updated for user: {current_user['email']}")
 
+    from services.voice.preparation import registry as voice_preparation_registry
+
+    await voice_preparation_registry.invalidate(current_user["user_id"], reason="profile_write")
+
     return {"success": True, "data": updated_user}
 
 
@@ -166,6 +170,10 @@ async def update_style_profile(
     # Bump even when the user chose zero aesthetics: completing the picker with
     # an intentionally empty selection is still a settled onboarding input.
     db.bump_mart_profile_version(user_id)
+
+    from services.voice.preparation import registry as voice_preparation_registry
+
+    await voice_preparation_registry.invalidate(user_id, reason="style_profile_write")
 
     # A restatement from a user who has already consumed Mart should not wait a
     # full day. Build one candidate after the profile transaction; foreground

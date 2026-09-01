@@ -20,7 +20,12 @@ import NativeAudio, {
   type AudioOutputLevelPayload,
 } from "../../modules/audio";
 import { readCachedLocation } from "./useEuraLocation";
-import { getHumeAccessToken, invalidateHumeAccessToken } from "../services/api/voice.service";
+import {
+  getHumeAccessToken,
+  invalidateHumeAccessToken,
+  logVoiceFunnel,
+  markVoiceSessionUsed,
+} from "../services/api/voice.service";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
@@ -46,6 +51,7 @@ const HUME_EVI_WS_URL = "wss://api.hume.ai/v0/evi/chat";
 const MIC_IDLE_SUSPEND_MS = 45_000;
 
 const bundledPcmCache = new Map<number, string>();
+let hasConnectedThisAppProcess = false;
 
 function readUint32LE(value: string, offset: number): number {
   return (
@@ -281,6 +287,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
    * A ref, not state: this must not re-render anything, and the handler reads it synchronously.
    */
   const turnRef = useRef<{ askedAt: number; textAt: number | null; logged: boolean } | null>(null);
+  const turnSequenceRef = useRef(0);
+  const connectionRef = useRef<{
+    startedAt: number;
+    firstAppSession: boolean;
+  } | null>(null);
 
   const applyMicState = useCallback(() => {
     if (isAudioEnabledRef.current && !micPausedRef.current) {
@@ -304,6 +315,14 @@ export function useHumeEVI(): UseHumeEVIReturn {
           setChatId(message.chat_id ?? null);
           setChatGroupId(message.chat_group_id ?? null);
           console.log(`[HumeEVI] Chat started: ${message.chat_id}`);
+          if (connectionRef.current) {
+            logVoiceFunnel("connection_stage", {
+              stage: "chat_metadata",
+              elapsedMs: Date.now() - connectionRef.current.startedAt,
+              firstAppSession: connectionRef.current.firstAppSession,
+            });
+          }
+          void markVoiceSessionUsed();
           // Tell Hume the id it should forward to our CLM, and make it the SAME id the
           // sidecar registers under (LiveScreen calls connectSidecar(chatId)).
           //
@@ -340,7 +359,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
             const speak = t.textAt === null ? null : Date.now() - t.textAt;
             console.log(
               `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
-                `text_to_audio_ms=${speak ?? "?"}`,
+                `text_to_audio_ms=${speak ?? "?"} | first_turn=${turnSequenceRef.current === 1}`,
             );
           }
           if (audioSuppressedRef.current) {
@@ -366,6 +385,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           // `fromText` is our own injected prompt (see sendUserInput) — a turn for Hume's purposes
           // but not a moment the user did anything, so it must not expire what is on screen.
           if (message.interim !== true && message.fromText !== true) {
+            turnSequenceRef.current += 1;
             setUserTurnId((n) => n + 1);
           }
           // Extract emotion scores from prosody
@@ -428,6 +448,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setIsSuspended(false);
     setConnectionStatus("connecting");
     setError(null);
+    connectionRef.current = {
+      startedAt: Date.now(),
+      firstAppSession: !hasConnectedThisAppProcess,
+    };
+    logVoiceFunnel("orb_tap", { firstAppSession: !hasConnectedThisAppProcess });
 
     try {
       if (!HUME_CONFIG_ID) {
@@ -442,6 +467,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
       // to survive. (It has to survive it anyway — see the Hume mic-crash patch in
       // modules/audio/patches — but defence in depth, not instead of.)
       const hasPermission = await NativeAudio.getPermissions();
+      if (connectionRef.current) {
+        logVoiceFunnel("connection_stage", {
+          stage: "permission",
+          elapsedMs: Date.now() - connectionRef.current.startedAt,
+          granted: hasPermission,
+        });
+      }
       setIsMicPermissionDenied(!hasPermission);
       if (!hasPermission) {
         throw new Error("Eura needs the microphone to talk");
@@ -453,6 +485,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
       // voice.service, so this is usually not a network call — it is in front of
       // the socket, and voice connect is the most latency-sensitive path we have.
       const accessToken = await getHumeAccessToken();
+      if (connectionRef.current) {
+        logVoiceFunnel("connection_stage", {
+          stage: "token_ready",
+          elapsedMs: Date.now() - connectionRef.current.startedAt,
+        });
+      }
 
       // Build WebSocket URL with the token and config. Hume forwards socket query
       // params through to our custom language model endpoint, so append the cached
@@ -488,6 +526,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
       const ws = new WebSocket(wsUrl);
 
       ws.onopen = async () => {
+        if (connectionRef.current) {
+          logVoiceFunnel("connection_stage", {
+            stage: "websocket_open",
+            elapsedMs: Date.now() - connectionRef.current.startedAt,
+          });
+        }
         await NativeAudio.startRecording();
         // startRecording opens the mic wide. Re-derive from the user's mute and the on-screen
         // pause so a session never comes up hot against either of them.
@@ -512,6 +556,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
         // instant this state becomes visible without racing AudioHub.prepare().
         console.log("[HumeEVI] Connected");
         socketOpenedAtRef.current = Date.now();
+        if (connectionRef.current) {
+          logVoiceFunnel("connection_ready", {
+            elapsedMs: Date.now() - connectionRef.current.startedAt,
+            firstAppSession: connectionRef.current.firstAppSession,
+          });
+        }
+        hasConnectedThisAppProcess = true;
         setConnectionStatus("connected");
       };
 

@@ -85,6 +85,9 @@ class TasteContextMixin:
         except Exception as e:
             logger.warning(f"Taste context load failed (falling back to empty): {e}")
             taste = ""
+            status = getattr(self, "_session_prewarm_status", None)
+            if isinstance(status, dict):
+                status["taste"] = "error"
 
         # If no taste data yet, check if a Pinterest scan is in progress
         if not taste:
@@ -112,6 +115,9 @@ class TasteContextMixin:
         parts = [p for p in (taste, memory_block) if p]
         self._taste_context_cache = "\n\n".join(parts)
         self._taste_context_loaded_at = now
+        status = getattr(self, "_session_prewarm_status", None)
+        if isinstance(status, dict) and status.get("taste") == "pending":
+            status["taste"] = "success"
         return self._taste_context_cache
 
     def _get_cached_user_profile(self) -> dict | None:
@@ -155,6 +161,9 @@ class TasteContextMixin:
         # attribute is its private state, and a pre-warm has no business requiring it.
         if getattr(self, "_user_profile_cache", None) is None:
             await asyncio.to_thread(self._get_cached_user_profile)
+        status = getattr(self, "_session_prewarm_status", None)
+        if isinstance(status, dict):
+            status["profile"] = "success"
 
     async def _ensure_taste_context_cached(self):
         """Pre-warm the taste-context cache from the async path.
@@ -166,6 +175,9 @@ class TasteContextMixin:
         """
         if getattr(self, "_taste_context_cache", None) is None:  # see _ensure_user_profile_cached
             await asyncio.to_thread(self._get_taste_context_block)
+        status = getattr(self, "_session_prewarm_status", None)
+        if isinstance(status, dict) and status.get("taste") == "pending":
+            status["taste"] = "success"
 
     def _build_taste_observation(self) -> str | None:
         """Generate a taste observation to append to outfit response, if conditions met.

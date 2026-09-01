@@ -292,7 +292,7 @@ async def handle_inbound(session: Session, message: dict) -> None:
         # The flag+trail writes live in controller/camera_transport so the sim writes them too —
         # they used to be inline here, i.e. below the layer the sim enters at, so every simulator
         # had to re-implement them and they drifted. See that module's docstring.
-        controller = _get_or_create_controller(session.user_id) if session.user_id else None
+        controller = (await _acquire_live_controller(session.user_id))[0] if session.user_id else None
         if controller is None:
             return
         apply_camera_feedback(
@@ -337,7 +337,7 @@ async def handle_binary(session: Session, data: bytes) -> None:
         # get-or-CREATE: the user may show Eura a photo before they've said a word, and the
         # controller is otherwise only born on a spoken turn. A plain .get() returns None there and
         # the frame is dropped on the floor — she'd then answer about a photo she never got.
-        controller = _get_or_create_controller(session.user_id) if session.user_id else None
+        controller = (await _acquire_live_controller(session.user_id))[0] if session.user_id else None
         spawn_invocation_frame(session, controller, payload)
     else:
         logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
@@ -521,6 +521,15 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
         yield make_chunk(chunk_text)
         await asyncio.sleep(0.03)
 
+    yield make_chunk("", finish_reason="stop")
+    yield "data: [DONE]\n\n"
+
+
+async def generate_stream_probe_response(delay_seconds: float = 3.0):
+    """Emit two sentences around a known pause for the real Hume TTS spike."""
+    yield make_chunk("Navy arrives first.")
+    await asyncio.sleep(max(0.25, min(delay_seconds, 10.0)))
+    yield make_chunk(" Charcoal arrives second.")
     yield make_chunk("", finish_reason="stop")
     yield "data: [DONE]\n\n"
 
@@ -737,6 +746,26 @@ def _get_mira_controller_class():
     return _MiraController
 
 
+def _new_controller(user_id: str, session_id: str | None = None):
+    """Construct the production voice controller without publishing it live."""
+    MiraController = _get_mira_controller_class()
+    controller = MiraController(
+        user_id=user_id,
+        session_id=session_id or str(uuid.uuid4()),
+        modality="voice",
+    )
+    controller.init_fsm()
+
+    async def _deliver_shop(frame: dict) -> bool:
+        live = sessions.live_for_user(user_id)
+        if live is None:
+            return False
+        return await live.send(frame)
+
+    controller._shop_deliver = _deliver_shop
+    return controller
+
+
 def _get_or_create_controller(user_id: str, session_id: str | None = None):
     """The per-user controller, created on first use.
 
@@ -755,33 +784,66 @@ def _get_or_create_controller(user_id: str, session_id: str | None = None):
     if cached is not None:
         return cached
 
-    MiraController = _get_mira_controller_class()
-    controller = MiraController(
-        user_id=user_id,
-        session_id=session_id or str(uuid.uuid4()),
-        modality="voice",
-    )
-    controller.init_fsm()
-
-    # HOW A FINISHED BACKGROUND SHOP SEARCH REACHES THE PHONE (controller/shop_transport).
-    #
-    # Attached here because this is the one place that holds both the user_id and the controller.
-    # RESOLVES THE SESSION AT CALL TIME, never captures one: this controller is cached per user
-    # and outlives every websocket attached to it — Hume mints a fresh chatId on each reconnect,
-    # so a captured Session would be dead by the second connection.
-    #
-    # `live_for_user`, NOT the CLM's own Session. That one is keyed by the controller's UUID and
-    # carries no websocket; sending on it drops the message on the floor, which is exactly the bug
-    # that shipped for camera_invoke.
-    async def _deliver_shop(frame: dict) -> bool:
-        live = sessions.live_for_user(user_id)
-        if live is None:
-            return False
-        return await live.send(frame)
-
-    controller._shop_deliver = _deliver_shop
+    controller = _new_controller(user_id, session_id)
     _controllers[user_id] = controller
     return controller
+
+
+async def _acquire_live_controller(
+    user_id: str,
+    session_id: str | None = None,
+    *,
+    id_source: str = "session",
+) -> tuple[object, str, str, float]:
+    """One atomic door for CLM and camera, with live-controller precedence."""
+    started = time.monotonic()
+    async with _lock_for(user_id):
+        cached = _controllers.get(user_id)
+        if cached is not None:
+            from services.voice.preparation import registry
+
+            await registry.invalidate(user_id, reason="live_controller_exists")
+            return cached, "reused", "live_won", round((time.monotonic() - started) * 1000, 1)
+
+        prepare_outcome = "identity_not_authoritative"
+        entry = None
+        if id_source in AUTHORITATIVE_ID_SOURCES:
+            from services.voice.preparation import registry
+
+            wait_seconds = max(0.0, float(os.getenv("EURA_VOICE_PREPARE_ADOPT_WAIT_SEC", "0.15")))
+            entry, prepare_outcome = await registry.consume(user_id, wait_seconds=wait_seconds)
+        if entry is not None:
+            controller = entry.controller
+            _controllers[user_id] = controller
+            return controller, "prepared", prepare_outcome, round((time.monotonic() - started) * 1000, 1)
+
+        controller = _new_controller(user_id, session_id)
+        _controllers[user_id] = controller
+        return controller, "new", prepare_outcome, round((time.monotonic() - started) * 1000, 1)
+
+
+async def prepare_voice_controller(user_id: str, *, location: str | None = None) -> tuple[object, dict[str, str]]:
+    """Build and fully warm a controller without publishing a live session."""
+    if user_id in _controllers:
+        raise RuntimeError("live controller already exists")
+    controller = _new_controller(user_id)
+    manifest = await controller.await_session_prewarm()
+    if location:
+        try:
+            await asyncio.wait_for(
+                refresh_ambient_if_stale(controller, user_id, location=location),
+                timeout=AMBIENT_BUDGET_SEC,
+            )
+            manifest["ambient"] = "success"
+        except TimeoutError:
+            manifest["ambient"] = "timeout"
+        except Exception:
+            manifest["ambient"] = "error"
+    else:
+        manifest["ambient"] = "skipped"
+    if user_id in _controllers:
+        raise RuntimeError("live controller won during preparation")
+    return controller, manifest
 
 
 def _strip_hume_emotions(text: str) -> str:
@@ -1023,6 +1085,7 @@ async def generate_live_response(
     location: str | None = None,
     token: str | None = None,
     client_owns_opener: bool = False,
+    clm_session_id_source: str = "unknown",
 ):
     """Route through MiraController — real Eura coaching.
 
@@ -1192,8 +1255,18 @@ async def generate_live_response(
     # Cache controllers by USER_ID, not session_id. Hume creates a new
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
-    controller_status = "reused" if cached is not None else "new"
-    controller = _get_or_create_controller(user_id, session_id)
+    controller, controller_status, prepare_outcome, controller_create_ms = await _acquire_live_controller(
+        user_id,
+        session_id,
+        id_source=_id_source,
+    )
+    turn_record.note(
+        id_source=_id_source,
+        clm_session_id_source=clm_session_id_source,
+        controller=controller_status,
+        controller_create_ms=controller_create_ms,
+        prepare_outcome=prepare_outcome,
+    )
 
     # SUPERSEDE A REVISED TRANSCRIPT. Two shapes, because they are two different mistakes.
     #
@@ -1253,13 +1326,23 @@ async def generate_live_response(
     # contract makes the budget safe: it "never raises — ambient context is a silent enhancement,
     # not a gate", so a timeout lands in exactly the state a failure already lands in (defaults
     # stay, the turn proceeds). Refreshed every 30 min anyway, so a skipped resolve self-heals.
+    _ambient_started = time.monotonic()
+    _ambient_outcome = "fresh_or_cached"
     try:
         await asyncio.wait_for(
             refresh_ambient_if_stale(controller, user_id, location=location),
             timeout=AMBIENT_BUDGET_SEC,
         )
     except TimeoutError:  # asyncio.TimeoutError is an alias of the builtin on 3.11+
+        _ambient_outcome = "timeout"
         logger.warning(f"[{session_id}] Ambient context exceeded {AMBIENT_BUDGET_SEC}s — proceeding without it")
+    except Exception:
+        _ambient_outcome = "error"
+        logger.warning(f"[{session_id}] Ambient context failed — proceeding without it", exc_info=True)
+    turn_record.note(
+        ambient_ms=round((time.monotonic() - _ambient_started) * 1000, 1),
+        ambient_outcome=_ambient_outcome,
+    )
 
     # 2026-05-26: [PIPELINE] Stage 1 — session init. controller=new on first turn /
     # cold start; controller=reused on subsequent turns + Hume reconnects (cached
@@ -1562,7 +1645,15 @@ async def chat_completions(request: Request):
         last = messages[-1]
         logger.info(f"  Last ({last.get('role')}): {last.get('content', '')[:100]}")
 
-    if CLM_MODE == "echo":
+    stream_probe = (
+        os.getenv("EURA_HUME_STREAM_PROBE", "").strip().lower() in {"1", "true"}
+        and request.query_params.get("stream_probe") == "1"
+    )
+    if stream_probe:
+        delay = float(request.query_params.get("stream_probe_delay") or "3")
+        logger.warning("[STREAM_PROBE] enabled delay_s=%.2f", delay)
+        generator = generate_stream_probe_response(delay)
+    elif CLM_MODE == "echo":
         generator = generate_echo_response(messages, custom_session_id)
     else:
         generator = generate_live_response(
@@ -1571,6 +1662,7 @@ async def chat_completions(request: Request):
             location=location,
             token=token,
             client_owns_opener=client_owns_opener,
+            clm_session_id_source=session_id_source,
         )
     return StreamingResponse(generator, media_type="text/event-stream")
 

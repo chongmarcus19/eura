@@ -537,6 +537,16 @@ class MiraController(
         # a COUNT, and inventing a number there would be worse than admitting we
         # don't have one.
         self._distilled_session_count: int | None = None
+        # Strong references + explicit outcomes for session prewarming. The old
+        # fire-and-forget tasks could be duplicated by /voice/prepare and an empty
+        # Tier 1 fallback was indistinguishable from a genuinely new user.
+        self._session_prewarm_tasks: dict[str, asyncio.Task] = {}
+        self._session_prewarm_status: dict[str, str] = {
+            "tier1": "pending",
+            "profile": "pending",
+            "taste": "pending",
+            "first_session": "pending",
+        }
         # Tier 2 recalls — populated per-turn when the user references a past
         # session. Reset every turn. Empty list means no recall this turn.
         self._tier2_recalls: list = []
@@ -613,17 +623,50 @@ class MiraController(
             # Guarded because init_fsm can be called from sync test contexts
             # where no event loop is running.
             try:
-                asyncio.create_task(self._ensure_tier1_loaded())
-                asyncio.create_task(asyncio.to_thread(self._get_cached_user_profile))
+                loop = asyncio.get_running_loop()
+                self._session_prewarm_tasks["tier1"] = loop.create_task(self._ensure_tier1_loaded())
+                self._session_prewarm_tasks["profile"] = loop.create_task(self._ensure_user_profile_cached())
                 # Taste context joins the prewarm (2026-08-25). It is the third
                 # session-cached read on the first coaching turn and the only one that
                 # was not warmed here. A bonus, not a correctness dependency — its eight
                 # call sites in chat_handlers now thread on a cold miss, so a prewarm
                 # that has not landed yet costs a thread hop rather than a loop stall.
-                asyncio.create_task(self._ensure_taste_context_cached())
+                self._session_prewarm_tasks["taste"] = loop.create_task(self._ensure_taste_context_cached())
             except RuntimeError:
                 pass  # No running event loop — lazy load paths handle it
         return self.fsm
+
+    async def await_session_prewarm(self) -> dict[str, str]:
+        """Await the exact live cache loaders and return explicit stage outcomes.
+
+        Empty profile/memory values are valid. Only the loaders' completion state
+        decides adoption; content presence must never stand in for success.
+        """
+        tasks = dict(self._session_prewarm_tasks)
+        if not tasks:
+            tasks = {
+                "tier1": asyncio.create_task(self._ensure_tier1_loaded()),
+                "profile": asyncio.create_task(self._ensure_user_profile_cached()),
+                "taste": asyncio.create_task(self._ensure_taste_context_cached()),
+            }
+            self._session_prewarm_tasks.update(tasks)
+        results = await asyncio.gather(*tasks.values(), return_exceptions=True)
+        for stage, result in zip(tasks, results):
+            if isinstance(result, BaseException):
+                self._session_prewarm_status[stage] = "error"
+            elif self._session_prewarm_status.get(stage) == "pending":
+                self._session_prewarm_status[stage] = "success"
+
+        if all(self._session_prewarm_status.get(stage) == "success" for stage in ("tier1", "profile", "taste")):
+            try:
+                await self._resolve_first_session()
+                if self._session_prewarm_status.get("first_session") == "pending":
+                    self._session_prewarm_status["first_session"] = "success"
+            except Exception:  # pragma: no cover - _resolve currently degrades internally
+                self._session_prewarm_status["first_session"] = "error"
+        else:
+            self._session_prewarm_status["first_session"] = "blocked"
+        return dict(self._session_prewarm_status)
 
     @property
     def persona_llm(self):
@@ -1292,6 +1335,8 @@ class MiraController(
         self._pipeline_metrics = {
             "intent": None,
             "knowledge_entries": None,
+            "knowledge_entry_ids": [],
+            "brands_detected": [],
             "enrichment_available": False,
             "enrichment_injected": False,
         }
@@ -1432,6 +1477,8 @@ class MiraController(
                 # so the double-run vs. inside fire_web_enrichment is negligible.
                 _trig = detect_enrichment_trigger(user_input)
                 self._enrichment_type = _trig[0] if _trig else None
+                if _trig and _trig[0] == "brand" and len(_trig) > 1:
+                    self._pipeline_metrics["brands_detected"] = [str(_trig[1])]
                 self._enrichment_task = asyncio.create_task(fire_web_enrichment(user_input))
 
                 # 1. Classify intents (pass flow context for better understanding)
@@ -1787,6 +1834,9 @@ class MiraController(
                 # latency_ms for "what did this stage cost the user"; read the other two
                 # when that number moves and you need to know which call moved it.
                 self._pipeline_metrics["intent"] = intents[0]["intent"] if intents else "unclear"
+                self._pipeline_metrics["intent_total_ms"] = round((time.monotonic() - _t_intent) * 1000, 1)
+                self._pipeline_metrics["classify_ms"] = round(_leg_ms.get("intent", 0.0), 1)
+                self._pipeline_metrics["extract_ms"] = round(_leg_ms.get("extract", 0.0), 1)
 
                 # SOCIAL MODE — the other trigger. A social turn arms the cooldown; every other
                 # turn spends one off it. Placed here rather than in a handler because the stance
@@ -2668,6 +2718,8 @@ class MiraController(
                 ),
                 None,
             )
+            _m["coaching_latency_ms"] = round(_coaching_ms, 1) if _coaching_ms is not None else None
+            _m["controller_total_ms"] = round(_total_ms, 1)
             logger.info(
                 f"[PIPELINE] stage=summary | session={self.state.session_id} | user={self.user_id} | "
                 f"intent={_m.get('intent')} | memory_loaded={bool(self._tier1_memory)} | "
@@ -2703,6 +2755,7 @@ class MiraController(
                 from services.memory.session_memory import load_tier1_memory
 
                 self._tier1_memory = await load_tier1_memory(self.user_id, self.db)
+                self._session_prewarm_status["tier1"] = "success"
                 _m = self._tier1_memory or {}
                 logger.info(
                     f"[PIPELINE] stage=memory_load | status=loaded | session={self.state.session_id} | "
@@ -2715,6 +2768,7 @@ class MiraController(
             except Exception as e:
                 logger.warning(f"Tier 1 memory load failed (non-fatal): {e}")
                 self._tier1_memory = {}
+                self._session_prewarm_status["tier1"] = "error"
                 logger.info(
                     f"[PIPELINE] stage=memory_load | status=error | session={self.state.session_id} | "
                     f"user={self.user_id} | error={type(e).__name__} | "
@@ -2842,6 +2896,9 @@ class MiraController(
         except Exception as e:
             logger.warning(f"First-session probe failed (non-fatal, assuming returning user): {e}")
             self._first_session = False
+            self._session_prewarm_status["first_session"] = "error"
+            return self._first_session
+        self._session_prewarm_status["first_session"] = "success"
         return self._first_session
 
     async def _maybe_offer_consultation(self) -> None:
@@ -3929,6 +3986,15 @@ class MiraController(
         # roomy length cap and every later substantive turn the tight cap. The
         # "substantive" set is shared with the A4 density detector (one definition).
         _mark("pre_return")
+        _metrics = getattr(self, "_pipeline_metrics", None)
+        if isinstance(_metrics, dict):
+            _metrics["context_timings"] = dict(LAST_CONTEXT_TIMINGS)
+        try:
+            from services.observability import turn_record
+
+            turn_record.note(context_timings=dict(LAST_CONTEXT_TIMINGS))
+        except Exception:  # pragma: no cover - telemetry never gates coaching
+            pass
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         # A14 — derived here, where the profile is in hand, and stashed on the controller
         # because the post-processing chain runs OUTSIDE the handler that builds this

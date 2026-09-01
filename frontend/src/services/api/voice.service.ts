@@ -17,7 +17,9 @@
  * all, not just the mint.
  */
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { http } from "./client";
+import { ONBOARDING_KEYS } from "./config";
 
 interface HumeTokenResponse {
   access_token: string;
@@ -32,6 +34,16 @@ const REFRESH_MARGIN_MS = 60_000;
 
 let cachedToken: string | null = null;
 let cachedExpiresAt = 0;
+let tokenPromise: Promise<string> | null = null;
+
+const LAST_VOICE_USED_KEY = "eura_last_voice_used_at";
+const PREPARE_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface VoicePrepareResponse {
+  outcome: "started" | "joined" | "cached";
+  expires_in: number;
+  instance_id: string;
+}
 
 /**
  * Set when a socket was rejected. Clearing our own cache is not enough — the
@@ -55,19 +67,80 @@ export async function getHumeAccessToken(forceRefresh = false): Promise<string> 
     return cachedToken;
   }
 
-  const result = await http.get<HumeTokenResponse>(
-    "/voice/hume-token",
-    force ? { force_refresh: true } : undefined,
-  );
+  if (!force && tokenPromise) return tokenPromise;
 
-  if (!result?.access_token) {
-    throw new Error("Voice service returned no access token");
+  const fetchToken = async (): Promise<string> => {
+    const result = await http.get<HumeTokenResponse>(
+      "/voice/hume-token",
+      force ? { force_refresh: true } : undefined,
+    );
+
+    if (!result?.access_token) {
+      throw new Error("Voice service returned no access token");
+    }
+
+    cachedToken = result.access_token;
+    cachedExpiresAt = Date.now() + (result.expires_in ?? 0) * 1000;
+    mustForceRefresh = false;
+    return cachedToken;
+  };
+
+  const pending = fetchToken();
+  if (!force) tokenPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (tokenPromise === pending) tokenPromise = null;
   }
+}
 
-  cachedToken = result.access_token;
-  cachedExpiresAt = Date.now() + (result.expires_in ?? 0) * 1000;
-  mustForceRefresh = false;
-  return cachedToken;
+export async function prepareVoice(): Promise<VoicePrepareResponse> {
+  return http.post<VoicePrepareResponse>("/voice/prepare", undefined, true, false);
+}
+
+export function logVoiceFunnel(event: string, fields: Record<string, unknown> = {}): void {
+  console.log(`[VOICE_FUNNEL] ${JSON.stringify({ event, at: Date.now(), ...fields })}`);
+}
+
+export async function markVoiceSessionUsed(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(LAST_VOICE_USED_KEY, String(Date.now()));
+  } catch {
+    // Preparation policy is an optimization, never a session dependency.
+  }
+}
+
+async function shouldPrepareVoice(): Promise<boolean> {
+  try {
+    if ((await AsyncStorage.getItem(ONBOARDING_KEYS.BEATS_PENDING)) === "true") return false;
+  } catch {
+    return false;
+  }
+  const policy = process.env.EXPO_PUBLIC_VOICE_PREPARE_POLICY ?? "disabled";
+  if (policy === "app_open") return true;
+  if (policy !== "recent_voice") return false;
+  try {
+    const raw = await AsyncStorage.getItem(LAST_VOICE_USED_KEY);
+    const last = raw ? Number(raw) : 0;
+    return Number.isFinite(last) && Date.now() - last <= PREPARE_LOOKBACK_MS;
+  } catch {
+    return false;
+  }
+}
+
+export async function prefetchVoiceStartup(): Promise<void> {
+  const started = Date.now();
+  logVoiceFunnel("app_open");
+  const prepare = await shouldPrepareVoice();
+  const work: Promise<unknown>[] = [getHumeAccessToken()];
+  if (prepare) work.push(prepareVoice());
+  const results = await Promise.allSettled(work);
+  logVoiceFunnel("startup_prefetch_complete", {
+    prepare,
+    tokenOutcome: results[0]?.status,
+    prepareOutcome: prepare ? results[1]?.status : "not_eligible",
+    latencyMs: Date.now() - started,
+  });
 }
 
 /**
@@ -89,4 +162,5 @@ export function clearHumeAccessToken(): void {
   cachedToken = null;
   cachedExpiresAt = 0;
   mustForceRefresh = false;
+  tokenPromise = null;
 }

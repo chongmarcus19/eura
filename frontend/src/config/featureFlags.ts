@@ -15,4 +15,7 @@ export const FeatureFlags = {
 
   /** Generic starter-mode copy; hidden until "essential" is meaningfully classified. */
   ENABLE_MART_WARDROBE_ESSENTIAL: false,
+
+  /** Default-off TestFlight experiment; requires signed-off Octave copy + device AEC gate. */
+  ENABLE_FIRST_TURN_ACKNOWLEDGMENT: false,
 } as const;

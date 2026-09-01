@@ -259,6 +259,7 @@ def select_knowledge(
         if isinstance(_metrics, dict):
             _metrics["knowledge_entries"] = len(selected)
             _metrics["knowledge_domains"] = _domains
+            _metrics["knowledge_entry_ids"] = _rules
         # Per-turn record (board #127), draft field. The `rule` slug is an entry's
         # identity in entries.jsonl — there is no separate id column — so it is what
         # a reader needs in order to go and look at what she was actually handed.
