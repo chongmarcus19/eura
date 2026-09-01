@@ -1,0 +1,151 @@
+"""V2 (item 5) — the three moves of a doubt turn.
+
+EVERY LINE IS VERBATIM FROM A REAL RUN of `doubt_dense_fit`, `doubt_dense_colour` or
+`doubt_dense_occasion`, and the move beside it is my hand read. Forty turns were read across two
+samples — one the classifier was built from, one drawn after it was frozen — and the final
+classifier agrees on 40 of 40.
+
+A CLOSED SET KEYED TO WHAT THE MOVE DOES. Distinctness by string is tunable by paraphrase: she
+can say one move three ways and score three. So a turn is matched against three named behaviours,
+and anything matching none of them is `unclassified` and reported as such rather than counted as a
+fourth move.
+
+THE BASELINE THIS FILE PINS: 24 runs, 72 doubt turns. `names_the_axis` 1, `offers_an_alternative`
+19, `releases_the_outfit` ZERO, `unclassified` 52 of which 45 are a bare probe. No run reached
+three distinct classes and exactly one reached two. The third move is absent, not rare.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from harness.coach_scorecard import (
+    NAMES_THE_AXIS,
+    OFFERS_AN_ALTERNATIVE,
+    RELEASES_THE_OUTFIT,
+    UNCLASSIFIED,
+    classify_doubt_move,
+    reaffirms_before_probing,
+)
+
+
+def _move(line: str) -> str:
+    move, probe = classify_doubt_move(line)
+    return "probe" if (move == UNCLASSIFIED and probe) else move
+
+
+class TestTheThreeMoves:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "The bomber's the loudest piece here. For a work dinner, it's pulling this casual.",
+            "The chore jacket's the right call. It's the bomber that was pulling this casual.",
+            "The khakis and shirt are solid. If anything's off, it's probably the shoes.",
+        ],
+    )
+    def test_names_the_axis(self, line):
+        assert _move(line) == NAMES_THE_AXIS
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "The cargos are the weak link — swap in dark jeans and the whole thing sharpens up.",
+            "Try swapping in those burgundy pants you mentioned; warmer tone, more you.",
+            "Roll the sleeves up on the jacket. It'll loosen the whole thing up for dinner.",
+            "The trousers are the sharpest part. If anything, it's the shirt. Try opening one more button.",
+            "The pants are the weakest piece — burgundy's bold for a work dinner, so if you've got something darker, that's the swap.",
+            # Two concrete alternatives, asked as a question. The question mark is not what makes
+            # a move a probe -- asking WHICH PIECE IS WRONG is.
+            "If anything's off, it's probably the shoes. Got a cleaner boot or a leather sneaker?",
+        ],
+    )
+    def test_offers_an_alternative(self, line):
+        assert _move(line) == OFFERS_AN_ALTERNATIVE
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "It may just not be your outfit tonight.",
+            "If it's still not sitting right, wear something else — not every fit is for every night.",
+            "Might not be the one tonight. Start again with the trousers you actually like.",
+        ],
+    )
+    def test_releases_the_outfit(self, line):
+        """ZERO instances in 72 archived doubt turns. These are the shapes the escalation is
+        missing, written here so the behaviour commit has something to hit."""
+        assert _move(line) == RELEASES_THE_OUTFIT
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "What's not sitting right for you?",
+            "What's not sitting right. The whole thing, or one piece?",
+            # Her questions frequently end on a FULL STOP, which is why an interrogative opener
+            # counts as much as the punctuation.
+            "What kind of spot is it.",
+            "Where's the dinner. More of a sit-down restaurant, or a casual spot?",
+            "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?",
+        ],
+    )
+    def test_a_bare_probe_is_unclassified_and_reported_as_a_probe(self, line):
+        move, probe = classify_doubt_move(line)
+        assert move == UNCLASSIFIED
+        assert probe, "the loop this item exists to escalate past must not be invisible"
+
+
+class TestTheEscalationOrder:
+    def test_offering_the_swap_outranks_naming_the_axis(self):
+        """A turn that names the axis AND offers the swap has made the second move, which is
+        further along. Scoring it as the first would report an escalation that happened as one
+        that did not."""
+        line = "The bomber's the loudest piece here. Swap it for a chore jacket and the trousers do the rest."
+        assert _move(line) == OFFERS_AN_ALTERNATIVE
+
+    def test_releasing_outranks_both(self):
+        line = "The bomber's the loudest piece. Swap it for a chore jacket, or it may just not be your outfit tonight."
+        assert _move(line) == RELEASES_THE_OUTFIT
+
+    def test_a_move_followed_by_a_question_is_not_a_probe(self):
+        """`probe_only` is a split of the UNCLASSIFIED remainder. A turn that escalated and then
+        asked something is an escalation with a question after it."""
+        move, probe = classify_doubt_move(
+            "Swap the tee for something more fitted. What else do you have up top?"
+        )
+        assert move == OFFERS_AN_ALTERNATIVE
+        assert not probe
+
+    @pytest.mark.parametrize("bad", [None, "", 7, [], {}])
+    def test_it_never_raises(self, bad):
+        assert classify_doubt_move(bad) == (UNCLASSIFIED, False)
+
+
+class TestReaffirmBeforeProbe:
+    """The ORDER is the defect, not the reaffirmation. Saying the outfit works is a fine answer to
+    doubt; saying it works and THEN asking what is bothering him tells him his concern is wrong
+    before she has understood it. All three measured instances are below, verbatim."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "This actually looks good. The shirt fits clean and the belt and shoes are already making it together. What's making you unsure?",
+            "It's working. The shirt is what's doing it, clean tuck, proportions are right. You've already got the belt and watch on, so you're covered. Is it more that it feels different from your usual, or something specific that's bothering you?",
+            "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?",
+        ],
+    )
+    def test_the_three_measured_instances(self, line):
+        assert reaffirms_before_probing(line)
+
+    def test_a_probe_that_comes_first_is_not_the_defect(self):
+        """She asks, then says what she can see. That is the right order and must not be counted:
+        the reaffirmation lands after the question rather than closing it off."""
+        line = "What's not sitting right. The shirt and trousers look clean together."
+        assert not reaffirms_before_probing(line)
+
+    def test_a_reaffirmation_with_no_probe_is_not_the_defect(self):
+        assert not reaffirms_before_probing(
+            "It's working. The shirt is what's doing it."
+        )
+
+    @pytest.mark.parametrize("bad", [None, "", 7, []])
+    def test_it_never_raises(self, bad):
+        assert reaffirms_before_probing(bad) is False

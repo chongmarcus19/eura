@@ -117,6 +117,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "went dark, and this row is what stops it becoming the next built-but-not-routed "
         "instrument.",
     ),
+    "doubt_moves": (
+        (PHOTO, TEXT),
+        "V2 (item 5) -- the three-move escalation. Pure-harness, registered on the commit that "
+        "adds it. TEXT as well as PHOTO: doubt is expressed in words and needs no frame, and a "
+        "run with no doubt turns reports zero across the closed set, which is a measurement and "
+        "not an absence.",
+    ),
     "accessory_registers": (
         (PHOTO, TEXT),
         "V1 (item 5) -- the three-way register split. Pure-harness like `addressing`, so it has "
@@ -401,6 +408,25 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # V1. Same argument as the two rows above it: the count that decides the item cannot
         # land only in the JSON, and the DENOMINATOR renders with it because a zero over no
         # accessory suggestions at all is this item's falsifier rather than its pass.
+        # V2. `distinct_move_classes` is the exit number and `probe_only` is the loop; both have
+        # to reach a reader looking at the console rather than at the JSON.
+        "doubt_moves": (
+            {
+                "doubt_turns": 4,
+                "spoken_turns": 7,
+                "names_the_axis": 1,
+                "offers_an_alternative": 1,
+                "releases_the_outfit": 1,
+                "unclassified": 1,
+                "probe_only": 1,
+                "distinct_move_classes": 3,
+                "reaffirms_before_probe": 1,
+                "reaffirm_detail": [
+                    {"n": 2, "line": "It's working. What's bothering you?"}
+                ],
+            },
+            "doubt moves",
+        ),
         "accessory_registers": (
             {
                 "spoken_turns": 6,

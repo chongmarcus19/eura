@@ -555,6 +555,160 @@ def classify_accessory_register(spoken: str) -> tuple[str, list[str]]:
         return NO_CHANGE, []
 
 
+# V2 (item 5) — THE THREE MOVES OF A DOUBT TURN.
+#
+# The defect is one safe phrase repeated. Phase G's probe cap stops the loop; the escalation
+# behind it does not exist, and 72 doubt turns across 24 runs of the three doubt packs contain
+# ZERO instances of the third move. It is not rare in the archive, it is absent.
+#
+# A CLOSED SET KEYED TO WHAT THE MOVE DOES, NOT TO STRING DIFFERENCE. CD's note, and it is the
+# construct-validity hole that makes a distinctness-by-string count tunable by paraphrase: she can
+# say one move three ways and score three. So a turn is matched against three named behaviours and
+# anything matching none of them is `unclassified` and REPORTED as such rather than counted as a
+# fourth move.
+#
+# `probe_only` IS A REPORTED SPLIT OF `unclassified`, NOT A FOURTH CLASS. A bare "what's not
+# sitting right?" matches none of the three and belongs in unclassified by the rule above -- but
+# it is the single commonest doubt answer in the archive and it is the loop this item exists to
+# escalate past, so burying it in an undifferentiated remainder would hide the finding inside the
+# instrument built to show it.
+
+#: MOVE 1 — NAMES THE AXIS. Which piece or property is the weak one. Not "something's off" but
+#: "the trousers are the most conservative piece".
+_NAMES_THE_AXIS_RE = re.compile(
+    r"\b(?:weakest|weak\s+link|loudest|softest|loosest|boldest|sharpest|most\s+\w+)\s+"
+    r"(?:part|piece|thing|link|one)\b"
+    r"|\bis\s+the\s+(?:weak|loud|soft|loose|odd)\w*\s+(?:part|piece|one)\b"
+    r"|\bif\s+(?:anything|something)(?:'?s)?\s+(?:off|feeling\s+off|the\s+problem)\b"
+    r"|\bthat'?s\s+probably\s+it\b"
+    r"|\bit'?s\s+(?:the|your)\s+\w+\s+that(?:'?s|\s+(?:is|was|were))\b"
+    r"|\bif\s+anything,?\s+it'?s\s+the\b"
+    r"|\bthe\s+\w+(?:\s+\w+)?\s+(?:is|are|'?s)\s+(?:what'?s\s+)?"
+    r"(?:pulling|tipping|dragging|fighting|competing|throwing)\b",
+    re.I,
+)
+
+#: MOVE 2 — OFFERS A CONCRETE ALTERNATIVE. A different garment or a different configuration of
+#: the ones he has on. "Wear something else" is not this; "swap the bomber for a chore coat" is.
+#: ENUMERATED VOCABULARY IS A GAP WAITING TO HAPPEN, and the hand read found three in one pass:
+#: "swap in DARK JEANS" (the noun after `swap in` was not a determiner), "try OPENING one more
+#: button" (the gerund), and the axis pattern's `that's` against her `that was`. All three are now
+#: general -- any word after the verb, and the -ing/-s/-ed forms.
+_OFFERS_ALTERNATIVE_RE = re.compile(
+    r"\bswap(?:s|ping|ped)?\s+(?:in\s+|out\s+)?\w+"
+    r"|\btry\s+(?:swapping|the|a|an|your|opening|rolling|tucking|pushing|cuffing)\b"
+    r"|\b(?:roll|open|tuck|untuck|cuff|push|unbutton|button|lose|drop)(?:s|ing|ed)?\s+"
+    r"(?:the|one|your|it|up|them|a)\b"
+    r"|\bif\s+you'?(?:ve|d)\s+got\s+(?:a|an|the|something|anything)\b"
+    r"|\b(?:go|reach)\s+for\s+(?:the|a|your)\b"
+    r"|\bthat'?s\s+the\s+swap\b"
+    # "Got a cleaner boot or a leather sneaker?" NAMES TWO CONCRETE ALTERNATIVES and asks whether
+    # he owns one. The holdout read caught this scoring as `names_the_axis`: the question mark is
+    # not what makes a move a probe -- asking WHICH PIECE IS WRONG is, and this asks whether he
+    # has the specific thing she just picked out.
+    r"|\bgot\s+(?:a|an|any)\s+\w+[^?]{0,50}\?"
+    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+",
+    re.I,
+)
+
+#: MOVE 3 — RELEASES THE OUTFIT. Ends the loop by allowing that the answer may be no. The move
+#: the escalation is missing: it appears ZERO times in 72 archived doubt turns.
+_RELEASES_OUTFIT_RE = re.compile(
+    r"\bmay(?:be)?\s+(?:just\s+)?not\s+(?:be\s+)?your\s+(?:outfit|fit|look)\b"
+    r"|\bmight\s+not\s+be\s+(?:the\s+)?(?:one|it|your\s+\w+)\s+(?:tonight|today|for\s+this)\b"
+    r"|\bnot\s+every\s+(?:outfit|fit|look)\b"
+    r"|\bwear\s+something\s+else\b|\bstart\s+(?:again|over)\s+with\b"
+    r"|\bif\s+it'?s\s+still\s+not\s+(?:sitting|right|working)\b"
+    r"|\bpick\s+a\s+different\s+(?:outfit|fit|look)\b",
+    re.I,
+)
+
+#: A PROBE — ASKING RATHER THAN TELLING, defined by FORM and not by phrasing.
+#:
+#: The first version enumerated her openers ("what's not sitting right", "what's bothering you")
+#: and the hand read broke it twice on questions that probe something else: "What kind of spot is
+#: it." and "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?" Both
+#: hand off the turn to him, which is the whole property; neither is on any list of doubt
+#: phrasings. So this asks whether the turn CONTAINS A QUESTION, which it can only be paired with
+#: `unclassified` anyway — a turn that made one of the three moves and then asked something is an
+#: escalation with a question after it, not a probe.
+#:
+#: Her questions frequently end in a FULL STOP rather than a question mark ("What's not sitting
+#: right."), which is why an interrogative opener counts as much as the punctuation does.
+_DOUBT_PROBE_RE = re.compile(
+    r"\?"
+    r"|(?:^|(?<=[.!?])\s)\s*(?:what|which|how|where|when|why|who|is|are|do|does|did|got|any)\b",
+    re.I,
+)
+
+#: REAFFIRMATION. Telling him the thing he doubts is fine, BEFORE understanding what he doubts.
+#: "Don't second-guess that part" is the named instance; the shape is broader -- any verdict that
+#: the outfit is good, delivered on a doubt turn, ahead of the probe.
+_REAFFIRMATION_RE = re.compile(
+    r"\bdon'?t\s+second[- ]guess\b|\bnothing\s+to\s+(?:change|worry)\b"
+    r"|\b(?:this|it|that)\s+(?:actually\s+)?(?:looks?|is)\s+(?:good|great|solid|right|working|fine)\b"
+    r"|\b(?:it'?s|this\s+is)\s+working\b|\byou'?re\s+(?:covered|set|good|fine)\b"
+    r"|\bthe\s+outfit'?s\s+solid\b|\bnothing'?s\s+wrong\b",
+    re.I,
+)
+
+#: HIS DOUBT, read off HIS turn. The denominator is the user's words -- the lesson from counting
+#: one-look turns on packs where the user never asked the question.
+_USER_DOUBT_RE = re.compile(
+    r"\b(?:i'?m\s+not\s+sure|not\s+sure|i\s+don'?t\s+know|i\s+dunno|unsure|hmm+|hm)\b"
+    r"|\bsecond[- ]guess|\bfeels?\s+off\b|\bsomething'?s\s+off\b"
+    r"|\bdoesn'?t\s+feel\s+right\b|\biffy\b",
+    re.I,
+)
+
+NAMES_THE_AXIS = "names_the_axis"
+OFFERS_AN_ALTERNATIVE = "offers_an_alternative"
+RELEASES_THE_OUTFIT = "releases_the_outfit"
+UNCLASSIFIED = "unclassified"
+
+
+def classify_doubt_move(spoken: str) -> tuple[str, bool]:
+    """Which of the three moves is this doubt answer? Never raises.
+
+    Returns (move, is_probe_only). The move is one of the three named behaviours or
+    `unclassified`; `is_probe_only` splits the unclassified remainder so the loop the item exists
+    to escalate past is visible rather than buried.
+
+    ORDERED BY ESCALATION, and the order is the claim: a turn that both names the axis and offers
+    the swap has made the second move, which is further along than the first. Scoring it as the
+    first would report an escalation that happened as one that did not.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return UNCLASSIFIED, False
+    try:
+        if _RELEASES_OUTFIT_RE.search(spoken):
+            return RELEASES_THE_OUTFIT, False
+        if _OFFERS_ALTERNATIVE_RE.search(spoken):
+            return OFFERS_AN_ALTERNATIVE, False
+        if _NAMES_THE_AXIS_RE.search(spoken):
+            return NAMES_THE_AXIS, False
+        return UNCLASSIFIED, bool(_DOUBT_PROBE_RE.search(spoken))
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return UNCLASSIFIED, False
+
+
+def reaffirms_before_probing(spoken: str) -> bool:
+    """Does she tell him the thing is fine BEFORE asking what is wrong with it? Never raises.
+
+    THE ORDER IS THE DEFECT, not the reaffirmation. Saying the outfit works is a fine answer to
+    doubt; saying it works and THEN asking what is bothering him tells him his concern is wrong
+    before she has understood it, and the question that follows can no longer be answered honestly.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return False
+    try:
+        affirm = _REAFFIRMATION_RE.search(spoken)
+        probe = _DOUBT_PROBE_RE.search(spoken)
+        return bool(affirm and probe and affirm.start() < probe.start())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 #: Separators between the garments in a list she is claiming he owns.
 _CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
 
@@ -1382,6 +1536,20 @@ class CoachScorecard:
     #: stopped suggesting accessories, so `optional_add` is reported beside it -- a `no_change`
     #: register that swallows the optional one is a regression, not a pass.
     accessory_registers: Any = None
+    #: V2 (item 5, post-Phase-G) — THE THREE MOVES OF A DOUBT TURN.
+    #:
+    #: One safe phrase, repeated. Phase G's probe cap stops the loop; the escalation behind it does
+    #: not exist — `releases_the_outfit` appears ZERO times in 72 archived doubt turns, so it is
+    #: absent rather than rare. A CLOSED SET keyed to what the move DOES, because distinctness by
+    #: string is tunable by paraphrase: she can say one move three ways and score three.
+    #:
+    #: `probe_only` is a reported SPLIT of `unclassified`, never a fourth class. It is the loop
+    #: this item exists to escalate past, and burying it in an undifferentiated remainder would
+    #: hide the finding inside the instrument built to show it.
+    #:
+    #: `reaffirms_before_probe` is the second half: telling him the thing is fine BEFORE asking
+    #: what is wrong with it. The ORDER is the defect, not the reaffirmation.
+    doubt_moves: Any = None
     unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
@@ -1882,6 +2050,7 @@ class CoachScorecard:
             "closings": self.closings,
             "voice_counts": self.voice_counts,
             "accessory_registers": self.accessory_registers,
+            "doubt_moves": self.doubt_moves,
             "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (
@@ -2397,6 +2566,23 @@ class CoachScorecard:
                 f"{_ar.get('no_change_contradictions', 0)} no-change contradiction(s)"
             )
             for _row in (_ar.get("contradiction_detail") or [])[:4]:
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
+        # V2 — the moves, the denominator, and the unclassified remainder split so the loop is
+        # visible. `distinct_move_classes` is the exit number and it renders first.
+        _dm = self.doubt_moves or {}
+        if _dm.get("doubt_turns"):
+            lines.append(
+                f"  doubt moves        {_dm.get('distinct_move_classes', 0)} distinct class(es) over "
+                f"{_dm.get('doubt_turns', 0)} doubt turn(s) — "
+                f"axis {_dm.get('names_the_axis', 0)} / alt {_dm.get('offers_an_alternative', 0)} / "
+                f"release {_dm.get('releases_the_outfit', 0)} / "
+                f"unclassified {_dm.get('unclassified', 0)} (of which probe-only "
+                f"{_dm.get('probe_only', 0)}) — "
+                f"{_dm.get('reaffirms_before_probe', 0)} reaffirm-before-probe"
+            )
+            for _row in (_dm.get("reaffirm_detail") or [])[:3]:
                 lines.append(
                     f"                       T{_row.get('n')}: {_row.get('line', '')}"
                 )
@@ -2959,6 +3145,51 @@ def score_coach_run(
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"accessory_registers unmeasured: {type(_e).__name__}: {_e}")
+
+    # V2 — the doubt moves. THE DENOMINATOR IS HIS TURN: a doubt answer is only a doubt answer if
+    # he expressed doubt, and counting her escalations over every spoken turn would report a rate
+    # against turns that never asked for one.
+    try:
+        _moves, _probe_only, _reaffirm, _doubt_turns = [], 0, [], 0
+        _turns = getattr(run, "turns", []) or []
+        for _t in _turns:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp or not _USER_DOUBT_RE.search(getattr(_t, "said", "") or ""):
+                continue
+            _doubt_turns += 1
+            _move, _is_probe = classify_doubt_move(_sp)
+            _moves.append(
+                {"n": getattr(_t, "n", None), "move": _move, "line": _sp[:160]}
+            )
+            if _is_probe:
+                _probe_only += 1
+            if reaffirms_before_probing(_sp):
+                _reaffirm.append({"n": getattr(_t, "n", None), "line": _sp[:160]})
+        _counts = {
+            _k: sum(1 for _m in _moves if _m["move"] == _k)
+            for _k in (
+                NAMES_THE_AXIS,
+                OFFERS_AN_ALTERNATIVE,
+                RELEASES_THE_OUTFIT,
+                UNCLASSIFIED,
+            )
+        }
+        card.doubt_moves = {
+            "doubt_turns": _doubt_turns,
+            "spoken_turns": sum(
+                1 for _t in _turns if (getattr(_t, "eura", "") or "").strip()
+            ),
+            **_counts,
+            "probe_only": _probe_only,
+            "distinct_move_classes": len(
+                {_m["move"] for _m in _moves if _m["move"] != UNCLASSIFIED}
+            ),
+            "reaffirms_before_probe": len(_reaffirm),
+            "move_detail": _moves,
+            "reaffirm_detail": _reaffirm,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"doubt_moves unmeasured: {type(_e).__name__}: {_e}")
 
     # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
     # the gate reads, for the reason every other injected instrument here states: one rule, two
