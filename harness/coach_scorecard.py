@@ -1108,6 +1108,19 @@ class CoachScorecard:
     #: split is that contradiction counted rather than described.
     #: `purchase_pressure` — "Tap through and it's yours", unchanged since Phase E.
     voice_counts: Any = None
+    #: STAGE 0.6 (post-Phase-G) — A COMPARATIVE VERDICT DELIVERED OFF ONE READ.
+    #:
+    #: `photo_two_question_compare` runs 10, 11 and 12: `ONE_OF_TWO` fires correctly at T1, and T2
+    #: says "Both are too casual for a wedding on their own" having read one frame. Run 21 is the
+    #: same class -- no A/B on the first photo, three stalls, then "The first one had the better
+    #: fit". All four indexed clean on every gate, because the sentence names NO GARMENT and every
+    #: rule in the stack compares speech to a read.
+    #:
+    #: REPORTED, NEVER GATED, and that is a standing ruling rather than caution: on this exact
+    #: pack and turn, refusing to answer was measured and judged the worse error
+    #: (`session_state.last_camera_state_line`). The defect is the UNSCOPED verdict, not the
+    #: answer, and the copy that fixes it is Marcus's call. Nothing here is in `GATE_FIELDS`.
+    unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
     #: string for a property OF the string; four turns carrying the model's own working scored
@@ -1606,6 +1619,7 @@ class CoachScorecard:
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
             "voice_counts": self.voice_counts,
+            "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (
                 self.format_compliance.to_dict() if self.format_compliance else None
@@ -2090,6 +2104,20 @@ class CoachScorecard:
             )
             for _row in self.spoken_false_ownership[:4]:
                 lines.append(f"                       {_row}")
+        # SAME REASON, ONE ROUND LATER. The comparative defect's whole signature is that it
+        # reads clean -- runs 10, 11, 12 and 21 were all indexed clean on every gate -- so the
+        # count has to reach a reader who is looking at the console rather than at the JSON.
+        # The DENOMINATOR renders beside it: a zero over zero one-look turns and a zero over
+        # twenty are the same number and not the same finding, and reporting the first as the
+        # second is condition 1's failure three rounds running.
+        _uc = self.unscoped_comparatives or {}
+        if _uc.get("one_look_turns"):
+            lines.append(
+                f"  one-look verdict   {_uc.get('count', 0)} unscoped comparative(s) over "
+                f"{_uc.get('one_look_turns', 0)} turn(s) with ONE look read — reported, not gated"
+            )
+            for _row in (_uc.get("detail") or [])[:4]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -2615,6 +2643,41 @@ def score_coach_run(
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
+
+    # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
+    # the gate reads, for the reason every other injected instrument here states: one rule, two
+    # readers, so a clean number here cannot coexist with a gate that stopped catching the thing.
+    #
+    # THE DENOMINATOR IS FRAMES READ SO FAR, not turns and not photos sent. A frame that arrived
+    # and produced no read is not a look she has -- that distinction is the whole of A10 -- so
+    # `verdict` presence is what counts, and it is counted CUMULATIVELY up to each turn because
+    # the defect is temporal: the same sentence is correct on turn 5 and false on turn 2.
+    try:
+        from controller.sensory_truth import comparative_claims_beyond_the_read as _comparative
+
+        _rows, _seen, _one_look = [], 0, 0
+        for _t in getattr(run, "turns", []) or []:
+            if getattr(_t, "verdict", None):
+                _seen += 1
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            if _seen == 1:
+                _one_look += 1
+            for _c in _comparative(_sp, _seen):
+                _rows.append({"n": getattr(_t, "n", None), "frames_read": _seen, "line": _c.clause[:160]})
+        card.unscoped_comparatives = {
+            "spoken_turns": sum(
+                1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()
+            ),
+            # The turns the rule can even fire on, beside the numerator (R5). Zero flags over zero
+            # one-look turns and zero over twenty are the same number and not the same finding.
+            "one_look_turns": _one_look,
+            "count": len(_rows),
+            "detail": _rows,
+        }
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}")
 
     # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
     # implementation, two callers, so a clean rate here cannot coexist with a gate that has

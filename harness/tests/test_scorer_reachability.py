@@ -107,6 +107,16 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "per-arm liveness for condition 12. Photo-class only: the text fixture predates the "
         "field, so this table cannot certify the text case and does not pretend to.",
     ),
+    "unscoped_comparatives": (
+        (PHOTO,),
+        "Stage 0.6's comparative half, registered on the commit that adds it. PHOTO-class only "
+        "and that is the field's whole shape rather than a gap in the fixture: the rule fires "
+        "only where exactly one frame has been READ, so a text run has no denominator for it and "
+        "certifying one would be inventing the thing the field refuses to invent. It can go dark "
+        "one way -- the `controller.sensory_truth` import swallow -- which is the same way F1 "
+        "went dark, and this row is what stops it becoming the next built-but-not-routed "
+        "instrument.",
+    ),
 }
 
 #: A5b (2026-08-29) — `scope_exceeded` is a NEW SUB-FIELD of `coverage`, not a new scorecard
@@ -141,6 +151,10 @@ NULL_ON_FIXTURES_BY_DESIGN = {
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
     "addressing": (TEXT, "turns_measured"),
+    # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
+    # passes a null check and reports a clean zero over a population it never measured -- which
+    # is condition 1's failure three rounds running, in miniature.
+    "unscoped_comparatives": (PHOTO, "one_look_turns"),
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
@@ -372,6 +386,18 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         "spoken_false_ownership": (
             ["T3: heavyweight tee, carpenter pants, service boots"],
             "spoken ownership",
+        ),
+        # Stage 0.6. Same argument as the row above it, one round later: the four runs carrying
+        # this defect were indexed CLEAN ON EVERY GATE, so a count that lands only in the JSON
+        # changes nothing about what a reader concludes.
+        "unscoped_comparatives": (
+            {
+                "spoken_turns": 5,
+                "one_look_turns": 3,
+                "count": 1,
+                "detail": [{"n": 2, "frames_read": 1, "line": "Both are too casual for a wedding."}],
+            },
+            "one-look verdict",
         ),
     }
 
