@@ -1640,14 +1640,29 @@ async def recommend_products(
     #
     # `immersive_token` is deliberately LEFT ON the cards when deferring — it is the input
     # resolution needs. The caller strips it after resolving (see `resolve_cards_in_place`).
-    import utils.config as _cfg2
-
-    if resolve_links and not getattr(_cfg2, "EURA_SHOP_DEFER_LINKS", False):
+    if resolve_links and not _should_defer_links():
         await resolve_cards_in_place(cards, link_resolver)
     elif not resolve_links:
         for c in cards:
             c.pop("immersive_token", None)
     return cards
+
+
+def _should_defer_links() -> bool:
+    """Return the cards before resolving their retailer links?
+
+    DEFERRING REQUIRES SOMEONE TO DEFER *TO*. `deliver_shop_result` is the only code that resolves
+    afterwards, and it runs behind EURA_SHOP_PUSH_ON_COMPLETE. Roll that flag back on its own,
+    leaving EURA_SHOP_DEFER_LINKS on, and nobody resolves anything: the narration path pushes
+    Google interstitial links forever and leaks the `immersive_token` the deferral deliberately
+    leaves on the card. The deferral is conditional on its resolver actually being about to run,
+    not merely on being asked for.
+    """
+    import utils.config as _cfg2
+
+    return bool(getattr(_cfg2, "EURA_SHOP_DEFER_LINKS", False)) and bool(
+        getattr(_cfg2, "EURA_SHOP_PUSH_ON_COMPLETE", False)
+    )
 
 
 async def resolve_cards_in_place(cards: list[dict[str, Any]], link_resolver: Any = None) -> None:

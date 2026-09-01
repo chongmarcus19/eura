@@ -282,8 +282,13 @@ EURA_SHOP_ASYNC = os.getenv("EURA_SHOP_ASYNC", "on").strip().lower() in (
 # `_narrate_pending_shop` has exactly one production caller — inside `process_user_request`.
 #
 # Cards only; there is no backend path to make Hume speak outside a CLM turn. She still narrates on
-# the next turn (as a back-reference once the cards are already up). Default OFF.
-EURA_SHOP_PUSH_ON_COMPLETE = os.getenv("EURA_SHOP_PUSH_ON_COMPLETE", "").strip().lower() in (
+# the next turn (as a back-reference once the cards are already up).
+#
+# DEFAULT ON. It also gates the `shop_pending` frame, so turning it off silences the spoken
+# progress beat too — which is deliberate: only this path sends the `shop_done` that ends the beat,
+# and a beat with no terminator latches for the rest of the session. Set to 0/false for an instant
+# revert to "the cards wait for the user to speak again".
+EURA_SHOP_PUSH_ON_COMPLETE = os.getenv("EURA_SHOP_PUSH_ON_COMPLETE", "on").strip().lower() in (
     "1",
     "true",
     "yes",
@@ -897,5 +902,9 @@ EURA_CATALOG_TAXONOMY_PARENT_RETRY = os.getenv("EURA_CATALOG_TAXONOMY_PARENT_RET
 # `resolve_retailer_links` costs one extra SerpAPI call PER CARD — ~2.3s of the 10.6s measured
 # above — and it only affects where a TAP goes. Narration needs brand, title and price, none of
 # which it touches. Deferring it puts the cards on screen ~2.3s sooner at the cost of a brief
-# window where tapping opens Google's interstitial rather than the retailer. Default OFF.
-EURA_SHOP_DEFER_LINKS = os.getenv("EURA_SHOP_DEFER_LINKS", "").strip().lower() in ("1", "true", "yes", "on")
+# window where tapping opens Google's interstitial rather than the retailer.
+#
+# The cards are never link-LESS in that window — every row already carries the Google URL and it
+# works; resolution only upgrades it to the retailer's own. DEFAULT ON; set to 0/false to go back
+# to resolving inline before the cards are sent.
+EURA_SHOP_DEFER_LINKS = os.getenv("EURA_SHOP_DEFER_LINKS", "on").strip().lower() in ("1", "true", "yes", "on")

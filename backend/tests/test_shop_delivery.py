@@ -281,8 +281,8 @@ def test_peek_stays_wide_while_the_push_is_off():
 
     Deriving one default from the other means a rollback of the push flag cannot leave the pair
     half-enabled, which is the entire job of a rollback flag."""
-    assert _peek_default(push=None) == 8.0
     assert _peek_default(push="off") == 8.0
+    assert _peek_default(push="0") == 8.0
 
 
 def test_peek_narrows_once_the_push_is_carrying_the_cards():
@@ -290,3 +290,30 @@ def test_peek_narrows_once_the_push_is_carrying_the_cards():
     config.py's own measurement) — and a short hold is what lets the turn close so the phone
     returns to `listening` and the 6s progress beat has a window to fire into."""
     assert _peek_default(push="on") == 2.0
+    assert _peek_default(push=None) == 2.0, "the shipped default has the push on"
+
+
+def test_deferring_links_requires_the_push_that_resolves_them(monkeypatch):
+    """THE OTHER HALF-ENABLED PAIR. `deliver_shop_result` is the only thing that resolves a
+    deferred card. Roll EURA_SHOP_PUSH_ON_COMPLETE back on its own, leaving DEFER_LINKS on, and
+    nobody resolves anything: the narration path pushes Google interstitial links forever and the
+    `immersive_token` the deferral deliberately leaves on the card leaks with them.
+
+    So `recommend_products` defers only when the resolver is actually going to run."""
+    from services.mart.recommend import _should_defer_links
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", True)
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", False)
+    assert not _should_defer_links(), "nothing downstream would resolve them"
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
+    assert _should_defer_links(), "the push resolves them; deferring is safe"
+
+
+def test_links_resolve_inline_when_deferral_is_off(monkeypatch):
+    from services.mart.recommend import _should_defer_links
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", False)
+    assert not _should_defer_links()

@@ -306,6 +306,13 @@ def test_resolver_raising_is_graceful():
 # consumer wiring                                                              #
 # --------------------------------------------------------------------------- #
 def test_recommend_products_resolves_links_and_strips_token(monkeypatch):
+    # Pinned explicitly rather than left to the default: EURA_SHOP_DEFER_LINKS now ships ON, which
+    # moves resolution to the caller (controller/shop_transport). This test is the INLINE contract,
+    # so it states the flag it is testing instead of inheriting whatever the default happens to be.
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", False)
+
     import services.mart.recommend as rec
 
     by_query = {"mens leather boots": [_raw("b1", "Thursday Captain Boots", token="TOK")]}
@@ -319,6 +326,37 @@ def test_recommend_products_resolves_links_and_strips_token(monkeypatch):
     assert c["retailer_url"] == "https://thursdayboots.com/captain"
     assert c["image_url"] == "side"  # footwear thumb swap
     assert "immersive_token" not in c  # popped before returning to the handler
+
+
+def test_deferred_links_keep_the_token_the_caller_needs(monkeypatch):
+    """The DEFERRED contract, and the token is the whole reason it is separate from
+    `resolve_links=False`.
+
+    Deferring returns the card unresolved but keeps `immersive_token`, because that token is the
+    input `resolve_cards_in_place` needs a moment later. `resolve_links=False` means "nobody will
+    ever resolve this" and pops the token. Conflating the two would leave the deferred cards
+    permanently pointing at Google's interstitial with no way to fix them."""
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_SHOP_DEFER_LINKS", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_PUSH_ON_COMPLETE", True)
+
+    import services.mart.recommend as rec
+
+    by_query = {"mens leather boots": [_raw("b1", "Thursday Captain Boots", token="TOK")]}
+    monkeypatch.setattr(rec, "_get_search_fn", lambda: _keyed_search(by_query))
+    resolver = _resolver({"TOK": {"link": "https://thursdayboots.com/captain", "thumbnails": ["f", "side"]}})
+
+    cards = asyncio.run(rec.recommend_products("leather boots", gender="men", category="boots", link_resolver=resolver))
+    assert cards, "expected at least one card"
+    c = cards[0]
+    assert c["product_url"].startswith("https://google.com/shopping/"), "not resolved yet — that is the point"
+    assert c["immersive_token"] == "TOK", "the caller cannot resolve without it"
+
+    # ...and the caller finishing the job gets the same result the inline path would have.
+    asyncio.run(rec.resolve_cards_in_place(cards, resolver))
+    assert cards[0]["product_url"] == "https://thursdayboots.com/captain"
+    assert "immersive_token" not in cards[0]
 
 
 def test_recommend_products_resolve_links_off_keeps_google_link(monkeypatch):
