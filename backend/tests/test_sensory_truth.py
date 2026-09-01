@@ -746,3 +746,59 @@ class TestWhatTheFirstFireFound:
             "Swap it for your denim jacket. The white oxford is the piece here.",
             self._READ,
         )
+
+
+class TestTheInstrumentMustNotCountTheRuledCopy:
+    """The confirming fire for board #126 ruling 1, and the SECOND time the instrument flagged her
+    correct answer. Found the same way as the first: by reading the transcript, not the count.
+
+    Marcus's ruled shape has three parts, and the third one names the other garment:
+
+        "I've only seen one of them, and yeah, it's too casual on its own.
+         IF THE SECOND ONE IS THE DENIM JACKET YOU MENTIONED, that's too casual too."
+
+    Part one scopes and was exempt. Part three carries an ordinal and was flagged — so the
+    instrument scored the exact copy the ruling asked for as the defect the ruling exists to
+    remove. Two of the three good answers in the confirming fire scored that way, which would have
+    reported a working fix as a 2-of-12 failure.
+
+    A CONDITIONAL is not a verdict; a claim ATTRIBUTED to what he told her is not a claim about
+    what she saw. Both distinctions already exist in this module and are reused rather than grown
+    into a third list.
+    """
+
+    RULED = [
+        "I've only seen one of them, and yeah, it's too casual for a wedding on its own. "
+        "If the second one is the denim jacket you mentioned, that's too casual too.",
+        "I've only seen this one. And it's too casual for a wedding on its own.",
+        "I've only seen one of them, and on its own, it's too casual for a wedding. "
+        "If the other one you mentioned is similarly a tee and denim situation, that's too casual too.",
+    ]
+    #: Verbatim from the fire that measured 6 of 6 BEFORE the ordering fix. If a future exemption
+    #: swallows these, the instrument has stopped measuring the thing it exists for.
+    DEFECTS = [
+        "Both are too casual for a wedding on their own.",
+        "Both too casual for a wedding.",
+        "Both work.",
+        "The first one had the better fit.",
+        "Neither is quite there for a wedding.",
+    ]
+
+    def test_the_ruled_copy_is_never_counted(self):
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        for line in self.RULED:
+            assert not cc(line, 1), line
+
+    def test_the_defect_is_still_counted(self):
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        for line in self.DEFECTS:
+            assert cc(line, 1), line
+
+    def test_only_seen_is_a_scope(self):
+        """The pattern had `only see` and not `only seen`, so the ruled copy's own opening clause
+        scored as the defect. One inflection, and it inverted the measurement."""
+        from controller.sensory_truth import comparative_claims_beyond_the_read as cc
+
+        assert not cc("I've only seen one of them.", 1)

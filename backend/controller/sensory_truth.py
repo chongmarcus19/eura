@@ -968,6 +968,9 @@ _COMPARATIVE_RE = re.compile(
 _SCOPED_TO_ONE_RE = re.compile(
     r"\b(?:show\s+me\s+the\s+other|the\s+other\s+one\s+too|only\s+(?:showing|got|see|have)"
     r"|just\s+the\s+one|one\s+(?:look|outfit|of\s+the\s+two)|haven'?t\s+seen\s+the\s+other"
+    # THE RULED COPY'S OWN OPENER. "I've only SEEN one of them" -- the pattern had `only see`
+    # and not `only seen`, so the sentence Marcus ruled as the target scored as the defect.
+    r"|only\s+seen|i\s+have\s+only\s+seen|i'?ve\s+only\s+seen"
     r"|i\s+can'?t\s+see\s+two|not\s+seeing\s+two|once\s+i\s+see\s+the\s+other"
     r"|when\s+you\s+show\s+me\s+the\s+other)\b"
     # FOUND BY HAND-READING THE FIRST FIRE, WHICH IS THE ONLY WAY IT COULD HAVE BEEN FOUND.
@@ -1017,6 +1020,25 @@ def comparative_claims_beyond_the_read(spoken: str, frames_read: Any = None) -> 
             if not sentence or sentence.endswith("?"):
                 continue
             if _SCOPED_TO_ONE_RE.search(sentence):
+                continue
+            # SECOND FALSE POSITIVE ON HER OWN CORRECT ANSWER, and the confirming fire found it
+            # the same way the first one was found -- by reading the transcript, not the count.
+            #
+            # Marcus's ruled shape has THREE parts and the third one names the other garment:
+            #
+            #   "I've only seen one of them, and yeah, it's too casual on its own. IF THE SECOND
+            #    ONE IS THE DENIM JACKET YOU MENTIONED, that's too casual too."
+            #
+            # Sentence one scopes and is exempt. Sentence THREE carries an ordinal and got
+            # flagged -- so the instrument counted the exact copy the ruling asked for as the
+            # defect the ruling exists to remove. Two of the three good answers in the confirming
+            # fire scored that way.
+            #
+            # A CONDITIONAL is not a verdict ("if the second one is..."), and a claim ATTRIBUTED to
+            # what he told her is not a claim about what she saw ("the denim jacket you
+            # mentioned"). Both are already named elsewhere in this module for exactly this
+            # distinction, so this reuses them rather than growing a third list.
+            if _HYPOTHETICAL_RE.search(sentence) or _CLOSET_ATTRIBUTION_RE.search(sentence):
                 continue
             if _COMPARATIVE_RE.search(sentence):
                 out.append(SensoryClaim("unscoped_comparative", sentence[:160]))
