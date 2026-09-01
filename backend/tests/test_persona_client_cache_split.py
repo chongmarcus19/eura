@@ -456,6 +456,19 @@ def test_the_env_value_is_normalised_before_it_is_compared():
     assert pc_mod._normalize_cache_ttl("1H ") == "1h"
     assert pc_mod._normalize_cache_ttl("1h") == "1h"
     assert pc_mod._normalize_cache_ttl(None) == "5m", "unset env must take the cheap write"
+
+
+def test_the_shipped_default_is_the_cheap_write():
+    """THE DEFAULT IS LOAD-BEARING because nothing sets this in Railway — whatever is written here
+    is what production runs. It was "1h", reasoned from the CORE block being stable between
+    sessions, which ignored that the TAIL is rewritten on most turns (5 of 43 conditional gates
+    flip mid-session). On a ~9.1k block rewritten that often, an hour is a ~60% surcharge charged
+    over and over. Measured: turn 3 read 18,842 / wrote 9,134; turn 4 read 18,842 / wrote 9,152."""
+    import inspect
+
+    src = inspect.getsource(pc_mod)
+
+    assert 'os.getenv("EURA_PROMPT_CACHE_TTL", "5m")' in src, "the unset-env default must be the cheap write"
     for miss in ("1hr", "60m", "", "true", "3600", "1 h"):
         assert pc_mod._normalize_cache_ttl(miss) == "5m", f"{miss!r} must not opt in"
 

@@ -201,16 +201,30 @@ _SECTION_SEPARATOR = "\n\n---\n\n"
 # but the WRITE is 1.25x at 5 minutes and 2x at one hour. Break-even is 2 reads at 5m and 3 at 1h,
 # so a longer TTL is a straight 60% surcharge on every write it fails to save.
 #
-# WHY IT WINS TODAY. The core block is `_CORE_SECTIONS` joined — user-INDEPENDENT, byte-identical
-# for everyone, and Anthropic's cache is org-scoped. So this one prefix is shared by every session
-# of every user. With no ambient traffic (no users until 2026-09-04; founders drive every session)
-# it goes cold in the gaps and each session's first coaching turn re-writes ~19.5k tokens. An hour
-# collapses a morning of sessions onto one write.
+# DEFAULT IS "5m", AND I SHIPPED "1h" FIRST BY REASONING ABOUT THE WRONG BLOCK. The argument for
+# an hour was about the CORE: user-independent, byte-identical for everyone, org-scoped cache, so
+# it only goes cold in the gaps between sessions and an hour collapses a morning onto one write.
+# That part is still true. What it ignored is that there are TWO cached blocks, and the second one
+# does not behave like the first.
 #
-# WHY IT STOPS WINNING. The same shared-prefix fact reverses at volume: once somebody hits the core
-# every few minutes, the 5-minute entry never expires on its own, the extended TTL saves nothing,
-# and every write that does happen costs 2x instead of 1.25x. REVISIT WHEN REAL TRAFFIC ARRIVES —
-# the tell is cache_write on the [PIPELINE] stage=coaching_llm line going quiet by itself.
+# MEASURED ON A REAL FOUR-TURN CONVERSATION (2026-09-01, sandbox against the live model):
+#     turn 1  read      0   write 28,323     cold, whole prompt
+#     turn 2  read 28,323   write      0     perfect hit
+#     turn 3  read 18,842   write  9,134     core hit, TAIL REWRITTEN
+#     turn 4  read 18,842   write  9,152     core hit, TAIL REWRITTEN AGAIN
+#
+# The tail is `_CONDITIONAL_SECTIONS`, and 5 of its 43 gates flip mid-session: voice_mode
+# (camera_active), camera_open, camera_declined, escalation (current_state) and not_an_outfit_turn
+# (_primary_intent). Those move on ordinary turns, so the tail is rewritten on most of them.
+#
+# THAT INVERTS THE TRADE. A write it fails to save costs 1.25x at 5m and 2x at 1h, so on a ~9.1k
+# block rewritten most turns the extended TTL is a ~60% surcharge charged over and over, against a
+# core-write saving that lands once and only when two sessions fall inside the same hour. Roughly
+# 2 cents per turn out, a fraction of one cent back.
+#
+# "1h" REMAINS AVAILABLE and is the right call the moment the tail stops moving — see the boundary
+# work in the same investigation. The tell either way is cache_write on the [PIPELINE]
+# stage=coaching_llm line: quiet means the prefix is staying warm and an hour would buy something.
 def _normalize_cache_ttl(raw: str | None) -> str:
     """Env string -> "1h" or "5m". A PURE function so the env contract is testable without
     `importlib.reload`: reloading this module swaps `PersonaClient` and `LAST_CALL_CAPTURE` for
@@ -219,7 +233,7 @@ def _normalize_cache_ttl(raw: str | None) -> str:
     return "1h" if (raw or "").strip().lower() == "1h" else "5m"
 
 
-_CACHE_TTL = _normalize_cache_ttl(os.getenv("EURA_PROMPT_CACHE_TTL", "1h"))
+_CACHE_TTL = _normalize_cache_ttl(os.getenv("EURA_PROMPT_CACHE_TTL", "5m"))
 
 
 # One dict per block, never a shared literal: these go into a request body and a caller mutating
