@@ -3392,7 +3392,14 @@ class MiraController(
                 self.fsm.in_session_state["last_eura_advice"] = response_text[:300]
 
     async def _log_raw_session_turn(self, user_input: str, response: str):
-        """Fire-and-forget. Logs every turn to raw_session_logs."""
+        """Fire-and-forget. Logs every turn to raw_session_logs.
+
+        THE TURN NUMBER IS A COUNTER, NOT A LIST LENGTH. This read
+        `len(self.state.conversation_history)`, which `add_to_history` trims to the last 5 --
+        so it emitted 1, 2, 3, 4, 5, 5, 5, 5 ... and distillation, which orders its transcript
+        by this column, got the tail of every long session in whatever order the rows came back.
+        See the note beside `SessionState.turns_elapsed` for the measurement.
+        """
         try:
             # `turns_elapsed`, NOT `len(conversation_history)` — that list is truncated to the
             # last 5 entries in `add_to_history`, so this stamped turn 5, then 5, then 5, for

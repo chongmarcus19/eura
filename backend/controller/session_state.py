@@ -334,6 +334,19 @@ class SessionState:
     #: camera state. Seeing him licenses "that length hits you right at the waist". It does not
     #: license a negative claim about his body.
     camera_frames_seen: int = 0
+    #: THE TURN NUMBER `raw_session_logs` GETS IS `turns_elapsed`, ONE SCREEN UP, and this note
+    #: is what is left of a field that turned out not to be needed.
+    #:
+    #: The writer used `len(conversation_history)`, and `add_to_history` trims that list to the
+    #: last 5 -- so it counted 1, 2, 3, 4, 5, 5, 5, 5 ... and distillation, which reads its
+    #: transcript back ordered by that column, was handed a SHUFFLED one. Measured on the session
+    #: in the handoff (`cf0e6255`, ten turns, seven numbered 5): same rows, same prompt, same
+    #: model, three reps each -- `items_worn` 0/0/0 on the shipped order and 3/3/3
+    #: chronologically. The production zero, reproduced and then removed.
+    #:
+    #: I ADDED A COUNTER FOR THIS AND `turns_elapsed` ALREADY EXISTED. Both fixes met in a rebase;
+    #: the one that reuses the counter already on this class is the one that shipped, and a second
+    #: field counting the same turns would have been the next thing to drift.
     #: HUMAN-1 is TURN-SCOPED, and `camera_frames_seen` alone cannot express that. The ruling is
     #: "live on non-photo turns, dark on PHOTO TURNS" — the licence is that she can see him NOW,
     #: not that she saw him once this session. A session-lifetime counter would take the arm dark
