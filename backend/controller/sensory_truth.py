@@ -72,6 +72,7 @@ __all__ = [
     "SensoryClaim",
     "denies_input",
     "comparative_claims_beyond_the_read",
+    "scopes_to_one_look",
     "false_sensory_claims",
     "names_a_subsystem",
     "read_produced_evidence",
@@ -993,6 +994,30 @@ _SCOPED_TO_ONE_RE = re.compile(
     r"(?:photo|frame|shot|picture|image|camera)\b",
     re.I,
 )
+
+
+def scopes_to_one_look(spoken: str) -> bool:
+    """Does this turn OPEN by reporting that only one of the two looks was read? Never raises.
+
+    ONE PATTERN, TWO CONSUMERS, AND THE SECOND ONE IS WHY THIS IS PUBLIC. The instrument below
+    uses `_SCOPED_TO_ONE_RE` to EXEMPT a sentence; `response_rewriter.suppress_redundant_scoped_
+    question` uses this to GATE a cut. Reaching into the private name from another module is how
+    the two drift, and this module has already paid for one drift of exactly that kind: the
+    pattern held `only see` and not `only seen`, so the sentence Marcus ruled as the target
+    scored as the defect. One name, one place, both callers.
+
+    THE OPENING CLAUSE IS THE TEST, not the presence of the words anywhere. Ruling 1's second
+    pass turned on precisely this -- she learned the scoping sentence and put it AFTER the
+    verdict it was supposed to limit, and saying it second does not undo saying it first. So
+    only the FIRST sentence is examined.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return False
+    try:
+        first = next((s for s in _SENTENCE_SPLIT_RE.split(spoken) if s.strip()), "")
+        return bool(_SCOPED_TO_ONE_RE.search(first))
+    except Exception:  # noqa: BLE001 -- a predicate must never cost the turn
+        return False
 
 
 def comparative_claims_beyond_the_read(spoken: str, frames_read: Any = None) -> list[SensoryClaim]:

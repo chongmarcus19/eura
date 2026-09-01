@@ -60,6 +60,7 @@ from controller.response_rewriter import (
     rewrite_assertive_conversational,
     suppress_repeat_farewell,
     suppress_extra_questions,
+    suppress_redundant_scoped_question,
     suppress_repeat_question,
     suppress_restatement,
     scrub_phrase_tics,
@@ -2281,6 +2282,44 @@ class MiraController(
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
                 final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement", _mod)
                 _rw.note_stage("suppress_restatement", _before, final_response)
+
+                # RULING A (board #133) — SCOPING BUYS THE RIGHT TO ANSWER, NOT A SECOND
+                # CHANCE TO ASK. Three measured prompt passes closed the unscoped-verdict
+                # half (0 of 9, from 6 of 6) and left the trailing ask flat at 2 of 9, with
+                # the failing line near-verbatim the NOT example that banned it. RUNS LAST OF
+                # THE QUESTION STAGES, AFTER THE WHOLE REWRITE CHAIN (family 23), so the
+                # question it judges is the one that would have shipped.
+                #
+                # `preserve_meaning` is passed `allow_loss=("closing_question",)` here and
+                # NOWHERE ELSE: that field refuses any stage that drops a turn's final "?",
+                # which is precisely this stage's job, so without the waiver it would revert
+                # every fire and ship as a no-op. `protect_the_ask` is NOT relaxed — the
+                # camera invite is ONE_OF_TWO's approved repair — and the stage declines to
+                # cut an ask on its own account as well.
+                _before = final_response
+                final_response = suppress_redundant_scoped_question(
+                    final_response,
+                    frames_read=getattr(self.state, "camera_frames_seen", None),
+                    # Read off the FSM, i.e. off the state that records HE TOLD HER, rather
+                    # than off her own sentence.
+                    occasion_known=bool(getattr(self.fsm, "occasion", None)),
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_redundant_scoped_question")
+                final_response = _rw.preserve_meaning(
+                    _before,
+                    final_response,
+                    "suppress_redundant_scoped_question",
+                    # `brand` JOINED THE WAIVER IN THE REBASE, and it is an artifact rather than a
+                    # licence. `_brands_in`'s fallback scans capitalised tokens -- deliberately, so
+                    # that an em-dash rewrite re-partitioning "the Fashion Nova Tyson Hoodie"
+                    # cannot read as a lost brand -- and this stage's entire job is to delete a
+                    # sentence that STARTS with a capitalised word ("What's the dress code on the
+                    # invite?"). Without it every fire is reverted for losing the brand "What".
+                    # Confined to this stage rather than narrowing the scan, because the scan is
+                    # load-bearing for a defect that shipped on every branded turn.
+                    allow_loss=("closing_question", "brand"),
+                )
+                _rw.note_stage("suppress_redundant_scoped_question", _before, final_response)
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w

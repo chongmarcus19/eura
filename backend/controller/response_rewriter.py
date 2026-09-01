@@ -635,7 +635,13 @@ _MEANING_FIELDS: tuple[tuple[str, Any, str], ...] = (
 _VOICE_ONLY_FIELDS: frozenset[str] = frozenset({"price", "brand"})
 
 
-def preserve_meaning(before: str, after: str, stage: str = "", modality: str = "voice") -> str:
+def preserve_meaning(
+    before: str,
+    after: str,
+    stage: str = "",
+    modality: str = "voice",
+    allow_loss: tuple[str, ...] = (),
+) -> str:
     """THE CHAIN MAY NOT CHANGE WHAT THE TURN MEANS. Never raises.
 
     Returns the text the stage may ship: its own output when every field survived, the input when
@@ -650,6 +656,18 @@ def preserve_meaning(before: str, after: str, stage: str = "", modality: str = "
     keeps today's behaviour. `negation`, `purchase_intent` and `closing_question` are enforced on
     every door; the two fields whose cost is stated as "he cannot SEE it" are enforced only where
     that is true.
+
+    `allow_loss` NAMES THE FIELDS A STAGE IS ALLOWED TO REMOVE, and it exists because ruling A
+    asked for a stage whose ENTIRE JOB is one of these fields. `suppress_redundant_scoped_question`
+    cuts a turn's final "?", which is `closing_question` by definition, so wired the ordinary way
+    it would be reverted on every fire and ship as a silent no-op. One stage passes one field
+    today; every other field still binds on that stage, and every other stage passes nothing. A
+    loss that is waived is still LOGGED, so a waiver that starts firing where it was not meant to
+    is visible rather than invisible.
+
+    THE TWO ARE DIFFERENT MECHANISMS AND BOTH ARE KEPT. `modality` says a field does not apply on
+    this DOOR; `allow_loss` says a field is this STAGE's job to remove. Neither subsumes the other
+    and they met in a rebase, which is the only reason the distinction had to be written down.
     """
     if not before or not after or before == after:
         return after
@@ -660,6 +678,16 @@ def preserve_meaning(before: str, after: str, stage: str = "", modality: str = "
             was, now = extract(before), extract(after)
             lost = (was - now) if isinstance(was, set) else (bool(was) and not now)
             if not lost:
+                continue
+            if name in allow_loss:
+                logger.info(
+                    "[MEANING_PRESERVED] stage=%s waived=%s | before=%r after=%r",
+                    stage or "?",
+                    name,
+                    before[:120],
+                    after[:120],
+                )
+                LAST_REWRITE_CAPTURE.setdefault("meaning_waived", []).append({"stage": stage or "?", "field": name})
                 continue
             # `action=reverted` because that is what happens on the next line, and the old wording
             # did not say so: it printed `before=` and `after=` as though the after had shipped,
@@ -2138,6 +2166,167 @@ def suppress_repeat_question(response: str, prior_eura_turns=None) -> str:
         logger.info("[REPEAT_QUESTION] cut %d already-asked question(s)", len(cut))
         LAST_REWRITE_CAPTURE.setdefault("repeat_questions", []).extend(s.strip() for s in cut)
         return _guard("suppress_repeat_question", response, out, [s.strip()[:60] for s in cut])
+    except Exception:
+        return response
+
+
+# ---------------------------------------------------------------------------
+# RULING A (board #133, 2026-09-01) — SCOPING THE EVIDENCE BUYS THE RIGHT TO ANSWER,
+# NOT A SECOND CHANCE TO ASK.
+#
+# THREE MEASURED PROMPT PASSES FAILED TO HOLD THIS, WHICH IS WHY IT IS CODE. Pass two closed
+# the unscoped-verdict half outright — 0 of 9 valid turns, down from 6 of 6. Pass three added
+# the one clause Marcus asked for, banning the trailing ask, and moved 1 of 8 to 2 of 9: flat.
+# The failing line is near-verbatim the NOT example that banned it:
+#
+#   ban   NOT: "...I'd need to know the dress code before I can call it. What's the invite say?"
+#   said  "I've only seen one of them. And that one's too casual for a wedding on its own. If
+#          the other is also everyday pieces, same answer. WHAT'S THE DRESS CODE ON THE INVITE?"
+#
+# Same shape as D2's sentence budget: she is terse when told to CHOOSE and verbose when told a
+# LENGTH, and the enforcement that works is deterministic and lives after the rewrite chain.
+# The pull toward ending a coaching turn on a question is stronger than an instruction not to.
+#
+# IT CUTS TWO QUESTIONS, NOT EVERY QUESTION, and the difference is the whole ruling. Over the
+# ten runs of pass three's fire, hand-read: 4 turns ended clean, 3 ended on a LEGITIMATE ask —
+# "For a wedding you want a blazer at minimum, what do you actually have to work with?" — and 2
+# asked for something she already had. Only those 2 are redundant:
+#
+#   the other look   "...that changes things, WHAT ARE YOU WORKING WITH THERE?"   (200112Z)
+#   the occasion     "WHAT'S THE DRESS CODE ON THE INVITE?"                       (195940Z)
+#
+# A question about HIS WARDROBE in a direction she just named is coaching and must survive. A
+# question about the look she is already scoping past, or about the occasion `fsm.occasion`
+# already holds, is the defect.
+#
+# RUNS AFTER THE WHOLE REWRITE CHAIN (family 23), last of the question stages, so a turn whose
+# question `suppress_extra_questions` already promoted is judged in its shipped position.
+#
+# AND IT COLLIDES WITH ONE INVARIANT ON PURPOSE. `preserve_meaning`'s `closing_question` field
+# refuses any stage that drops a turn's final "?" — "the conversation has no way to continue".
+# This stage exists to drop exactly that, so wired the ordinary way it would be a no-op by
+# construction. The controller therefore calls `preserve_meaning(..., allow_loss=
+# ("closing_question",))` for this stage and no other, and the other four fields still bind.
+# `protect_the_ask` is NOT relaxed, and this stage never cuts an ask anyway — "Show me the other
+# one too" is `ONE_OF_TWO`'s own approved copy and is the repair, not the defect.
+
+#: Asks for the look she has just said she has not seen. The deictic arm ("what are you working
+#: with THERE") carries no noun of its own, so it additionally requires the sentence it sits in
+#: to name the other look — which is what makes "there" point at it.
+_ASKS_FOR_THE_OTHER_LOOK_RE = re.compile(
+    r"\b(?:the\s+|that\s+)?(?:other|second|2nd)\s+(?:one|look|outfit|fit|option|piece|photo)\b"
+    r"|\bwhat(?:'s|’s|\s+is)\s+the\s+(?:other|second)\b"
+    r"|\bshow(?:ing)?\s+me\s+the\s+other\b",
+    re.I,
+)
+_DEICTIC_OTHER_LOOK_RE = re.compile(
+    r"\b(?:what|which|how)\b[^?]{0,70}\b(?:working\s+with|got|have|is\s+it|was\s+it)\s+there\b"
+    r"|\bwhat(?:'s|’s|\s+is)\s+(?:it|that\s+one)\s+then\b",
+    re.I,
+)
+#: The other look, named in the sentence that carries the deictic.
+_NAMES_THE_OTHER_LOOK_RE = re.compile(r"\b(?:the\s+)?(?:other|second)\s+(?:one|look|outfit|fit|piece)\b", re.I)
+
+#: Re-asks the occasion. Cut ONLY when the session already holds one — the same question is a
+#: correct question on a turn where she does not.
+_ASKS_THE_OCCASION_RE = re.compile(
+    r"\bdress\s+code\b"
+    r"|\bwhat(?:'s|’s|\s+is|\s+does)\s+the\s+invite\b"
+    r"|\bwhat(?:'s|’s|\s+is)\s+the\s+occasion\b"
+    r"|\bwhat\s+kind\s+of\s+(?:wedding|event|party|do)\b"
+    r"|\bhow\s+formal\s+is\s+(?:it|the)\b",
+    re.I,
+)
+
+#: SHE SAID SHE CANNOT ANSWER WITHOUT IT, AND THAT IS A DIFFERENT DEFECT. 194430Z refuses the
+#: verdict outright — "whatever that is, I'd need to know the dress code before I can call it.
+#: What's the invite say?" — and the standing `session_state` ruling calls refusing THE WORSE of
+#: the two errors. Cutting the question there leaves a turn that neither answers nor asks, which
+#: is worse again, and it would not add the verdict that turn is actually missing. So a question
+#: that is the payload of a stated information need is left alone and the refusal is reported as
+#: the finding it is.
+_INFO_NEED_RE = re.compile(
+    r"\b(?:i'?d\s+need\s+to\s+know|need\s+to\s+know\s+(?:the|what|which)"
+    r"|before\s+i\s+can\s+(?:call|say|tell|judge)|can'?t\s+call\s+it\s+(?:until|without))\b",
+    re.I,
+)
+
+#: An interrogative clause hanging off the end of a sentence after a comma. The 200112Z failure
+#: is ONE sentence — "If the other look has a chore coat or anything more structured, that
+#: changes things, what are you working with there?" — and dropping the sentence would take the
+#: conditional the ruling asked her to make. The clause goes; the conditional stays.
+_TRAILING_CLAUSE_RE = re.compile(
+    r",\s*((?:what|which|how|where|when|who|do|does|did|are|is|have|has|got|any)\b[^,?]*\?)\s*$",
+    re.I,
+)
+
+
+def _is_redundant_scoped_ask(question: str, sentence: str, occasion_known: bool) -> bool:
+    """Does this question ask for the other look, or for an occasion she already has?"""
+    if _THE_ASK_RE.search(question):
+        return False  # the camera invite is the repair; ONE_OF_TWO's own copy contains it
+    if _ASKS_FOR_THE_OTHER_LOOK_RE.search(question):
+        return True
+    if _DEICTIC_OTHER_LOOK_RE.search(question) and _NAMES_THE_OTHER_LOOK_RE.search(sentence):
+        return True
+    return bool(occasion_known and _ASKS_THE_OCCASION_RE.search(question))
+
+
+def suppress_redundant_scoped_question(
+    response: str,
+    frames_read: Any = None,
+    occasion_known: bool = False,
+) -> str:
+    """Cut a trailing question that asks for the look she just scoped past, or for the occasion
+    she already has. Pure; never raises.
+
+    `frames_read` is `camera_frames_seen`, and anything other than exactly 1 returns the response
+    untouched rather than guessing — the same discipline `comparative_claims_beyond_the_read`
+    applies to the same counter. `occasion_known` is read off `fsm.occasion`, i.e. off the state
+    that records HE TOLD HER, not off her own words.
+    """
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        # `True == 1` in Python, and a bool is not a frame count. An instrument that fabricates
+        # a denominator is worse than one that reports nothing -- the same rule the counter's
+        # other reader applies, stated here because this one ACTS on the value.
+        if isinstance(frames_read, bool) or frames_read != 1:
+            return response
+        from controller.sensory_truth import scopes_to_one_look
+
+        if not scopes_to_one_look(response):
+            return response
+
+        sentences = [s for s in _QUESTION_SPLIT_RE.split(response.strip()) if s.strip()]
+        if not sentences:
+            return response
+        last = sentences[-1].strip()
+        if not last.endswith("?"):
+            return response
+
+        clause_match = _TRAILING_CLAUSE_RE.search(last)
+        question = clause_match.group(1) if clause_match else last
+        if not _is_redundant_scoped_ask(question, last, occasion_known):
+            return response
+        if _INFO_NEED_RE.search(response):
+            logger.info("[SCOPED_QUESTION] kept — the turn states it needs the answer: %r", question)
+            return response
+
+        if clause_match:
+            head = last[: clause_match.start()].rstrip().rstrip(",;:")
+            kept = sentences[:-1] + ([head + "."] if head else [])
+        else:
+            kept = sentences[:-1]
+        out = " ".join(k for k in kept if k.strip()).strip()
+        if not out:
+            # The redundant ask WAS the whole turn. Same floor as every other cutter here:
+            # silence is the one output this may never produce.
+            logger.warning("[SCOPED_QUESTION] whole turn was the redundant ask, kept: %r", question)
+            return response
+        logger.info("[SCOPED_QUESTION] cut a redundant scoped ask: %r", question)
+        LAST_REWRITE_CAPTURE.setdefault("scoped_questions", []).append(question.strip()[:80])
+        return _guard("suppress_redundant_scoped_question", response, out, [question.strip()[:60]])
     except Exception:
         return response
 
