@@ -15,6 +15,9 @@ export interface SidebarContextType {
    */
   beatsActive: boolean;
   setBeatsActive: (active: boolean) => void;
+  /** True while Live owns the full viewport with camera or photo review UI. */
+  liveOverlayActive: boolean;
+  setLiveOverlayActive: (active: boolean) => void;
   /**
    * True while Live is showing an artifact with horizontal content. The inner
    * carousel must own sideways drags, including the overscroll at either end,
@@ -34,6 +37,8 @@ export const SidebarContext = createContext<SidebarContextType>({
   setMartGap: () => {},
   beatsActive: false,
   setBeatsActive: () => {},
+  liveOverlayActive: false,
+  setLiveOverlayActive: () => {},
   horizontalArtifactActive: false,
   setHorizontalArtifactActive: () => {},
 });

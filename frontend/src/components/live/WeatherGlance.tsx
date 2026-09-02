@@ -34,9 +34,10 @@ import { formatGlanceTemperature, pickWeatherIcon } from "./weatherIcon";
  * if you are looking at the orb — and it is off entirely under Reduce Motion.
  *
  * WHY IT NEVER SHOWS A FAILURE STATE. Weather is decoration on a voice screen.
- * With no location set it falls back to the season; with no season either it
- * renders nothing at all. There is no spinner, no error, no "tap to retry" — an
- * empty corner is a better failure than a broken-looking one.
+ * With no location set it renders nothing at all. There is no placeholder,
+ * spinner, error, or "tap to retry" — an empty corner is better than a seasonal
+ * glyph that looks like an unlabeled button. Once a location exists, season can
+ * still quietly cover a temporary weather-provider failure.
  */
 
 /** Matches the lucide icons in the mode toggle opposite it (18) and the artifact
@@ -64,8 +65,9 @@ export function WeatherGlance() {
   // Recomputed per render rather than memoised on the hour: this component
   // re-renders rarely (only when the glance changes), and reading the clock is
   // free. Memoising on `data` alone would freeze a 6pm sun past nightfall.
-  const Icon = pickWeatherIcon(data, new Date().getHours());
-  const temperature = formatGlanceTemperature(data);
+  const hasLocation = data?.hasLocation === true;
+  const Icon = hasLocation ? pickWeatherIcon(data, new Date().getHours()) : null;
+  const temperature = hasLocation ? formatGlanceTemperature(data) : null;
 
   useEffect(() => {
     if (reduceMotion || !Icon) {

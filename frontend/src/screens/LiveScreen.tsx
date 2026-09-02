@@ -175,6 +175,7 @@ export function LiveScreen() {
   const [chatAttachment, setChatAttachment] = useState<{ uri: string; base64: string } | null>(
     null,
   );
+  const [isChatCameraOpen, setIsChatCameraOpen] = useState(false);
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
   const prevMessageCount = useRef(0);
@@ -202,6 +203,14 @@ export function LiveScreen() {
   // The invoke handler is defined before useEuraSidecar (it's an option to it), so it reaches the
   // sender through a ref rather than a use-before-declare.
   const sendCameraFeedbackRef = useRef<((fb: CameraFeedback) => void) | null>(null);
+
+  // Camera and photo review are immersive conversation surfaces. They live inside the Live tab,
+  // so tell the parent pager to remove its tab bar and sideways navigation while either is open.
+  const { setLiveOverlayActive } = sidebarContext;
+  useEffect(() => {
+    setLiveOverlayActive(isCameraOpen || isChatCameraOpen || libraryPhoto !== null);
+    return () => setLiveOverlayActive(false);
+  }, [isCameraOpen, isChatCameraOpen, libraryPhoto, setLiveOverlayActive]);
 
   // Hume EVI (voice) + Eura Sidecar (data channel)
   const {
@@ -407,6 +416,11 @@ export function LiveScreen() {
       try {
         const bytes = Uint8Array.from(atob(photo.base64), (c) => c.charCodeAt(0));
 
+        // The user has completed the explicit share action, so reflect it in the conversation
+        // immediately. The camera should collapse back into Live with the exact photo visible,
+        // while the slower vision acknowledgement continues in the background.
+        setSessionPhotos((current) => shareSessionPhoto(current, photo));
+
         const ackPromise = sendInvocationFrame(bytes);
         if (!cameraSheetWasOpen) {
           // `0x03` deliberately enters the backend's transient Camera Mode before set_frame so
@@ -422,8 +436,6 @@ export function LiveScreen() {
           Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
           return;
         }
-        setSessionPhotos((current) => shareSessionPhoto(current, photo));
-
         if (!sendUserInput(SHOW_EURA_PROMPT)) {
           Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
         }
@@ -1032,6 +1044,7 @@ export function LiveScreen() {
   }, [startNewConversation]);
 
   const switchToVoiceMode = useCallback(async () => {
+    setIsChatCameraOpen(false);
     setInteractionMode("voice");
   }, []);
 
@@ -1049,7 +1062,7 @@ export function LiveScreen() {
     await sendChatMessage(text, attachments);
   }, [chatInputText, chatAttachment, sendChatMessage]);
 
-  const handleChatAttach = useCallback(async () => {
+  const handleChatChoosePhoto = useCallback(async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
@@ -1068,6 +1081,25 @@ export function LiveScreen() {
       setChatError("Could not open photo library — check permissions");
     }
   }, [setChatError]);
+
+  const handleOpenChatCamera = useCallback(async () => {
+    const { status } = await Camera.requestCameraPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert("Camera access needed", "Allow camera access to attach a new photo.", [
+        { text: "Not now", style: "cancel" },
+        { text: "Open Settings", onPress: () => Linking.openSettings() },
+      ]);
+      return;
+    }
+    Keyboard.dismiss();
+    setIsChatCameraOpen(true);
+  }, []);
+
+  const handleConfirmChatCameraPhoto = useCallback((photo: InvocationPhoto) => {
+    // A checkmark confirms the capture into the draft. The composer remains the only place that
+    // can send it, so the user can add context before Eura receives anything.
+    setChatAttachment({ uri: photo.uri, base64: photo.base64 });
+  }, []);
 
   const handleSuggestionPress = useCallback(
     async (label: string) => {
@@ -1376,7 +1408,8 @@ export function LiveScreen() {
                     value={chatInputText}
                     onChangeText={setChatInputText}
                     onSend={handleChatSend}
-                    onAttach={handleChatAttach}
+                    onTakePhoto={handleOpenChatCamera}
+                    onChoosePhoto={handleChatChoosePhoto}
                     attachment={chatAttachment}
                     onRemoveAttachment={() => setChatAttachment(null)}
                     isSending={isChatSending}
@@ -1936,12 +1969,18 @@ export function LiveScreen() {
         {/* The camera — the only time it exists. On screen means on. */}
         {interactionMode === "voice" && isCameraOpen && (
           <CameraInvocationSheet
-            onShowEura={(photo) => handleShowEuraPhoto(photo, true)}
+            onConfirm={(photo) => handleShowEuraPhoto(photo, true)}
             onClose={handleCloseCamera}
             invitedByEura={invitedByEura}
-            agentState={agentState}
             isAudioEnabled={isAudioEnabled}
             onToggleAudio={toggleAudio}
+          />
+        )}
+        {interactionMode === "text" && isChatCameraOpen && (
+          <CameraInvocationSheet
+            purpose="attachment"
+            onConfirm={handleConfirmChatCameraPhoto}
+            onClose={() => setIsChatCameraOpen(false)}
           />
         )}
         {interactionMode === "voice" && libraryPhoto && (

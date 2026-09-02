@@ -2,13 +2,12 @@ import { AppText as Text } from "../ui/AppText";
 /**
  * CameraInvocationSheet — the camera Eura only sees through when she's invited.
  *
- * Voice mode is blind by design: there is no preview behind the orb, so the camera being on screen
- * IS the privacy signal. This sheet is the whole of the camera's existence — it opens on an explicit
- * invocation (the user taps the camera, or Eura asks to see something), the user takes a photo,
- * and "Show Eura" hands that photo over. Closing it puts her back in the dark.
+ * Voice mode is blind by design. This sheet is the whole of the camera's existence — it opens on
+ * an explicit invocation (the user taps the camera, or Eura asks to see something), the user takes
+ * a photo, and "Send to Eura" hands that photo over. Closing it puts her back in the dark.
  *
- * Voice stays live the entire time — she can talk you through the shot — so the orb and the mic
- * control ride along on the sheet.
+ * Voice stays live the entire time so Eura can talk the user through the shot. The mic control is
+ * the only voice chrome this focused camera surface needs.
  *
  * PhotoDisclosure sits on top the first time round, shared with the library-photo route.
  */
@@ -18,33 +17,30 @@ import { View, TouchableOpacity, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView } from "expo-camera";
-import { X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
+import { Check, X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { PhotoDisclosure } from "./PhotoDisclosure";
 import { prepareInvocationPhoto, type InvocationPhoto } from "./invocationPhoto";
-import { MiraOrb } from "../MiraOrb";
-import { HangerLoader } from "../ui/HangerLoader";
-import type { AgentState } from "../../hooks/useHumeEVI";
 import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
 
 interface CameraInvocationSheetProps {
-  /** Hand the captured photo to Eura. Resolves when she's been prompted to react. */
-  onShowEura: (photo: InvocationPhoto) => Promise<void>;
+  /** Accept the captured photo. Voice sends it; text mode only attaches it to the draft. */
+  onConfirm: (photo: InvocationPhoto) => Promise<void> | void;
   onClose: () => void;
+  purpose?: "voice" | "attachment";
   /** Eura asked to see something, rather than the user opening the camera themselves. */
   invitedByEura?: boolean;
-  agentState: AgentState;
-  isAudioEnabled: boolean;
-  onToggleAudio: () => void;
+  isAudioEnabled?: boolean;
+  onToggleAudio?: () => void;
 }
 
 export function CameraInvocationSheet({
-  onShowEura,
+  onConfirm,
   onClose,
+  purpose = "voice",
   invitedByEura = false,
-  agentState,
-  isAudioEnabled,
+  isAudioEnabled = true,
   onToggleAudio,
 }: CameraInvocationSheetProps) {
   const { colors } = useTheme();
@@ -54,9 +50,6 @@ export function CameraInvocationSheet({
   const [isCapturing, setIsCapturing] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const orbState =
-    agentState === "thinking" ? "thinking" : agentState === "listening" ? "listening" : "idle";
 
   const handleShutter = useCallback(async () => {
     if (!cameraRef.current || isCapturing) return;
@@ -77,16 +70,14 @@ export function CameraInvocationSheet({
     }
   }, [isCapturing]);
 
-  const handleShowEura = useCallback(() => {
+  const handleConfirm = useCallback(() => {
     if (!photo || isSending) return;
     setIsSending(true);
-    // Hand off and get out of the way IMMEDIATELY. The send, the backend's camera read and the
-    // turn that prompts her all happen in the background — making the user watch a spinner while
-    // that round-trips is the thing that made this feel slow. LiveScreen owns any error surfacing,
-    // since by then this sheet is gone.
-    void onShowEura(photo);
+    // Confirm and get out of the way immediately. Voice continues its send in the background;
+    // text mode synchronously places the capture in the draft. Neither path needs a spinner here.
+    void onConfirm(photo);
     onClose();
-  }, [photo, isSending, onShowEura, onClose]);
+  }, [photo, isSending, onConfirm, onClose]);
 
   const handleRetake = useCallback(() => {
     setPhoto(null);
@@ -97,7 +88,7 @@ export function CameraInvocationSheet({
     <Animated.View
       entering={FadeIn.duration(220)}
       exiting={FadeOut.duration(180)}
-      style={[StyleSheet.absoluteFillObject, { backgroundColor: colors.background, zIndex: 60 }]}
+      style={[StyleSheet.absoluteFillObject, { backgroundColor: "#000000", zIndex: 60 }]}
     >
       {photo ? (
         <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -110,7 +101,7 @@ export function CameraInvocationSheet({
       )}
 
       <SafeAreaView style={{ flex: 1 }} pointerEvents="box-none">
-        {/* Top row — close + what Eura can see right now */}
+        {/* Camera is self-explanatory: only close and the still-live mic remain up top. */}
         <View
           style={{
             flexDirection: "row",
@@ -127,58 +118,49 @@ export function CameraInvocationSheet({
               width: 44,
               height: 44,
               borderRadius: 22,
-              backgroundColor: withAlpha(colors.background, 0.58),
+              backgroundColor: "rgba(0, 0, 0, 0.46)",
               alignItems: "center",
               justifyContent: "center",
               opacity: isSending ? 0.4 : 1,
             }}
             accessibilityRole="button"
             accessibilityLabel="Close camera"
-            accessibilityHint="Eura stops seeing the camera"
+            accessibilityHint={
+              purpose === "attachment"
+                ? "Closes the camera without attaching a photo"
+                : "Eura stops seeing the camera"
+            }
           >
-            <X color={colors.foreground} size={22} />
+            <X color="#FFFFFF" size={22} />
           </TouchableOpacity>
 
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingHorizontal: 14,
-              paddingVertical: 8,
-              borderRadius: 20,
-              backgroundColor: withAlpha(colors.background, 0.58),
-            }}
-          >
-            <View
-              style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }}
-            />
-            <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "500" }}>
-              {photo ? "Not sent yet" : "Camera on"}
-            </Text>
-          </View>
+          <View style={{ flex: 1 }} />
 
-          <TouchableOpacity
-            onPress={onToggleAudio}
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: isAudioEnabled
-                ? withAlpha(colors.background, 0.58)
-                : withAlpha(colors.destructive, 0.3),
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
-          >
-            {isAudioEnabled ? (
-              <Mic color={colors.foreground} size={20} />
-            ) : (
-              <MicOff color={colors.destructive} size={20} />
-            )}
-          </TouchableOpacity>
+          {purpose === "voice" && onToggleAudio ? (
+            <TouchableOpacity
+              onPress={onToggleAudio}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: isAudioEnabled
+                  ? "rgba(0, 0, 0, 0.46)"
+                  : withAlpha(colors.destructive, 0.64),
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
+            >
+              {isAudioEnabled ? (
+                <Mic color="#FFFFFF" size={20} />
+              ) : (
+                <MicOff color="#FFFFFF" size={20} />
+              )}
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 44, height: 44 }} />
+          )}
         </View>
 
         {invitedByEura && !photo && (
@@ -191,11 +173,11 @@ export function CameraInvocationSheet({
                 paddingHorizontal: 16,
                 paddingVertical: 10,
                 borderRadius: 18,
-                backgroundColor: withAlpha(colors.primary, 0.9),
+                backgroundColor: "rgba(0, 0, 0, 0.58)",
               }}
             >
-              <Text style={{ color: colors.primaryForeground, fontSize: 14, fontWeight: "600" }}>
-                Eura wants to see — take a photo
+              <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "600" }}>
+                Take a photo for Eura
               </Text>
             </View>
           </Animated.View>
@@ -218,12 +200,7 @@ export function CameraInvocationSheet({
 
         <View style={{ flex: 1 }} pointerEvents="none" />
 
-        {/* Eura stays present while the camera is up — she can talk you through the shot */}
-        <View style={{ alignItems: "center", marginBottom: 12 }} pointerEvents="none">
-          <MiraOrb state={orbState} size="sm" />
-        </View>
-
-        {/* Bottom row — shoot, or decide what to do with the shot */}
+        {/* Bottom row — shoot, or explicitly decide whether to share the shot. */}
         <View style={{ paddingHorizontal: 32, paddingBottom: 24 }}>
           {photo ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -234,22 +211,22 @@ export function CameraInvocationSheet({
                   paddingHorizontal: 24,
                   paddingVertical: 16,
                   borderRadius: 28,
-                  backgroundColor: withAlpha(colors.background, 0.68),
+                  backgroundColor: "rgba(0, 0, 0, 0.58)",
                   opacity: isSending ? 0.4 : 1,
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Retake photo"
               >
-                <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>
-                  Retake
-                </Text>
+                <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "600" }}>Retake</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={handleShowEura}
+                onPress={handleConfirm}
                 disabled={isSending}
                 style={{
-                  flex: 1,
+                  flex: purpose === "voice" ? 1 : undefined,
+                  width: purpose === "attachment" ? 56 : undefined,
+                  height: purpose === "attachment" ? 56 : undefined,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
@@ -259,23 +236,22 @@ export function CameraInvocationSheet({
                   backgroundColor: colors.primary,
                 }}
                 accessibilityRole="button"
-                accessibilityLabel="Show Eura this photo"
-                accessibilityHint="Sends the photo to Eura so she can react"
+                accessibilityLabel={
+                  purpose === "attachment" ? "Use this photo" : "Send this photo to Eura"
+                }
+                accessibilityHint={
+                  purpose === "attachment"
+                    ? "Adds the photo to your message without sending it"
+                    : "Sends the photo to Eura so she can react"
+                }
               >
-                {isSending ? (
-                  <>
-                    <HangerLoader size={20} color={colors.primaryForeground} />
-                    <Text
-                      style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
-                    >
-                      Showing Eura...
-                    </Text>
-                  </>
+                {purpose === "attachment" ? (
+                  <Check color={colors.primaryForeground} size={25} strokeWidth={2.5} />
                 ) : (
                   <Text
                     style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
                   >
-                    Show Eura
+                    Send to Eura
                   </Text>
                 )}
               </TouchableOpacity>
@@ -290,11 +266,13 @@ export function CameraInvocationSheet({
                   width: 76,
                   height: 76,
                   borderRadius: 38,
-                  backgroundColor: colors.background,
+                  // The shutter is a camera control, not a themed surface. Keeping it white in
+                  // both themes makes it immediately recognizable against the live preview.
+                  backgroundColor: "rgba(0, 0, 0, 0.16)",
                   alignItems: "center",
                   justifyContent: "center",
                   borderWidth: 3,
-                  borderColor: "rgba(255, 255, 255, 0.35)",
+                  borderColor: "#FFFFFF",
                   opacity: isCapturing ? 0.5 : 1,
                 }}
                 accessibilityRole="button"
@@ -305,9 +283,7 @@ export function CameraInvocationSheet({
                     width: 62,
                     height: 62,
                     borderRadius: 31,
-                    backgroundColor: colors.background,
-                    borderWidth: 2,
-                    borderColor: withAlpha(colors.foreground, 0.15),
+                    backgroundColor: "#FFFFFF",
                   }}
                 />
               </TouchableOpacity>
@@ -318,14 +294,14 @@ export function CameraInvocationSheet({
                     width: 48,
                     height: 48,
                     borderRadius: 24,
-                    backgroundColor: withAlpha(colors.background, 0.58),
+                    backgroundColor: "rgba(0, 0, 0, 0.46)",
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Flip camera"
                 >
-                  <SwitchCamera color={colors.foreground} size={22} />
+                  <SwitchCamera color="#FFFFFF" size={22} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -335,7 +311,7 @@ export function CameraInvocationSheet({
 
       {/* Last child, so it covers the viewfinder and every control on the sheet.
           Renders null once acknowledged. */}
-      <PhotoDisclosure />
+      {purpose === "voice" && <PhotoDisclosure />}
     </Animated.View>
   );
 }

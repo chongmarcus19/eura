@@ -182,11 +182,11 @@ function IconTabButton({
 function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { beatsActive } = useSidebar();
+  const { beatsActive, liveOverlayActive } = useSidebar();
 
   // The authored onboarding beats own the whole screen. Their overlay renders
   // full-bleed, so hiding the tab bar removes navigation targets outside it.
-  if (beatsActive) return null;
+  if (beatsActive || liveOverlayActive) return null;
 
   return (
     <View
@@ -241,6 +241,7 @@ function MainNavigator() {
   const [activeScreen, setActiveScreen] = useState("Live");
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
   const [beatsActive, setBeatsActive] = useState(false);
+  const [liveOverlayActive, setLiveOverlayActive] = useState(false);
   const [horizontalArtifactActive, setHorizontalArtifactActive] = useState(false);
 
   // Memoised because this value reaches every screen at once.
@@ -263,10 +264,12 @@ function MainNavigator() {
       setMartGap,
       beatsActive,
       setBeatsActive,
+      liveOverlayActive,
+      setLiveOverlayActive,
       horizontalArtifactActive,
       setHorizontalArtifactActive,
     }),
-    [activeScreen, martGap, beatsActive, horizontalArtifactActive],
+    [activeScreen, martGap, beatsActive, liveOverlayActive, horizontalArtifactActive],
   );
 
   return (
@@ -293,7 +296,10 @@ function MainNavigator() {
             // Mart/Profile onscreen. Keep navigation available through the tab
             // bar, but let the artifact exclusively own horizontal gestures
             // while it is visible on Live.
-            swipeEnabled: !beatsActive && !(activeScreen === "Live" && horizontalArtifactActive),
+            swipeEnabled:
+              !beatsActive &&
+              !liveOverlayActive &&
+              !(activeScreen === "Live" && horizontalArtifactActive),
             // Match a tab press to the pager's native horizontal swipe transition.
             animationEnabled: true,
             lazy: true,

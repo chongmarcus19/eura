@@ -1,8 +1,9 @@
 import { AppTextInput as TextInput } from "../ui/AppText";
-import React from "react";
+import { AppText as Text } from "../ui/AppText";
+import React, { useEffect, useState } from "react";
 import { View, TouchableOpacity } from "react-native";
 import { Image } from "expo-image";
-import { Send, ImagePlus, X } from "lucide-react-native";
+import { Camera, Images, Plus, Send, X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 
 interface Attachment {
@@ -14,7 +15,8 @@ interface MessageInputProps {
   value: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
-  onAttach: () => void;
+  onTakePhoto: () => void;
+  onChoosePhoto: () => void;
   attachment: Attachment | null;
   onRemoveAttachment: () => void;
   isSending: boolean;
@@ -26,7 +28,8 @@ export function MessageInput({
   value,
   onChangeText,
   onSend,
-  onAttach,
+  onTakePhoto,
+  onChoosePhoto,
   attachment,
   onRemoveAttachment,
   isSending,
@@ -34,7 +37,18 @@ export function MessageInput({
   onFocusInput,
 }: MessageInputProps) {
   const { colors, colorScheme } = useTheme();
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
+
+  useEffect(() => {
+    if (attachment || isSending) setAttachmentMenuOpen(false);
+  }, [attachment, isSending]);
+
+  const chooseAttachmentSource = (source: "camera" | "library") => {
+    setAttachmentMenuOpen(false);
+    if (source === "camera") onTakePhoto();
+    else onChoosePhoto();
+  };
 
   return (
     <View
@@ -47,6 +61,66 @@ export function MessageInput({
         paddingBottom: 8 + bottomInset,
       }}
     >
+      {attachmentMenuOpen && (
+        <View
+          style={{
+            position: "absolute",
+            left: 12,
+            bottom: 58 + bottomInset,
+            zIndex: 20,
+            minWidth: 190,
+            padding: 6,
+            borderRadius: 18,
+            backgroundColor: colors.popover,
+            borderWidth: 1,
+            borderColor: colors.border,
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 5 },
+            shadowOpacity: 0.16,
+            shadowRadius: 14,
+            elevation: 8,
+          }}
+          accessibilityRole="menu"
+        >
+          <TouchableOpacity
+            onPress={() => chooseAttachmentSource("camera")}
+            style={{
+              minHeight: 46,
+              paddingHorizontal: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              borderRadius: 12,
+            }}
+            accessibilityRole="menuitem"
+            accessibilityLabel="Take photo"
+          >
+            <Camera size={20} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
+              Take photo
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => chooseAttachmentSource("library")}
+            style={{
+              minHeight: 46,
+              paddingHorizontal: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              borderRadius: 12,
+            }}
+            accessibilityRole="menuitem"
+            accessibilityLabel="Choose from photos"
+          >
+            <Images size={20} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
+              Photo library
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Attachment preview */}
       {attachment && (
         <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
@@ -79,15 +153,33 @@ export function MessageInput({
         }}
       >
         {/* Attach button */}
-        <TouchableOpacity onPress={onAttach} style={{ paddingBottom: 6 }}>
-          <ImagePlus size={22} color={colors.mutedForeground} />
+        <TouchableOpacity
+          onPress={() => setAttachmentMenuOpen((open) => !open)}
+          disabled={isSending}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: attachmentMenuOpen ? colors.secondary : "transparent",
+            opacity: isSending ? 0.45 : 1,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Add attachment"
+          accessibilityState={{ expanded: attachmentMenuOpen, disabled: isSending }}
+        >
+          <Plus size={23} color={colors.foreground} />
         </TouchableOpacity>
 
         {/* Text input */}
         <TextInput
           value={value}
           onChangeText={onChangeText}
-          onFocus={onFocusInput}
+          onFocus={() => {
+            setAttachmentMenuOpen(false);
+            onFocusInput?.();
+          }}
           placeholder="Message Eura..."
           placeholderTextColor={colors.mutedForeground}
           // Match iOS's keyboard host surface to Eura's explicit in-app theme. Without this,
