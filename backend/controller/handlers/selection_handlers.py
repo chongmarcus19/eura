@@ -1110,6 +1110,10 @@ class SelectionHandlersMixin:
 
         except Exception as e:
             logger.error(f"Complementary search failed: {e}", exc_info=True)
+            # R1 — the handler catches its own exception and returns NORMALLY, so the
+            # controller's except arm never sees it and nothing marks the turn as canned.
+            # A traceback in the log is not the same as a turn a rate can count.
+            self._note_canned_turn("handler:find_complementary", e)
             return {"response": format_error_response("api_error"), "data": None}
 
     async def _handle_check_compatibility(self, params: dict, user_input: str, context: dict) -> dict:

@@ -77,6 +77,42 @@ def test_it_never_raises_with_no_open_turn():
     _Ctrl()._note_canned_turn("handler:x", ValueError("boom"))
 
 
+def test_the_two_live_handler_sites_call_it():
+    """The handlers catch their own exception and return NORMALLY, so the controller's except arm
+    never sees them and nothing marks the turn as canned. A traceback in the log is not a turn a
+    rate can count."""
+    from pathlib import Path
+
+    base = Path(__file__).resolve().parents[1] / "controller" / "handlers"
+    assert 'self._note_canned_turn("handler:find_complementary", e)' in (base / "selection_handlers.py").read_text()
+    assert 'self._note_canned_turn(f"handler:{label}", e)' in (base / "rating_handlers.py").read_text()
+
+
+def test_the_four_dormant_sites_are_a_known_and_stated_gap():
+    """DELIBERATELY NOT INSTRUMENTED. `generation_handlers` and `closet_handlers` are
+    ROUTING-SEVERED Phase 0 and `controller/CLAUDE.md` says do not extend them, so their four
+    api_error sites still return normally with no note.
+
+    THE RESIDUAL RISK, STATED RATHER THAN SILENTLY CARRIED: if one of them ever fires, the turn
+    ships an apology that no rate counts -- exactly the defect R1 exists to close, surviving in
+    the corner nobody routes to. It is not hypothetical either; the root CLAUDE.md records
+    `suggest_complementary_items` running on a live prod turn on 2026-09-02 for 117 seconds
+    before that call site was deleted.
+
+    This test fails if one of those files becomes live enough to gain a note, which is the moment
+    to revisit the decision."""
+    from pathlib import Path
+
+    base = Path(__file__).resolve().parents[1] / "controller" / "handlers"
+    for name in ("generation_handlers.py", "closet_handlers.py"):
+        text = (base / name).read_text()
+        assert 'format_error_response("api_error")' in text, f"{name} lost its api_error site"
+        assert "_note_canned_turn" not in text, (
+            f"{name} gained a canned-turn note. It is routing-severed Phase 0 and instrumenting "
+            "it was deliberately declined -- if it is live now, update this test and the R1 exit."
+        )
+
+
 def test_both_dark_sites_call_it():
     """A CALL-SITE ASSERTION, because the behaviour above is only reachable if the two sites
     actually invoke it -- and the empty-`responses` branch in particular is hard to drive from a

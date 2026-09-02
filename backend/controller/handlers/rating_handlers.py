@@ -2214,6 +2214,9 @@ class RatingHandlersMixin:
         except Exception as e:
             label = "analysis" if analysis_mode else "rating"
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
+            # R1 — see selection_handlers: caught here, returned normally, invisible to the
+            # controller. This is the camera path, so it is the arm a "rate me" turn fails on.
+            self._note_canned_turn(f"handler:{label}", e)
             return {"response": format_error_response("api_error"), "data": None}
 
     def _read_is_in_flight(self) -> bool:
