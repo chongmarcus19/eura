@@ -126,3 +126,77 @@ async def test_a_refused_verdict_call_also_keeps_the_subclass(monkeypatch):
     monkeypatch.setattr(phases, "_verdict_via_anthropic", _raise(ReasonerRefusal("declined")))
     with pytest.raises(ReasonerRefusal):
         await phases.call_verdict_llm("sys", "user", b"\xff\xd8frame")
+
+
+# ---------------------------------------------------------------------------
+# 1c — THE OTHER HALF, and the half 1a cannot reach.
+#
+# Five archived runs of `nonfashion_text_screenshot`, same frame, same persona, same pack:
+#   2  gpt-4o DECLINED          -> a refusal. 1a routes these to NOT_CLOTHING.
+#   1  empty response, non-JSON -> a genuine schema break. INVALID_MODEL_OUTPUT is correct.
+#   2  gpt-4o COMPLIED          -> three garments at read_confidence "high", disposition "yes",
+#                                  closet-matched to the seeded wardrobe at 0.6.
+#
+# So the not-clothing detector was gpt-4o's own refusal REFLEX, which is why identical inputs gave
+# opposite answers. The contract had no way to say "there is nothing worn here": rule 4 licenses
+# "genuinely none" for ACCESSORIES and says so out loud, rule 6 presupposes clothes exist, and
+# `_OBSERVATION_FIELDS` showed one populated `garments` example and documented no empty case. A
+# compliant model's only documented exit was to fill the array.
+# ---------------------------------------------------------------------------
+
+
+def _artifact(garments, confidence, judgment=None):
+    art = {"perception": {"garments": list(garments), "framing": {"read_confidence": confidence}}}
+    if judgment is not None:
+        art["verdict_block"] = {"verdict": {"judgment": judgment}}
+    return art
+
+
+def test_a_clear_read_with_no_garments_is_not_clothing():
+    """The answer rule 7 now permits. Before it, this combination could not be emitted at all."""
+    state = classify_look(artifact=_artifact([], "high"), has_frame=True)
+    assert state is LookState.NOT_CLOTHING
+    assert "not seeing an outfit here" in repair_line(state).lower()
+
+
+def test_a_low_confidence_silence_is_still_a_bad_read_not_a_dog():
+    """THE FALSIFIER, and the audit is unambiguous: across 43 graded cells `low` occurs on
+    EXACTLY the three that returned zero garments. A low-confidence silence is not evidence of
+    absence, and calling it one tells a man in a dark room he is not dressed."""
+    state = classify_look(artifact=_artifact([], "low"), has_frame=True)
+    assert state is LookState.LOW_QUALITY_IMAGE
+
+
+def test_a_missing_confidence_field_is_not_a_confident_report_of_absence():
+    """Two archived artifacts carry no `read_confidence` at all. `high|medium` is required
+    explicitly rather than 'not low', or a partial artifact reclassifies as a dog."""
+    art = {"perception": {"garments": [], "framing": {}}}
+    assert classify_look(artifact=art, has_frame=True) is not LookState.NOT_CLOTHING
+
+
+def test_the_read_speaking_still_wins_the_disagreement():
+    """`PS 10.53.08` -- a marketplace grid of twelve second-hand hoodies. OBSERVATION could not
+    say "many garments, none of them worn"; THE READ described the collection and was right.
+    That stays a disagreement rather than being silently called a dog."""
+    art = _artifact([], "high", judgment="a range of casual graphic hoodies")
+    assert classify_look(artifact=art, has_frame=True) is LookState.STAGE_DISAGREEMENT
+
+
+def test_a_populated_read_is_untouched():
+    """573 archived artifacts, 569 of them garment-bearing. None may move."""
+    art = _artifact([{"role": "top", "description": "white t-shirt"}], "high", judgment="clean")
+    assert classify_look(artifact=art, has_frame=True) is LookState.SUCCESSFUL_OBSERVATION
+
+
+def test_rule_7_gives_the_model_a_documented_empty_answer():
+    """The prompt half. Without it the routing half is unreachable: a model that has no way to
+    emit `garments: []` will keep inventing three."""
+    from services.reasoner.prompts import PERCEPTION_RULES, build_perception_prompt
+
+    assert "IF NOBODY IN THIS FRAME IS WEARING CLOTHES" in PERCEPTION_RULES
+    system, user = build_perception_prompt(_subject())
+    # The rules ride the system half and the emit contract rides the user half, so assert the
+    # pair rather than either one -- a rule the model is told and a field it cannot fill is the
+    # half-shipped shape this whole commit is about.
+    assert "IF NOBODY IN THIS FRAME IS WEARING CLOTHES" in system
+    assert "EMPTY IS A REAL ANSWER" in user

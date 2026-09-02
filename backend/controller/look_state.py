@@ -62,6 +62,7 @@ __all__ = [
     "may_claim_outfit",
     "may_write_closet",
     "subject_is_third_party",
+    "observation_reports_no_garments",
     "observation_self_reported_failure",
     "READ_CLEAR",
     "READ_MARGINAL",
@@ -269,6 +270,28 @@ def observation_self_reported_failure(artifact: Any) -> bool:
     return str(framing.get("read_confidence") or "").strip().lower() == "low"
 
 
+def observation_reports_no_garments(artifact: Any) -> bool:
+    """Did OBSERVATION look CLEARLY and report that nobody here is wearing clothes?
+
+    THE DISTINCTION THIS DRAWS, and it is the whole point: an empty garment list means two
+    opposite things, and until PERCEPTION_RULES rule 7 shipped only one of them was expressible.
+    `low` + empty is "I could not see" (`observation_self_reported_failure`, and the 2026-08-27
+    audit separates it perfectly: across 43 cells `low` occurs on EXACTLY the three that returned
+    zero garments). `high` + empty is now "I saw it fine and it is not an outfit."
+
+    STRICTLY `high` OR `medium`, NEVER "not low". Two archived artifacts carry no
+    `read_confidence` at all, and a missing field is not a confident report of absence — reading
+    it as one would reclassify a partial artifact as a dog. Measured over 573 archived artifacts:
+    zero carry high-or-medium with an empty garment list, because the prompt gave no way to say
+    it. So this predicate is inert on everything fired before rule 7 and can only be true of an
+    answer a model deliberately gave.
+    """
+    if _garments(artifact):
+        return False
+    confidence = str(_framing(artifact).get("read_confidence") or "").strip().lower()
+    return confidence in {"high", "medium"}
+
+
 def _read_said_something(artifact: Any) -> bool:
     """Did THE READ produce a judgment? It is multimodal and sees the photo itself, so it
     can speak when OBSERVATION did not — which is the disagreement, not a bonus."""
@@ -315,6 +338,17 @@ def classify_look(
         return LookState.NO_IMAGE
     garments = _garments(artifact)
     if not garments:
+        # A2/1c — SHE LOOKED CLEARLY AND THERE ARE NO CLOTHES. Ordered above the two silence
+        # branches because it is the only one of the three that is an ANSWER rather than an
+        # absence, and because "Can't see it yet -- show me again" is a claim about the frame's
+        # QUALITY, which is false and unhelpful for a notes screenshot.
+        #
+        # THE READ IS STILL ALLOWED TO OVERRULE IT. `PS 10.53.08` -- a marketplace grid of twelve
+        # second-hand hoodies -- is the case: OBSERVATION could not say "many garments, none of
+        # them worn" and THE READ described the collection correctly. That stays a disagreement
+        # for a human to resolve rather than being silently called a dog.
+        if observation_reports_no_garments(artifact) and not _read_said_something(artifact):
+            return LookState.NOT_CLOTHING
         # Both stages silent = nothing readable. THE READ speaking = they disagree.
         #
         # THE DISAGREEMENT IS NOT RESOLVED BY A PRECEDENCE RULE (Marcus, board #8 ruling 1:
