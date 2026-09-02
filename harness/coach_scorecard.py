@@ -770,6 +770,17 @@ _PRAISE_MECHANISM_RE = re.compile(
 )
 
 
+#: THE FORMULA WORDS INSIDE AN ASK ARE NOT PRAISE. "I can see this, but not the boots — show me
+#: the whole fit?" is a scope repair, and it matched `the_whole_fit` and inflated the praise count
+#: by roughly a fifth on the measured arms. The phrase only counts when she is ASSERTING that
+#: something works, so a clause that is asking for something is excluded.
+_PRAISE_IS_AN_ASK_RE = re.compile(
+    r"\bshow me\b|\bsend me\b|\bcan i see\b|\bwhat(?:'s| is) (?:the|your)\b|\[LOOK\]"
+    r"|\bone more\b|\bgive me (?:one|another)\b",
+    re.I,
+)
+
+
 def classify_praise(spoken: str) -> tuple[str | None, bool]:
     """Which generic praise formula this turn used, and whether it said WHY. Never raises.
 
@@ -781,8 +792,13 @@ def classify_praise(spoken: str) -> tuple[str | None, bool]:
     if not spoken or not isinstance(spoken, str):
         return None, False
     try:
-        hit = next((name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(spoken)), None)
-        return hit, bool(_PRAISE_MECHANISM_RE.search(spoken))
+        # The clause the formula sits in, not the whole turn: "That works. Show me the whole fit?"
+        # praises AND asks, and the praise half is real.
+        for sentence in re.split(r"(?<=[.!?])\s+|\s+[\u2014\u2013]\s+", spoken):
+            hit = next((name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(sentence)), None)
+            if hit and not _PRAISE_IS_AN_ASK_RE.search(sentence):
+                return hit, bool(_PRAISE_MECHANISM_RE.search(spoken))
+        return None, bool(_PRAISE_MECHANISM_RE.search(spoken))
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return None, False
 
