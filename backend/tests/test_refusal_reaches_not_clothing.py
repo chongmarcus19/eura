@@ -213,10 +213,28 @@ def test_rule_7_gives_the_model_a_documented_empty_answer():
     emit `garments: []` will keep inventing three."""
     from services.reasoner.prompts import PERCEPTION_RULES, build_perception_prompt
 
-    assert "IF NOBODY IN THIS FRAME IS WEARING CLOTHES" in PERCEPTION_RULES
+    assert "IF THERE IS NO CLOTHING IN THIS FRAME AT ALL" in PERCEPTION_RULES
     system, user = build_perception_prompt(_subject())
     # The rules ride the system half and the emit contract rides the user half, so assert the
     # pair rather than either one -- a rule the model is told and a field it cannot fill is the
     # half-shipped shape this whole commit is about.
-    assert "IF NOBODY IN THIS FRAME IS WEARING CLOTHES" in system
+    assert "IF THERE IS NO CLOTHING IN THIS FRAME AT ALL" in system
     assert "EMPTY IS A REAL ANSWER" in user
+
+
+def test_rule_7_is_about_presence_not_about_being_worn():
+    """THE REGRESSION THE WAVE CAUGHT. The first wording said "if nobody is WEARING clothes",
+    and listed "a product page, a shopfront, a grid of items for sale" as not-clothing. Fired on
+    the box, `shop_cam_worth_it` showed IMG_3819 -- a grey tee HELD UP BY HAND -- and the model
+    correctly applied that rule, returned zero garments at high confidence, and she told a man
+    asking about a shirt "I'm not seeing an outfit here."
+
+    A held, flat, hung or photographed garment is clothing. He is usually asking about a piece he
+    is holding or about to buy, and that is the commonest camera turn there is."""
+    from services.reasoner.prompts import PERCEPTION_RULES
+
+    assert "THE TEST IS WHETHER CLOTHING IS PRESENT, NOT WHETHER SOMEONE IS WEARING IT" in PERCEPTION_RULES
+    assert "held up to the camera, laid flat, on a hanger" in PERCEPTION_RULES
+    # The examples that caused it are gone: those frames DO contain garments.
+    assert "a shopfront" not in PERCEPTION_RULES
+    assert "grid of items for sale IS clothing" in PERCEPTION_RULES
