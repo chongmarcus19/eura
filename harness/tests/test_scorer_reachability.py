@@ -117,6 +117,14 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "went dark, and this row is what stops it becoming the next built-but-not-routed "
         "instrument.",
     ),
+    "formulae": (
+        (PHOTO, TEXT),
+        "V3 (item 7) -- generalised praise grouped by FORMULA, with the concreteness beside it. "
+        "Pure-harness, registered on the commit that adds it. `closings.distinct_formulae` counts "
+        "distinct LINES and reports 89 across 254 closings, which reads as range; grouped by what "
+        "the phrase does there are five and one is in 31.8% of runs. TEXT as well as PHOTO -- a "
+        "formula needs no photo.",
+    ),
     "doubt_moves": (
         (PHOTO, TEXT),
         "V2 (item 5) -- the three-move escalation. Pure-harness, registered on the commit that "
@@ -410,6 +418,20 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # accessory suggestions at all is this item's falsifier rather than its pass.
         # V2. `distinct_move_classes` is the exit number and `probe_only` is the loop; both have
         # to reach a reader looking at the console rather than at the JSON.
+        # V3. Both numbers render: a formula count alone cannot show the falsifier, which is
+        # more ways to say nothing.
+        "formulae": (
+            {
+                "spoken_turns": 6,
+                "closing_formulae": {"have_fun": 1},
+                "praise_formulae": {"the_whole_fit": 2},
+                "generic_praise_turns": 2,
+                "generic_praise_with_mechanism": 1,
+                "mechanism_share": 0.5,
+                "mechanism_turns": 3,
+            },
+            "formulaic praise",
+        ),
         "doubt_moves": (
             {
                 "doubt_turns": 4,

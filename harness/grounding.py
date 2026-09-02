@@ -137,6 +137,11 @@ _GARMENT_NOUNS = frozenset(
         "t-shirt",
         "tank",
         "tee",
+        # Mirrors the backend addition (M2: `tie` was absent, so "a navy knit tie" reached the
+        # card path as "navy knit" and returned a sneaker). This copy exists so the harness can
+        # score without importing the backend, and `test_grounding` asserts the two have not
+        # drifted -- which is what caught the omission the moment the backend side landed.
+        "tie",
         "top",
         "tops",
         "trainer",

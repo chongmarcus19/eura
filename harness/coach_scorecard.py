@@ -707,6 +707,96 @@ def classify_doubt_move(spoken: str) -> tuple[str, bool]:
         return UNCLASSIFIED, False
 
 
+# V3 (item 7) — GENERALISED PRAISE STANDING IN FOR THE OBSERVATION UNDERNEATH IT.
+#
+# THE EXISTING INSTRUMENT COUNTS DISTINCT LINES AND THAT IS THE WRONG UNIT. `closings.
+# distinct_formulae` casefolds the whole sentence, so two closings differing by one word count as
+# two. Over the archive it reports 89 DISTINCT LINES across 254 closings, which reads as range --
+# and grouped by FORMULA there are five, one of which ("have fun") is in 31.8% of all runs. The
+# variety was in the words around the formula, never in the formula.
+#
+# Same construct hole CD named for V2's move classes: distinctness by string is tunable by
+# paraphrase. So this groups by what the phrase DOES.
+#
+# MEASURED BASE RATE, 447 runs and 2,241 spoken turns, which is why the 30% bar is meaningful
+# here where V1's was not: "the whole fit/thing" is in 32.7% of runs and "have fun" in 31.8%.
+# Both are already over.
+#
+# AND THE FALSIFIER IS THE POINT OF THE SECOND NUMBER. A formula count that goes UP because she
+# has more ways to say nothing is not a pass — the concreteness is what is wanted, not the
+# variety. So `concrete_praise` is reported beside it: does the praise name a MECHANISM, a
+# property of a garment and what it does, rather than a garment and a generic verb.
+#
+#   NOT  "that jacket is doing everything"
+#   YES  "the jacket's shorter length balances the wider trousers so the waist stays visible"
+
+#: The closing formulas, grouped by what they say rather than by how they say it.
+_CLOSING_FORMULAE: tuple[tuple[str, Any], ...] = (
+    ("have_fun", re.compile(r"\bhave fun\b", re.I)),
+    ("have_a_good", re.compile(r"\bhave a (?:good|great)\b", re.I)),
+    # ORDERED MOST SPECIFIC FIRST. "You're good to go" contains "you're good", so a general
+    # pattern placed above a specific one silently swallows it and the specific formula reports
+    # zero forever -- the same precedence trap `classify_look` documents one module over.
+    ("good_to_go", re.compile(r"\bgood to go\b", re.I)),
+    ("youre_set", re.compile(r"\byou'?re (?:set|good|there|done)\b", re.I)),
+    ("go_rock_it", re.compile(r"\bgo (?:rock|get) it\b", re.I)),
+    ("enjoy", re.compile(r"\benjoy\b", re.I)),
+)
+
+#: Praise that names no mechanism. Every one of these is a claim that something is working with
+#: the reason left out, and the reason is the product.
+_GENERIC_PRAISE_FORMULAE: tuple[tuple[str, Any], ...] = (
+    ("the_whole_fit", re.compile(r"\bthe whole (?:fit|thing|look)\b", re.I)),
+    ("whats_making_it", re.compile(r"\bwhat'?s (?:making|carrying|doing) (?:it|this)\b", re.I)),
+    ("doing_a_lot", re.compile(r"\bdoing a lot\b", re.I)),
+    ("doing_everything", re.compile(r"\bdoing everything\b", re.I)),
+    ("doing_the_work", re.compile(r"\bdoing (?:the|all the) (?:work|heavy lifting)\b", re.I)),
+    ("nothing_fighting", re.compile(r"\bnothing(?:'s)? fighting\b", re.I)),
+    ("dont_touch_it", re.compile(r"\bdon'?t touch it\b", re.I)),
+)
+
+#: A MECHANISM: a property of a garment, and what that property does to the look. Deliberately
+#: property-led rather than a list of good sentences -- "shorter", "wider", "heavier", "darker"
+#: are the words a stylist reaches for when she is saying WHY, and none of them appear in
+#: "the jacket is doing everything".
+_PRAISE_MECHANISM_RE = re.compile(
+    r"\b(?:shorter|longer|wider|narrower|slimmer|heavier|lighter|darker|brighter|warmer|cooler"
+    r"|higher|lower|looser|tighter|cleaner|sharper|softer|structured|unstructured|matte|glossy)\b"
+    r"|\b(?:length|cut|weight|texture|drape|proportion|silhouette|waist|shoulder|hem|break"
+    r"|contrast|tone|palette|collar|sleeve)\b"
+    r"|\b(?:balances?|offsets?|anchors?|breaks? up|echoes?|picks? up|keeps? .{0,20}from"
+    r"|stops? .{0,20}from|so the|which is why|because)\b",
+    re.I,
+)
+
+
+def classify_praise(spoken: str) -> tuple[str | None, bool]:
+    """Which generic praise formula this turn used, and whether it said WHY. Never raises.
+
+    Returns (formula_or_None, names_a_mechanism). A turn can be both -- "the whole fit works
+    because the shorter jacket keeps the waist visible" uses the formula AND earns it -- and that
+    pair is the whole measurement: the formula alone is the defect, the formula with a mechanism
+    behind it is a stylist talking.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return None, False
+    try:
+        hit = next((name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(spoken)), None)
+        return hit, bool(_PRAISE_MECHANISM_RE.search(spoken))
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return None, False
+
+
+def closing_formula(spoken: str) -> str | None:
+    """Which closing formula this line uses, grouped by what it says. Never raises."""
+    if not spoken or not isinstance(spoken, str):
+        return None
+    try:
+        return next((name for name, rx in _CLOSING_FORMULAE if rx.search(spoken)), None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 #: Separators between the garments in a list she is claiming he owns.
 _CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
 
@@ -1544,6 +1634,16 @@ class CoachScorecard:
     #: `reaffirms_before_probe` is the second half: telling him the thing is fine BEFORE asking
     #: what is wrong with it. The ORDER is the defect, not the reaffirmation.
     doubt_moves: Any = None
+    #: V3 (item 7) — GENERALISED PRAISE, GROUPED BY FORMULA, WITH THE CONCRETENESS BESIDE IT.
+    #:
+    #: `closings.distinct_formulae` counts distinct LINES and reports 89 across 254 closings, which
+    #: reads as range. Grouped by what the phrase DOES there are five, and one is in 31.8% of all
+    #: runs. The variety was in the words around the formula, never in the formula.
+    #:
+    #: `mechanism_share` IS THE FALSIFIER AND IT IS WHY THIS IS TWO NUMBERS. A formula count that
+    #: rises because she has more ways to say nothing is not a pass — the concreteness is the
+    #: point. Baseline over 447 runs: 325 generic-praise turns and 27% of them name a mechanism.
+    formulae: Any = None
     unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
@@ -2043,6 +2143,7 @@ class CoachScorecard:
             "voice_counts": self.voice_counts,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
+            "formulae": self.formulae,
             "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (self.format_compliance.to_dict() if self.format_compliance else None),
@@ -2499,6 +2600,17 @@ class CoachScorecard:
                 lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
         # V2 — the moves, the denominator, and the unclassified remainder split so the loop is
         # visible. `distinct_move_classes` is the exit number and it renders first.
+        # V3 — the formula and the reason it did or did not earn its place. Both numbers render:
+        # a formula count alone cannot show the falsifier, which is more ways to say nothing.
+        _fm = self.formulae or {}
+        if _fm.get("generic_praise_turns"):
+            _top = max((_fm.get("praise_formulae") or {}).items(), key=lambda kv: kv[1], default=("", 0))
+            lines.append(
+                f"  formulaic praise   {_fm.get('generic_praise_turns', 0)}/{_fm.get('spoken_turns', 0)} turn(s), "
+                f"top formula {_top[0] or 'none'} x{_top[1]} — "
+                f"{_fm.get('generic_praise_with_mechanism', 0)} named a mechanism "
+                f"(share {_fm.get('mechanism_share')})"
+            )
         _dm = self.doubt_moves or {}
         if _dm.get("doubt_turns"):
             lines.append(
@@ -3126,6 +3238,42 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"doubt_moves unmeasured: {type(_e).__name__}: {_e}")
+
+    # V3 — the formulae, grouped, with the concreteness beside them.
+    try:
+        _closing_hits: dict[str, int] = {}
+        _praise_hits: dict[str, int] = {}
+        _praise_turns = _praise_mech = _mech_turns = _spoken_v3 = 0
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _spoken_v3 += 1
+            _f, _mech = classify_praise(_sp)
+            if _mech:
+                _mech_turns += 1
+            if _f:
+                _praise_turns += 1
+                _praise_hits[_f] = _praise_hits.get(_f, 0) + 1
+                if _mech:
+                    _praise_mech += 1
+            _c = closing_formula(_sp)
+            if _c:
+                _closing_hits[_c] = _closing_hits.get(_c, 0) + 1
+        card.formulae = {
+            "spoken_turns": _spoken_v3,
+            "closing_formulae": _closing_hits,
+            "praise_formulae": _praise_hits,
+            "generic_praise_turns": _praise_turns,
+            "generic_praise_with_mechanism": _praise_mech,
+            # THE NUMBER THE EXIT CRITERION TURNS ON. Reported as a share of the praise turns
+            # rather than of all turns: the question is whether the praise she gives says why,
+            # not how much praise there is.
+            "mechanism_share": round(_praise_mech / _praise_turns, 3) if _praise_turns else None,
+            "mechanism_turns": _mech_turns,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"formulae unmeasured: {type(_e).__name__}: {_e}")
 
     # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
     # the gate reads, for the reason every other injected instrument here states: one rule, two
