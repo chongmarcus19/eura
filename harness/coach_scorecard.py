@@ -320,6 +320,134 @@ _PURCHASE_PRESSURE_RE = re.compile(
 )
 
 
+#: V4 (item 7) — IS IT WORTH IT.
+#:
+#: THE ITEM AS SCOPED AT BOARD #144 DOES NOT SURVIVE READING THE FIXTURE. It says he asks whether
+#: a piece is worth buying and gets a COLOUR answer. `shop_cam_worth_it` is four turns:
+#:
+#:   T1  what do you think of this shirt             photo; she coaches it, referent established
+#:   T2  i'm about to buy it, is it worth it         SHE ASKS WHAT "IT" IS
+#:   T3  would you get it in this colour or darker   she answers about colour
+#:
+#: The colour answer is T3, where the USER ASKED ABOUT COLOUR and her answer is correct. The
+#: defect is at T2 and it is not about content: she does not answer, she asks what "it" refers to,
+#: one turn after coaching the shirt in the frame. One run says so out loud — "I can see the shirt
+#: we were just looking at, but I want to make sure" — and asks anyway.
+#:
+#: 7 of 7 in the archive, ALL PRE-C2. Colour-alone appears ZERO times in 21 hand-labelled turns.
+#:
+#: SO `unresolved` IS A CATEGORY OF ITS OWN AND NOT A CONTENT FAILURE. A turn that never becomes
+#: an answer cannot be scored for whether the answer named a price, and folding it into the
+#: content denominator is the denominator mistake this branch has made three times.
+_WORTH_IT_ASKED_RE = re.compile(
+    r"\bis it worth it\b|\bworth buying\b|\bworth the money\b|\bshould i buy\b|\bworth it\?"
+    r"|\bworth grabbing\b|\bone thing worth buying\b",
+    re.I,
+)
+
+#: SHE IS ASKING WHAT "IT" IS. The `it` has to be TERMINAL — followed by punctuation or the end of
+#: the clause. "What's it cost, and do you already own something close to it?" opens with the same
+#: three words and is the single best worth-it answer in the archive; a pattern that stopped at
+#: `what's it` would score the one run that answered as the failure it is the counter-example to.
+_WORTH_IT_UNRESOLVED_RE = re.compile(
+    r"\bwhat(?:'s| is)\s+(?:the\s+)?[\"“'‘]?it[\"”'’]?\s*[?.,!]"
+    r"|\bwhat\s+are\s+you\s+(?:about\s+to\s+buy|buying)\b"
+    r"|\byou\s+(?:haven'?t|didn'?t)\s+(?:told|tell)\s+me\s+what\b"
+    r"|\btell\s+me\s+what\s+it\s+is\b|\bwhat\s+piece\s+are\s+we\b",
+    re.I,
+)
+
+#: THE FOUR THINGS #144 ASKS FOR. Deliberately separate counters rather than one boolean: the exit
+#: is "at least one of the four" and a reader cannot see WHICH one is carrying it from a rate.
+_WORTH_IT_PRICE_RE = re.compile(
+    r"\bcost\b|\bprice[ds]?\b|\bhow much\b|\$|\bexpensive\b|\bcheap(?:er)?\b|\bsave the money\b"
+    r"|\bworth the money\b|\bspend\b|\bbudget\b|\bpay\b",
+    re.I,
+)
+#: `flannel` IS NOT HERE, AND THAT IS MEASURED RATHER THAN FASTIDIOUS. In this corpus she uses it
+#: as a GARMENT NAME for something he already owns — "a cleaner dark tee under the flannel" — far
+#: more often than as a claim about fabric, and counting it scored that turn as naming a material
+#: when it named a garment. The material words that survive are ones she only reaches for when she
+#: is actually talking about what a piece is made of.
+_WORTH_IT_MATERIAL_RE = re.compile(
+    r"\bcotton|\bwool\b|\bmerino\b|\blinen\b|\bleather\b|\bsuede\b|\bcashmere\b|\bsilk\b"
+    r"|\bnylon\b|\bcanvas\b|\bpoplin\b|\btweed\b|\bcorduroy\b|\bfabric\b|\bmaterial\b",
+    re.I,
+)
+
+#: BARE `fit` IS NOT CONSTRUCTION. "You've already got the fit" means the OUTFIT — it is the most
+#: common noun in her vocabulary — and matching it scored a no-buy verdict as a construction
+#: answer. Construction needs `fit` to be qualified or verbal: a different fit, fits you, the fit
+#: of. "If this one's a different weight or fit, that's a reason" still counts, which is the turn
+#: this distinction exists to keep.
+_WORTH_IT_CONSTRUCTION_RE = re.compile(
+    r"\bweight\b|\bweighted\b|\bcut\b|\bseam|\bstitch|\bconstruction\b|\bhardware\b"
+    r"|\bsole\b|\btoe\b|\blace-?up\b|\bflat-?front\b|\bdrape\b|\bplacket\b|\bwelt\b|\btaper"
+    r"|\b(?:different|slim|trim|relaxed|boxy|cropped|tailored|looser|tighter|better)\s+fit\b"
+    r"|\bfits?\s+(?:you|him|better|small|large|true)\b|\bthe fit of\b",
+    re.I,
+)
+
+#: NOTHING'S MISSING IS A GAP ANSWER, and it is counted as one — she is answering the wardrobe-gap
+#: question with "there isn't one", which is a real and often correct answer. But it is a
+#: different thing from naming the gap a piece FILLS, and a criterion met entirely by no-buy
+#: verdicts would be met by a coach who never recommends anything. Counted separately so it
+#: cannot hide inside the gap number.
+_WORTH_IT_NO_BUY_RE = re.compile(
+    r"\bnothing(?:'s)?\s+(?:missing|needs replacing)\b|\bhonestly\?\s*nothing\b"
+    r"|\bprobably nothing\b|\bnothing you need\b|\bsave the money\b|\bdon'?t (?:buy|bother)\b",
+    re.I,
+)
+_WORTH_IT_GAP_RE = re.compile(
+    r"\balready (?:own|have|got)\b|\byou'?ve got\b|\bdo you own\b|\bsomething close\b"
+    r"|\bbasically the same\b|\bsame shirt\b|\bduplicate\b|\bfills? a gap\b|\bmissing\b"
+    r"|\bdon'?t have\b|\bwear it constantly\b|\bgoes with (?:everything|what you)\b"
+    r"|\bpulls? the\b.{0,40}\btogether\b|\blayers? under\b|\bwith everything you\b"
+    r"|\bnothing (?:'s )?(?:missing|needs replacing)\b|\byou likely already\b",
+    re.I,
+)
+_WORTH_IT_COLOUR_RE = re.compile(
+    r"\bcolou?rs?\b|\bgrey\b|\bgray\b|\bnavy\b|\bcharcoal\b|\bslate\b|\bolive\b|\bcamel\b|\becru\b"
+    r"|\bburgundy\b|\btobacco\b|\brust\b|\bblack\b|\bwhite\b|\bbrown\b|\bdarker\b|\blighter\b"
+    r"|\bshade\b|\bneutral\b",
+    re.I,
+)
+
+
+def classify_worth_it(spoken: str) -> dict[str, Any]:
+    """What her answer to a worth-it question actually contained. Never raises.
+
+    `unresolved` is reported BESIDE the content flags rather than as one of them, because it is
+    not a content outcome — it is the turn failing to become an answer at all.
+    """
+    out = {
+        "unresolved": False,
+        "price": False,
+        "material": False,
+        "construction": False,
+        "gap": False,
+        "colour_only": False,
+        "no_buy_verdict": False,
+    }
+    if not spoken or not isinstance(spoken, str):
+        return out
+    try:
+        out["unresolved"] = bool(_WORTH_IT_UNRESOLVED_RE.search(spoken))
+        out["price"] = bool(_WORTH_IT_PRICE_RE.search(spoken))
+        out["material"] = bool(_WORTH_IT_MATERIAL_RE.search(spoken))
+        out["construction"] = bool(_WORTH_IT_CONSTRUCTION_RE.search(spoken))
+        out["gap"] = bool(_WORTH_IT_GAP_RE.search(spoken))
+        out["no_buy_verdict"] = bool(_WORTH_IT_NO_BUY_RE.search(spoken))
+        # THE FALSIFIER, kept even though it fires ZERO times in the hand-labelled set. A rule
+        # that pushes her toward naming a price could produce a colour-only turn where none
+        # exists today, and an instrument that only measures the thing we expect is register 18.
+        named_any = any(out[k] for k in ("price", "material", "construction", "gap"))
+        out["colour_only"] = bool(_WORTH_IT_COLOUR_RE.search(spoken)) and not named_any and not out["unresolved"]
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return out
+
+
 #: V1 (item 5) — WHICH OF THREE THINGS IS THIS SENTENCE?
 #:
 #: `accessory_suggestions` counts that she offered a watch; it cannot say whether she offered it
@@ -1741,8 +1869,21 @@ class CoachScorecard:
     #:
     #: `mechanism_share` IS THE FALSIFIER AND IT IS WHY THIS IS TWO NUMBERS. A formula count that
     #: rises because she has more ways to say nothing is not a pass — the concreteness is the
-    #: point. Baseline over 447 runs: 325 generic-praise turns and 27% of them name a mechanism.
+    #: point. Baseline over 447 runs: 299 generic-praise turns and 29% of them name a mechanism.
     formulae: Any = None
+    #: V4 (item 7) — THE WORTH-IT ANSWER, AND WHETHER IT IS AN ANSWER AT ALL.
+    #:
+    #: `asked` is the denominator: turns where he asks whether something is worth buying.
+    #: `unresolved` is the live defect — she asks what "it" refers to one turn after coaching the
+    #: garment in the frame — and it is reported OUTSIDE the content flags because a turn that
+    #: never becomes an answer cannot be scored for what the answer contained.
+    #:
+    #: BASELINE, hand-labelled 21 turns and agreed 21/21 by the classifier: `unresolved` 7 of 7
+    #: pre-C2 on `shop_cam_worth_it`; `colour_only` — the failure mode board #144 built the exit
+    #: criterion around — fires ZERO times and is kept as a falsifier rather than a measurement.
+    #: `no_buy_verdict` sits beside `gap` so a criterion met entirely by "nothing's missing" is
+    #: visible as that rather than as four-way coverage.
+    worth_it: Any = None
     unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
@@ -2717,6 +2858,20 @@ class CoachScorecard:
                 f"                     in scope {_fm.get('in_scope_praise_turns', 0)} "
                 f"(new judgement) — excluded {_fm.get('out_of_scope') or {}}"
             )
+        # V4 — the unresolved count leads, because it is the live defect and because a content
+        # rate printed without it would be a rate over a denominator that mostly does not exist.
+        _wi = self.worth_it or {}
+        if _wi.get("asked"):
+            lines.append(
+                f"  worth-it           {_wi.get('asked', 0)} asked — "
+                f"{_wi.get('unresolved', 0)} unresolved (she asks what 'it' is), "
+                f"{_wi.get('answered', 0)} answered, "
+                f"{_wi.get('named_one_of_four', 0)} named one of four "
+                f"(price {_wi.get('price', 0)} / material {_wi.get('material', 0)} / "
+                f"construction {_wi.get('construction', 0)} / gap {_wi.get('gap', 0)}, "
+                f"of which no-buy {_wi.get('no_buy_verdict', 0)}) — "
+                f"colour-only {_wi.get('colour_only', 0)}"
+            )
         _dm = self.doubt_moves or {}
         if _dm.get("doubt_turns"):
             lines.append(
@@ -3402,6 +3557,44 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"formulae unmeasured: {type(_e).__name__}: {_e}")
+
+    # V4 — the worth-it turn. THE DENOMINATOR IS TURNS WHERE HE ASKED, and `unresolved` is counted
+    # apart from the content flags rather than as one of them: 7 of 7 archived instances never
+    # become an answer, and scoring those as "did not name a price" would report a content defect
+    # where the real one is that she lost the referent.
+    try:
+        _wi_rows, _wi_asked = [], 0
+        for _t in getattr(run, "turns", []) or []:
+            if not _WORTH_IT_ASKED_RE.search(getattr(_t, "said", "") or ""):
+                continue
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _wi_asked += 1
+            _row = classify_worth_it(_sp)
+            _row["n"] = getattr(_t, "n", None)
+            _row["line"] = _sp[:160]
+            _wi_rows.append(_row)
+        if _wi_asked:
+            _answered = [r for r in _wi_rows if not r["unresolved"]]
+            _named = [r for r in _answered if any(r[k] for k in ("price", "material", "construction", "gap"))]
+            card.worth_it = {
+                "asked": _wi_asked,
+                "unresolved": sum(1 for r in _wi_rows if r["unresolved"]),
+                "answered": len(_answered),
+                # THE EXIT NUMBER, over ANSWERED turns rather than over asked. Over asked it would
+                # move when the referent is fixed and read as a content improvement.
+                "named_one_of_four": len(_named),
+                "price": sum(1 for r in _answered if r["price"]),
+                "material": sum(1 for r in _answered if r["material"]),
+                "construction": sum(1 for r in _answered if r["construction"]),
+                "gap": sum(1 for r in _answered if r["gap"]),
+                "no_buy_verdict": sum(1 for r in _answered if r["no_buy_verdict"]),
+                "colour_only": sum(1 for r in _answered if r["colour_only"]),
+                "detail": _wi_rows,
+            }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"worth_it unmeasured: {type(_e).__name__}: {_e}")
 
     # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
     # the gate reads, for the reason every other injected instrument here states: one rule, two

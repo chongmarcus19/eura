@@ -168,6 +168,13 @@ INSTRUMENT_ONLY: dict[str, tuple[str, str]] = {
 #: this records why a null here is not the failure the table above is looking for.
 NULL_ON_FIXTURES_BY_DESIGN = {
     "leak_gate": "pre-dates the wiring; the wave-1 fire is the first run that can carry it",
+    # V4. NEITHER FIXTURE ASKS WHETHER SOMETHING IS WORTH BUYING, so None is the correct answer
+    # here and putting it in the table above would have been the anti-pattern this round already
+    # paid for once: `by_ordinal` passed this file for four fired arms while returning None on
+    # every run that had a doubt turn, because neither fixture has one. A non-null test on a
+    # fixture that LACKS the behaviour proves nothing. The writer is exercised behaviourally in
+    # `test_worth_it.py`, on a run built to contain the turn.
+    "worth_it": "neither fixture contains a worth-it question; exercised in test_worth_it.py",
 }
 
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
