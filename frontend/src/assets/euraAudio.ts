@@ -142,6 +142,32 @@ const CUE_SINGLES: Record<string, EuraAudioAsset> = {
 };
 
 // ---------------------------------------------------------------------------
+// Thinking acks — the sounds that cover the wait while she answers.
+//
+// A coaching turn is ~5.2s median and ~94% of it is model time, so the wait cannot be
+// shortened, only covered. The backend sends a `thinking_ack` frame the moment the intent
+// is known (~1s in); LiveScreen plays one of these against an answer that lands at ~5s.
+//
+// SAME PCM PATH AND FORMAT AS THE CUE ABOVE (48 kHz mono 16-bit), for the same reason: these
+// play DURING a live session, and expo-audio is released before Hume takes the audio graph.
+// An mp3 here is silence at exactly the moment it exists to cover, with no error anywhere.
+//
+// Copy is PROVISIONAL until signed off — assets/audio/eura/acks/COPY.md. Rendered by
+// backend/scripts/pre_render_ack_audio.py; keys must match its LINES dict.
+// ---------------------------------------------------------------------------
+const ACK_SINGLES: Record<string, EuraAudioAsset> = {
+  mm_okay: require("../../assets/audio/eura/acks/mm_okay.wav"),
+  right: require("../../assets/audio/eura/acks/right.wav"),
+  let_me_think: require("../../assets/audio/eura/acks/let_me_think.wav"),
+  one_sec: require("../../assets/audio/eura/acks/one_sec.wav"),
+  hmm: require("../../assets/audio/eura/acks/hmm.wav"),
+  okay_so: require("../../assets/audio/eura/acks/okay_so.wav"),
+};
+
+/** Stable order, so rotation is deterministic and testable rather than random per launch. */
+export const ACK_KEYS: readonly string[] = Object.keys(ACK_SINGLES);
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -159,6 +185,12 @@ export const EURA_AUDIO = {
     reaction: (): EuraAudioAsset | null => ONBOARDING_SINGLES.reaction ?? null,
     // Plays as the beats overlay exits into the live screen (board first-session-coaching #3).
     entrance: (): EuraAudioAsset | null => ONBOARDING_SINGLES.entrance ?? null,
+  },
+  acks: {
+    // Null for an unknown key rather than throwing — the same contract the onboarding
+    // resolver documents. A missing clip costs a pause, which is the silence we already
+    // have; a throw would cost the turn.
+    byKey: (key: string): EuraAudioAsset | null => ACK_SINGLES[key] ?? null,
   },
   cues: {
     // Plays the moment the Hume socket reports connected — which is also the moment

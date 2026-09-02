@@ -121,6 +121,8 @@ interface UseEuraSidecarReturn {
   shopProductsLabel: string | null;
   /** A search is running and she has already said her bridge line. Null once it terminates. */
   shopPending: ShopPending | null;
+  /** Set when the backend says this turn is substantive enough to cover the wait. */
+  thinkingAck: { intent: string; at: number } | null;
   /** One authored line to speak when the cards land, so the payoff is not silent. */
   shopDoneBeat: SpokenBeat | null;
   dismissShopProducts: () => void;
@@ -217,6 +219,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   const [shopProductsResolved, setShopProductsResolved] = useState<ShopProduct[] | null>(null);
   const [shopProductsLabel, setShopProductsLabel] = useState<string | null>(null);
   const [shopPending, setShopPending] = useState<ShopPending | null>(null);
+  // The thinking-ack signal. `at` is what makes each turn's ack distinct — the
+  // consumer keys 'already played this turn' off it, so a duplicate frame cannot
+  // double the sound.
+  const [thinkingAck, setThinkingAck] = useState<{ intent: string; at: number } | null>(null);
   const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
@@ -368,6 +374,20 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
               pendingItemsRef.current = [];
             }
           }
+          break;
+        }
+
+        case "thinking_ack": {
+          // SHE IS THINKING AND THE PHONE IS SILENT. A coaching turn is ~5.2s median and ~94%
+          // of it is model time, so the wait cannot be shortened — only covered. The backend
+          // fires this the moment the intent is known (~1s in) against an answer at ~5s, and
+          // it has already decided the turn deserves one (substantive intent, not the session's
+          // first turn — controller/ack_transport.py). LiveScreen plays a BUNDLED clip; nothing
+          // is sent through Hume, so there is no send to be refused and no turn to talk over.
+          setThinkingAck({
+            intent: typeof msg.intent === "string" ? msg.intent : "",
+            at: Date.now(),
+          });
           break;
         }
 
@@ -708,6 +728,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     shopProductsLabel,
     shopPending,
     shopDoneBeat,
+    thinkingAck,
     dismissShopProducts,
     referenceCards,
     dismissReferenceCards,

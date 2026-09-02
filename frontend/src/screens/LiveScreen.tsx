@@ -71,7 +71,8 @@ import {
 import { getVoiceStatus } from "../components/live/voiceStatus";
 import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
 import * as Haptics from "expo-haptics";
-import { EURA_AUDIO } from "../assets/euraAudio";
+import { ACK_KEYS, EURA_AUDIO } from "../assets/euraAudio";
+import { canPlayAck, nextAckKey } from "../components/live/thinkingAck";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
 
 /**
@@ -343,6 +344,7 @@ export function LiveScreen() {
     shopProductsResolved,
     shopProductsLabel,
     shopPending,
+    thinkingAck,
     shopDoneBeat,
     referenceCards,
     visualizationResult,
@@ -766,6 +768,12 @@ export function LiveScreen() {
   }, [userTranscript]);
 
   const spokenBeatForRef = useRef<number>(0);
+  //: Which turn's ack has already played. Keyed on the frame's `at` so a duplicate sidecar
+  //: frame cannot double the sound. An ack is a breath, not a stutter.
+  const ackPlayedForRef = useRef<number | null>(null);
+  //: Clips used this session, so rotation never repeats until the set is exhausted. One clip
+  //: heard six times turns a considered pause into a verbal tic.
+  const ackUsedKeysRef = useRef<string[]>([]);
   useEffect(() => {
     if (!shopPending?.beat) return;
     if (spokenBeatForRef.current === shopPending.at) return;
@@ -795,6 +803,51 @@ export function LiveScreen() {
     // read inside the timeout, which is the moment that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopPending, areBeatsActive, connectionStatus, sendAssistantInput]);
+
+  // THINKING ACK — cover the wait while she answers.
+  //
+  // A coaching turn is ~5.2s median and ~94% of it is model time, so the wait cannot be
+  // shortened, only covered. The backend fires `thinking_ack` the moment the intent is known
+  // (~1s in) and has already decided the turn deserves one; this only decides whether the
+  // phone can make a sound right now, and which clip.
+  //
+  // NOT sendAssistantInput. This plays a BUNDLED clip through the native module, so Hume is
+  // not involved: no send to be refused, no turn state to collide with, and the audio hub's
+  // .videoChat mode means iOS voice processing cancels it out of the mic rather than hearing
+  // it as a barge-in. That is the same path the session-ready cue uses.
+  useEffect(() => {
+    if (!thinkingAck) return;
+    const ok = canPlayAck({
+      agentState,
+      isConnected: connectionStatus === "connected",
+      isSuspended: connectionStatus !== "connected",
+      // Beats own the audio surface while they run; a clip enqueued during suppression is
+      // dropped on the floor, not queued — same hazard the shop beat guards against.
+      audioSuppressed: areBeatsActive,
+      alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.at,
+    });
+    if (!ok) return;
+    const key = nextAckKey(ACK_KEYS, ackUsedKeysRef.current);
+    if (!key) return;
+    const asset = EURA_AUDIO.acks.byKey(key);
+    if (asset == null) return;
+    ackPlayedForRef.current = thinkingAck.at;
+    ackUsedKeysRef.current = [...ackUsedKeysRef.current, key];
+    if (ackUsedKeysRef.current.length >= ACK_KEYS.length) ackUsedKeysRef.current = [];
+    void playBundledPcmWav(asset);
+    // agentState is read at fire time and is deliberately not a dependency — the frame arrives
+    // once and is acted on once; re-running as she moves through states would replay the clip.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thinkingAck, areBeatsActive, connectionStatus, playBundledPcmWav]);
+
+  // Prewarm every ack the way the connect cue is prewarmed. Decoding at play time would land
+  // the sound after the moment it exists to cover, which is the whole feature failing quietly.
+  useEffect(() => {
+    for (const key of ACK_KEYS) {
+      const asset = EURA_AUDIO.acks.byKey(key);
+      if (asset != null) void prepareBundledPcmWav(asset);
+    }
+  }, [prepareBundledPcmWav]);
 
   // AND LAND THE PAYOFF OUT LOUD. Without this both spoken beats are about waiting and nothing
   // lands on the result — the cards appear in silence and she stays mute until spoken to, which

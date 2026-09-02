@@ -612,6 +612,10 @@ class MiraController(
         # fresh chatId on every reconnect), so the closure must resolve the live session when it
         # is CALLED, never capture one at injection.
         self._shop_deliver = None
+        #: Injected by api/routes/hume.py, exactly like _shop_deliver above. None everywhere
+        #: else (sims, the text door), which ack_transport reads as "no phone to speak into"
+        #: rather than as a failure.
+        self._ack_deliver = None
         # Strong refs to an in-flight session end scheduled by the non-blocking
         # entry point. asyncio holds only a WEAK ref to a bare create_task
         # result, so without this the GC can cancel the session end mid-flight
@@ -1922,6 +1926,30 @@ class MiraController(
                 # for the rest of the session. Reset to IDLE as soon as a non-rating
                 # intent arrives while flow is RATING.
                 _primary_intent = intents[0]["intent"] if intents else "unclear"
+                # THINKING ACK — fired HERE, and the position is the whole feature.
+                #
+                # A coaching turn is ~5.2s median and ~94% of it is model time, so there is no
+                # engineering fix left (streaming is blocked both ways; see ack_transport). This
+                # covers the wait instead of shortening it. Firing at classification puts a sound
+                # on the phone at ~1s against an answer at ~5s; firing anywhere after the coaching
+                # call would arrive with the answer and cover nothing.
+                #
+                # Fire-and-forget and HELD in _pending_bg_tasks — asyncio keeps only a weak
+                # reference to a bare create_task, which this file already learned. The gate
+                # (substantive intent, not the session's first turn) lives in ack_transport;
+                # nothing about it is decided here.
+                from controller.ack_transport import fire_ack  # function-local, like shop_transport
+
+                _ack_task = fire_ack(
+                    getattr(self, "_ack_deliver", None),
+                    _primary_intent,
+                    prior_substantive_turn=_history_has_substantive_intent(
+                        getattr(self.state, "conversation_history", None)
+                    ),
+                    log_tag=self.state.session_id,
+                )
+                if _ack_task is not None:
+                    self._pending_bg_tasks.append(_ack_task)
                 if self.state.current_flow.value == "rating" and _primary_intent not in _RATING_FLOW_INTENTS:
                     self.state.clear_flow()
                     logger.info(

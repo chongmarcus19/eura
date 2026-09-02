@@ -775,6 +775,15 @@ def _new_controller(user_id: str, session_id: str | None = None):
         return await live.send(frame)
 
     controller._shop_deliver = _deliver_shop
+
+    # The thinking-ack sender. Same `live_for_user` posture and the same reason as _deliver_shop
+    # above: the CLM's own Session carries no websocket, and sending on it drops the frame on the
+    # floor — the camera_invoke bug. Goes through `push_frame` rather than `live.send` so a dead
+    # socket is a False, never a raised exception inside the coaching path.
+    async def _deliver_ack(frame_type: str, payload: dict) -> bool:
+        return await push_frame(sessions.live_for_user(user_id), {"type": frame_type, **payload})
+
+    controller._ack_deliver = _deliver_ack
     return controller
 
 
