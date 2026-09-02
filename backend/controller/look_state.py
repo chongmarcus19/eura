@@ -271,7 +271,7 @@ def observation_self_reported_failure(artifact: Any) -> bool:
 
 
 def observation_reports_no_garments(artifact: Any) -> bool:
-    """Did OBSERVATION look CLEARLY and report that nobody here is wearing clothes?
+    """Did OBSERVATION look CLEARLY and report that there is no clothing in the frame?
 
     THE DISTINCTION THIS DRAWS, and it is the whole point: an empty garment list means two
     opposite things, and until PERCEPTION_RULES rule 7 shipped only one of them was expressible.

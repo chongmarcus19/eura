@@ -2216,7 +2216,8 @@ class RatingHandlersMixin:
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
             # R1 — see selection_handlers: caught here, returned normally, invisible to the
             # controller. This is the camera path, so it is the arm a "rate me" turn fails on.
-            self._note_canned_turn(f"handler:{label}", e)
+            # See selection_handlers: mixin, so the attribute is not guaranteed.
+            getattr(self, "_note_canned_turn", lambda *_a, **_k: None)(f"handler:{label}", e)
             return {"response": format_error_response("api_error"), "data": None}
 
     def _read_is_in_flight(self) -> bool:

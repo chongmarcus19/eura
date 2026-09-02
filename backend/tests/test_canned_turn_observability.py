@@ -84,8 +84,16 @@ def test_the_two_live_handler_sites_call_it():
     from pathlib import Path
 
     base = Path(__file__).resolve().parents[1] / "controller" / "handlers"
-    assert 'self._note_canned_turn("handler:find_complementary", e)' in (base / "selection_handlers.py").read_text()
-    assert 'self._note_canned_turn(f"handler:{label}", e)' in (base / "rating_handlers.py").read_text()
+    sel = (base / "selection_handlers.py").read_text()
+    rat = (base / "rating_handlers.py").read_text()
+    assert '"handler:find_complementary", e' in sel
+    assert 'f"handler:{label}", e' in rat
+    # GUARDED ON THE ATTRIBUTE, not called bare. `_note_canned_turn` lives on MiraController and
+    # these are MIXINS, so an uncomposed use would raise AttributeError out of the except arm
+    # whose whole job is to return a handled error -- telemetry turning a handled failure into an
+    # unhandled one. Asserted so the guard cannot be tidied away.
+    for src in (sel, rat):
+        assert 'getattr(self, "_note_canned_turn"' in src
 
 
 def test_the_four_dormant_sites_are_a_known_and_stated_gap():
