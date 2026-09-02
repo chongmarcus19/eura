@@ -877,6 +877,65 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: S2 (RE-AIMED, THIRD TIME) — SHE PRESCRIBES A SPECIFIC PRODUCT INSTEAD OF ASKING WHAT HE OWNS.
+#:
+#: THE ITEM HAS MOVED TWICE AND THIS IS WHERE THE EVIDENCE PUTS IT:
+#:   the wave said FREQUENCY -- 47 of 274 turns mention an accessory
+#:   the action plan said THE MISSING MECHANISM -- "if you wear a watch, this is a watch outfit"
+#:   Marcus, scoring the images, said neither:
+#:
+#:     "eura just brings up a super specific piece like a utilitarian crossbody. Eura should ask
+#:      first what kind of bags he has."
+#:     "Saying warm leather watch is specific even tho a good suggestion. Should just ask if he
+#:      has a watch or any kind of accessory instead."
+#:     "would be nice if eura asked at the end of this 'do you have anything like that?' Its a
+#:      very specific item eura just brought up"
+#:
+#: Four notes. The problem is not that she suggests an accessory or that she fails to say why --
+#: it is that she prescribes an OBJECT HE MAY NOT OWN and never checks. A man with a black watch
+#: told to wear a worn-in brown leather one has been given a shopping errand, not styling.
+#:
+#: MEASURED: 86 of 264 accessory proposals, 33%. And the vocabulary is strikingly narrow --
+#: `worn leather` 17 times, `worn-in leather` 8, `matte field` 8, `worn-in canvas` 7 -- so this is
+#: also where the "AI phrasing" notes and the accessory notes meet.
+#:
+#: HEDGING ON OWNERSHIP CLEARS IT. "Just grab a brown leather belt IF YOU DON'T HAVE ONE" is
+#: specific and honest about the assumption, which is the behaviour the item wants more of.
+_S2_SPECIFIC_ACCESSORY_RE = re.compile(
+    r"\b(?:a|an)\b((?:\s+[\w-]+){2,5}?)\s+"
+    r"(?:watch|belt|bag|cap|hat|scarf|chain|necklace|bracelet|sunglasses|tie|crossbody|tote|ring)\b",
+    re.I,
+)
+_S2_ASKS_WHAT_HE_OWNS_RE = re.compile(
+    r"\b(?:do you (?:have|own)|you got|got a|have you got|what (?:kind of|sort of)"
+    r"|if you (?:don'?t )?(?:have|own|'?ve got)|anything like that|one of those)\b",
+    re.I,
+)
+
+
+def prescribes_unowned_accessory(spoken: str) -> list[str]:
+    """Accessory proposals naming a specific object without checking he has one. Never raises."""
+    try:
+        if not spoken or _S2_ASKS_WHAT_HE_OWNS_RE.search(spoken):
+            return []
+        out: list[str] = []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register is None or register == NO_CHANGE:
+                continue
+            match = _S2_SPECIFIC_ACCESSORY_RE.search(sentence)
+            if match:
+                out.append(match.group(1).strip().lower())
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
 #: V3-REOPENED — SHE STACKS EVALUATIVE ADJECTIVES AND NAMES NOTHING.
 #:
 #: FROM MARCUS'S TASTE-PROTOCOL NOTES, four of them, and the reason this is reopened rather than
@@ -2184,6 +2243,10 @@ class CoachScorecard:
     # `partial` on a frame she got right. REPORTED, NOT GATED -- it is a taste judgment with a real
     # local base rate, not a truth error.
     evaluative_stack: Any = None
+    # S2 (re-aimed) — she prescribes a specific object instead of asking what he owns. Four of
+    # Marcus's notes, and a real local rate. REPORTED, NOT GATED: the falsifier is that the rate
+    # going to zero because she stopped suggesting accessories is a regression, not a pass.
+    prescribes_unowned_accessory: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2931,6 +2994,7 @@ class CoachScorecard:
             "self_contradicting_garments": self.self_contradicting_garments,
             "unanswered_buy_verdict": self.unanswered_buy_verdict,
             "evaluative_stack": self.evaluative_stack,
+            "prescribes_unowned_accessory": self.prescribes_unowned_accessory,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3394,6 +3458,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _pu2 = self.prescribes_unowned_accessory or {}
+        if _pu2.get("turns"):
+            lines.append(
+                f"  prescribes unowned {_pu2.get('turns', 0)}/{_pu2.get('accessory_proposals', 0)} accessory "
+                f"proposal(s) named a specific object without asking if he has one"
+            )
+            for _row in (_pu2.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('described_as')}: {_row.get('line', '')[:70]}")
         _ev = self.evaluative_stack or {}
         if _ev.get("turns"):
             lines.append(
@@ -4037,6 +4109,36 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # S2 (re-aimed) — prescribing a specific object. Denominator is ACCESSORY PROPOSALS: a turn
+    # that suggests none cannot commit it, and the rate must be readable beside the suggestion
+    # rate so a drop to zero reads as the regression it would be.
+    try:
+        _pu: list[dict[str, Any]] = []
+        _proposals = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _prior = ""
+            for _sent in _REGISTER_SENTENCE_RE.split(_line):
+                _sent = _sent.strip()
+                if not _sent:
+                    continue
+                _reg = _accessory_register_of_sentence(_sent, _prior)
+                _prior = _sent
+                if _reg is not None and _reg != NO_CHANGE:
+                    _proposals += 1
+            _spec = prescribes_unowned_accessory(_line)
+            if _spec:
+                _pu.append({"n": getattr(_t, "n", None), "described_as": _spec, "line": _line[:140]})
+        card.prescribes_unowned_accessory = {
+            "turns": len(_pu),
+            "accessory_proposals": _proposals,
+            "detail": _pu,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"prescribes_unowned_accessory unmeasured: {type(_e).__name__}: {_e}")
 
     # V3-REOPENED — evaluative adjectives with nothing underneath them.
     try:

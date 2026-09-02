@@ -132,6 +132,14 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "prescribes_unowned_accessory": (
+        (PHOTO, TEXT),
+        "S2 re-aimed -- she names a specific object instead of asking what he owns. Four of "
+        "Marcus's taste-protocol notes, 33% of accessory proposals in the archive. TEXT as well "
+        "as PHOTO: an accessory suggestion needs no frame. Its DENOMINATOR is the point -- the "
+        "rate must be readable beside the suggestion count so a drop to zero reads as the "
+        "regression it would be.",
+    ),
     "evaluative_stack": (
         (PHOTO, TEXT),
         "V3-REOPENED -- two or more evaluative adjectives with no mechanism named. V3 closed last "
@@ -233,6 +241,13 @@ CONTENT: dict[str, tuple[str, str]] = {
     "accessory_already_worn": (PHOTO, "turns_at_risk"),
     "self_contradicting_garments": (TEXT, "spoken_turns"),
     "evaluative_stack": (TEXT, "spoken_turns"),
+    # `prescribes_unowned_accessory` IS DELIBERATELY NOT HERE. Its denominator is accessory
+    # PROPOSALS and NEITHER fixture contains one -- measured, not assumed. Zero is the correct
+    # answer on both, and forcing it non-null is what this file's header warns leads to a granted
+    # exemption. Behavioural coverage is in `test_prescribes_unowned_accessory.py`.
+    #
+    # Worth noting on its own: the two fixtures carry no accessory suggestion at all, which is a
+    # thin basis for V1's own reachability row one table up.
     # `blind_floor_endorsement` IS DELIBERATELY NOT HERE. Its denominator is endorsement turns ON A
     # FLOOR OCCASION, and neither fixture is on one -- so zero is the correct answer rather than a
     # broken writer. Forcing it non-null is what this file's own header warns against: it "pushes
@@ -504,6 +519,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "prescribes_unowned_accessory": (
+            {"turns": 1, "accessory_proposals": 3,
+             "detail": [{"n": 2, "described_as": ["worn leather"], "line": "a worn leather belt"}]},
+            "1/3",
+        ),
         "evaluative_stack": (
             {"turns": 2, "spoken_turns": 9,
              "detail": [{"n": 1, "adjectives": ["clean", "sharp"], "line": "Clean, sharp."}]},
