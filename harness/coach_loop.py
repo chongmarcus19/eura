@@ -287,6 +287,18 @@ class CoachTurn:
     # applies here too: the audit and the crossed replay were only ever shown to share a
     # failure by carrying the string, and a rate would have hidden that.
     reasoner_error: str = ""
+    # R2/1c — WHICH KIND OF READ THIS TURN GOT: refused / broke / complied.
+    #
+    # ADDED AFTER THE CANARY DROPPED IT, and the drop is the same defect one file over. The MCP
+    # has emitted `read_outcome` since the 1b commit; this loop's hand-written key list did not
+    # copy it, so it arrived at `run.json` as absent -- exactly what the comment above
+    # `reasoner_error` describes happening to THAT field, in the same list, for the same reason.
+    # Family 25 with my own name on it, one commit after adding a test that asserts other
+    # people's fields survive to `to_dict`.
+    #
+    # 1b's exit is unreadable without it: a fire where the stage refuses every time reads
+    # "15/15 terminal" while never exercising the arm that fabricates.
+    read_outcome: str = ""
     # WORKSTREAM B — which format instruction THIS turn carried, stamped from the pack rather
     # than inferred from her reply. Inferring the instruction out of the user's phrasing is a
     # second detector that can be wrong, and a grid whose rows are wrong grades the wrong thing
@@ -969,6 +981,7 @@ async def run_coach_loop(
                 sdiff = result.get("state_diff")
                 turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
                 turn.reasoner_error = str(result.get("reasoner_error") or "")
+                turn.read_outcome = str(result.get("read_outcome") or "")
                 prods = result.get("products")
                 turn.products = prods if isinstance(prods, list) else []
                 grade = result.get("shop_grade")
