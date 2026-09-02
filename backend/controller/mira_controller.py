@@ -26,7 +26,7 @@ from controller.clarification import ClarificationMixin
 from controller.handlers.chat_handlers import _ADJ_VIBE_RE, ChatHandlersMixin, _parse_shop_budget
 from controller.handlers.closet_handlers import ClosetHandlersMixin
 from controller.handlers.generation_handlers import GenerationHandlersMixin
-from controller.handlers.rating_handlers import RatingHandlersMixin
+from controller.handlers.rating_handlers import FORK_READ_FAILED_LINE, RatingHandlersMixin
 from controller.handlers.scheduling_handlers import SchedulingHandlersMixin
 from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.image_processing import ImageProcessingMixin
@@ -283,6 +283,27 @@ _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_impr
 #: jeans I wore yesterday" -- classifies as `check_compatibility` and never reaches the rating
 #: handler the route was written into.
 _READ_DEPENDENT_INTENTS = _RATING_FLOW_INTENTS | frozenset({"check_compatibility"})
+
+# The phone injects this turn after an explicit camera/library photo handoff. It is not ordinary
+# speech and it must not inherit voice camera mode's two-beat contract (bridge now, deliver the read
+# after the user speaks again): selecting a photo is already the user's complete turn. Text photo
+# attachments wait for the definitive reasoner read and answer once; this marker gives the voice
+# transport that same product shape while leaving spontaneous camera conversation unchanged.
+_EXPLICIT_PHOTO_HANDOFF = "here — take a look at this"
+
+
+def _is_explicit_photo_handoff(user_input: str) -> bool:
+    """True only for the private photo turn authored by ``LiveScreen``.
+
+    Hume may preserve or normalize the em dash, so accept the two renderings of that one marker.
+    Deliberately do not match a generic spoken "take a look" request: those turns keep the live
+    camera bridge and its latency tradeoff.
+    """
+    from utils.utterance import normalize
+
+    normalized = normalize(user_input)
+    return normalized in {_EXPLICIT_PHOTO_HANDOFF, "here - take a look at this", "here take a look at this"}
+
 
 #: A1/A3 (Phase G, wave 1) — THE INTENTS WHOSE HANDLERS ALREADY SPEAK THE CAMERA-STATE LINE.
 #:
@@ -2043,6 +2064,36 @@ class MiraController(
                 # Board #49: user_supplied outranks. A complete textual fallback is the fallback
                 # working, and bridging over it is the one move that wastes it.
                 from controller.coaching_keywords import supplied_the_outfit
+
+                # AN EXPLICIT PHOTO SHARE IS ONE COMPLETE TURN. The normal voice-camera contract
+                # below intentionally returns a holding line and relies on the user's NEXT beat to
+                # deliver the reasoner read. A library/camera selection has no natural second beat:
+                # the user already did the equivalent of attaching a photo in text mode. Join the
+                # prewarm that frame arrival started and let the regular handler narrate its verdict
+                # in this response, exactly as the text attachment path does.
+                #
+                # `_await_text_verdict` is transport-independent despite its historical name: it
+                # joins `_reasoner_run_task`, records a failed read as look state, and returns only
+                # when a verdict for THIS frame is available. Reusing it here keeps the two photo
+                # doors on one definition of "finished looking" instead of promoting the faster,
+                # speculative prod score into a second source of truth.
+                _explicit_photo_handoff = (
+                    self.modality != "text"
+                    and intents
+                    and intents[0].get("intent") in _READ_DEPENDENT_INTENTS
+                    and self._evidence_is_pending()
+                    and _is_explicit_photo_handoff(user_input)
+                )
+                if _explicit_photo_handoff:
+                    logger.info("[PHOTO_HANDOFF] explicit voice photo — waiting for the definitive read on this turn")
+                    _photo_read_ready = await self._await_text_verdict(
+                        None,
+                        user_input,
+                        self.state.context.get("weather", "mild"),
+                    )
+                    if not _photo_read_ready:
+                        responses.append({"response": FORK_READ_FAILED_LINE, "data": None})
+                        intents = []
 
                 _pending_read = (
                     self.modality != "text"
