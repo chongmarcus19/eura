@@ -149,6 +149,17 @@ _OCCASION_NOUNS = (
     "hearing",
     "trial",
     "arraignment",
+    # O1 (Phase H) — `court` WAS IN THE FLOOR LIST AND NOT IN THIS ONE, which is board #22
+    # finding 5 exactly, one word over. `_FLOOR_OCCASION_TOKENS` has carried "court" since it
+    # was written, and "I have court on Monday" -- the way an American actually says it --
+    # registered as NO OCCASION AT ALL, so the floor it has a token for could never apply.
+    # `deposition`, `hearing` and `trial` were all here; the plain word was not.
+    #
+    # Found by the drift test in `test_occasion_vocabulary_drift`, which is the point of that
+    # test: THE VOCABULARY IS THE GATE, so a token in one list and not the others is a floor
+    # that silently does not fire.
+    "court",
+    "court appearance",
     "closing",
     "pitch",
     "board meeting",
