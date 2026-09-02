@@ -160,6 +160,9 @@ interface UseHumeEVIReturn {
    */
   sendAssistantInput: (text: string) => boolean;
 
+  /** Rebuild native microphone capture after a system UI (for example Photos) interrupts it. */
+  restoreMicAfterInterruption: () => Promise<boolean>;
+
   /** Prepare/play a bundled 48 kHz mono PCM WAV through the native live-audio graph. */
   prepareBundledPcmWav: (assetModule: number) => Promise<boolean>;
   playBundledPcmWav: (assetModule: number) => Promise<boolean>;
@@ -761,6 +764,21 @@ export function useHumeEVI(): UseHumeEVIReturn {
     return true;
   }, []);
 
+  const restoreMicAfterInterruption = useCallback(async (): Promise<boolean> => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    try {
+      await NativeAudio.restartRecording();
+      // restartRecording opens the input path. Reapply both independent policy switches so a
+      // system interruption never silently unmutes someone who muted themselves or left Live.
+      applyMicState();
+      console.log("[HumeEVI] Microphone restored after system interruption");
+      return true;
+    } catch (err) {
+      console.error("[HumeEVI] Failed to restore microphone after system interruption:", err);
+      return false;
+    }
+  }, [applyMicState]);
+
   const prepareBundledPcmWav = useCallback(async (assetModule: number): Promise<boolean> => {
     if (bundledPcmCache.has(assetModule)) return true;
     try {
@@ -921,6 +939,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     disconnect,
     sendUserInput,
     sendAssistantInput,
+    restoreMicAfterInterruption,
     prepareBundledPcmWav,
     playBundledPcmWav,
     userEmotions,

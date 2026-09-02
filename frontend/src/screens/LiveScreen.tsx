@@ -220,6 +220,7 @@ export function LiveScreen() {
     disconnect: disconnectVoice,
     sendUserInput,
     sendAssistantInput,
+    restoreMicAfterInterruption,
     prepareBundledPcmWav,
     playBundledPcmWav,
     chatId,
@@ -920,8 +921,12 @@ export function LiveScreen() {
       ]);
     } finally {
       setIsPickingVoicePhoto(false);
+      // PHPicker can invalidate iOS microphone capture while leaving Hume's socket connected.
+      // The photo prompt is text-injected and would still work, masking the dead mic until the
+      // user answers Eura. Rebuild capture as the picker closes; the hook reapplies their mute.
+      await restoreMicAfterInterruption();
     }
-  }, [isPickingVoicePhoto, isShowingEura]);
+  }, [isPickingVoicePhoto, isShowingEura, restoreMicAfterInterruption]);
 
   // Closing the camera. If SHE asked to see and they closed it without showing her, that's the
   // silent no — she needs to hear it, or she'll cheerfully ask again two turns later.

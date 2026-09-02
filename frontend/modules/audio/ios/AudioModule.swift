@@ -105,6 +105,23 @@ public class EuraAudioModule: Module {
             await self.audioHub.stopMicrophone()
         }
 
+        // System-owned surfaces such as PHPicker can interrupt AVAudioSession without closing the
+        // Hume WebSocket. The text-injected photo turn still succeeds in that state, which makes
+        // the dead microphone invisible until the user tries to answer Eura. Rebuild the input
+        // path explicitly when the picker returns. Stop-before-start is intentional: AudioHub can
+        // still report an input node after iOS has invalidated its underlying audio session, so an
+        // "isRecording" check would preserve the broken node instead of repairing it.
+        AsyncFunction("restartRecording") {
+            let hasPermission = try await self.getPermissions()
+            guard hasPermission else {
+                throw NSError(domain: "AudioModule", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Microphone permission not granted"])
+            }
+            try await prepare()
+            await self.audioHub.stopMicrophone()
+            try await self.audioHub.startMicrophone(handler: handleMicrophoneData)
+        }
+
         AsyncFunction("mute") {
             await audioHub.muteMic(true)
         }
