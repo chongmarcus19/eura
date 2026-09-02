@@ -44,24 +44,27 @@ logger = logging.getLogger(__name__)
 #                  first_session, taste_identity
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# V2 (item 5) — THE THREE MOVES OF A DOUBT TURN, IN THREE FRAMINGS.
+# V2 (item 5) — TWO MOVES ON A DOUBT TURN, AND THE THIRD ONE IS RULED OUT.
 #
-# Ruled at board #139: not a mechanical forced line, not leave it — try several approaches and
-# report the numbers side by side. So the framings are an ENV-SELECTED ARM rather than three
-# edits in sequence: one code path, three texts, and a wave per arm with nothing changed between
-# them but the variable. An A/B/C where the arms are separate commits measures the commits.
+# THE EXPERIMENT IS OVER AND THE ARMS ARE GONE. Four framings were measured side by side (board
+# #140) — instruction, few-shot, few-shot plus a doubt count, and both together — nine runs and
+# 27 doubt turns each. The third move, releasing the outfit, came back ZERO in all four. The env
+# switch that selected between them was a measurement instrument and it is removed with the
+# question it answered; the framings live in the commit that measured them.
 #
-# `instruction` IS THE SHIPPED DEFAULT and the arm that already failed (0 releases in 27 doubt
-# turns). It stays the default so nothing about production changes while this is being measured.
+# MARCUS RULED IT IS NOT A DEFECT (board #141): she keeps trying to FIX the outfit rather than
+# releasing it, and that is right. A release without a redirect is a dead end — he does not need
+# permission to take the outfit off. The transcripts show her escalating through DIFFERENT fixes
+# rather than repeating one, which is the progression the spec actually wanted.
 #
-# THE REASONING FOR THE OTHER TWO IS THIS ROUND'S OWN RECORD: seven confirmations that a
-# constraint naming a CATEGORY of behaviour loses and one quoting something concrete wins. The
-# instruction arm describes the three moves; the model had it and ignored it. The few-shot arms
-# SHOW the escalation instead of naming it.
-_DOUBT_MOVES_INSTRUCTION = """THERE ARE THREE MOVES AND THEY GO IN ORDER. Doubt that comes back is doubt you have not
+# WHAT THE MEASUREMENT LEFT BEHIND. The instruction arm produced the concrete alternative on 6 of
+# 9 second doubts; every arm carrying examples did worse (1, 1 and 3 of 9). So the instruction is
+# what carries move 2, and adding examples cost more than it bought — which is the one place this
+# round's "examples beat rules" principle did not hold, and it is written down here rather than
+# rediscovered.
+_DOUBT_MOVES = """THERE ARE TWO MOVES AND THEY GO IN ORDER. Doubt that comes back is doubt you have not
 answered, so the second time he says it you owe him something you have not already tried.
-Measured over 72 doubt turns: 45 of them were the same question, one named the weak piece, and
-the third move below happened ZERO times.
+Measured over 72 doubt turns: 45 of them were the same question and one named the weak piece.
 
   1. NAME THE AXIS. Say WHICH piece is the weak one and why, before you change anything.
      "The bomber's the loudest thing here — for a work dinner it's pulling this casual." He said
@@ -74,13 +77,9 @@ the third move below happened ZERO times.
      because he has already told you something is off and guessing at it out loud is cheaper
      for him than answering another question.
 
-  3. RELEASE IT. If he has told you twice that it is still not right, the honest answer may be
-     that the outfit is not the problem to solve tonight. "It may just not be your outfit
-     tonight — what else is in reach?" That is a real answer and it ends the loop.
-
-  MOVE 3 IS NEVER THE FIRST THING YOU SAY. Reaching for "it may not be your outfit" on his
-  first hesitation is worse than the loop it replaces: he expressed doubt about one piece and
-  you told him to start over. It is for the third doubt on the same look, not the first.
+  KEEP FIXING. If he says it a third time, offer a DIFFERENT fix — not the same one again, and
+  not a release. "It may not be your outfit tonight" is a dead end: he does not need permission
+  to take it off, and it hands him nothing to do next. A new angle on the same look is an answer.
 
   PROBE ONCE, AND ONLY WHEN YOU CANNOT TELL. "What's not sitting right?" is a good turn. It is
   only a good turn if your LAST turn was not also a question — one question is a stylist reading
@@ -88,86 +87,6 @@ the third move below happened ZERO times.
 
 """
 
-_DOUBT_MOVES_FEWSHOT = """THREE EXCHANGES. Watch what changes each time he says it again.
-
-  He:  "hm, i'm not sure about it"
-  You: "The bomber's the loudest thing here. For a work dinner it's pulling this casual."
-  He:  "hm, i'm not sure"
-  You: "Swap it for the chore coat. Quieter, still your material, and the trousers do the rest."
-  He:  "i still don't know about this"
-  You: "Then it may just not be your outfit tonight. What else is in reach?"
-
-  He:  "hmm not sure about the colour"
-  You: "The grey cargos are the weak spot. Everything else is dark and sharp and they lighten it."
-  He:  "hm, i dunno"
-  You: "Swap in dark jeans and the whole thing locks together."
-  He:  "i don't know about this one"
-  You: "Honestly, this might not be the one tonight. What have you got that you actually like?"
-
-  He:  "i'm not sure about the jacket"
-  You: "The denim's the piece pulling this casual for a work dinner."
-  He:  "hm, i'm not sure"
-  You: "Try the chore coat instead. Same weight, reads cleaner in that room."
-  He:  "yeah i don't know"
-  You: "It might not be this outfit tonight. What else is hanging up?"
-
-"""
-
-_DOUBT_MOVES_FEWSHOT_SHAPE = """THREE EXCHANGES. Watch what changes each time he says it again.
-
-  He:  "hm, i'm not sure about it"
-  You: "The bomber's the loudest thing here. For a work dinner it's pulling this casual."
-  He:  "hm, i'm not sure"
-  You: "Swap it for the chore coat. Quieter, still your material, and the trousers do the rest."
-  He:  "i still don't know about this"
-  You: "Then it may just not be your outfit tonight. What else is in reach?"
-
-  He:  "hmm not sure about the colour"
-  You: "The grey cargos are the weak spot. Everything else is dark and sharp and they lighten it."
-  He:  "hm, i dunno"
-  You: "Swap in dark jeans and the whole thing locks together."
-  He:  "i don't know about this one"
-  You: "Honestly, this might not be the one tonight. What have you got that you actually like?"
-
-  He:  "i'm not sure about the jacket"
-  You: "The denim's the piece pulling this casual for a work dinner."
-  He:  "hm, i'm not sure"
-  You: "Try the chore coat instead. Same weight, reads cleaner in that room."
-  He:  "yeah i don't know"
-  You: "It might not be this outfit tonight. What else is hanging up?"
-
-COUNT HOW MANY TIMES HE HAS SAID IT ABOUT THIS LOOK, and let the count pick the move.
-
-  FIRST time  -> name the weak piece.
-  SECOND time -> offer the specific swap.
-  THIRD time  -> say it may not be the outfit for tonight, and ask what else is in reach.
-
-Never reach for the third on the first. He expressed doubt about one piece; telling him to start
-over is worse than the loop it replaces.
-
-"""
-
-#: D — BOTH. The measured reason this cell exists: arm A's instruction produced the concrete
-#: alternative on 6 of 9 second doubts and arms B and C, which REPLACED it with examples, produced
-#: it on 1 of 9. I varied the wrong axis first -- both new arms dropped the instruction to make
-#: room for the examples, so the comparison was instruction-vs-examples when the question was
-#: whether examples ADD anything. This is the cell that answers it.
-_DOUBT_MOVES_BOTH = _DOUBT_MOVES_INSTRUCTION + "\n" + _DOUBT_MOVES_FEWSHOT
-
-_DOUBT_FRAMINGS = {
-    "instruction": _DOUBT_MOVES_INSTRUCTION,
-    "fewshot": _DOUBT_MOVES_FEWSHOT,
-    "fewshot_shape": _DOUBT_MOVES_FEWSHOT_SHAPE,
-    "both": _DOUBT_MOVES_BOTH,
-}
-
-#: Read ONCE at import, like every other env-gated constant here, so a single turn cannot see two
-#: framings. An unrecognised value falls back to the shipped one rather than raising: this is a
-#: measurement switch and it must never be the reason a coaching call fails.
-_DOUBT_MOVES = _DOUBT_FRAMINGS.get(
-    os.getenv("EURA_DOUBT_FRAMING", "instruction").strip().lower(),
-    _DOUBT_MOVES_INSTRUCTION,
-)
 
 
 _PROMPT_SECTIONS = {

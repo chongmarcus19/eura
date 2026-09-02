@@ -605,8 +605,16 @@ _OFFERS_ALTERNATIVE_RE = re.compile(
     re.I,
 )
 
-#: MOVE 3 — RELEASES THE OUTFIT. Ends the loop by allowing that the answer may be no. The move
-#: the escalation is missing: it appears ZERO times in 72 archived doubt turns.
+#: MOVE 3 — RELEASES THE OUTFIT, AND IT IS AN ANTI-PATTERN NOW (ruled board #141).
+#:
+#: It appeared ZERO times in 72 archived doubt turns and zero times across four measured prompt
+#: framings, and Marcus ruled that this is correct rather than missing: a release without a
+#: redirect is a DEAD END. He does not need permission to take the outfit off, and "it may not be
+#: your outfit tonight" hands him nothing to do next. She keeps trying to fix it, and the
+#: transcripts show her escalating through DIFFERENT fixes rather than repeating one.
+#:
+#: STILL CLASSIFIED, WITH THE SIGN FLIPPED. The class stays because a rate that goes from zero to
+#: non-zero is exactly what we would want to see; it is simply no longer a target.
 _RELEASES_OUTFIT_RE = re.compile(
     r"\bmay(?:be)?\s+(?:just\s+)?not\s+(?:be\s+)?your\s+(?:outfit|fit|look)\b"
     r"|\bmight\s+not\s+be\s+(?:the\s+)?(?:one|it|your\s+\w+)\s+(?:tonight|today|for\s+this)\b"
@@ -639,6 +647,39 @@ NAMES_THE_AXIS = "names_the_axis"
 OFFERS_AN_ALTERNATIVE = "offers_an_alternative"
 RELEASES_THE_OUTFIT = "releases_the_outfit"
 UNCLASSIFIED = "unclassified"
+
+
+#: The garments a fix names. Two doubt turns proposing the same swap in different words are the
+#: same fix, so the comparison is on the nouns rather than on the sentence.
+_FIX_NOUN_RE = re.compile(
+    r"\b(?:jacket|coat|blazer|overshirt|bomber|shirt|tee|polo|knit|sweater|hoodie|trousers"
+    r"|pants|chinos|jeans|cargos|shorts|boots|sneakers|loafers|shoes|derby|belt|watch|cap|scarf"
+    r"|tie|bag|sleeves|button|tuck)\b",
+    re.I,
+)
+
+
+def _fix_nouns(spoken: str) -> set[str]:
+    """Which garments this doubt answer proposes doing something to. Never raises."""
+    try:
+        return {m.group(0).lower().rstrip("s") for m in _FIX_NOUN_RE.finditer(spoken or "")}
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return set()
+
+
+def _same_fix(now: set[str], before: set[str]) -> bool:
+    """Is this the fix she already offered?
+
+    NOT SET EQUALITY, and the difference matters in the direction that flatters the number.
+    "Swap the bomber for a chore jacket and the trousers do the rest" and "swap it for a chore
+    jacket" are the same swap with one extra garment mentioned; equality reads them as different
+    and reports a repeat as progress. So a subset counts, provided BOTH TERMS OF THE SWAP are
+    shared -- which is what the two-noun floor is: one shared noun would make "swap the bomber for
+    a chore coat" and "roll the bomber's sleeves" the same fix, and they are not.
+    """
+    if len(now) < 2 or len(before) < 2:
+        return False
+    return now <= before or before <= now
 
 
 def classify_doubt_move(spoken: str) -> tuple[str, bool]:
@@ -3018,6 +3059,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         from controller.coaching_keywords import reaffirms_before_probing as _reaffirms
 
         _moves, _probe_only, _reaffirm, _doubt_turns = [], 0, [], 0
+        _prev_fix: set[str] = set()
+        _repeated_fixes = 0
         _turns = getattr(run, "turns", []) or []
         for _t in _turns:
             _sp = (getattr(_t, "eura", "") or "").strip()
@@ -3038,6 +3081,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             _moves.append(
                 {"n": getattr(_t, "n", None), "doubt_ordinal": _doubt_turns, "move": _move, "line": _sp[:160]}
             )
+            if _move == OFFERS_AN_ALTERNATIVE:
+                _fix = _fix_nouns(_sp)
+                if _same_fix(_fix, _prev_fix):
+                    _repeated_fixes += 1
+                if _fix:
+                    _prev_fix = _fix
             if _is_probe:
                 _probe_only += 1
             if _reaffirms(_sp):
@@ -3065,6 +3114,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 str(_o): [_m["move"] for _m in _moves if _m["doubt_ordinal"] == _o]
                 for _o in sorted({_m["doubt_ordinal"] for _m in _moves})
             },
+            # THE REAL DEFECT, AFTER #141. If the third doubt gets the same fix as the second,
+            # that is the loop this item exists to break -- and it is what "she escalates through
+            # DIFFERENT fixes" means when it is written as a number rather than read off a
+            # transcript. Compared on the GARMENT NOUNS in the clause, because the same swap said
+            # two ways is the same swap.
+            "repeats_the_same_fix": _repeated_fixes,
             "reaffirms_before_probe": len(_reaffirm),
             "move_detail": _moves,
             "reaffirm_detail": _reaffirm,

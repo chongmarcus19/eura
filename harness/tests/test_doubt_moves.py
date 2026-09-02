@@ -221,3 +221,53 @@ class TestTheFieldSurvivesARunThatHasDoubtInIt:
 
     def test_the_escalation_reads_as_three_distinct_classes(self):
         assert self._score().doubt_moves["distinct_move_classes"] == 3
+
+
+class TestRepeatingTheSameFixIsTheDefectNow:
+    """Board #141 dropped the third move: she keeps trying to FIX the outfit rather than
+    releasing it, and that is right — a release without a redirect is a dead end, and he does not
+    need permission to take the outfit off.
+
+    So the thing worth counting inverted. It is no longer "did she reach move 3", it is "did the
+    third doubt get a DIFFERENT fix from the second". Measured across all four framings and 20
+    alternative-offering doubt turns: ZERO repeats. The progression the spec wanted was already
+    happening, which is what the ruling says and this is the number under it.
+    """
+
+    def test_the_same_swap_with_an_extra_garment_named_is_still_one_fix(self):
+        """SET EQUALITY WOULD FLATTER THE NUMBER HERE. These are the same swap with one more
+        garment mentioned, and calling them different reports a repeat as progress."""
+        from harness.coach_scorecard import _fix_nouns, _same_fix
+
+        a = _fix_nouns("Swap the bomber for a chore jacket and the trousers do the rest.")
+        b = _fix_nouns("The bomber's the piece. Swap it for a chore jacket.")
+        assert _same_fix(a, b)
+
+    def test_a_different_garment_is_a_different_fix(self):
+        from harness.coach_scorecard import _fix_nouns, _same_fix
+
+        a = _fix_nouns("Swap the bomber for a chore jacket.")
+        b = _fix_nouns("Swap the white sneakers for a service boot.")
+        assert not _same_fix(a, b)
+
+    def test_one_shared_garment_is_not_the_same_fix(self):
+        """The two-noun floor. "Swap the bomber for a chore coat" and "roll the bomber's sleeves"
+        share the bomber and are different things to do to it."""
+        from harness.coach_scorecard import _fix_nouns, _same_fix
+
+        a = _fix_nouns("Swap the bomber for a chore coat.")
+        b = _fix_nouns("Roll the bomber's sleeves.")
+        assert not _same_fix(a, b)
+
+    def test_a_turn_naming_no_garment_proposes_no_fix(self):
+        """An empty set never counts as a repeat — otherwise two contentless turns in a row
+        would score as her repeating herself, which is a different defect and not this one."""
+        from harness.coach_scorecard import _fix_nouns, _same_fix
+
+        assert _fix_nouns("What's not sitting right?") == set()
+        assert not _same_fix(set(), set())
+
+    def test_the_release_class_still_classifies(self):
+        """Kept with the sign flipped: a rate going from zero to non-zero is exactly what we
+        would want to see, it is simply no longer a target."""
+        assert _move("It may just not be your outfit tonight.") == RELEASES_THE_OUTFIT
