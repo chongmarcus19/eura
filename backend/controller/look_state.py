@@ -63,6 +63,10 @@ __all__ = [
     "may_write_closet",
     "subject_is_third_party",
     "observation_self_reported_failure",
+    "READ_CLEAR",
+    "READ_MARGINAL",
+    "READ_UNREADABLE",
+    "read_tier",
     "repair_line",
     "scope_covers",
 ]
@@ -321,6 +325,65 @@ def classify_look(
     if framing.get("occluded") or framing.get("full_body_visible") is False:
         return LookState.PARTIAL_OCCLUDED_VIEW
     return LookState.SUCCESSFUL_OBSERVATION
+
+
+# ---------------------------------------------------------------------------
+# READ TIER (item 4, ruled board #139 and #141) — HOW WELL SHE CAN SEE IT, in three tiers.
+#
+# THE RULING: she should preface that she can only kind of see the photo so he knows; she should
+# NOT refuse on a slightly lower-quality image; she should correctly identify when she truly
+# cannot see him. MARGINAL WIDE, UNREADABLE NARROW — refusing a photo he thinks is fine is worse
+# than coaching from a rough read, because he is standing in a badly-lit room, which is most
+# rooms.
+#
+#   CLEAR       normal coaching, no preface
+#   MARGINAL    "I can't see this super clearly, but from what I can tell..." then the read
+#   UNREADABLE  she says she is not getting enough and asks for better light or a closer angle
+#
+# THIS IS A TIER, NOT A `LookState`, and that is deliberate. A new state would sit in
+# `classify_look`'s precedence chain and change routing for every consumer of it; this is one
+# question — how much to hedge what she says — asked of an artifact that already has both fields.
+# `LookState` says WHAT the frame gave us; this says HOW SURE she may sound about it.
+#
+# THE MARGINAL CELL DID NOT EXIST BEFORE THE ITEM-4 SPEC CHANGE, and this module says so one
+# screen up: `observation_self_reported_failure`'s audit found `read_confidence: low` on EXACTLY
+# the cells where OBSERVATION returned zero garments and nowhere else — so "low confidence" and
+# "read nothing" were the same cell, which is why one tier could carry both. Narrowing the
+# `unreadable` definition (probes/vision_content_type, 165 of 165) split them: a dimmed frame now
+# comes back with `read_confidence: low` AND three garments correctly named. Low-WITH-garments is
+# the new cell and it is the whole of MARGINAL.
+#
+# MEASURED OVER 55 FRAMES, three draws each. Real photographs: 78 CLEAR and 0 MARGINAL — nobody
+# gets a preface on an ordinary photo. Frames dimmed to 0.20–0.03 brightness: 15 MARGINAL, 6
+# CLEAR. Blurred past legibility: 12 UNREADABLE.
+#
+# `medium` SITS IN CLEAR, RULED (board #141). A preface on an ordinary dim photo is worse than a
+# slightly uncertain read, and the model already gets cautious on its own.
+
+READ_CLEAR = "clear"
+READ_MARGINAL = "marginal"
+READ_UNREADABLE = "unreadable"
+
+
+def read_tier(artifact: Any) -> str:
+    """How sure she may sound about this frame. Never raises.
+
+    UNREADABLE is the narrow one: no garments came back at all. Everything with garments in it is
+    readable, and only `read_confidence: low` makes it hedged — `medium` is CLEAR by ruling.
+    """
+    try:
+        if not _garments(artifact):
+            # No garments is the only unreadable. `classify_look` already routes this to
+            # LOW_QUALITY_IMAGE or STAGE_DISAGREEMENT and both carry board-ruled repair copy;
+            # this tier names the same cell for the prompt side rather than re-deciding it.
+            return READ_UNREADABLE
+        return (
+            READ_MARGINAL
+            if str(_framing(artifact).get("read_confidence") or "").lower() == "low"
+            else READ_CLEAR
+        )
+    except Exception:  # noqa: BLE001 — a tier must never cost the turn
+        return READ_CLEAR
 
 
 # ---------------------------------------------------------------------------

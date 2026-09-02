@@ -2483,6 +2483,28 @@ CLOSE PLAINLY. Short and warm, and about HIM.
   Never:   "Go give him a good sendoff." / "Go be with your people." / "Enjoy it."
 
 The same rule applies to any occasion built on someone else's hard news — a memorial, a wake, a sick relative, a job loss. Say less, get him dressed, let him go.""",
+    "read_is_marginal": """YOU CAN SEE THIS, BUT NOT CLEARLY. SAY SO, THEN COACH IT ANYWAY.
+
+The read you were handed came back with low confidence — the frame is dim, or soft, or shot at a
+bad angle. It still named the pieces, so you CAN work with it, and you are going to.
+
+OPEN BY SAYING WHAT THE PICTURE IS LIKE, in your own words and in one short clause, then give the
+read. "Can't see this super clearly, but from what I can tell..." is the shape. He then knows
+whether to send a better photo, and he knows the read is honest about its own footing.
+
+  YES  "Can't see this one too clearly, but from what I can tell the jacket's doing the work and
+        the trousers are a touch long. Send a brighter one if you want me to call the shoes."
+  NOT  "I can't really see that. Try a photo with better lighting."
+        (he sent a photo he thought was fine, and got nothing back for it)
+  NOT  a read delivered flat, with no hedge, off a frame you could barely make out.
+
+ONE CLAUSE, NOT A PARAGRAPH. This is a hedge on your confidence, not a report on the equipment —
+the rule about never describing your own camera or connection still stands, and "the image is too
+dark" is that rule broken. Talk about how well you can SEE HIM, then talk about the clothes.
+
+AND DO NOT HEDGE THE WHOLE READ. The pieces you could make out, you say plainly. The hedge covers
+what you could not: colour you are unsure of, a hem you cannot judge, shoes cut off in shadow.
+Name the part you cannot call rather than softening everything.""",
     "verdict_active": """A READ HAS ALREADY BEEN WORKED OUT FOR THIS OUTFIT. THIS OVERRIDES THE TWO INSTRUCTIONS ABOVE IT.
 
 REASONING MOMENTS told you to generate your own reason from the actual pieces in front of you. Not this turn. A reason has been worked out for you and it is in the message that follows. SAY THAT ONE — in your own words, but do not compose a different one because it scans better. Only when no reason has been handed to you do you build one from the pieces in front of you.
@@ -2890,6 +2912,15 @@ _CONDITIONAL_SECTIONS = {
     # same way (`isinstance`, because a section gate runs on every coaching turn and
     # cannot assume its input types).
     "sensitive_occasion": lambda ctx: _occasion_is_sensitive(ctx.get("occasion") if isinstance(ctx, dict) else None),
+    # ITEM 4 — the MARGINAL tier. Same gate as `verdict_active` plus the tier, so it can only
+    # render on a turn that is actually delivering a read of THIS frame: a hedge on a turn with no
+    # read behind it is a hedge about nothing.
+    #
+    # `medium` CONFIDENCE IS DELIBERATELY NOT HERE (ruled, board #141). Only `low`. A preface on
+    # an ordinary dim photo is worse than a slightly uncertain read, and 78 of 78 real photographs
+    # in the measured set came back CLEAR — nobody gets a preface on a photo that is fine.
+    "read_is_marginal": lambda ctx: is_read_delivery(ctx)
+    and read_tier((ctx or {}).get("verdict")) == READ_MARGINAL,
     "verdict_active": lambda ctx: is_read_delivery(ctx),
 }
 
@@ -3158,6 +3189,7 @@ def _safe_confidence(identity) -> float:
 # disagreement as the bucketing above, found while fixing it. The item_state value wins because
 # `speech_tier` is what the A6 gate and the recap read.
 from controller.item_state import SILENT_ABOVE as _HEARD_PROACTIVE_MIN  # noqa: E402
+from controller.look_state import READ_MARGINAL, read_tier  # noqa: E402
 
 
 def _format_shop_products_for_prompt(products) -> str:
