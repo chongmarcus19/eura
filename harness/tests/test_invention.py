@@ -142,6 +142,32 @@ class TestArmA:
             == []
         )
 
+    def test_a_postnominal_possessive_is_still_a_possessive(self):
+        """FOUND BY THE TWO-SESSION FALSIFIER, and it is why that run is worth more than the
+        fixture it was written to confirm. "The navy blazer YOU HAVE is perfect" asserts
+        ownership as hard as "your navy blazer", and a forward-only window cannot see it --
+        the garment sits before the possessive.
+
+        The falsifier passed with source 4 switched OFF because the one sentence it exists to
+        protect was invisible to the predicate in both arms. A test that passes because
+        nothing fired is not a test."""
+        rows = invented_garments(
+            "The navy blazer you have is perfect for this.",
+            evidence_terms=_owns(OLD_MONEY_OWNS),
+            garment_nouns=NOUNS,
+        )
+        assert [r["garment"] for r in rows] == ["blazer"]
+
+    def test_a_postnominal_possessive_respects_the_evidence(self):
+        assert (
+            invented_garments(
+                "The white oxford you have is perfect for this.",
+                evidence_terms=_owns(OLD_MONEY_OWNS),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
     def test_it_never_raises_on_junk(self):
         for bad in (None, "", 123, {"a": 1}):
             assert (

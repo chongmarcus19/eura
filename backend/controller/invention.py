@@ -163,6 +163,23 @@ _APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
 #: phrase: "your OLD NAVY trousers". Anything else ends the window.
 _WINDOW_TOKENS = 6
 
+#: THE POSSESSIVE CAN FOLLOW THE GARMENT, and the two-session falsifier is what found it.
+#: "The navy blazer YOU HAVE is perfect for this" asserts ownership just as hard as "your navy
+#: blazer", and a forward-only window misses every one of them -- the garment sits BEFORE the
+#: possessive, so nothing in the window ever reaches it.
+#:
+#: It mattered more than a missed count. The falsifier passed with source 4 switched OFF,
+#: because the one sentence it was built to protect was invisible to the predicate in both
+#: arms. A test that passes because nothing fired is not a test.
+_POSTNOMINAL_RE = re.compile(
+    r"\b(?:you\s+(?:have|own|'ve\s+got|got)|yours)\b",
+    re.I,
+)
+
+#: How far back a post-nominal possessive reaches. "the navy blazer you have" is three tokens;
+#: "the navy blazer with the gold buttons you have" is not a construction anyone says.
+_POSTNOMINAL_LOOKBACK = 4
+
 #: AN INDEFINITE ARTICLE ENDS THE POSSESSIVE'S REACH, and it is the difference between a
 #: claim and a suggestion inside one sentence. "Try tucking your tee or wearing A SHORTER
 #: TOP" has the top four tokens after "your" and it is plainly not his -- the indefinite
@@ -337,6 +354,11 @@ def invented_garments(
                     if _i and _t in _INDEFINITE:
                         window = window[:_i]
                         break
+                # THE OTHER DIRECTION. A post-nominal possessive governs the few tokens BEFORE
+                # it, and those tokens are not in the forward window by construction.
+                for _m in _POSTNOMINAL_RE.finditer(sentence):
+                    _at = len(_tokens(sentence[: _m.start()]))
+                    window = toks[max(0, _at - _POSTNOMINAL_LOOKBACK) : _at] + window
             else:
                 window = toks
             for _pos, tok in enumerate(window):
