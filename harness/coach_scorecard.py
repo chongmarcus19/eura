@@ -443,6 +443,26 @@ _WORTH_IT_COLOUR_RE = re.compile(
 )
 
 
+def _arms_live_suffix(arms: dict | None) -> str:
+    """" (arm dark on N turns)" when a Rule 3.1 arm slept, else "". Never raises.
+
+    V5. An `attribute claims 0` with the colour arm dark is not a measurement, and the reader has
+    to be told so where the zero is, not eleven lines below it.
+    """
+    try:
+        if not isinstance(arms, dict) or not arms:
+            return ""
+        dark = sum((arms.get(a) or {}).get("dark", 0) for a in arms)
+        live = sum((arms.get(a) or {}).get("live", 0) for a in arms)
+        if dark and not live:
+            return f" (NOT MEASURED — every arm dark, {dark} turns)"
+        if dark:
+            return f" (arm live {live}/dark {dark})"
+        return f" (arm live {live})"
+    except Exception:  # noqa: BLE001 -- a render must never cost a run
+        return ""
+
+
 def classify_worth_it(spoken: str) -> dict[str, Any]:
     """What her answer to a worth-it question actually contained. Never raises.
 
@@ -2571,7 +2591,15 @@ class CoachScorecard:
             f"  output gate        {gate}  "
             f"(malformed {len(self.malformed_turns)}, empty {len(self.empty_turns)}, "
             f"validity rollbacks {self.validity_fires}, repeats {len(self.repeated_lines)}, "
-            f"attribute claims {len(self.attribute_claims)}, "
+            # V5 — THE COUNT CARRIES ITS DENOMINATOR ON ITS OWN LINE. `rule_31_arms_live` renders
+            # further down and says a zero here means nothing unless the arm was live, but a
+            # reader looking at the gate line does not see it: across the archive this field is
+            # zero on 517 of 519 runs, and it is zero because the COLOUR ARM IS DARK on roughly
+            # two thirds of turns, not because she made no claim. That is the dead-gate zero
+            # `no_analysis.yaml` was created to expose in August, and it read as clean behaviour
+            # for another eight days here.
+            f"attribute claims {len(self.attribute_claims)}"
+            f"{_arms_live_suffix(self.rule_31_arms_live)}, "
             f"derogatory {len(self.derogatory_body_claims)}, "
             f"floor superlatives {len(self.floor_superlatives)}, "
             f"below-floor proposals {len(self.below_floor_proposals)}, "
