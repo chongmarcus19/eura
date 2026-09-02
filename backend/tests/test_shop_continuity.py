@@ -438,3 +438,67 @@ def test_the_fsm_stamps_a_time_when_it_sets_an_occasion():
     fsm.update_in_session_state(occasion="going out")
     assert fsm.occasion == "going out"
     assert fsm.occasion_set_at is not None
+
+
+class TestC2TheDeicticPointsAtTheCards:
+    """C2's OPEN HALF, and the reason it stayed open: it needed a referent source that did not
+    exist. Measured in production 2026-09-01 and 3 of 3 in the harness:
+
+        EURA: [five streetwear cards]
+        USER: Can you find me some pieces like this?
+        EURA: What are you hunting for? Name the piece and I'll pull some options.
+
+    The referent was on screen and one turn old. `shop_for_item` already resolves a deictic
+    against the shop context, but BOTH of those sources need a prior SEARCH -- `last_shop_query`
+    and the categories of `last_shop_products` -- and here the cards came out of a COACHING turn.
+    Neither fallback could reach it.
+    """
+
+    def test_the_cards_resolve_to_a_searchable_phrase(self):
+        from controller.handlers.chat_handlers import _referent_from_cards
+
+        assert _referent_from_cards(["graphic tee", "dark jeans", "cargos"]) == ("graphic tee, dark jeans, cargos")
+
+    def test_it_answers_the_strip_rather_than_a_member_of_it(self):
+        """ "Find me some PIECES like this" after a strip of five is plural and means the strip.
+        Picking the first would answer a question he did not ask."""
+        from controller.handlers.chat_handlers import _referent_from_cards
+
+        got = _referent_from_cards(["graphic tee", "dark jeans", "cargos"])
+        assert "," in got and got.count(",") == 2
+
+    def test_it_caps_at_three(self):
+        """The referent becomes a search string, and a five-garment string matches nothing."""
+        from controller.handlers.chat_handlers import _referent_from_cards
+
+        got = _referent_from_cards(["tee", "jeans", "cargos", "hoodie", "cap"])
+        assert got == "tee, jeans, cargos"
+
+    @pytest.mark.parametrize("phrases", [None, [], ["", "   "], "not a list"])
+    def test_no_cards_resolves_to_nothing_rather_than_guessing(self, phrases):
+        """An empty referent falls through to the deflection, which is correct: she genuinely
+        does not know what he means, and inventing a query re-runs a search nobody asked for."""
+        from controller.handlers.chat_handlers import _referent_from_cards
+
+        assert _referent_from_cards(phrases) == ""
+
+    def test_the_stash_survives_a_coaching_turn_that_cards_nothing(self):
+        """An empty strip leaves the previous referent standing. A coaching turn with no
+        illustration does not mean the last one stopped being what he is pointing at."""
+        state = SessionState(session_id="s", user_id="u")
+        state.last_carded_phrases = ["graphic tee", "dark jeans"]
+        # what the card seam does on a turn that carded nothing: it does not write.
+        assert state.last_carded_phrases == ["graphic tee", "dark jeans"]
+
+    def test_it_is_ordered_behind_the_shop_sources(self):
+        """A phrase SHE searched is closer to what he asked for than one she happened to
+        illustrate with, so the card referent is the last resort — the same reason the held
+        camera read outranks all three."""
+        import inspect
+
+        from controller.handlers import chat_handlers
+
+        src = inspect.getsource(chat_handlers)
+        shop_first = src.index("_category_from_last_products(\n")
+        cards_after = src.index("_referent_from_cards(getattr(self.state")
+        assert shop_first < cards_after

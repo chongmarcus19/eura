@@ -108,13 +108,18 @@ def test_no_cross_garment_collapse_for_ambiguous_head_nouns():
 def test_a_modifier_noun_is_never_mapped_to_a_family():
     """Every _GARMENT_FAMILY key must be a HEAD noun, never a modifier.
 
-    "glove" and "tie" are not in GARMENT_NOUNS, so the head-final scan of "Knit Gloves" lands on
-    the modifier `knit`. Mapping `knit -> sweater` would therefore key a glove as a sweater and
-    let the per-garment cap DROP it against a real sweater. Leaving `knit` unmapped keys it as
-    its own family — an under-cap (missed dedup), which is the safe failure direction.
+    "glove" is not in GARMENT_NOUNS, so the head-final scan of "Knit Gloves" lands on the modifier
+    `knit`. Mapping `knit -> sweater` would therefore key a glove as a sweater and let the
+    per-garment cap DROP it against a real sweater. Leaving `knit` unmapped keys it as its own
+    family — an under-cap (missed dedup), which is the safe failure direction.
+
+    "KNIT TIE" USED TO BE THE SECOND ILLUSTRATION HERE AND IS NOW THE COUNTER-EXAMPLE, because
+    `tie` joined GARMENT_NOUNS (M2: it was absent, so the card path read "a navy knit tie" as
+    "navy knit" and returned a GREATS ROYALE KNIT SNEAKER). The head-final scan now lands on the
+    head, which is the behaviour this test is about — the assertion moved rather than the rule.
     """
     assert canonical_garment("Knit Gloves") == "knit"
-    assert canonical_garment("Knit Tie") == "knit"
+    assert canonical_garment("Knit Tie") == "tie"
     assert canonical_garment("Knit Gloves") != canonical_garment("A&F Merino Crew Sweater")
     # ...while genuine head nouns still collapse.
     assert canonical_garment("Cotton Crewneck") == canonical_garment("Merino Wool Sweater") == "sweater"

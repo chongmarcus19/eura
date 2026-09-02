@@ -47,6 +47,17 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "watch",
         "bag",
         "scarf",
+        # `tie` WAS MISSING AND A SNEAKER TOOK ITS PLACE. "A navy knit tie" reached the card path
+        # as "navy knit" -- the compound walk heads RIGHTMOST through adjacent garment nouns and,
+        # with `tie` absent, stopped on `knit` -- so the lookup returned a GREATS ROYALE KNIT
+        # SNEAKER. The report names the same collision on runs 68 and 72; it was still in the
+        # archive.
+        #
+        # IT COULD NOT BE ADDED UNTIL THE VERB GUARD LEARNED TO ASK WHAT FOLLOWS. `tie` is
+        # polysemous, and `_used_as_a_verb`'s subject test read "a navy knit TIE" the same way it
+        # reads "his boots SUIT the coat" -- identical tokens, identical order. See the object
+        # test there.
+        "tie",
         "hat",
         "cap",
         "beanie",

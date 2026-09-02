@@ -107,6 +107,39 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "per-arm liveness for condition 12. Photo-class only: the text fixture predates the "
         "field, so this table cannot certify the text case and does not pretend to.",
     ),
+    "unscoped_comparatives": (
+        (PHOTO,),
+        "Stage 0.6's comparative half, registered on the commit that adds it. PHOTO-class only "
+        "and that is the field's whole shape rather than a gap in the fixture: the rule fires "
+        "only where exactly one frame has been READ, so a text run has no denominator for it and "
+        "certifying one would be inventing the thing the field refuses to invent. It can go dark "
+        "one way -- the `controller.sensory_truth` import swallow -- which is the same way F1 "
+        "went dark, and this row is what stops it becoming the next built-but-not-routed "
+        "instrument.",
+    ),
+    "formulae": (
+        (PHOTO, TEXT),
+        "V3 (item 7) -- generalised praise grouped by FORMULA, with the concreteness beside it. "
+        "Pure-harness, registered on the commit that adds it. `closings.distinct_formulae` counts "
+        "distinct LINES and reports 89 across 254 closings, which reads as range; grouped by what "
+        "the phrase does there are five and one is in 31.8% of runs. TEXT as well as PHOTO -- a "
+        "formula needs no photo.",
+    ),
+    "doubt_moves": (
+        (PHOTO, TEXT),
+        "V2 (item 5) -- the three-move escalation. Pure-harness, registered on the commit that "
+        "adds it. TEXT as well as PHOTO: doubt is expressed in words and needs no frame, and a "
+        "run with no doubt turns reports zero across the closed set, which is a measurement and "
+        "not an absence.",
+    ),
+    "accessory_registers": (
+        (PHOTO, TEXT),
+        "V1 (item 5) -- the three-way register split. Pure-harness like `addressing`, so it has "
+        "no import swallow to go dark behind, and registered for the same reason that one is: a "
+        "new instrument that never joins this table is how the last two stayed invisible. TEXT "
+        "as well as PHOTO, because an accessory suggestion needs no photo -- and a text run "
+        "reporting all three registers at zero is a measurement, not an absence.",
+    ),
 }
 
 #: A5b (2026-08-29) — `scope_exceeded` is a NEW SUB-FIELD of `coverage`, not a new scorecard
@@ -135,12 +168,23 @@ INSTRUMENT_ONLY: dict[str, tuple[str, str]] = {
 #: this records why a null here is not the failure the table above is looking for.
 NULL_ON_FIXTURES_BY_DESIGN = {
     "leak_gate": "pre-dates the wiring; the wave-1 fire is the first run that can carry it",
+    # V4. NEITHER FIXTURE ASKS WHETHER SOMETHING IS WORTH BUYING, so None is the correct answer
+    # here and putting it in the table above would have been the anti-pattern this round already
+    # paid for once: `by_ordinal` passed this file for four fired arms while returning None on
+    # every run that had a doubt turn, because neither fixture has one. A non-null test on a
+    # fixture that LACKS the behaviour proves nothing. The writer is exercised behaviourally in
+    # `test_worth_it.py`, on a run built to contain the turn.
+    "worth_it": "neither fixture contains a worth-it question; exercised in test_worth_it.py",
 }
 
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
     "addressing": (TEXT, "turns_measured"),
+    # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
+    # passes a null check and reports a clean zero over a population it never measured -- which
+    # is condition 1's failure three rounds running, in miniature.
+    "unscoped_comparatives": (PHOTO, "one_look_turns"),
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
@@ -372,6 +416,76 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         "spoken_false_ownership": (
             ["T3: heavyweight tee, carpenter pants, service boots"],
             "spoken ownership",
+        ),
+        # Stage 0.6. Same argument as the row above it, one round later: the four runs carrying
+        # this defect were indexed CLEAN ON EVERY GATE, so a count that lands only in the JSON
+        # changes nothing about what a reader concludes.
+        # V1. Same argument as the two rows above it: the count that decides the item cannot
+        # land only in the JSON, and the DENOMINATOR renders with it because a zero over no
+        # accessory suggestions at all is this item's falsifier rather than its pass.
+        # V2. `distinct_move_classes` is the exit number and `probe_only` is the loop; both have
+        # to reach a reader looking at the console rather than at the JSON.
+        # V3. Both numbers render: a formula count alone cannot show the falsifier, which is
+        # more ways to say nothing.
+        "formulae": (
+            {
+                "spoken_turns": 6,
+                "closing_formulae": {"have_fun": 1},
+                "praise_formulae": {"the_whole_fit": 2},
+                "generic_praise_turns": 2,
+                "generic_praise_with_mechanism": 1,
+                "mechanism_share": 0.5,
+                "mechanism_turns": 3,
+                "in_scope_praise_formulae": {"the_whole_fit": 1},
+                "in_scope_praise_turns": 1,
+                "out_of_scope": {"reinforcement": 1},
+            },
+            "formulaic praise",
+        ),
+        "doubt_moves": (
+            {
+                "doubt_turns": 4,
+                "spoken_turns": 7,
+                "names_the_axis": 1,
+                "offers_an_alternative": 1,
+                "releases_the_outfit": 1,
+                "unclassified": 1,
+                "probe_only": 1,
+                "distinct_move_classes": 3,
+                "reaffirms_before_probe": 1,
+                "reaffirm_detail": [
+                    {"n": 2, "line": "It's working. What's bothering you?"}
+                ],
+            },
+            "doubt moves",
+        ),
+        "accessory_registers": (
+            {
+                "spoken_turns": 6,
+                "required_correction": 1,
+                "optional_add": 2,
+                "no_change": 3,
+                "no_change_contradictions": 1,
+                "contradiction_detail": [
+                    {"n": 3, "line": "Add a watch and you're there."}
+                ],
+            },
+            "accessory register",
+        ),
+        "unscoped_comparatives": (
+            {
+                "spoken_turns": 5,
+                "one_look_turns": 3,
+                "count": 1,
+                "detail": [
+                    {
+                        "n": 2,
+                        "frames_read": 1,
+                        "line": "Both are too casual for a wedding.",
+                    }
+                ],
+            },
+            "one-look verdict",
         ),
     }
 

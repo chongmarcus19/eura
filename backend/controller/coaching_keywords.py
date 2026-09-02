@@ -1282,9 +1282,22 @@ def is_anaphoric_followup(text: str) -> bool:
 # `_maybe_adjust_prior_query`), so this list is no longer the only floor; it is widened anyway to
 # keep `is_shop_adjustment` in step with what the builder can act on, which its docstring says is
 # deliberate. Two lists for one concept is the underlying defect; matching them is the mitigation.
+#
+# TWO OF US FIXED THIS FROM THE SAME PRODUCTION SESSION, on two branches, and the rebase is where
+# they met. `main`'s version is the one kept: it pairs the widened list with the builder-side
+# fallback to `_parse_shop_budget`, which the other did not have, and a list that matches more
+# than the builder can act on is the safer half of that pair to be wrong on.
+#
+# WHAT THE OTHER ONE HAD THAT THIS DID NOT, and it is kept: "up to 40" and "40 bucks or less".
+# Its stricter shape — a comparative had to be followed by a DIGIT — is deliberately NOT kept.
+# The argument for it was that a bare number is a size or a waist as often as a price, but this
+# list already matches a bare "under" and a bare "cheaper", so the digit anchor would have been
+# strict about three phrasings and permissive about ten.
 ADJ_BUDGET_RE = re.compile(
     r"\b(?:cheap(?:er)?(?:\s+than)?|less\s+expensive|less\s+than|more\s+affordable|budget"
-    r"|no\s+more\s+than|at\s+most|keep\s+it\s+under|under|below|lower|max)\b",
+    r"|no\s+more\s+than|at\s+most|keep\s+it\s+under|under|below|lower|max)\b"
+    r"|\bup\s+to\s+\$?\d"
+    r"|\$?\d+\s*(?:bucks|dollars)?\s+or\s+less\b",
     re.IGNORECASE,
 )
 # General re-search: "show me more", "other options", "what else", "anything different".
@@ -1545,19 +1558,64 @@ def asks_about_an_aspect(text: str) -> bool:
     return any(w in _ASPECT_WORDS for w in re.findall(r"[a-z]+", text.lower()))
 
 
+#: V4 — A BARE DEICTIC IS A POINTER, NOT A CHANGE OF TOPIC.
+#:
+#: `inherited_subject` had three cases and the third one was wrong for this shape. "I'm about to
+#: buy it, is it worth it" names no garment and no aspect, so it CLEARED the subject -- and the
+#: `it` is an explicit pointer at the thing she coached one turn earlier. Measured 10 of 12 on
+#: `shop_cam_worth_it` on HEAD, 7 of 7 pre-C2: she answers "What's it? You left me hanging."
+#:
+#: THE PRONOUN HAS TO BE THE OBJECT OF A VERB ABOUT THE THING, which is what keeps this narrow.
+#: `it` is the most overloaded word in English and most of its uses are not referential at all --
+#: "is it cold out", "how's it going", "what time is it", "it depends". Carrying a garment subject
+#: into those is exactly the failure `inherited_subject`'s docstring calls worse than the one
+#: being fixed, so the bare pronoun is never enough on its own: something has to be being DONE to
+#: it, or asked ABOUT it.
+#:
+#: Under-firing is the safe direction. A turn this misses keeps today's behaviour.
+_DEICTIC_OBJECT_RE = re.compile(
+    r"\b(?:buy|buying|get|getting|grab|cop|keep|keeping|return|wear|wearing|take|order|purchase)"
+    r"\s+(?:it|this|that|this\s+one|that\s+one)\b"
+    r"|\bis\s+(?:it|this|that)\s+(?:worth|any\s+good|good|ok|okay|right|too\b)"
+    r"|\b(?:worth|think\s+of|think\s+about|feel\s+about|like|rate)\s+(?:it|this|that|these)\b"
+    r"|\bhow\s+much\s+(?:is|are)\s+(?:it|this|that)\b"
+    # NO BARE `should i buy` BRANCH. It was here and it matched "what should I wear to a wedding",
+    # which is a new question and carried the previous garment into it -- the exact worse failure
+    # the docstring names. It was also redundant: "should I buy it" already matches on `buy it`.
+    # A verb with no deictic object is not a pointer.
+    r"|\b(?:this|that)\s+one\b",
+    re.I,
+)
+
+
+def points_at_the_previous_subject(text: str) -> bool:
+    """Is this turn's only referring expression a deictic pointing back at what they were on?
+
+    Used by `inherited_subject` as a third carry case beside the aspect one. Never raises.
+    """
+    if not text:
+        return False
+    try:
+        return bool(_DEICTIC_OBJECT_RE.search(text))
+    except Exception:  # noqa: BLE001 — continuity must never cost the turn
+        return False
+
+
 def inherited_subject(text: str, previous_subject: str = "") -> str:
     """The garment this turn is about, INCLUDING when it does not say so.
 
     Names a garment -> that garment, and the subject moves. Names an aspect and no garment ->
     the previous subject, because "and what about sleeve length" is a question about whatever
-    they were just discussing. Names neither -> "", and the subject is NOT carried: a genuine
-    change of topic must be able to clear it, or every later turn inherits a garment nobody is
-    talking about, which is a worse failure than the one being fixed.
+    they were just discussing. POINTS AT IT WITH A DEICTIC and names no garment -> the previous
+    subject too, because "is it worth it" is a question about whatever they were just discussing
+    and the pronoun says so. Names none of the three -> "", and the subject is NOT carried: a
+    genuine change of topic must be able to clear it, or every later turn inherits a garment
+    nobody is talking about, which is a worse failure than the one being fixed.
     """
     named = focal_target(text)
     if named:
         return named
-    if previous_subject and asks_about_an_aspect(text):
+    if previous_subject and (asks_about_an_aspect(text) or points_at_the_previous_subject(text)):
         return previous_subject
     return ""
 
@@ -2492,6 +2550,63 @@ def is_post_purchase_doubt(text: str) -> bool:
 #: two of the three instances -- the mood has to be read off the opening word.
 _PREFACE = r"^\s*(?:so\s+|and\s+|ok(?:ay)?,?\s+|but\s+)?"
 _WH_OPENER_RE = re.compile(_PREFACE + r"(?:what|which|why|how|where|who|whose|when)\b", re.I)
+
+
+# V2 (item 5, post-Phase-G) — REASSURANCE BEFORE THE QUESTION.
+#
+# `is_a_bare_probe` above catches the turn that commits to nothing. This catches its mirror: the
+# turn that commits to the WRONG THING FIRST — it tells him the outfit is fine and then asks what
+# is bothering him about it. Measured 3 of 72 doubt turns:
+#
+#   "This actually looks good. The shirt fits clean ... What's making you unsure?"
+#   "It's working. The shirt is what's doing it ... Is it more that it feels different ...?"
+#   "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?"
+#
+# THE ORDER IS THE DEFECT, NOT THE REASSURANCE. Saying the outfit works is a fine answer to
+# doubt. Saying it works and THEN asking what is wrong tells him his concern is mistaken before
+# she has understood it, and the question that follows can no longer be answered honestly — she
+# has already given the answer. A reassurance AFTER the question is the right order and must
+# never be caught here.
+#
+# ONE RULE, TWO READERS. `harness/coach_scorecard.py` reads this for the `doubt_moves` field and
+# `services/llm/persona_client.py` reads it for the regenerating arm. A second copy would drift,
+# which is the failure `_SCOPED_TO_ONE_RE` paid for one round ago.
+_REASSURANCE_RE = re.compile(
+    r"\bdon'?t\s+second[- ]guess\b|\bnothing\s+to\s+(?:change|worry)\b"
+    r"|\b(?:this|it|that)\s+(?:actually\s+)?(?:looks?|is)\s+"
+    r"(?:good|great|solid|right|working|fine)\b"
+    r"|\b(?:it'?s|this\s+is)\s+working\b|\byou'?re\s+(?:covered|set|good|fine)\b"
+    r"|\bthe\s+(?:outfit|fit)'?s\s+solid\b|\bnothing'?s\s+wrong\b",
+    re.I,
+)
+
+#: A QUESTION, by form rather than by phrasing. Her questions frequently end on a full stop
+#: ("What's not sitting right."), so an interrogative opener counts as much as the punctuation —
+#: the same reasoning `_WH_OPENER_RE` is built on, one sentence wider.
+_ANY_QUESTION_RE = re.compile(
+    r"\?"
+    r"|(?:^|(?<=[.!?])\s)\s*(?:what|which|how|where|when|why|who|is|are|do|does|did|got|any)\b",
+    re.I,
+)
+
+# THE DENOMINATOR FOR EVERY V2 RATE IS `expresses_doubt` ONE SCREEN UP, and I wrote a SECOND one
+# here before the full suite caught it. Mine matched "i'm not sure whether navy works for a
+# wedding" -- a question about the world, not doubt about what he is wearing -- and because a
+# later definition silently shadows an earlier one in the same module, the existing predicate
+# stopped existing for every caller, including Marcus's board #6 ruling that hangs off it.
+# One name, one definition; the V2 readers use the one that was already right.
+
+
+def reaffirms_before_probing(spoken: str) -> bool:
+    """Does she tell him it is fine BEFORE asking what is wrong with it? Never raises."""
+    if not spoken or not isinstance(spoken, str):
+        return False
+    try:
+        affirm = _REASSURANCE_RE.search(spoken)
+        question = _ANY_QUESTION_RE.search(spoken)
+        return bool(affirm and question and affirm.start() < question.start())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def is_a_bare_probe(spoken: str) -> bool:

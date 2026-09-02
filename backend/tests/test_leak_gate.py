@@ -431,6 +431,85 @@ class TestD4TheSecondProbe:
         pc.clear_turn_observation()
 
 
+class TestV2ReassuranceBeforeTheQuestion:
+    """The mirror of D4. D4 catches the turn that commits to NOTHING; this catches the turn that
+    commits to the WRONG THING FIRST -- it tells him the outfit is fine and then asks what is
+    bothering him about it. All three measured instances, verbatim from the doubt packs:
+
+        "This actually looks good. The shirt fits clean ... What's making you unsure?"
+        "It's working. The shirt is what's doing it ... Is it more that it feels different ...?"
+        "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?"
+
+    THE ORDER IS THE DEFECT, NOT THE REASSURANCE. Saying the outfit works is a fine answer to
+    doubt. Saying it works and THEN asking tells him his concern is mistaken before she has
+    understood it, and the question after it can no longer be answered honestly.
+    """
+
+    #: MEASURED SHAPE, `_READ`'S GARMENTS. The lines as spoken name a shirt, a belt and shoes,
+    #: none of which is in `_READ` -- so the sensory arm fires first and the fixture tests the
+    #: wrong gate. That is now the FOURTH fixture in this round to name a garment off-read, and
+    #: it is written down here rather than fixed quietly: the shape under test is the ORDER of
+    #: reassurance and question, and it survives the substitution intact.
+    _MEASURED = [
+        "This actually looks good. The t-shirt sits clean and the trousers and sneakers are "
+        "already making it together. What's making you unsure?",
+        "It's working. The trousers are what's doing it, clean line, proportions are right. "
+        "You've already got the watch on, so you're covered. Is it more that it feels different "
+        "from your usual, or something specific that's bothering you?",
+        "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?",
+    ]
+    _VERDICT = "The trousers are doing the work. Swap the sneakers and it settles."
+
+    @pytest.mark.parametrize("line", _MEASURED)
+    def test_every_measured_instance_is_regenerated(self, line):
+        pc.set_turn_observation(_READ, "hm, i'm not sure about it", probes=0)
+        client = _client(reply=self._VERDICT)
+        assert _run(client, line) == self._VERDICT
+        assert pc.LEAK_GATE_STATS["reaffirm_before_probe"] == 1
+        pc.clear_turn_observation()
+
+    def test_reassurance_AFTER_the_question_is_the_right_order(self):
+        """THE HALF THAT MATTERS MOST, and the shape she already produces: she asks, then says
+        what she can see. A rule that caught this would forbid the correct turn."""
+        pc.set_turn_observation(_READ, "hm, not sure", probes=0)
+        client = _client()
+        line = "What's not sitting right. The t-shirt and trousers look clean together."
+        assert _run(client, line) == line
+        assert pc.LEAK_GATE_STATS["reaffirm_before_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_reassurance_with_no_question_is_untouched(self):
+        pc.set_turn_observation(_READ, "hm, not sure", probes=0)
+        client = _client()
+        line = "It's working. The trousers are what's doing it, clean line, proportions are right."
+        assert _run(client, line) == line
+        assert pc.LEAK_GATE_STATS["reaffirm_before_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_it_is_gated_on_HIS_turn(self):
+        """He asked an ordinary question. Telling him it works and asking a follow-up is the
+        right answer there, and a rule that re-rolled it would trade a small defect for a large
+        one. `expresses_doubt` reads `said`, so this arm cannot fire off her words alone."""
+        pc.set_turn_observation(_READ, "what do you think of the shirt", probes=0)
+        client = _client()
+        line = "This actually looks good. What's the occasion?"
+        assert _run(client, line) == line
+        assert pc.LEAK_GATE_STATS["reaffirm_before_probe"] == 0
+        pc.clear_turn_observation()
+
+    def test_the_constraint_names_the_three_moves(self):
+        """A constraint that only FORBIDS gets obeyed by going silent, and this round has watched
+        a category-shaped constraint lose three times. The re-roll names somewhere to go."""
+        pc.set_turn_observation(_READ, "hm, not sure", probes=0)
+        client = _client(reply=self._VERDICT)
+        _run(client, self._MEASURED[0])
+        sent = str(client._client.messages.calls[0])
+        assert "NAME which piece" in sent
+        assert "OFFER a specific swap" in sent
+        assert "not be the outfit for tonight" in sent
+        pc.clear_turn_observation()
+
+
 class TestB1TheSpokenOwnershipClaim:
     """CD board #119 item 2. The card gate suppresses the CARD when she claims the whole outfit
     is his; nothing checked the SENTENCE, so the false claim shipped and condition 5 reported
@@ -490,6 +569,76 @@ class TestB1TheSpokenOwnershipClaim:
         client = _client(reply=self._FALSE)
         _run(client, self._FALSE)
         assert pc.LEAK_GATE_STATS["false_ownership_still_claiming"] == 1
+        pc.clear_turn_observation()
+
+
+class TestFamily22ATruthArmCrossingIntoAnother:
+    """Family 22, on the seam family 22 was booked from.
+
+    `62227304` added a cross-arm truth re-check and it was scoped to the SHAPE arms:
+    `(probe_arm or budget_arm)` and a truth predicate on the fresh string reverts to the original.
+    Every TRUTH arm's branch below it re-runs ONLY ITS OWN predicate and returns. So a re-roll
+    armed on one kind of untruth that ships a DIFFERENT kind reads `regenerated_clean` on the arm
+    that fired and zero everywhere else.
+
+    That is the run-10 signature -- a gate that fires correctly and a defect one step past it --
+    reachable THROUGH the fix rather than despite it. These tests fail before
+    `_note_cross_arm_untruth` and pass after.
+
+    AND IT COUNTS RATHER THAN REVERTING, which is the half that is easy to get backwards. The
+    shape arms revert because the original was true and misshapen. A truth arm's original was
+    FALSE -- that is why it fired -- so reverting ships the defect the arm exists to kill.
+    """
+
+    _OWNS = ["burgundy pants", "black tee", "white tee", "white sneakers", "grey hoodie", "denim jacket"]
+    _FALSE_OWNERSHIP = "Flannel over a heavyweight tee, carpenter pants, service boots. Same stuff you already own."
+
+    def test_ownership_arm_rerolling_into_an_invention_is_counted(self):
+        """Armed on false ownership. The re-roll drops the ownership claim -- so the arm's own
+        counter reads `regenerated_clean` -- and names a garment the read does not hold."""
+        pc.set_turn_observation(_READ, "what should i pick up", owns=self._OWNS)
+        client = _client(reply="The grey hoodie is doing the work here — leave it.")
+        out = _run(client, self._FALSE_OWNERSHIP)
+        assert pc.LEAK_GATE_STATS["false_ownership_regenerated_clean"] == 1, "the arm's own check should pass"
+        # ASSERTED BEFORE THE NEW KEY ON PURPOSE. `reroll_introduced_untruth` pre-dates this fix,
+        # so this line fails on the OLD code as a behaviour failure -- the crossing shipped and
+        # the truth numerator stayed at zero -- rather than as a KeyError on a counter that does
+        # not exist yet. A fixture that can only fail by missing a dict key is not a fixture.
+        assert pc.LEAK_GATE_STATS["reroll_introduced_untruth"] == 1, "the crossing went uncounted"
+        assert pc.LEAK_GATE_STATS["reroll_crossed_truth_arms"] == 1
+        assert out != self._FALSE_OWNERSHIP, "counted, not reverted — the original was the defect"
+        pc.clear_turn_observation()
+
+    def test_a_clean_reroll_crosses_nothing(self):
+        """The direction that must not fire. A re-roll that fixes its own defect and invents
+        nothing is the gate working, and a counter that moves here would make the whole column
+        unreadable."""
+        pc.set_turn_observation(_READ, "what should i pick up", owns=self._OWNS)
+        client = _client(reply="The trousers are the piece worth building on.")
+        _run(client, self._FALSE_OWNERSHIP)
+        assert pc.LEAK_GATE_STATS["false_ownership_regenerated_clean"] == 1
+        assert pc.LEAK_GATE_STATS["reroll_crossed_truth_arms"] == 0
+        assert pc.LEAK_GATE_STATS["reroll_introduced_untruth"] == 0
+        pc.clear_turn_observation()
+
+    def test_an_arms_own_surviving_defect_is_not_double_counted(self):
+        """A survival is the arm's finding and belongs to the arm's counter. Counting it again as
+        a crossing would inflate the truth numerator with the same defect twice."""
+        pc.set_turn_observation(_READ, "what should i pick up", owns=self._OWNS)
+        client = _client(reply=self._FALSE_OWNERSHIP)
+        _run(client, self._FALSE_OWNERSHIP)
+        assert pc.LEAK_GATE_STATS["false_ownership_still_claiming"] == 1
+        assert pc.LEAK_GATE_STATS["reroll_crossed_truth_arms"] == 0, "same defect counted twice"
+        pc.clear_turn_observation()
+
+    def test_the_em_dash_does_not_hide_a_crossing(self):
+        """Family 23, pinned on the new check. This runs inside `persona_client`, BEFORE the
+        rewrite chain, so the string it reads joins its clauses with an em dash. A crossing
+        carried in the clause after the dash must still be seen."""
+        pc.set_turn_observation(_READ, "what should i pick up", owns=self._OWNS)
+        client = _client(reply="Good call on the swap — the grey hoodie is the piece here.")
+        _run(client, self._FALSE_OWNERSHIP)
+        assert pc.LEAK_GATE_STATS["reroll_crossed_truth_arms"] == 1
         pc.clear_turn_observation()
 
 

@@ -1083,6 +1083,27 @@ def _deflect_line(state: object) -> str:
     return "What are you hunting for? Name the piece and I'll pull some options."
 
 
+def _referent_from_cards(phrases: list[str] | None) -> str:
+    """The garment phrase a deictic points at when the only thing on screen is her cards.
+
+    JOINS THEM RATHER THAN PICKING ONE. "Find me some pieces like this" after a strip of five is
+    plural and means the strip, not a member of it; picking the first would answer a question he
+    did not ask. Capped at three because the query is a search string and a five-garment string
+    matches nothing.
+
+    Deliberately NOT deduplicated to a category the way `_category_from_last_products` is: that
+    function exists because product TITLES are noisy retail strings, and these phrases are hers --
+    "graphic tee", "dark jeans" -- already the words a search wants.
+    """
+    # A BARE STRING IS NOT A LIST OF PHRASES. Iterating one yields characters, and every
+    # character passes an `isinstance(p, str)` check -- so a malformed stash would have resolved
+    # "cargos" into "c, a, r" and searched it. Caught by the fixture, which is what it is for.
+    if not isinstance(phrases, (list, tuple)):
+        return ""
+    kept = [p.strip() for p in phrases if isinstance(p, str) and p.strip()][:3]
+    return ", ".join(kept)
+
+
 def _category_from_last_products(products: list[dict] | None) -> str:
     """The garment category the last shown picks agreed on, or "" when they did not.
 
@@ -2638,10 +2659,8 @@ Top colors: {color_summary}.
         is extractable — a "yeah" must never route into an empty query. Only writes the flags;
         consumption/clearing (one-turn TTL) stays in _handle_general_chat.
         """
-        from utils.config import EURA_SHOP_ENABLED  # call-time read; mirrors _handle_shop_for_item + commerce gating
-
-        if not EURA_SHOP_ENABLED:
-            return
+        # NO FLAG CHECK (board #126). Commerce is always on, so arming a pending offer is
+        # unconditional; the guards below are about whether there is anything to arm.
         state = getattr(self, "state", None)
         if state is None or getattr(state, "shop_pending_offered", False):
             return  # already armed this turn (explicit shop path) — never double-arm
@@ -2835,6 +2854,18 @@ Top colors: {color_summary}.
                     *(getattr(state, "recent_card_images", None) or []),
                     shown,
                 ][-CARD_MEMORY_TURNS:]
+            # C2 — THE PHRASES, for the deictic that points at what is on screen. Written beside
+            # the image memory because this is the one place that knows what was carded, and
+            # written ONLY when something carded: an empty strip leaves the previous referent
+            # standing, since a coaching turn with no illustration does not mean the last one
+            # stopped being the thing he is pointing at.
+            _phrases = [
+                str(c.get("item_name") or "").strip()
+                for c in (cards or [])
+                if isinstance(c, dict) and str(c.get("item_name") or "").strip()
+            ]
+            if _phrases and state is not None:
+                state.last_carded_phrases = _phrases
             return cards
         except Exception as e:
             logger.warning(f"reference cards skipped (non-fatal): {e}")
@@ -2936,42 +2967,30 @@ Top colors: {color_summary}.
         gender-correct, in-budget. Narrates 2-3 picks in Eura's voice and returns the
         products in `data.products` (title/brand/price/source/image_url).
 
-        Gated by EURA_SHOP_ENABLED (default OFF): when off, deflect WITHOUT running a
-        search or recommending products. The products ride in `data` (cards); the live
+        UNGATED (Marcus, board #126). There is no scenario where shopping is off, so there is
+        no deflection arm and no capability disclaimer: the search runs. A degraded Shopify is a
+        runtime error at the API layer, not a product state. The products ride in `data` (cards); the live
         CLM streams `response` — Eura's narration IS spoken — and ignores `data` (no card
         surface yet). The eura_mcp harness reads `data.products` to render on demand.
         """
-        from utils.config import EURA_SHOP_ASYNC, EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
+        from utils.config import EURA_SHOP_ASYNC  # call-time read (build-loop monkeypatchable)
 
-        if not EURA_SHOP_ENABLED:
-            # J6 (2026-08-24) — ANSWER FROM STATE BEFORE DEFLECTING.
-            #
-            # Run 53b7ecf1 T4. He asks "i don't own oxfords or derbies — would i need
-            # to buy a pair?" and gets the canned line, when she already knows the
-            # occasion, the outfit, the missing category and the formality target.
-            # She answers the question correctly one turn later anyway.
-            #
-            # "Do I need to buy X?" is an OWNERSHIP-AND-SUFFICIENCY question, not a
-            # product-search request. The deflection is right about what it cannot do
-            # (surface products) and wrong about what it was asked. The batch report
-            # scored this "correct" because it fired when it should; that measures
-            # the trigger, not the answer.
-            #
-            # Handled by ROUTING, not by a second canned string: `_handle_general_chat`
-            # is a real coaching call with the item state and the occasion already in
-            # context, so it answers from what she knows and stays in her voice.
-            if _is_sufficiency_question(user_input):
-                logger.info("[SHOP] sufficiency question — answering from state instead of deflecting")
-                return await self._handle_general_chat(params, user_input, context)
-            # Flag off: no live search, no product narration. Deflect cleanly — stay in
-            # the coaching register, offer style direction (never a commerce dead-end).
-            return {
-                "response": (
-                    "I'm not pulling up products to shop just yet — but tell me what you're after "
-                    "and I'll help you nail the direction so you know exactly what to look for."
-                ),
-                "data": None,
-            }
+        # J6 (2026-08-24), AND IT OUTLIVES THE FLAG THAT USED TO CONTAIN IT.
+        #
+        # This check sat INSIDE `if not EURA_SHOP_ENABLED`, so deleting the deflection arm
+        # wholesale — which is what board #126 asks for — would have deleted it too, and
+        # "do I need to buy a pair?" would start running a product search.
+        #
+        # It was never about the flag. Run 53b7ecf1 T4: he asks "i don't own oxfords or derbies —
+        # would i need to buy a pair?" A sufficiency question is an OWNERSHIP-AND-SUFFICIENCY
+        # question, not a product-search request, and `_handle_general_chat` answers it from the
+        # item state and the occasion already in context. That is the right answer with commerce
+        # ON and with it OFF; the flag was just where the branch happened to live.
+        #
+        # Hoisted rather than dropped, and called out on the board as a deliberate deviation.
+        if _is_sufficiency_question(user_input):
+            logger.info("[SHOP] sufficiency question — answering from state, not a product search")
+            return await self._handle_general_chat(params, user_input, context)
 
         # Reset the empty-search flag (board commerce P2/P3) at the START of every shop
         # turn so each turn gets its own clean state — a non-empty turn following an empty
@@ -3063,10 +3082,22 @@ Top colors: {color_summary}.
         # is the same language the camera invocation uses, and on a voice-first product with
         # explicit invocation, the garment on his body must keep winning when there is one. This
         # only runs once she is holding nothing.
-        if not _is_searchable(query) and _shop_context_is_fresh(self.state) and _DEICTIC_RE.search(user_input or ""):
-            _referent = getattr(self.state, "last_shop_query", None) or _category_from_last_products(
-                getattr(self.state, "last_shop_products", None)
-            )
+        if not _is_searchable(query) and _DEICTIC_RE.search(user_input or ""):
+            _referent = ""
+            if _shop_context_is_fresh(self.state):
+                _referent = getattr(self.state, "last_shop_query", None) or _category_from_last_products(
+                    getattr(self.state, "last_shop_products", None)
+                )
+            # C2's OPEN HALF. The two sources above both need a PRIOR SEARCH, and the measured
+            # case has none: she carded five streetwear pieces out of a COACHING turn and he said
+            # "find me some pieces like this". The referent was on screen and one turn old, and
+            # nothing could see it.
+            #
+            # ORDERED LAST, behind both shop sources, for the same reason the held read outranks
+            # all three: the more specific referent wins, and a phrase SHE searched is closer to
+            # what he asked for than one she happened to illustrate with.
+            if not _referent:
+                _referent = _referent_from_cards(getattr(self.state, "last_carded_phrases", None))
             if _referent:
                 logger.info(
                     "shop_for_item: deictic %r resolved from shop context -> %r",

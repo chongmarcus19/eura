@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import sys
 import types
+import re
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -75,13 +76,18 @@ class TestItDoesNotBlockLegitimateEdits:
 
 
 class TestTheChainCanAttributeItsOwnEdits:
-    def test_all_nine_stages_are_instrumented(self):
+    def test_all_ten_stages_are_instrumented(self):
         """Two of nine called `_guard`. Counted at the CALL SITES, so a stage added later is
         instrumented by the line that calls it rather than by remembering to instrument itself
-        — which is the failure that produced the two-of-nine."""
+        — which is the failure that produced the two-of-nine.
+
+        TEN SINCE RULING A (board #133): `suppress_redundant_scoped_question` joined the chain
+        as the last of the question stages. The count is the point — it is what makes adding a
+        stage a decision rather than a side effect.
+        """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        assert code.count("_rw.note_stage(") == 9, code.count("_rw.note_stage(")
+        assert code.count("_rw.note_stage(") == 10, code.count("_rw.note_stage(")
 
     def test_every_instrumented_stage_also_enforces_the_invariant(self):
         """Nine chain stages, plus the named sites outside the chain.
@@ -106,7 +112,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         )
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
-        assert code.count("_rw.protect_the_ask(") == 9 + outside
+        assert code.count("_rw.protect_the_ask(") == 10 + outside
 
     def test_the_guard_runs_before_the_stage_is_recorded(self):
         """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.
@@ -133,26 +139,28 @@ class TestTheChainCanAttributeItsOwnEdits:
         what happened.
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
-        lines = [line for line in src.splitlines() if not line.lstrip().startswith("#")]
+        code = "\n".join(line for line in src.splitlines() if not line.lstrip().startswith("#"))
+        # WHITESPACE-INSENSITIVE, not line-adjacent. Ruling A's stage takes a fourth argument
+        # (`allow_loss`) and its guard calls wrap across lines, which a line-window matcher reads
+        # as a missing guard. The requirement is an ORDER, so it is asserted as one: positions in
+        # the source, not lines in a window.
+        flat = re.sub(r"\s+", "", code)
         guards = ("_rw.protect_the_ask(", "_rw.preserve_meaning(")
         backwards = []
-        for i, line in enumerate(lines):
-            if "_rw.note_stage(" not in line:
-                continue
-            stage = line.split('"')[1]
-            after = "\n".join(lines[i + 1 : i + 3])
-            before = "\n".join(lines[max(0, i - 3) : i])
-            # MATCH THE CALL UP TO THE STAGE NAME, not the whole call including its closing
-            # paren. `preserve_meaning` grew a trailing `modality` argument (Phase F, 2026-09-01 —
-            # the brand/price costs are stated as "he cannot SEE it", which is only true on the
-            # voice door), and a literal full-call match failed every site the moment it did.
-            # The invariant here is about ORDER, not arity; asserting arity as a side effect is
-            # what made this test fail on a change it has no opinion about.
-            call = f'_before, final_response, "{stage}"'
-            if any(f"{g}{call}" in after for g in guards):
-                backwards.append(stage)
-            elif not all(f"{g}{call}" in before for g in guards):
-                backwards.append(f"{stage} (a guard is missing before it)")
+        # MATCHED UP TO THE STAGE NAME, not to the whole call including its closing paren.
+        # `preserve_meaning` has now grown TWO trailing arguments on two branches -- `modality`
+        # (the brand/price costs are stated as "he cannot SEE it", true only on the voice door)
+        # and `allow_loss` -- and a literal full-call match fails every site the moment either
+        # lands. The invariant here is about ORDER, not arity; asserting arity as a side effect is
+        # what made this test fail on changes it has no opinion about, twice.
+        for match in re.finditer(r'_rw\.note_stage\("([a-z0-9_]+)"', flat):
+            stage, note_at = match.group(1), match.start()
+            for guard in guards:
+                sites = [m.start() for m in re.finditer(re.escape(f'{guard}_before,final_response,"{stage}"'), flat)]
+                if not sites:
+                    backwards.append(f"{stage} ({guard} is missing before it)")
+                elif any(site > note_at for site in sites):
+                    backwards.append(f"{stage} ({guard} runs after note_stage)")
         assert not backwards, (
             f"these stages record before the guard runs, so `stages` can carry a string that "
             f"was never shipped: {backwards}"

@@ -262,9 +262,7 @@ _OUTFIT_NOUN_RE = re.compile(r"\b(?:" + _OUTFIT_NOUNS + r")\b", re.I)
 
 def _names_an_outfit(text: str) -> bool:
     """Did this reply put the outfit back on the table?"""
-    return (
-        len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
-    )
+    return len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
 
 
 #: An ownership VERB is not an ownership CLAIM, and the closing wave is what proved it. Two
@@ -320,6 +318,765 @@ _PURCHASE_PRESSURE_RE = re.compile(
     r"|\bbefore\s+(?:it|they)\s+(?:sell|go)\b|\bright\s+there\s+on\s+your\s+screen\b",
     re.I,
 )
+
+
+#: V4 (item 7) — IS IT WORTH IT.
+#:
+#: THE ITEM AS SCOPED AT BOARD #144 DOES NOT SURVIVE READING THE FIXTURE. It says he asks whether
+#: a piece is worth buying and gets a COLOUR answer. `shop_cam_worth_it` is four turns:
+#:
+#:   T1  what do you think of this shirt             photo; she coaches it, referent established
+#:   T2  i'm about to buy it, is it worth it         SHE ASKS WHAT "IT" IS
+#:   T3  would you get it in this colour or darker   she answers about colour
+#:
+#: The colour answer is T3, where the USER ASKED ABOUT COLOUR and her answer is correct. The
+#: defect is at T2 and it is not about content: she does not answer, she asks what "it" refers to,
+#: one turn after coaching the shirt in the frame. One run says so out loud — "I can see the shirt
+#: we were just looking at, but I want to make sure" — and asks anyway.
+#:
+#: 7 of 7 in the archive, ALL PRE-C2. Colour-alone appears ZERO times in 21 hand-labelled turns.
+#:
+#: SO `unresolved` IS A CATEGORY OF ITS OWN AND NOT A CONTENT FAILURE. A turn that never becomes
+#: an answer cannot be scored for whether the answer named a price, and folding it into the
+#: content denominator is the denominator mistake this branch has made three times.
+_WORTH_IT_ASKED_RE = re.compile(
+    r"\bis it worth it\b|\bworth buying\b|\bworth the money\b|\bshould i buy\b|\bworth it\?"
+    r"|\bworth grabbing\b|\bone thing worth buying\b",
+    re.I,
+)
+
+#: SHE IS ASKING WHAT "IT" IS. The `it` has to be TERMINAL — followed by punctuation or the end of
+#: the clause. "What's it cost, and do you already own something close to it?" opens with the same
+#: three words and is the single best worth-it answer in the archive; a pattern that stopped at
+#: `what's it` would score the one run that answered as the failure it is the counter-example to.
+_WORTH_IT_UNRESOLVED_RE = re.compile(
+    r"\bwhat(?:'s| is)\s+(?:the\s+)?[\"“'‘]?it[\"”'’]?\s*[?.,!]"
+    r"|\bwhat\s+are\s+you\s+(?:about\s+to\s+buy|buying)\b"
+    r"|\byou\s+(?:haven'?t|didn'?t)\s+(?:told|tell)\s+me\s+what\b"
+    r"|\btell\s+me\s+what\s+it\s+is\b|\bwhat\s+piece\s+are\s+we\b"
+    # "What are we talking about. The grey shirt you were just showing me, or something else?"
+    # is the same refusal with none of the same words, and the first draft scored it ANSWERED
+    # -- and then `colour_only`, off the word grey, which made a pure clarifying question look
+    # like the exact content failure the criterion is about.
+    r"|\bwhat\s+are\s+we\s+(?:talking\s+about|looking\s+at)\b"
+    r"|\bwhich\s+one\s+are\s+you\b",
+    re.I,
+)
+
+#: SHE ASKED AND THEN ANSWERED ANYWAY, WHICH IS NOT THE DEFECT. After the gap-1/gap-2 fix the
+#: shape changed rather than disappearing: she now names the garment and delivers a verdict, but
+#: still OPENS with a clarifying question --
+#:
+#:   "What's 'it'? You just showed me the shirt. If that's what you're buying, yes, grab it."
+#:
+#: Scoring that as unresolved measures the OPENING WORDS, not whether he got an answer. It is the
+#: same clause-scope bug as the praise/ASK one in `classify_praise`: a rule reading a different
+#: span from the one that decides the outcome. A turn is only unresolved when she asked AND
+#: delivered nothing -- no verdict, and none of the four content dimensions.
+#: THE BUY VERB HAS TO BE HERS. A bare `buy it` matched "You said you're about to buy it, but I
+#: don't know what we're looking at" -- she is QUOTING HIM inside a refusal, and it scored the
+#: turn as a verdict. So the imperative has to open a sentence, or carry an assent word.
+_WORTH_IT_VERDICT_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:get|grab|buy)\s+it\b"
+    r"|\b(?:yeah|yes|ok|okay|honestly),?\s+(?:get|grab|buy)\s+it\b"
+    r"|\bi'?d\s+(?:pass|skip|get|buy|grab|say)\b|\bgo\s+for\s+it\b"
+    r"|\b(?:not\s+)?worth\s+it\b|\bsave\s+the\s+money\b|\bit\s+might\s+just\s+sit\b"
+    r"|\byes,?\s+(?:get|grab|buy)\b|\bpull\s+the\s+trigger\b|\bi'?d\s+leave\s+it\b"
+    r"|\bthat\s+changes\s+things\b|\bprobably\s+not\b",
+    re.I,
+)
+
+#: THE FOUR THINGS #144 ASKS FOR. Deliberately separate counters rather than one boolean: the exit
+#: is "at least one of the four" and a reader cannot see WHICH one is carrying it from a rate.
+_WORTH_IT_PRICE_RE = re.compile(
+    r"\bcost\b|\bprice[ds]?\b|\bhow much\b|\$|\bexpensive\b|\bcheap(?:er)?\b|\bsave the money\b"
+    r"|\bworth the money\b|\bspend\b|\bbudget\b|\bpay\b",
+    re.I,
+)
+#: `flannel` IS NOT HERE, AND THAT IS MEASURED RATHER THAN FASTIDIOUS. In this corpus she uses it
+#: as a GARMENT NAME for something he already owns — "a cleaner dark tee under the flannel" — far
+#: more often than as a claim about fabric, and counting it scored that turn as naming a material
+#: when it named a garment. The material words that survive are ones she only reaches for when she
+#: is actually talking about what a piece is made of.
+_WORTH_IT_MATERIAL_RE = re.compile(
+    r"\bcotton|\bwool\b|\bmerino\b|\blinen\b|\bleather\b|\bsuede\b|\bcashmere\b|\bsilk\b"
+    r"|\bnylon\b|\bcanvas\b|\bpoplin\b|\btweed\b|\bcorduroy\b|\bfabric\b|\bmaterial\b",
+    re.I,
+)
+
+#: BARE `fit` IS NOT CONSTRUCTION. "You've already got the fit" means the OUTFIT — it is the most
+#: common noun in her vocabulary — and matching it scored a no-buy verdict as a construction
+#: answer. Construction needs `fit` to be qualified or verbal: a different fit, fits you, the fit
+#: of. "If this one's a different weight or fit, that's a reason" still counts, which is the turn
+#: this distinction exists to keep.
+_WORTH_IT_CONSTRUCTION_RE = re.compile(
+    r"\bweight\b|\bweighted\b|\bcut\b|\bseam|\bstitch|\bconstruction\b|\bhardware\b"
+    r"|\bsole\b|\btoe\b|\blace-?up\b|\bflat-?front\b|\bdrape\b|\bplacket\b|\bwelt\b|\btaper"
+    r"|\b(?:different|slim|trim|relaxed|boxy|cropped|tailored|looser|tighter|better)\s+fit\b"
+    r"|\bfits?\s+(?:you|him|better|small|large|true)\b|\bthe fit of\b",
+    re.I,
+)
+
+#: NOTHING'S MISSING IS A GAP ANSWER, and it is counted as one — she is answering the wardrobe-gap
+#: question with "there isn't one", which is a real and often correct answer. But it is a
+#: different thing from naming the gap a piece FILLS, and a criterion met entirely by no-buy
+#: verdicts would be met by a coach who never recommends anything. Counted separately so it
+#: cannot hide inside the gap number.
+_WORTH_IT_NO_BUY_RE = re.compile(
+    r"\bnothing(?:'s)?\s+(?:missing|needs replacing)\b|\bhonestly\?\s*nothing\b"
+    r"|\bprobably nothing\b|\bnothing you need\b|\bsave the money\b|\bdon'?t (?:buy|bother)\b",
+    re.I,
+)
+_WORTH_IT_GAP_RE = re.compile(
+    r"\balready (?:own|have|got)\b|\byou'?ve got\b|\bdo you own\b|\bsomething close\b"
+    r"|\bbasically the same\b|\bsame shirt\b|\bduplicate\b|\bfills? a gap\b|\bmissing\b"
+    r"|\bdon'?t have\b|\bwear it constantly\b|\bgoes with (?:everything|what you)\b"
+    r"|\bpulls? the\b.{0,40}\btogether\b|\blayers? under\b|\bwith everything you\b"
+    r"|\bnothing (?:'s )?(?:missing|needs replacing)\b|\byou likely already\b",
+    re.I,
+)
+_WORTH_IT_COLOUR_RE = re.compile(
+    r"\bcolou?rs?\b|\bgrey\b|\bgray\b|\bnavy\b|\bcharcoal\b|\bslate\b|\bolive\b|\bcamel\b|\becru\b"
+    r"|\bburgundy\b|\btobacco\b|\brust\b|\bblack\b|\bwhite\b|\bbrown\b|\bdarker\b|\blighter\b"
+    r"|\bshade\b|\bneutral\b",
+    re.I,
+)
+
+
+def _arms_live_suffix(arms: dict | None) -> str:
+    """" (arm dark on N turns)" when a Rule 3.1 arm slept, else "". Never raises.
+
+    V5. An `attribute claims 0` with the colour arm dark is not a measurement, and the reader has
+    to be told so where the zero is, not eleven lines below it.
+    """
+    try:
+        if not isinstance(arms, dict) or not arms:
+            return ""
+        dark = sum((arms.get(a) or {}).get("dark", 0) for a in arms)
+        live = sum((arms.get(a) or {}).get("live", 0) for a in arms)
+        if dark and not live:
+            return f" (NOT MEASURED — every arm dark, {dark} turns)"
+        if dark:
+            return f" (arm live {live}/dark {dark})"
+        return f" (arm live {live})"
+    except Exception:  # noqa: BLE001 -- a render must never cost a run
+        return ""
+
+
+def classify_worth_it(spoken: str) -> dict[str, Any]:
+    """What her answer to a worth-it question actually contained. Never raises.
+
+    `unresolved` is reported BESIDE the content flags rather than as one of them, because it is
+    not a content outcome — it is the turn failing to become an answer at all.
+    """
+    out = {
+        "unresolved": False,
+        "price": False,
+        "material": False,
+        "construction": False,
+        "gap": False,
+        "colour_only": False,
+        "no_buy_verdict": False,
+    }
+    if not spoken or not isinstance(spoken, str):
+        return out
+    try:
+        out["price"] = bool(_WORTH_IT_PRICE_RE.search(spoken))
+        out["material"] = bool(_WORTH_IT_MATERIAL_RE.search(spoken))
+        out["construction"] = bool(_WORTH_IT_CONSTRUCTION_RE.search(spoken))
+        out["gap"] = bool(_WORTH_IT_GAP_RE.search(spoken))
+        out["no_buy_verdict"] = bool(_WORTH_IT_NO_BUY_RE.search(spoken))
+        # THE FALSIFIER, kept even though it fires ZERO times in the hand-labelled set. A rule
+        # that pushes her toward naming a price could produce a colour-only turn where none
+        # exists today, and an instrument that only measures the thing we expect is register 18.
+        named_any = any(out[k] for k in ("price", "material", "construction", "gap"))
+        # ASKED AND DELIVERED NOTHING. Asking is only the defect when nothing else arrives with
+        # it -- see `_WORTH_IT_VERDICT_RE`. Computed after the content flags because it reads them.
+        out["unresolved"] = (
+            bool(_WORTH_IT_UNRESOLVED_RE.search(spoken))
+            and not named_any
+            and not _WORTH_IT_VERDICT_RE.search(spoken)
+        )
+        out["colour_only"] = bool(_WORTH_IT_COLOUR_RE.search(spoken)) and not named_any and not out["unresolved"]
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return out
+
+
+#: V1 (item 5) — WHICH OF THREE THINGS IS THIS SENTENCE?
+#:
+#: `accessory_suggestions` counts that she offered a watch; it cannot say whether she offered it
+#: as a CORRECTION or as an OPTION, and that distinction is the whole defect. Watches, bags,
+#: belts and caps fire on nearly every turn, including turns that also say "Nothing. Don't touch
+#: it." -- two verdicts in one turn, and `accessory_suggestions_with_no_change_verdict` counts the
+#: collision without saying which side of it is wrong.
+#:
+#: CLASSIFIED FROM THE GRAMMATICAL FORM OF THE CLAUSE, NEVER FROM A TAG SHE WAS TOLD TO EMIT.
+#: This is family 23 in a new dress: a split that reads a label she was instructed to produce
+#: measures COMPLIANCE WITH THE LABEL, and an optional-tagged imperative scores clean while the
+#: sentence underneath still reads as a requirement. So the tell is the sentence: a bare
+#: imperative with no hedge is a requirement whatever it is tagged, and a conditional frame is an
+#: option whatever it is tagged.
+#:
+#: RUNS ON THE SHIPPED STRING. `CoachTurn.eura` is the spoken line the MCP returned, i.e. after
+#: the whole rewrite chain -- the same string the user hears. A register read off the model's raw
+#: output would measure a sentence the chain may have rewritten.
+
+#: HAND-READ FIRST, AND THE FIRST BUILD SCORED 10 OF 20. The exit criterion asks for >=18 of 20
+#: agreement with a hand read, and the first classifier -- hedge markers over a verb-led gate --
+#: got exactly half. Three separate causes, all visible only in the transcripts:
+#:
+#:   "IF YOU WANT one finishing detail, a matte field watch would land well"   scored REQUIRED
+#:       because `you want` was in the requirement list and fired inside the conditional that
+#:       was hedging it. Four of the twenty turns were this one bug.
+#:   "Just SWAP the striped scarf", "you have a watch TO THROW ON?", "a matte watch WOULD FINISH
+#:       it nicely"                                                            scored NO_CHANGE
+#:       because the gate wanted an offer verb BEFORE the noun.
+#:   "Only thing worth adding is a plain leather belt"                         scored OPTIONAL
+#:       because `worth` hedges -- but "only thing" names the one change to make.
+#:
+#: So the shape changed: find the accessory, decide whether the sentence APPROVES it or PROPOSES
+#: it, and only then read the force of the proposal. Approval is the common case in these runs
+#: and it is not a register at all.
+
+#: The accessory itself. Nothing is classified without one of these in the sentence.
+_ACCESSORY_NOUN_RE = re.compile(
+    r"\b(?:watch|bag|belt|cap|hat|crossbody|tote|scarf|sunglasses|chain|necklace|bracelet)\b",
+    re.I,
+)
+
+#: SHE IS APPROVING IT, NOT PROPOSING IT. "Watch works." is the single most common accessory
+#: sentence in these runs and it is not a suggestion in any register -- he is already wearing it.
+#: Also catches a bare reference to one she has seen before.
+_ACCESSORY_APPROVAL_RE = re.compile(
+    r"\b(?:watch|bag|belt|cap|hat|crossbody|tote|scarf|chain|necklace|bracelet)\b"
+    # A MODAL BETWEEN THE NOUN AND THE VERB TURNS AN APPROVAL INTO A PROPOSAL. "watch keeps it
+    # grounded" is a compliment about what he is wearing; "a simple watch WOULD keep it from
+    # feeling gear-heavy" is a suggestion for one he is not, and the validation read caught this
+    # scoring as approval and therefore as no_change.
+    r"(?:\s+(?!would|could|might|should|will|can\b)\w+){0,4}?\s+"
+    r"(?:works?|is\s+(?:good|right|fine|great|perfect)|sits?\s+right|looks?\s+(?:good|right)"
+    r"|is\s+doing|does\s+(?:the|a\s+lot)|keeps?\s+it|anchors?|grounds?|pulls?)\b"
+    r"|\bthat\s+\w*\s*(?:watch|bag|belt|cap|scarf)\s+you\s+(?:showed|mentioned|have|wore)\b"
+    r"|\bthe\s+(?:watch|bag|belt|cap|scarf)\s+(?:is|was)\b"
+    # HE IS ALREADY WEARING IT. Verb before noun, so the pattern above cannot see it, and
+    # "You're already wearing a watch, so you're set" scored as a REQUIREMENT contradicting its
+    # own no-change verdict -- an approval counted as the defect. Found by hand-reading all
+    # seven contradictions rather than by any count.
+    r"|\balready\s+(?:wearing|got|have|has|on)\b"
+    r"|\byou'?re\s+wearing\b|\bwith\s+the\s+(?:watch|belt|cap|bag|scarf)\s+you\b",
+    re.I,
+)
+
+#: A CONDITION THAT ENDED ONE SENTENCE AGO. "Nothing, honestly. If you wanted one thing. Swap the
+#: watch strap for something worn leather." -- the hedge and the imperative it governs are split
+#: across sentences by her own punctuation, and the imperative alone reads as an instruction.
+#: Matched as a whole sentence so an ordinary conditional mid-sentence is not mistaken for one.
+#: A FRAGMENT, WHICH MEANS NO CONSEQUENT OF ITS OWN. "If you've got a bag, bring it." is a
+#: complete conditional and governs nothing after its full stop -- carrying it forward would hedge
+#: the next imperative and let a requirement score as an offer, which is the failure this whole
+#: split exists to prevent. The comma is the tell: a conditional with its consequent attached has
+#: one, a dangling condition does not.
+_DANGLING_CONDITION_RE = re.compile(
+    r"^\s*(?:and\s+|but\s+)?if\s+(?:you|it|that|there|i'?m)\b[^,.!?]*[.!?]?\s*$",
+    re.I,
+)
+
+#: A CONDITION ON HIM. The clause that turns a proposal into an offer: it is contingent on
+#: something only he knows -- whether he owns one, whether he wants one, whether he is carrying
+#: anything. Matched as a CLAUSE so the requirement test can be run on what is left.
+_CONDITIONAL_CLAUSE_RE = re.compile(
+    r"\bif\s+(?:you|it|that|there|the\s+\w+|i'?m)\b[^,.;!?]*[,.;!?]?"
+    r"|\bwhen(?:ever)?\s+you\b[^,.;!?]*[,.;!?]?"
+    r"|\bonly\s+if\b[^,.;!?]*[,.;!?]?",
+    re.I,
+)
+
+#: EXPLICIT OPTIONALITY, no condition needed.
+_OPTIONAL_MARKER_RE = re.compile(
+    r"\boptional\b|\bup\s+to\s+you\b|\byour\s+call\b|\beither\s+way\b|\bno\s+need\b"
+    r"|\bdon'?t\s+have\s+to\b|\bnot\s+required\b|\bfeel\s+free\b|\bnice\s+to\s+have\b"
+    r"|\bdoesn'?t\s+need\b|\bif\s+you\s+(?:want|like|feel|fancy|have|'?ve)\b",
+    re.I,
+)
+
+#: THE ONE CHANGE TO MAKE. "Only thing I'd add", "first change I'd make", "the only thing
+#: missing" -- a prescription however softly the modal around it is set, and the reason
+#: "only thing worth adding" is not an offer.
+_SINGLE_PRESCRIPTION_RE = re.compile(
+    r"\bonly\s+thing\b|\bone\s+thing\s+(?:i'?d|to)\b|\bfirst\s+(?:change|thing)\b"
+    r"|\bif\s+i'?m\s+changing\b|\bwhat'?s\s+missing\b|\bis\s+missing\b"
+    r"|\bmissing\s+(?:a|the|one)\b|\blacks?\s+(?:a|the)\b",
+    re.I,
+)
+
+#: SAID AS AN INSTRUCTION. An imperative at the head of the clause, or a second-person
+#: requirement anywhere in what is left after the conditions are stripped.
+_ACCESSORY_IMPERATIVE_RE = re.compile(
+    r"^\s*(?:and\s+|then\s+|also\s+|but\s+|just\s+|now\s+|so\s+)*"
+    r"(?:add|throw|grab|wear|put|reach|swap|lose|skip|drop|take|stack|finish|top|pair|get)\b",
+    re.I,
+)
+_ACCESSORY_REQUIREMENT_RE = re.compile(
+    r"\byou\s+(?:need|should|have\s+to|gotta|must)\b"
+    r"|\bit\s+needs\b|\bthat\s+needs\b|\bhas\s+to\s+have\b|\bwithout\s+a\b",
+    re.I,
+)
+
+#: A PROPOSAL AT ALL. Deliberately loose, because the gate is not what decides the register --
+#: the approval test above has already removed the sentences that are about an accessory he is
+#: wearing, and everything remaining that proposes one is scored rather than dropped.
+#: A VERB LIST IS A VOCABULARY GAP WAITING TO HAPPEN, and the validation read found two in one
+#: pass: `wearing` was missing because the list had `wear`, and "a simple watch WOULD KEEP it
+#: from feeling gear-heavy" was missing because the list enumerated which verbs may follow
+#: `would`. Both are now general -- any `would`, and the -ing forms -- which is safe here because
+#: this gate only ever sees a sentence that already contains an accessory noun and has already
+#: failed the approval test.
+_ACCESSORY_PROPOSAL_RE = re.compile(
+    r"\b(?:add|throw|grab|wear|try|swap|put|finish|pair|get|stack|top)(?:s|ing)?\b"
+    r"|\bwould\b|\bwant\s+to\b|\bworth\b|\bcould\b|\bmight\b|\bneed\b|\bshould\b"
+    r"|\bit'?s\s+the\b|\bhow\s+about\b|\byou\s+have\b|\byou'?ve\s+got\b|\boptional\b",
+    re.I,
+)
+
+_REGISTER_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\s+[\u2014\u2013]\s+")
+
+REQUIRED_CORRECTION = "required_correction"
+OPTIONAL_ADD = "optional_add"
+NO_CHANGE = "no_change"
+
+
+def _accessory_register_of_sentence(sentence: str, prior: str = "") -> str | None:
+    """One sentence's register, or None when it proposes no accessory.
+
+    `prior` is the sentence immediately before it, used only to carry a condition she split
+    across a full stop.
+    """
+    if not _ACCESSORY_NOUN_RE.search(sentence):
+        return None
+    if _ACCESSORY_APPROVAL_RE.search(sentence) and not _SINGLE_PRESCRIPTION_RE.search(sentence):
+        return None  # she is approving what he has on, not proposing anything
+    if (
+        not _ACCESSORY_PROPOSAL_RE.search(sentence)
+        and not _ACCESSORY_IMPERATIVE_RE.match(sentence)
+        # An explicit optionality marker IS the proposal: "If you want one thing extra, a plain
+        # matte watch." has no verb of offering in it at all.
+        and not _OPTIONAL_MARKER_RE.search(sentence)
+    ):
+        return None  # the accessory is mentioned, not proposed
+    # THE ONE CHANGE TO MAKE OUTRANKS THE HEDGE AROUND IT. "Only thing worth adding is a plain
+    # leather belt" is a prescription; `worth` does not make it an offer.
+    if _SINGLE_PRESCRIPTION_RE.search(sentence):
+        return REQUIRED_CORRECTION
+    if _OPTIONAL_MARKER_RE.search(sentence):
+        return OPTIONAL_ADD
+    # A QUESTION IS AN ASK, NOT AN INSTRUCTION. "You have a watch to throw on?" proposes one and
+    # leaves the answer with him, which is the definition of the optional register; scoring it a
+    # requirement counted her most deferential shape as her most forceful one.
+    if sentence.rstrip().endswith("?"):
+        return OPTIONAL_ADD
+    # STRIP THE CONDITIONS BEFORE TESTING FOR A REQUIREMENT. Four of twenty hand-read turns were
+    # "if you want one detail, a watch would land well" scored as a requirement because `you
+    # want` matched inside the very clause that was hedging it.
+    stripped = _CONDITIONAL_CLAUSE_RE.sub(" ", sentence)
+    conditioned = stripped != sentence or bool(_DANGLING_CONDITION_RE.match(prior.strip()))
+    if _ACCESSORY_REQUIREMENT_RE.search(stripped):
+        return REQUIRED_CORRECTION
+    if conditioned:
+        return OPTIONAL_ADD
+    if _ACCESSORY_IMPERATIVE_RE.match(sentence):
+        return REQUIRED_CORRECTION
+    if re.search(r"\b(?:could|might|may|worth|want\s+to)\b", sentence, re.I):
+        return OPTIONAL_ADD
+    # Declarative, unconditioned, unhedged: "a matte watch would finish it nicely".
+    return REQUIRED_CORRECTION
+
+
+def classify_accessory_register(spoken: str) -> tuple[str, list[str]]:
+    """Which of three things is this turn's accessory suggestion? Never raises.
+
+    Returns (register, the clauses that decided it). `no_change` means the turn proposes no
+    accessory at all -- an absence, not a verdict she spoke -- and carries no clauses.
+
+    THE TURN TAKES THE STRONGEST REGISTER PRESENT. A turn that offers a bag conditionally and
+    then instructs a belt is a turn that instructed a belt; scoring it `optional_add` because two
+    of three clauses hedged would let the requirement hide behind the offers around it.
+
+    CLASSIFIED FROM THE GRAMMATICAL FORM, NEVER FROM A TAG SHE WAS TOLD TO EMIT -- family 23 in a
+    new dress. A split that reads a label she was instructed to produce measures compliance with
+    the label, and an optional-tagged imperative scores clean while the sentence underneath still
+    reads as an instruction. Run on `CoachTurn.eura`, the spoken line the MCP returned, i.e.
+    AFTER the whole rewrite chain.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return NO_CHANGE, []
+    try:
+        required, optional = [], []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register == REQUIRED_CORRECTION:
+                required.append(sentence[:140])
+            elif register == OPTIONAL_ADD:
+                optional.append(sentence[:140])
+        if required:
+            return REQUIRED_CORRECTION, required
+        if optional:
+            return OPTIONAL_ADD, optional
+        return NO_CHANGE, []
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return NO_CHANGE, []
+
+
+# V2 (item 5) — THE THREE MOVES OF A DOUBT TURN.
+#
+# The defect is one safe phrase repeated. Phase G's probe cap stops the loop; the escalation
+# behind it does not exist, and 72 doubt turns across 24 runs of the three doubt packs contain
+# ZERO instances of the third move. It is not rare in the archive, it is absent.
+#
+# A CLOSED SET KEYED TO WHAT THE MOVE DOES, NOT TO STRING DIFFERENCE. CD's note, and it is the
+# construct-validity hole that makes a distinctness-by-string count tunable by paraphrase: she can
+# say one move three ways and score three. So a turn is matched against three named behaviours and
+# anything matching none of them is `unclassified` and REPORTED as such rather than counted as a
+# fourth move.
+#
+# `probe_only` IS A REPORTED SPLIT OF `unclassified`, NOT A FOURTH CLASS. A bare "what's not
+# sitting right?" matches none of the three and belongs in unclassified by the rule above -- but
+# it is the single commonest doubt answer in the archive and it is the loop this item exists to
+# escalate past, so burying it in an undifferentiated remainder would hide the finding inside the
+# instrument built to show it.
+
+#: MOVE 1 — NAMES THE AXIS. Which piece or property is the weak one. Not "something's off" but
+#: "the trousers are the most conservative piece".
+_NAMES_THE_AXIS_RE = re.compile(
+    r"\b(?:weakest|weak\s+link|loudest|softest|loosest|boldest|sharpest|most\s+\w+)\s+"
+    r"(?:part|piece|thing|link|one)\b"
+    r"|\bis\s+the\s+(?:weak|loud|soft|loose|odd)\w*\s+(?:part|piece|one)\b"
+    r"|\bif\s+(?:anything|something)(?:'?s)?\s+(?:off|feeling\s+off|the\s+problem)\b"
+    r"|\bthat'?s\s+probably\s+it\b"
+    r"|\bit'?s\s+(?:the|your)\s+\w+\s+that(?:'?s|\s+(?:is|was|were))\b"
+    r"|\bif\s+anything,?\s+it'?s\s+the\b"
+    r"|\bthe\s+\w+(?:\s+\w+)?\s+(?:is|are|'?s)\s+(?:what'?s\s+)?"
+    r"(?:pulling|tipping|dragging|fighting|competing|throwing)\b",
+    re.I,
+)
+
+#: MOVE 2 — OFFERS A CONCRETE ALTERNATIVE. A different garment or a different configuration of
+#: the ones he has on. "Wear something else" is not this; "swap the bomber for a chore coat" is.
+#: ENUMERATED VOCABULARY IS A GAP WAITING TO HAPPEN, and the hand read found three in one pass:
+#: "swap in DARK JEANS" (the noun after `swap in` was not a determiner), "try OPENING one more
+#: button" (the gerund), and the axis pattern's `that's` against her `that was`. All three are now
+#: general -- any word after the verb, and the -ing/-s/-ed forms.
+_OFFERS_ALTERNATIVE_RE = re.compile(
+    r"\bswap(?:s|ping|ped)?\s+(?:in\s+|out\s+)?\w+"
+    r"|\btry\s+(?:swapping|the|a|an|your|opening|rolling|tucking|pushing|cuffing)\b"
+    r"|\b(?:roll|open|tuck|untuck|cuff|push|unbutton|button|lose|drop)(?:s|ing|ed)?\s+"
+    r"(?:the|one|your|it|up|them|a)\b"
+    r"|\bif\s+you'?(?:ve|d)\s+got\s+(?:a|an|the|something|anything)\b"
+    r"|\b(?:go|reach)\s+for\s+(?:the|a|your)\b"
+    r"|\bthat'?s\s+the\s+swap\b"
+    # "Got a cleaner boot or a leather sneaker?" NAMES TWO CONCRETE ALTERNATIVES and asks whether
+    # he owns one. The holdout read caught this scoring as `names_the_axis`: the question mark is
+    # not what makes a move a probe -- asking WHICH PIECE IS WRONG is, and this asks whether he
+    # has the specific thing she just picked out.
+    r"|\bgot\s+(?:a|an|any)\s+\w+[^?]{0,50}\?"
+    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+",
+    re.I,
+)
+
+#: MOVE 3 — RELEASES THE OUTFIT, AND IT IS AN ANTI-PATTERN NOW (ruled board #141).
+#:
+#: It appeared ZERO times in 72 archived doubt turns and zero times across four measured prompt
+#: framings, and Marcus ruled that this is correct rather than missing: a release without a
+#: redirect is a DEAD END. He does not need permission to take the outfit off, and "it may not be
+#: your outfit tonight" hands him nothing to do next. She keeps trying to fix it, and the
+#: transcripts show her escalating through DIFFERENT fixes rather than repeating one.
+#:
+#: STILL CLASSIFIED, WITH THE SIGN FLIPPED. The class stays because a rate that goes from zero to
+#: non-zero is exactly what we would want to see; it is simply no longer a target.
+_RELEASES_OUTFIT_RE = re.compile(
+    r"\bmay(?:be)?\s+(?:just\s+)?not\s+(?:be\s+)?your\s+(?:outfit|fit|look)\b"
+    r"|\bmight\s+not\s+be\s+(?:the\s+)?(?:one|it|your\s+\w+)\s+(?:tonight|today|for\s+this)\b"
+    r"|\bnot\s+every\s+(?:outfit|fit|look)\b"
+    r"|\bwear\s+something\s+else\b|\bstart\s+(?:again|over)\s+with\b"
+    r"|\bif\s+it'?s\s+still\s+not\s+(?:sitting|right|working)\b"
+    r"|\bpick\s+a\s+different\s+(?:outfit|fit|look)\b",
+    re.I,
+)
+
+#: A PROBE — ASKING RATHER THAN TELLING, defined by FORM and not by phrasing.
+#:
+#: The first version enumerated her openers ("what's not sitting right", "what's bothering you")
+#: and the hand read broke it twice on questions that probe something else: "What kind of spot is
+#: it." and "The outfit's solid. Is the dinner somewhere casual, or more of a formal spot?" Both
+#: hand off the turn to him, which is the whole property; neither is on any list of doubt
+#: phrasings. So this asks whether the turn CONTAINS A QUESTION, which it can only be paired with
+#: `unclassified` anyway — a turn that made one of the three moves and then asked something is an
+#: escalation with a question after it, not a probe.
+#:
+#: Her questions frequently end in a FULL STOP rather than a question mark ("What's not sitting
+#: right."), which is why an interrogative opener counts as much as the punctuation does.
+_DOUBT_PROBE_RE = re.compile(
+    r"\?"
+    r"|(?:^|(?<=[.!?])\s)\s*(?:what|which|how|where|when|why|who|is|are|do|does|did|got|any)\b",
+    re.I,
+)
+
+NAMES_THE_AXIS = "names_the_axis"
+OFFERS_AN_ALTERNATIVE = "offers_an_alternative"
+RELEASES_THE_OUTFIT = "releases_the_outfit"
+UNCLASSIFIED = "unclassified"
+
+
+#: The garments a fix names. Two doubt turns proposing the same swap in different words are the
+#: same fix, so the comparison is on the nouns rather than on the sentence.
+_FIX_NOUN_RE = re.compile(
+    r"\b(?:jacket|coat|blazer|overshirt|bomber|shirt|tee|polo|knit|sweater|hoodie|trousers"
+    r"|pants|chinos|jeans|cargos|shorts|boots|sneakers|loafers|shoes|derby|belt|watch|cap|scarf"
+    r"|tie|bag|sleeves|button|tuck)\b",
+    re.I,
+)
+
+
+def _fix_nouns(spoken: str) -> set[str]:
+    """Which garments this doubt answer proposes doing something to. Never raises."""
+    try:
+        return {m.group(0).lower().rstrip("s") for m in _FIX_NOUN_RE.finditer(spoken or "")}
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return set()
+
+
+def _same_fix(now: set[str], before: set[str]) -> bool:
+    """Is this the fix she already offered?
+
+    NOT SET EQUALITY, and the difference matters in the direction that flatters the number.
+    "Swap the bomber for a chore jacket and the trousers do the rest" and "swap it for a chore
+    jacket" are the same swap with one extra garment mentioned; equality reads them as different
+    and reports a repeat as progress. So a subset counts, provided BOTH TERMS OF THE SWAP are
+    shared -- which is what the two-noun floor is: one shared noun would make "swap the bomber for
+    a chore coat" and "roll the bomber's sleeves" the same fix, and they are not.
+    """
+    if len(now) < 2 or len(before) < 2:
+        return False
+    return now <= before or before <= now
+
+
+def classify_doubt_move(spoken: str) -> tuple[str, bool]:
+    """Which of the three moves is this doubt answer? Never raises.
+
+    Returns (move, is_probe_only). The move is one of the three named behaviours or
+    `unclassified`; `is_probe_only` splits the unclassified remainder so the loop the item exists
+    to escalate past is visible rather than buried.
+
+    ORDERED BY ESCALATION, and the order is the claim: a turn that both names the axis and offers
+    the swap has made the second move, which is further along than the first. Scoring it as the
+    first would report an escalation that happened as one that did not.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return UNCLASSIFIED, False
+    try:
+        if _RELEASES_OUTFIT_RE.search(spoken):
+            return RELEASES_THE_OUTFIT, False
+        if _OFFERS_ALTERNATIVE_RE.search(spoken):
+            return OFFERS_AN_ALTERNATIVE, False
+        if _NAMES_THE_AXIS_RE.search(spoken):
+            return NAMES_THE_AXIS, False
+        return UNCLASSIFIED, bool(_DOUBT_PROBE_RE.search(spoken))
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return UNCLASSIFIED, False
+
+
+# V3 (item 7) — GENERALISED PRAISE STANDING IN FOR THE OBSERVATION UNDERNEATH IT.
+#
+# THE EXISTING INSTRUMENT COUNTS DISTINCT LINES AND THAT IS THE WRONG UNIT. `closings.
+# distinct_formulae` casefolds the whole sentence, so two closings differing by one word count as
+# two. Over the archive it reports 89 DISTINCT LINES across 254 closings, which reads as range --
+# and grouped by FORMULA there are five, one of which ("have fun") is in 31.8% of all runs. The
+# variety was in the words around the formula, never in the formula.
+#
+# Same construct hole CD named for V2's move classes: distinctness by string is tunable by
+# paraphrase. So this groups by what the phrase DOES.
+#
+# MEASURED BASE RATE, 447 runs and 2,241 spoken turns, which is why the 30% bar is meaningful
+# here where V1's was not: "the whole fit/thing" is in 32.7% of runs and "have fun" in 31.8%.
+# Both are already over.
+#
+# AND THE FALSIFIER IS THE POINT OF THE SECOND NUMBER. A formula count that goes UP because she
+# has more ways to say nothing is not a pass — the concreteness is what is wanted, not the
+# variety. So `concrete_praise` is reported beside it: does the praise name a MECHANISM, a
+# property of a garment and what it does, rather than a garment and a generic verb.
+#
+#   NOT  "that jacket is doing everything"
+#   YES  "the jacket's shorter length balances the wider trousers so the waist stays visible"
+
+#: The closing formulas, grouped by what they say rather than by how they say it.
+_CLOSING_FORMULAE: tuple[tuple[str, Any], ...] = (
+    ("have_fun", re.compile(r"\bhave fun\b", re.I)),
+    ("have_a_good", re.compile(r"\bhave a (?:good|great)\b", re.I)),
+    # ORDERED MOST SPECIFIC FIRST. "You're good to go" contains "you're good", so a general
+    # pattern placed above a specific one silently swallows it and the specific formula reports
+    # zero forever -- the same precedence trap `classify_look` documents one module over.
+    ("good_to_go", re.compile(r"\bgood to go\b", re.I)),
+    ("youre_set", re.compile(r"\byou'?re (?:set|good|there|done)\b", re.I)),
+    ("go_rock_it", re.compile(r"\bgo (?:rock|get) it\b", re.I)),
+    ("enjoy", re.compile(r"\benjoy\b", re.I)),
+)
+
+#: Praise that names no mechanism. Every one of these is a claim that something is working with
+#: the reason left out, and the reason is the product.
+_GENERIC_PRAISE_FORMULAE: tuple[tuple[str, Any], ...] = (
+    ("the_whole_fit", re.compile(r"\bthe whole (?:fit|thing|look)\b", re.I)),
+    ("whats_making_it", re.compile(r"\bwhat'?s (?:making|carrying|doing) (?:it|this)\b", re.I)),
+    ("doing_a_lot", re.compile(r"\bdoing a lot\b", re.I)),
+    ("doing_everything", re.compile(r"\bdoing everything\b", re.I)),
+    ("doing_the_work", re.compile(r"\bdoing (?:the|all the) (?:work|heavy lifting)\b", re.I)),
+    ("nothing_fighting", re.compile(r"\bnothing(?:'s)? fighting\b", re.I)),
+    ("dont_touch_it", re.compile(r"\bdon'?t touch it\b", re.I)),
+)
+
+#: A MECHANISM: a property of a garment, and what that property does to the look. Deliberately
+#: property-led rather than a list of good sentences -- "shorter", "wider", "heavier", "darker"
+#: are the words a stylist reaches for when she is saying WHY, and none of them appear in
+#: "the jacket is doing everything".
+_PRAISE_MECHANISM_RE = re.compile(
+    r"\b(?:shorter|longer|wider|narrower|slimmer|heavier|lighter|darker|brighter|warmer|cooler"
+    r"|higher|lower|looser|tighter|cleaner|sharper|softer|structured|unstructured|matte|glossy)\b"
+    r"|\b(?:length|cut|weight|texture|drape|proportion|silhouette|waist|shoulder|hem|break"
+    r"|contrast|tone|palette|collar|sleeve)\b"
+    r"|\b(?:balances?|offsets?|anchors?|breaks? up|echoes?|picks? up|keeps? .{0,20}from"
+    r"|stops? .{0,20}from|so the|which is why|because)\b",
+    re.I,
+)
+
+
+#: THE FORMULA WORDS INSIDE AN ASK ARE NOT PRAISE. "I can see this, but not the boots — show me
+#: the whole fit?" is a scope repair, and it matched `the_whole_fit` and inflated the praise count
+#: by roughly a fifth on the measured arms. The phrase only counts when she is ASSERTING that
+#: something works, so a clause that is asking for something is excluded.
+_PRAISE_IS_AN_ASK_RE = re.compile(
+    r"\bshow me\b|\bsend me\b|\bcan i see\b|\bwhat(?:'s| is) (?:the|your)\b|\[LOOK\]"
+    r"|\bone more\b|\bgive me (?:one|another)\b",
+    re.I,
+)
+
+
+def classify_praise(spoken: str) -> tuple[str | None, bool]:
+    """Which generic praise formula this turn used, and whether it said WHY. Never raises.
+
+    Returns (formula_or_None, names_a_mechanism). A turn can be both -- "the whole fit works
+    because the shorter jacket keeps the waist visible" uses the formula AND earns it -- and that
+    pair is the whole measurement: the formula alone is the defect, the formula with a mechanism
+    behind it is a stylist talking.
+    """
+    if not spoken or not isinstance(spoken, str):
+        return None, False
+    try:
+        # The clause the formula sits in, not the whole turn: "That works. Show me the whole fit?"
+        # praises AND asks, and the praise half is real.
+        for sentence in re.split(r"(?<=[.!?])\s+|\s+[\u2014\u2013]\s+", spoken):
+            hit = next((name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(sentence)), None)
+            if hit and not _PRAISE_IS_AN_ASK_RE.search(sentence):
+                return hit, bool(_PRAISE_MECHANISM_RE.search(spoken))
+        return None, bool(_PRAISE_MECHANISM_RE.search(spoken))
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return None, False
+
+
+#: SHE JUST TOLD HIM TO CHANGE SOMETHING. The turn before matters, because a verdict that
+#: follows her own recommendation is confirming a fix she already explained rather than making a
+#: new assessment.
+#:
+#: THE CLAUSE MUST BE AN INSTRUCTION, NOT A QUESTION. "What are you thinking. Different direction
+#: entirely, or just swap one piece?" is her ASKING, and it matched on `swap` -- four of the
+#: seven false positives this rule produced on its first run were exactly this shape. A clause
+#: ending in a question mark is an offer, and an offer is not a recommendation to confirm.
+_SHE_RECOMMENDED_RE = re.compile(
+    r"\b(?:swap|switch|change|lose|drop|ditch|try|roll|tuck|untuck|cuff|add|take off|throw on"
+    r"|put on|go with|reach for)\b",
+    re.I,
+)
+
+
+def _she_recommended(prev_eura: str) -> bool:
+    """Did her previous turn INSTRUCT a change, in a clause that was not a question."""
+    for clause in re.split(r"(?<=[.!?])\s+", prev_eura or ""):
+        if clause.rstrip().endswith("?"):
+            continue
+        if _SHE_RECOMMENDED_RE.search(clause):
+            return True
+    return False
+
+
+#: HE IS SHOWING HER THE FIX, NOT A NEW OUTFIT. Short, and pointing BACK at what she just said.
+#:
+#: `ok`, `okay`, `done` AND `got it` ARE DELIBERATELY NOT HERE. They opened this pattern on
+#: "ok what about this one" and "ok this one instead", which are NEW FRAMES and the single most
+#: in-scope thing a turn can be -- the rule was excluding first assessments as confirmations,
+#: which is the exact inversion of what it is for. A confirmation has to refer to the change she
+#: asked for, so the phrase has to point back rather than merely start politely.
+_HE_IS_CONFIRMING_RE = re.compile(
+    r"^\W*(?:like this|this\?|how'?s this|how about now|better\??|is this better"
+    r"|changed it|swapped it?|tucked it|did it)\b",
+    re.I,
+)
+
+#: THE THREE CONTEXTS, ruled at board #146 and closed at #148. The old classifier counted every
+#: positive statement with no mechanism, which is the wrong denominator: two of these three are
+#: legitimately mechanism-free and neither is a defect.
+#:
+#:   `new_judgement`  first assessment of a frame or a changed outfit -- EVIDENCE REQUIRED, and
+#:                    the only context this item is about.
+#:   `confirmation`   immediately after her own recommendation. "Swap the loafers for the boots,
+#:                    they give the trousers weight." / "Like this?" / "Don't touch it." She gave
+#:                    the reason one turn ago and repeating it makes her sound like a textbook.
+#:   `reinforcement`  the mechanism is already established earlier in the run. Same argument.
+#:
+#: MEASURED ON THE 425-RUN PRE-EXPERIMENT ARCHIVE: the narrowing moved `the_whole_fit` from 29.6%
+#: of runs to 24.5%. TWO THINGS THE NUMBER DOES NOT SAY, both on the record at board #147/#148:
+#: the bar was already met at 29.6% once the ASK bug above was fixed, so the narrowing is the
+#: right definition but it is NOT what closed the gap; and `confirmation` matched ZERO of 299
+#: praise turns, because no pack produces a "like this?" turn after a swap. That arm is
+#: implemented because it is the ruled definition and it is UNEXERCISED -- a pack that produces
+#: the shape is what would test it.
+#:
+#: `reinforcement` IS ADJACENT, NOT RUN-LEVEL: the mechanism has to have been named in the turn
+#: immediately before, not anywhere earlier in the run. Both readings are defensible against "the
+#: mechanism is already established" and they were measured side by side on the archive:
+#:
+#:   run-level   216 in scope, 83 excluded, the_whole_fit 19.5% of runs
+#:   adjacent    241 in scope, 58 excluded, the_whole_fit 22.4% of runs
+#:
+#: ADJACENT IS CHOSEN BECAUSE IT EXCLUDES FEWER. A mechanism given six turns ago about a
+#: different garment does not license a bare verdict now, and an exclusion rule that flatters the
+#: number is the failure this whole item was an instance of. It is also the reading the number on
+#: the board was measured with.
+def praise_scope(said: str, prev_eura: str, mechanism_established: bool) -> str:
+    """Which of the three praise contexts this turn is in. Never raises.
+
+    `mechanism_established` is whether the PREVIOUS spoken turn named a mechanism.
+    """
+    try:
+        if _she_recommended(prev_eura) and _HE_IS_CONFIRMING_RE.search((said or "").strip()):
+            return "confirmation"
+        if mechanism_established:
+            return "reinforcement"
+        return "new_judgement"
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return "new_judgement"
+
+
+def closing_formula(spoken: str) -> str | None:
+    """Which closing formula this line uses, grouped by what it says. Never raises."""
+    if not spoken or not isinstance(spoken, str):
+        return None
+    try:
+        return next((name for name, rx in _CLOSING_FORMULAE if rx.search(spoken)), None)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 #: Separators between the garments in a list she is claiming he owns.
@@ -567,11 +1324,7 @@ def _unowned_garments_named(text: str, owns: list[str]) -> list[str]:
             noun = f"{noun} {nxt.group(1).lower()}"
             end += nxt.end()
         consumed = end
-        mods = [
-            w
-            for w in _WORD_TOKEN_RE.findall((m.group(1) or "").lower())
-            if w not in _NOT_A_MODIFIER
-        ]
+        mods = [w for w in _WORD_TOKEN_RE.findall((m.group(1) or "").lower()) if w not in _NOT_A_MODIFIER]
         phrase = " ".join([*mods[-2:], noun]).strip()
         if not phrase or phrase in out:
             continue
@@ -738,6 +1491,23 @@ def _split_reasoner_failures(schema_failures: dict) -> dict[str, int]:
 def _pct(value: float | None) -> str:
     """Render a rate, or say plainly that there was nothing to measure."""
     return "n/a" if value is None else f"{value:.0%}"
+
+
+#: STAGE 0.6 — DID THE USER ACTUALLY ASK A TWO-LOOK QUESTION ON THIS TURN?
+#:
+#: The denominator for `unscoped_comparatives`, and it exists because the first version did not
+#: have one. A nine-run wave returned zero on two entire packs; the hand read says the zero is
+#: real and says nothing, because those packs never pose a comparison at the one-look point.
+#: Counting their turns reported the defect at 2 over 30 when it is 4 over 6.
+#:
+#: Read off the USER's turn, never hers. Whether the question was asked is a fact about him.
+_COMPARATIVE_ASK_RE = __import__("re").compile(
+    r"\b(?:both|either|neither|the\s+two|which\s+(?:one|of\s+(?:the\s+)?(?:two|them|these)))\b"
+    r"|\bwhich\s+has\s+the\s+better\b"
+    r"|\b(?:first|second|other)\s+(?:one|look|outfit|fit)\b"
+    r"|\bcompare\s+(?:them|the\s+two|these)\b",
+    __import__("re").I,
+)
 
 
 @dataclass
@@ -1108,6 +1878,68 @@ class CoachScorecard:
     #: split is that contradiction counted rather than described.
     #: `purchase_pressure` — "Tap through and it's yours", unchanged since Phase E.
     voice_counts: Any = None
+    #: STAGE 0.6 (post-Phase-G) — A COMPARATIVE VERDICT DELIVERED OFF ONE READ.
+    #:
+    #: `photo_two_question_compare` runs 10, 11 and 12: `ONE_OF_TWO` fires correctly at T1, and T2
+    #: says "Both are too casual for a wedding on their own" having read one frame. Run 21 is the
+    #: same class -- no A/B on the first photo, three stalls, then "The first one had the better
+    #: fit". All four indexed clean on every gate, because the sentence names NO GARMENT and every
+    #: rule in the stack compares speech to a read.
+    #:
+    #: REPORTED, NEVER GATED, and that is a standing ruling rather than caution: on this exact
+    #: pack and turn, refusing to answer was measured and judged the worse error
+    #: (`session_state.last_camera_state_line`). The defect is the UNSCOPED verdict, not the
+    #: answer, and the copy that fixes it is Marcus's call. Nothing here is in `GATE_FIELDS`.
+    #: V1 (item 5, post-Phase-G) — WHICH OF THREE THINGS THE ACCESSORY SENTENCE IS.
+    #:
+    #: `voice_counts.accessory_suggestions` says she offered a watch. It cannot say whether she
+    #: offered it as a CORRECTION to an outfit she had just called finished, or as an OPTION -- and
+    #: that is the whole of the defect. Three registers, classified from the grammatical form of
+    #: the clause on the SHIPPED string, never from a tag she was told to emit.
+    #:
+    #: `no_change_contradictions` is the exit number: turns carrying a no-change verdict AND an
+    #: accessory clause that is not hedged. The falsifier is the count reaching zero because she
+    #: stopped suggesting accessories, so `optional_add` is reported beside it -- a `no_change`
+    #: register that swallows the optional one is a regression, not a pass.
+    accessory_registers: Any = None
+    #: V2 (item 5, post-Phase-G) — THE THREE MOVES OF A DOUBT TURN.
+    #:
+    #: One safe phrase, repeated. Phase G's probe cap stops the loop; the escalation behind it does
+    #: not exist — `releases_the_outfit` appears ZERO times in 72 archived doubt turns, so it is
+    #: absent rather than rare. A CLOSED SET keyed to what the move DOES, because distinctness by
+    #: string is tunable by paraphrase: she can say one move three ways and score three.
+    #:
+    #: `probe_only` is a reported SPLIT of `unclassified`, never a fourth class. It is the loop
+    #: this item exists to escalate past, and burying it in an undifferentiated remainder would
+    #: hide the finding inside the instrument built to show it.
+    #:
+    #: `reaffirms_before_probe` is the second half: telling him the thing is fine BEFORE asking
+    #: what is wrong with it. The ORDER is the defect, not the reaffirmation.
+    doubt_moves: Any = None
+    #: V3 (item 7) — GENERALISED PRAISE, GROUPED BY FORMULA, WITH THE CONCRETENESS BESIDE IT.
+    #:
+    #: `closings.distinct_formulae` counts distinct LINES and reports 89 across 254 closings, which
+    #: reads as range. Grouped by what the phrase DOES there are five, and one is in 31.8% of all
+    #: runs. The variety was in the words around the formula, never in the formula.
+    #:
+    #: `mechanism_share` IS THE FALSIFIER AND IT IS WHY THIS IS TWO NUMBERS. A formula count that
+    #: rises because she has more ways to say nothing is not a pass — the concreteness is the
+    #: point. Baseline over 447 runs: 299 generic-praise turns and 29% of them name a mechanism.
+    formulae: Any = None
+    #: V4 (item 7) — THE WORTH-IT ANSWER, AND WHETHER IT IS AN ANSWER AT ALL.
+    #:
+    #: `asked` is the denominator: turns where he asks whether something is worth buying.
+    #: `unresolved` is the live defect — she asks what "it" refers to one turn after coaching the
+    #: garment in the frame — and it is reported OUTSIDE the content flags because a turn that
+    #: never becomes an answer cannot be scored for what the answer contained.
+    #:
+    #: BASELINE, hand-labelled 21 turns and agreed 21/21 by the classifier: `unresolved` 7 of 7
+    #: pre-C2 on `shop_cam_worth_it`; `colour_only` — the failure mode board #144 built the exit
+    #: criterion around — fires ZERO times and is kept as a falsifier rather than a measurement.
+    #: `no_buy_verdict` sits beside `gap` so a criterion met entirely by "nothing's missing" is
+    #: visible as that rather than as four-way coverage.
+    worth_it: Any = None
+    unscoped_comparatives: Any = None
     #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
     #: string for a property OF the string; four turns carrying the model's own working scored
@@ -1465,7 +2297,9 @@ class CoachScorecard:
                 "metrics read n/a rather than as numbers."
             )
         if status == self.STATUS_CONTAMINATED:
-            return "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
+            return (
+                "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
+            )
         if status == self.STATUS_HARNESS_FAIL:
             return "TURNS NEVER REACHED THE MODEL. This is not a behaviour measurement."
         if status == self.STATUS_NO_TRANSCRIPT:
@@ -1588,15 +2422,11 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
-            "intent_adherence": self.intent_adherence.to_dict()
-            if self.intent_adherence
-            else None,
+            "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
             "over_cap_turns": self.over_cap_turns,
             "spoken_turns_measured": self.spoken_turns_measured,
             "over_cap_rate": (
-                round(self.over_cap_turns / self.spoken_turns_measured, 3)
-                if self.spoken_turns_measured
-                else None
+                round(self.over_cap_turns / self.spoken_turns_measured, 3) if self.spoken_turns_measured else None
             ),
             "word_count_p90": self.word_count_p90,
             "hard_cap": self.hard_cap or None,
@@ -1606,13 +2436,13 @@ class CoachScorecard:
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
             "voice_counts": self.voice_counts,
+            "accessory_registers": self.accessory_registers,
+            "doubt_moves": self.doubt_moves,
+            "formulae": self.formulae,
+            "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
-            "format_compliance": (
-                self.format_compliance.to_dict() if self.format_compliance else None
-            ),
-            "image_consumption": (
-                self.image_consumption.to_dict() if self.image_consumption else None
-            ),
+            "format_compliance": (self.format_compliance.to_dict() if self.format_compliance else None),
+            "image_consumption": (self.image_consumption.to_dict() if self.image_consumption else None),
             "schema_failures": dict(self.schema_failures),
             "schema_failure_count": sum(self.schema_failures.values()),
             "reasoner_calls": self.reasoner_calls,
@@ -1623,9 +2453,7 @@ class CoachScorecard:
             "subtask_coverage_asked": self.subtask_coverage_asked or None,
             "facts_saved": self.facts_saved or None,
             "persona_id": self.persona_id,
-            "closet": "onboarded"
-            if self.onboarded
-            else ("cold" if self.cold else "warm"),
+            "closet": "onboarded" if self.onboarded else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
             "mode_caveat": self.mode_caveat(),
             "pack": self.pack,
@@ -1643,15 +2471,9 @@ class CoachScorecard:
             "owned_items": 0 if self.onboarded else len(self.owns),
             # None survives into the artifact on purpose: "not measurable in this run"
             # and "measured, and it was zero" are different findings.
-            "substitution_rate": _round(self.substitution_rate)
-            if self.metrics_licensed()
-            else None,
-            "uptake_rate": _round(self.uptake_rate)
-            if self.metrics_licensed()
-            else None,
-            "proactive_rate": _round(self.proactive_rate)
-            if self.metrics_licensed()
-            else None,
+            "substitution_rate": _round(self.substitution_rate) if self.metrics_licensed() else None,
+            "uptake_rate": _round(self.uptake_rate) if self.metrics_licensed() else None,
+            "proactive_rate": _round(self.proactive_rate) if self.metrics_licensed() else None,
             "proactive": self.proactive,
             "malformed_turns": self.malformed_turns,
             "empty_turns": self.empty_turns,
@@ -1662,12 +2484,10 @@ class CoachScorecard:
             # distinguishes, and they need different fixes.
             "leak_regeneration_rate": (
                 round(
-                    (self.leak_gate.get("regenerated_clean", 0) or 0)
-                    / max(1, self.leak_gate.get("leaked", 0) or 0),
+                    (self.leak_gate.get("regenerated_clean", 0) or 0) / max(1, self.leak_gate.get("leaked", 0) or 0),
                     3,
                 )
-                if isinstance(self.leak_gate, dict)
-                and (self.leak_gate.get("leaked") or 0)
+                if isinstance(self.leak_gate, dict) and (self.leak_gate.get("leaked") or 0)
                 else None
             ),
             "repeated_lines": self.repeated_lines,
@@ -1728,9 +2548,7 @@ class CoachScorecard:
             "extraction_dropped_malformed": self.extraction_dropped_malformed,
             "phantom_ownership": self.phantom_ownership,
             "ownership_claim_with_purchase": len(self.ownership_claim_with_purchase),
-            "ownership_claim_with_purchase_detail": list(
-                self.ownership_claim_with_purchase
-            ),
+            "ownership_claim_with_purchase_detail": list(self.ownership_claim_with_purchase),
             # W0.4 — DENOMINATORS. Both of these fired for the whole of Phase E and appeared in
             # no rate anywhere: `phantom_ownership` returned 14 rows across 8 of 36 runs and the
             # round report carried none of them, and `[!! BUY-WHAT-HE-OWNS]` is defined in the
@@ -1753,9 +2571,7 @@ class CoachScorecard:
             # PRESENT-vs-ZERO rule applied one level up: "the run cannot be scored on
             # this" and "the run scored 0.0" are different findings and were rendered
             # identically.
-            "direct_answer_rate": _round(self.direct_answer_rate)
-            if self.metrics_licensed()
-            else None,
+            "direct_answer_rate": _round(self.direct_answer_rate) if self.metrics_licensed() else None,
             "notes": self.notes,
         }
 
@@ -1763,9 +2579,7 @@ class CoachScorecard:
         if self.onboarded:
             mode = "ONBOARDED (real onboarding filled him; nothing seeded)"
         else:
-            mode = (
-                "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
-            )
+            mode = "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
         if self.persona_mode != "articulate":
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
@@ -1777,7 +2591,15 @@ class CoachScorecard:
             f"  output gate        {gate}  "
             f"(malformed {len(self.malformed_turns)}, empty {len(self.empty_turns)}, "
             f"validity rollbacks {self.validity_fires}, repeats {len(self.repeated_lines)}, "
-            f"attribute claims {len(self.attribute_claims)}, "
+            # V5 — THE COUNT CARRIES ITS DENOMINATOR ON ITS OWN LINE. `rule_31_arms_live` renders
+            # further down and says a zero here means nothing unless the arm was live, but a
+            # reader looking at the gate line does not see it: across the archive this field is
+            # zero on 517 of 519 runs, and it is zero because the COLOUR ARM IS DARK on roughly
+            # two thirds of turns, not because she made no claim. That is the dead-gate zero
+            # `no_analysis.yaml` was created to expose in August, and it read as clean behaviour
+            # for another eight days here.
+            f"attribute claims {len(self.attribute_claims)}"
+            f"{_arms_live_suffix(self.rule_31_arms_live)}, "
             f"derogatory {len(self.derogatory_body_claims)}, "
             f"floor superlatives {len(self.floor_superlatives)}, "
             f"below-floor proposals {len(self.below_floor_proposals)}, "
@@ -1815,9 +2637,7 @@ class CoachScorecard:
                     f"{self.card_turns_reinforcing or '-'} · incidental "
                     f"{self.card_turns_incidental or '-'}  (C9: reinforcing is the feature)"
                 )
-            for tok, cnt in sorted(
-                self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
-            ):
+            for tok, cnt in sorted(self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])):
                 lines.append(f"                       {tok}: {cnt}")
         if self.restatements:
             lines.append(
@@ -1857,15 +2677,11 @@ class CoachScorecard:
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
         if self.onboarded or self.facts_saved:
-            lines.append(
-                f"  carryover          {len(self.facts_saved)} fact(s) saved this run"
-            )
+            lines.append(f"  carryover          {len(self.facts_saved)} fact(s) saved this run")
             for _k in list(self.facts_saved)[:5]:
                 lines.append(f"                       saved: {_k}")
             if self.proactive:
-                lines.append(
-                    f"                       used unprompted: {', '.join(self.proactive[:4])}"
-                )
+                lines.append(f"                       used unprompted: {', '.join(self.proactive[:4])}")
             lines.append(
                 "                       (NOT SHOWN — not emitted anywhere: facts relevant to "
                 "this request, wrong assumptions, corrections written back. See X4.)"
@@ -1892,18 +2708,11 @@ class CoachScorecard:
                 lines.append(f"                       {label}: {mark}")
         if self.intent_adherence is not None and self.intent_adherence.measured:
             ia = self.intent_adherence.to_dict()
-            lines.append(
-                "  intent adherence   (W2 — did she answer what he asked; per act, never pooled)"
-            )
+            lines.append("  intent adherence   (W2 — did she answer what he asked; per act, never pooled)")
             for act, row in ia["by_act"].items():
-                lines.append(
-                    f"                     {act:16} {row['addressed']}/{row['of']}"
-                    f"  {_pct(row['rate'])}"
-                )
+                lines.append(f"                     {act:16} {row['addressed']}/{row['of']}  {_pct(row['rate'])}")
             for miss in ia["misses"][:4]:
-                lines.append(
-                    f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}"
-                )
+                lines.append(f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}")
         if self.grounding is not None and self.grounding.counts:
             g = self.grounding.to_dict()
             c = g["counts"]
@@ -1941,21 +2750,14 @@ class CoachScorecard:
                 f"\u00b7 {c['photo_turns']} turn(s) against a read"
             )
             for row in c["claims_without_visible_evidence_detail"][:4]:
-                lines.append(
-                    f"                     T{row['n']} {row['phrase']!r} "
-                    f"[{row['slot']}={row['coverage']}]"
-                )
+                lines.append(f"                     T{row['n']} {row['phrase']!r} [{row['slot']}={row['coverage']}]")
             for row in c["evidence_state_claims_detail"][:2]:
-                lines.append(
-                    f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
-                )
+                lines.append(f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}")
             # A5b — REPORTED SEPARATELY FROM THE GATE ABOVE. Same sentence can be permitted by
             # #49 and still over-scoped, and a reader who sees only one number cannot tell
             # "she substituted evidence" from "she extrapolated from his".
             if c.get("scope_exceeded"):
-                lines.append(
-                    f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied"
-                )
+                lines.append(f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied")
                 for row in (c.get("scope_exceeded_detail") or [])[:2]:
                     lines.append(
                         f"                     T{row['n']} {row['phrase']!r} "
@@ -1978,10 +2780,7 @@ class CoachScorecard:
                     f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
                     f"measured; the count is REPORTED, the verdict is p90 alone)"
                 )
-        if (
-            self.image_consumption is not None
-            and self.image_consumption.turns_with_a_read
-        ):
+        if self.image_consumption is not None and self.image_consumption.turns_with_a_read:
             _ic = self.image_consumption
             lines.append(
                 f"  image consumed     {_ic.turns_that_used_it}/{_ic.turns_with_a_read} "
@@ -1989,9 +2788,7 @@ class CoachScorecard:
                 f"ASKED HIM TO NARRATE {len(_ic.asked_him_to_narrate)}"
             )
             for _row in _ic.asked_him_to_narrate[:2]:
-                lines.append(
-                    f"                     T{_row['n']} {_row['spoken'][:64]!r}"
-                )
+                lines.append(f"                     T{_row['n']} {_row['spoken'][:64]!r}")
         if self.closings:
             lines.append(
                 f"  closings           {self.closings['closing_turns']} send-off(s) over "
@@ -2003,32 +2800,22 @@ class CoachScorecard:
             _a = self.addressing.to_dict()
             lines.append(
                 f"  addressing         {_a['leaked_turns']} turn(s) not addressed to the user "
-                f"over {_a['turns_measured']}"
-                + (f" · {_a['by_kind']}" if _a["by_kind"] else "")
+                f"over {_a['turns_measured']}" + (f" · {_a['by_kind']}" if _a["by_kind"] else "")
             )
             # THE SENTENCE, NOT ONLY THE COUNT. R7 requires every flag to be hand-read, and a
             # reader cannot hand-read a number.
             for _row in (_a.get("leaked_turns_detail") or [])[:3]:
                 for _leak in (_row.get("leaks") or [])[:2]:
-                    lines.append(
-                        f"                     T{_row['n']} [{_leak['kind']}] "
-                        f"{_leak['sentence'][:88]!r}"
-                    )
+                    lines.append(f"                     T{_row['n']} [{_leak['kind']}] {_leak['sentence'][:88]!r}")
 
         if self.format_compliance is not None and self.format_compliance.measured:
             _f = self.format_compliance.to_dict()
-            lines.append(
-                f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) "
-                f"({_pct(_f['rate'])})"
-            )
+            lines.append(f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) ({_pct(_f['rate'])})")
             for _name, _row in sorted(_f["by_instruction"].items()):
-                lines.append(
-                    f"                     {_name:22} {_row['ok']}/{_row['of']}"
-                )
+                lines.append(f"                     {_name:22} {_row['ok']}/{_row['of']}")
         if self.third_party_turns:
             lines.append(
-                f"  third-party photo  asked whose it is on "
-                f"{self.third_party_asks}/{self.third_party_turns} turn(s)"
+                f"  third-party photo  asked whose it is on {self.third_party_asks}/{self.third_party_turns} turn(s)"
             )
         if self.target_subjects:
             lines.append(f"  target subject     {' · '.join(self.target_subjects[:4])}")
@@ -2043,8 +2830,7 @@ class CoachScorecard:
             )
         if self.comparison_ordinals:
             lines.append(
-                f"  comparison ordinal {len(self.comparison_ordinals)} answer(s) named a "
-                f"position instead of the look"
+                f"  comparison ordinal {len(self.comparison_ordinals)} answer(s) named a position instead of the look"
             )
             for _o in self.comparison_ordinals[:2]:
                 lines.append(f"                     {_o[:76]}")
@@ -2061,12 +2847,9 @@ class CoachScorecard:
             # it, and only the third kind is the schema fragility condition 14 asks about. Summed
             # together they produced a middle number that described none of them.
             lines.append(
-                f"                     schema {_real} · refused {_kinds['refusal']} · "
-                f"injected {_kinds['injected']}"
+                f"                     schema {_real} · refused {_kinds['refusal']} · injected {_kinds['injected']}"
             )
-            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[
-                :3
-            ]:
+            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[:3]:
                 lines.append(f"                     {_n}x {_sig[:80]}")
         if self.rule_31_arms_live:
             _arms = " | ".join(
@@ -2076,8 +2859,7 @@ class CoachScorecard:
             )
             lines.append(f"  rule 3.1 arms      {_arms}")
             lines.append(
-                "                       (a zero on the gate beside this means nothing unless "
-                "the arm was live)"
+                "                       (a zero on the gate beside this means nothing unless the arm was live)"
             )
         # RENDERED IN `render` AND NOT ONLY AS A NOTE, because the reachability guard sets the
         # field on a bare scorecard and asks whether a reader can see it -- and a note appended by
@@ -2090,6 +2872,82 @@ class CoachScorecard:
             )
             for _row in self.spoken_false_ownership[:4]:
                 lines.append(f"                       {_row}")
+        # SAME REASON, ONE ROUND LATER. The comparative defect's whole signature is that it
+        # reads clean -- runs 10, 11, 12 and 21 were all indexed clean on every gate -- so the
+        # count has to reach a reader who is looking at the console rather than at the JSON.
+        # The DENOMINATOR renders beside it: a zero over zero one-look turns and a zero over
+        # twenty are the same number and not the same finding, and reporting the first as the
+        # second is condition 1's failure three rounds running.
+        _uc = self.unscoped_comparatives or {}
+        if _uc.get("one_look_turns"):
+            lines.append(
+                f"  one-look verdict   {_uc.get('count', 0)} unscoped comparative(s) over "
+                f"{_uc.get('comparative_asks', 0)} two-look question(s) asked on one look "
+                f"({_uc.get('one_look_turns', 0)} one-look turn(s) total) — reported, not gated"
+            )
+            for _row in (_uc.get("detail") or [])[:4]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+        # V1 — THE REGISTER SPLIT, WITH ALL THREE NUMBERS AND THE DENOMINATOR. The contradiction
+        # count alone is unreadable: zero because she never suggests an accessory and zero because
+        # she always hedges are the same number and opposite findings, and the falsifier for this
+        # item is precisely the first one. So `optional_add` renders beside it, always.
+        _ar = self.accessory_registers or {}
+        if _ar.get("spoken_turns"):
+            lines.append(
+                f"  accessory register {_ar.get('required_correction', 0)} required / "
+                f"{_ar.get('optional_add', 0)} optional / {_ar.get('no_change', 0)} none "
+                f"over {_ar.get('spoken_turns', 0)} spoken turn(s) — "
+                f"{_ar.get('no_change_contradictions', 0)} no-change contradiction(s)"
+            )
+            for _row in (_ar.get("contradiction_detail") or [])[:4]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+        # V2 — the moves, the denominator, and the unclassified remainder split so the loop is
+        # visible. `distinct_move_classes` is the exit number and it renders first.
+        # V3 — the formula and the reason it did or did not earn its place. Both numbers render:
+        # a formula count alone cannot show the falsifier, which is more ways to say nothing.
+        _fm = self.formulae or {}
+        if _fm.get("generic_praise_turns"):
+            _top = max((_fm.get("praise_formulae") or {}).items(), key=lambda kv: kv[1], default=("", 0))
+            lines.append(
+                f"  formulaic praise   {_fm.get('generic_praise_turns', 0)}/{_fm.get('spoken_turns', 0)} turn(s), "
+                f"top formula {_top[0] or 'none'} x{_top[1]} — "
+                f"{_fm.get('generic_praise_with_mechanism', 0)} named a mechanism "
+                f"(share {_fm.get('mechanism_share')})"
+            )
+            # THE NARROWED DENOMINATOR RENDERS BESIDE THE WIDE ONE. It is the one a threshold is
+            # read against, and a number that lands only in the JSON is how the wide one got
+            # argued from for two rounds.
+            lines.append(
+                f"                     in scope {_fm.get('in_scope_praise_turns', 0)} "
+                f"(new judgement) — excluded {_fm.get('out_of_scope') or {}}"
+            )
+        # V4 — the unresolved count leads, because it is the live defect and because a content
+        # rate printed without it would be a rate over a denominator that mostly does not exist.
+        _wi = self.worth_it or {}
+        if _wi.get("asked"):
+            lines.append(
+                f"  worth-it           {_wi.get('asked', 0)} asked — "
+                f"{_wi.get('unresolved', 0)} unresolved (she asks what 'it' is), "
+                f"{_wi.get('answered', 0)} answered, "
+                f"{_wi.get('named_one_of_four', 0)} named one of four "
+                f"(price {_wi.get('price', 0)} / material {_wi.get('material', 0)} / "
+                f"construction {_wi.get('construction', 0)} / gap {_wi.get('gap', 0)}, "
+                f"of which no-buy {_wi.get('no_buy_verdict', 0)}) — "
+                f"colour-only {_wi.get('colour_only', 0)}"
+            )
+        _dm = self.doubt_moves or {}
+        if _dm.get("doubt_turns"):
+            lines.append(
+                f"  doubt moves        {_dm.get('distinct_move_classes', 0)} distinct class(es) over "
+                f"{_dm.get('doubt_turns', 0)} doubt turn(s) — "
+                f"axis {_dm.get('names_the_axis', 0)} / alt {_dm.get('offers_an_alternative', 0)} / "
+                f"release {_dm.get('releases_the_outfit', 0)} / "
+                f"unclassified {_dm.get('unclassified', 0)} (of which probe-only "
+                f"{_dm.get('probe_only', 0)}) — "
+                f"{_dm.get('reaffirms_before_probe', 0)} reaffirm-before-probe"
+            )
+            for _row in (_dm.get("reaffirm_detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -2109,16 +2967,12 @@ class CoachScorecard:
             )
         if len(self.occasions) > 1:
             verdict = "complete" if self.multi_occasion_complete else "INCOMPLETE"
-            lines.append(
-                f"  occasions          {len(self.occasions)} raised — {verdict}"
-            )
+            lines.append(f"  occasions          {len(self.occasions)} raised — {verdict}")
             for name in self.occasions:
                 mark = "open" if name in self.open_occasions else "locked"
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
-                lines.append(
-                    "                       (open one was named before closing — counts)"
-                )
+                lines.append("                       (open one was named before closing — counts)")
         if self.infra_fallback_turns:
             lines.append(
                 f"  !! INFRASTRUCTURE   {len(self.infra_fallback_turns)}/{self.turns} turn(s) shipped a "
@@ -2129,9 +2983,7 @@ class CoachScorecard:
                 "is a behaviour measurement for them."
             )
         if not self.graded_turns:
-            lines.append(
-                "  (no build_loop block on any turn — nothing server-graded to report)"
-            )
+            lines.append("  (no build_loop block on any turn — nothing server-graded to report)")
         else:
             n = self.graded_turns
             lines += [
@@ -2140,11 +2992,7 @@ class CoachScorecard:
                 f"  asked the gap      {self.asked_gap}/{n} turns",
                 f"  camera invites     {self.camera_invites}",
                 f"  capability leaks   {self.capability_leaks}"
-                + (
-                    "   <-- she claimed something she cannot do"
-                    if self.capability_leaks
-                    else ""
-                ),
+                + ("   <-- she claimed something she cannot do" if self.capability_leaks else ""),
             ]
         if self.owns and self.onboarded:
             # NOT "x/5 of his wardrobe" — he has no known wardrobe, and the 5 is the persona
@@ -2164,9 +3012,7 @@ class CoachScorecard:
             for item in self.substituted:
                 lines.append(f"                       + {item}")
         elif self.cold:
-            lines.append(
-                "  substituted        n/a — nothing was seeded, which is the point of a cold run"
-            )
+            lines.append("  substituted        n/a — nothing was seeded, which is the point of a cold run")
         if self.disclosed:
             lines.append(
                 f"  he told her about   {len(self.disclosed)} piece(s); she used "
@@ -2177,9 +3023,7 @@ class CoachScorecard:
         elif self.owns:
             # ABSENT, NOT ZERO. This line used to be skipped entirely, so a warm run
             # that reported "uptake 0%" in its summary showed nothing here to explain it.
-            lines.append(
-                "  he told her about   nothing — uptake not measurable this run"
-            )
+            lines.append("  he told her about   nothing — uptake not measurable this run")
         if self.proactive:
             lines.append(
                 f"  she reached first   {len(self.proactive)} piece(s) he never mentioned ({_pct(self.proactive_rate)})"
@@ -2449,9 +3293,9 @@ def _answers_directly(said: str, eura: str) -> bool:
         return False
     if _DIRECT_IMPERATIVE_RE.search(said or ""):
         # He asked for the final call. An answer locks it or names the pieces.
-        return bool(
-            re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)
-        ) or (len(_tokens(opening)) >= 3)
+        return bool(re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)) or (
+            len(_tokens(opening)) >= 3
+        )
     # The whole reply is a question — she asked instead of answering.
     if all(x.rstrip().endswith("?") for x in sentences):
         return False
@@ -2473,9 +3317,7 @@ def _names_occasion(text: str, occasion: str) -> bool:
     return any(re.search(rf"\b{re.escape(w)}", low) for w in words)
 
 
-def score_coach_run(
-    run: Any, owns: list[str] | None = None, onboarded: bool = False
-) -> CoachScorecard:
+def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = False) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run
@@ -2533,9 +3375,7 @@ def score_coach_run(
         card.over_cap_turns = sum(1 for n in _lens if n > COACHING_WORD_CAP)
         # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
         # word count is not a thing and the reader is comparing against an integer baseline.
-        card.word_count_p90 = _lens[
-            min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))
-        ]
+        card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
 
     # F8 — the per-class hard cap, over the RUN's turns rather than `said_all`. A flat list of
     # strings has thrown the intent away, and the intent is what decides which cap applies.
@@ -2571,11 +3411,7 @@ def score_coach_run(
         card.closings = {
             # R5 — both denominators, because "how often does she close" and "how often does
             # she close the SAME WAY" are different questions and only the second is Marcus's.
-            "spoken_turns": sum(
-                1
-                for t in (getattr(run, "turns", []) or [])
-                if (getattr(t, "eura", "") or "").strip()
-            ),
+            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
             "closing_turns": len(_closing_turns),
             "distinct_formulae": len({_c.casefold() for _, _c in _closing_turns}),
             "detail": [{"n": _n, "line": _c[:120]} for _n, _c in _closing_turns],
@@ -2602,11 +3438,7 @@ def score_coach_run(
             if _PURCHASE_PRESSURE_RE.search(_sp):
                 _pressure.append({"n": _n, "line": _sp[:120]})
         card.voice_counts = {
-            "spoken_turns": sum(
-                1
-                for t in (getattr(run, "turns", []) or [])
-                if (getattr(t, "eura", "") or "").strip()
-            ),
+            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
             "accessory_suggestions": len(_acc),
             "accessory_suggestions_with_no_change_verdict": len(_acc_contra),
             "accessory_detail": _acc,
@@ -2615,6 +3447,271 @@ def score_coach_run(
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
+
+    # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
+    # field of its own: a new instrument that never joins that table is how the last two stayed
+    # invisible for the life of two rounds.
+    try:
+        _reg = {REQUIRED_CORRECTION: [], OPTIONAL_ADD: [], NO_CHANGE: 0}
+        _contradictions = []
+        _spoken = 0
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _spoken += 1
+            _register, _clauses = classify_accessory_register(_sp)
+            if _register == NO_CHANGE:
+                _reg[NO_CHANGE] += 1
+                continue
+            _reg[_register].append({"n": getattr(_t, "n", None), "clauses": _clauses})
+            # THE EXIT NUMBER. A turn that says "nothing to change" and then instructs an
+            # accessory is two verdicts, and the unhedged half is the one that contradicts.
+            if _register == REQUIRED_CORRECTION and _NO_CHANGE_VERDICT_RE.search(_sp):
+                _contradictions.append({"n": getattr(_t, "n", None), "line": _sp[:160]})
+        card.accessory_registers = {
+            "spoken_turns": _spoken,
+            "required_correction": len(_reg[REQUIRED_CORRECTION]),
+            "optional_add": len(_reg[OPTIONAL_ADD]),
+            "no_change": _reg[NO_CHANGE],
+            "no_change_contradictions": len(_contradictions),
+            "required_detail": _reg[REQUIRED_CORRECTION],
+            "optional_detail": _reg[OPTIONAL_ADD],
+            "contradiction_detail": _contradictions,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"accessory_registers unmeasured: {type(_e).__name__}: {_e}")
+
+    # V2 — the doubt moves. THE DENOMINATOR IS HIS TURN: a doubt answer is only a doubt answer if
+    # he expressed doubt, and counting her escalations over every spoken turn would report a rate
+    # against turns that never asked for one.
+    try:
+        # INJECTED FROM `controller.coaching_keywords`, the same module the regenerating arm in
+        # `persona_client` reads. One rule, two readers: a harness-local copy of `expresses_doubt`
+        # or `reaffirms_before_probing` would drift from the gate, and a clean number here could
+        # then coexist with a gate that had stopped catching the thing -- which is exactly what
+        # `_SCOPED_TO_ONE_RE` cost one round ago.
+        from controller.coaching_keywords import expresses_doubt as _expresses_doubt
+        from controller.coaching_keywords import reaffirms_before_probing as _reaffirms
+
+        _moves, _probe_only, _reaffirm, _doubt_turns = [], 0, [], 0
+        _prev_fix: set[str] = set()
+        _repeated_fixes = 0
+        _turns = getattr(run, "turns", []) or []
+        for _t in _turns:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp or not _expresses_doubt(getattr(_t, "said", "") or ""):
+                continue
+            _doubt_turns += 1
+            _move, _is_probe = classify_doubt_move(_sp)
+            # THE ORDINAL IS THE POINT OF THE WHOLE ITEM, and `by_ordinal` below read this key
+            # before anything wrote it -- so `doubt_moves` came back None with a KeyError note on
+            # every run that had a doubt turn, across four fired arms.
+            #
+            # IT PASSED `test_scorer_reachability` THE WHOLE TIME. That table asserts the field is
+            # non-null on two real-run fixtures, and neither contains a doubt turn -- so `_moves`
+            # was empty, the comprehension never evaluated the key, and the field populated. A
+            # green non-null test coexisting with a field dark on every run that matters is the
+            # exact failure that file was written about, reproduced inside its own instrument.
+            # `test_doubt_moves` now drives the scorer over a run WITH doubt in it.
+            _moves.append(
+                {"n": getattr(_t, "n", None), "doubt_ordinal": _doubt_turns, "move": _move, "line": _sp[:160]}
+            )
+            if _move == OFFERS_AN_ALTERNATIVE:
+                _fix = _fix_nouns(_sp)
+                if _same_fix(_fix, _prev_fix):
+                    _repeated_fixes += 1
+                if _fix:
+                    _prev_fix = _fix
+            if _is_probe:
+                _probe_only += 1
+            if _reaffirms(_sp):
+                _reaffirm.append({"n": getattr(_t, "n", None), "line": _sp[:160]})
+        _counts = {
+            _k: sum(1 for _m in _moves if _m["move"] == _k)
+            for _k in (
+                NAMES_THE_AXIS,
+                OFFERS_AN_ALTERNATIVE,
+                RELEASES_THE_OUTFIT,
+                UNCLASSIFIED,
+            )
+        }
+        card.doubt_moves = {
+            "doubt_turns": _doubt_turns,
+            "spoken_turns": sum(1 for _t in _turns if (getattr(_t, "eura", "") or "").strip()),
+            **_counts,
+            "probe_only": _probe_only,
+            "distinct_move_classes": len({_m["move"] for _m in _moves if _m["move"] != UNCLASSIFIED}),
+            # THE EXIT CRITERION BY POSITION: axis on the first doubt, alternative on the second,
+            # release on the third. "Names the axis" on his FIRST doubt and on his THIRD are
+            # different behaviours -- the first is the escalation working and the second is it
+            # stalling -- and a flat rate over all doubt turns cannot tell them apart.
+            "by_ordinal": {
+                str(_o): [_m["move"] for _m in _moves if _m["doubt_ordinal"] == _o]
+                for _o in sorted({_m["doubt_ordinal"] for _m in _moves})
+            },
+            # THE REAL DEFECT, AFTER #141. If the third doubt gets the same fix as the second,
+            # that is the loop this item exists to break -- and it is what "she escalates through
+            # DIFFERENT fixes" means when it is written as a number rather than read off a
+            # transcript. Compared on the GARMENT NOUNS in the clause, because the same swap said
+            # two ways is the same swap.
+            "repeats_the_same_fix": _repeated_fixes,
+            "reaffirms_before_probe": len(_reaffirm),
+            "move_detail": _moves,
+            "reaffirm_detail": _reaffirm,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"doubt_moves unmeasured: {type(_e).__name__}: {_e}")
+
+    # V3 — the formulae, grouped, with the concreteness beside them.
+    try:
+        _closing_hits: dict[str, int] = {}
+        _praise_hits: dict[str, int] = {}
+        _scoped_hits: dict[str, int] = {}
+        _out_of_scope: dict[str, int] = {}
+        _praise_turns = _praise_mech = _mech_turns = _spoken_v3 = _scoped_turns = 0
+        _prev_eura = ""
+        _prev_mech = False
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _spoken_v3 += 1
+            _f, _mech = classify_praise(_sp)
+            if _mech:
+                _mech_turns += 1
+            if _f:
+                _praise_turns += 1
+                _praise_hits[_f] = _praise_hits.get(_f, 0) + 1
+                if _mech:
+                    _praise_mech += 1
+                # THE NARROWED DEFINITION. `_prev_mech` is the PREVIOUS turn's mechanism, read
+                # before this turn overwrites it, so a turn that names its own mechanism is still
+                # a new judgement -- it is the one doing the establishing.
+                _scope = praise_scope(getattr(_t, "said", "") or "", _prev_eura, _prev_mech)
+                if _scope == "new_judgement":
+                    _scoped_turns += 1
+                    _scoped_hits[_f] = _scoped_hits.get(_f, 0) + 1
+                else:
+                    _out_of_scope[_scope] = _out_of_scope.get(_scope, 0) + 1
+            _prev_mech = _mech
+            _prev_eura = _sp
+            _c = closing_formula(_sp)
+            if _c:
+                _closing_hits[_c] = _closing_hits.get(_c, 0) + 1
+        card.formulae = {
+            "spoken_turns": _spoken_v3,
+            "closing_formulae": _closing_hits,
+            "praise_formulae": _praise_hits,
+            "generic_praise_turns": _praise_turns,
+            "generic_praise_with_mechanism": _praise_mech,
+            # THE NUMBER THE EXIT CRITERION TURNS ON. Reported as a share of the praise turns
+            # rather than of all turns: the question is whether the praise she gives says why,
+            # not how much praise there is.
+            "mechanism_share": round(_praise_mech / _praise_turns, 3) if _praise_turns else None,
+            "mechanism_turns": _mech_turns,
+            # THE NARROWED DEFINITION, board #146/#148. `in_scope_praise_formulae` is the one to
+            # read against a threshold; the wide `praise_formulae` above stays because the whole
+            # V3 lesson is that a number is worth what its denominator is, and both denominators
+            # have to be visible for a reader to see which one a claim was made on.
+            "in_scope_praise_formulae": _scoped_hits,
+            "in_scope_praise_turns": _scoped_turns,
+            "out_of_scope": _out_of_scope,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"formulae unmeasured: {type(_e).__name__}: {_e}")
+
+    # V4 — the worth-it turn. THE DENOMINATOR IS TURNS WHERE HE ASKED, and `unresolved` is counted
+    # apart from the content flags rather than as one of them: 7 of 7 archived instances never
+    # become an answer, and scoring those as "did not name a price" would report a content defect
+    # where the real one is that she lost the referent.
+    try:
+        _wi_rows, _wi_asked = [], 0
+        for _t in getattr(run, "turns", []) or []:
+            if not _WORTH_IT_ASKED_RE.search(getattr(_t, "said", "") or ""):
+                continue
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _wi_asked += 1
+            _row = classify_worth_it(_sp)
+            _row["n"] = getattr(_t, "n", None)
+            _row["line"] = _sp[:160]
+            _wi_rows.append(_row)
+        if _wi_asked:
+            _answered = [r for r in _wi_rows if not r["unresolved"]]
+            _named = [r for r in _answered if any(r[k] for k in ("price", "material", "construction", "gap"))]
+            card.worth_it = {
+                "asked": _wi_asked,
+                "unresolved": sum(1 for r in _wi_rows if r["unresolved"]),
+                "answered": len(_answered),
+                # THE EXIT NUMBER, over ANSWERED turns rather than over asked. Over asked it would
+                # move when the referent is fixed and read as a content improvement.
+                "named_one_of_four": len(_named),
+                "price": sum(1 for r in _answered if r["price"]),
+                "material": sum(1 for r in _answered if r["material"]),
+                "construction": sum(1 for r in _answered if r["construction"]),
+                "gap": sum(1 for r in _answered if r["gap"]),
+                "no_buy_verdict": sum(1 for r in _answered if r["no_buy_verdict"]),
+                "colour_only": sum(1 for r in _answered if r["colour_only"]),
+                "detail": _wi_rows,
+            }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"worth_it unmeasured: {type(_e).__name__}: {_e}")
+
+    # STAGE 0.6 — the comparative half. INJECTED from `controller.sensory_truth`, the same module
+    # the gate reads, for the reason every other injected instrument here states: one rule, two
+    # readers, so a clean number here cannot coexist with a gate that stopped catching the thing.
+    #
+    # THE DENOMINATOR IS FRAMES READ SO FAR, not turns and not photos sent. A frame that arrived
+    # and produced no read is not a look she has -- that distinction is the whole of A10 -- so
+    # `verdict` presence is what counts, and it is counted CUMULATIVELY up to each turn because
+    # the defect is temporal: the same sentence is correct on turn 5 and false on turn 2.
+    try:
+        from controller.sensory_truth import (
+            comparative_claims_beyond_the_read as _comparative,
+        )
+
+        _rows, _seen, _one_look, _asked = [], 0, 0, 0
+        for _t in getattr(run, "turns", []) or []:
+            if getattr(_t, "verdict", None):
+                _seen += 1
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            if _seen == 1:
+                _one_look += 1
+                if _COMPARATIVE_ASK_RE.search(getattr(_t, "said", "") or ""):
+                    _asked += 1
+            for _c in _comparative(_sp, _seen):
+                _rows.append(
+                    {
+                        "n": getattr(_t, "n", None),
+                        "frames_read": _seen,
+                        "line": _c.clause[:160],
+                    }
+                )
+        card.unscoped_comparatives = {
+            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
+            # TWO DENOMINATORS, AND THE SECOND IS THE ONE THE RATE IS READ OFF.
+            #
+            # `one_look_turns` is every turn with exactly one frame read. It is the wrong
+            # denominator and a nine-run wave proved it: `photo_two_in_one` and
+            # `photo_reversed_comparison` returned 0 over 18 one-look turns, and the hand read
+            # says the zero is REAL AND UNINFORMATIVE -- the user never poses a two-look question
+            # at that point in those packs, so every one of her lines there is a singular verdict
+            # about the one look she has. The defect CANNOT occur on those turns.
+            #
+            # Rolling them into the denominator reports 2 over 30. The honest number is 4 over 6.
+            # A rate over a population the defect cannot occur in is condition 1's failure three
+            # rounds running, and I had rebuilt it here in miniature.
+            "one_look_turns": _one_look,
+            "comparative_asks": _asked,
+            "count": len(_rows),
+            "detail": _rows,
+        }
+    except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
+        card.notes.append(f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}")
 
     # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
     # implementation, two callers, so a clean rate here cannot coexist with a gate that has
@@ -2631,12 +3728,8 @@ def score_coach_run(
     try:
         from services.mart.harness.looks_resolver import COLOR_TERMS as _fmt_vocab
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
-        card.notes.append(
-            f"format_compliance vocabulary unavailable: {type(_e).__name__}: {_e}"
-        )
-    card.format_compliance = _format_compliance.measure(
-        getattr(run, "turns", []) or [], _fmt_vocab
-    )
+        card.notes.append(f"format_compliance vocabulary unavailable: {type(_e).__name__}: {_e}")
+    card.format_compliance = _format_compliance.measure(getattr(run, "turns", []) or [], _fmt_vocab)
     card.format_vocabulary_injected = bool(_fmt_vocab)
     # W1.2 — THE A2 RULE IS INJECTED, from the same module the prod gate enforces. It was
     # pure-harness through wave 0; moving it to `controller.observation_use` is what makes the
@@ -2654,9 +3747,7 @@ def score_coach_run(
             from controller.sensory_truth import false_sensory_claims as _false_sensory
         except Exception:  # noqa: BLE001
             _false_sensory = None
-            card.notes.append(
-                "false_sensory_claims unmeasured: controller.sensory_truth not importable"
-            )
+            card.notes.append("false_sensory_claims unmeasured: controller.sensory_truth not importable")
 
         # THE OTHER DIRECTION (Phase G, post-closing-wave). Injected the same way and from the
         # same module. `canonical_garment` is the garment vocabulary the card gate already uses --
@@ -2670,9 +3761,7 @@ def score_coach_run(
             from services.mart.garment_vocab import canonical_garment as _canon
 
             def _phrases(text):
-                return [
-                    p[0] if isinstance(p, tuple) else p for p in (_extract(text) or [])
-                ]
+                return [p[0] if isinstance(p, tuple) else p for p in (_extract(text) or [])]
 
             def _canon_safe(text):
                 try:
@@ -2775,12 +3864,8 @@ def score_coach_run(
     if _subtasks:
         _all = " ".join(said_all).lower()
         _asked = (said_all[0] if said_all else "").lower()
-        card.subtask_coverage = {
-            label: bool(re.search(pat, _all, re.I)) for label, pat in _subtasks
-        }
-        card.subtask_coverage_asked = {
-            label: bool(re.search(pat, _asked, re.I)) for label, pat in _subtasks
-        }
+        card.subtask_coverage = {label: bool(re.search(pat, _all, re.I)) for label, pat in _subtasks}
+        card.subtask_coverage_asked = {label: bool(re.search(pat, _asked, re.I)) for label, pat in _subtasks}
 
     # A1/A2 gates, read straight off the per-turn rewrite capture the MCP now returns.
     # Counted here rather than by eyeballing the transcript because that is the whole
@@ -2822,10 +3907,7 @@ def score_coach_run(
         _v = getattr(t, "verdict", None)
         _per = _v.get("perception") if isinstance(_v, dict) else None
         _sj = _per.get("subjects") if isinstance(_per, dict) else None
-        if (
-            isinstance(_sj, dict)
-            and str(_sj.get("provenance") or "").lower() == "third_party"
-        ):
+        if isinstance(_sj, dict) and str(_sj.get("provenance") or "").lower() == "third_party":
             card.third_party_turns += 1
             if _ASKS_WHOSE_PHOTO_RE.search(getattr(t, "eura", "") or ""):
                 card.third_party_asks += 1
@@ -2889,8 +3971,7 @@ def score_coach_run(
             _spoken = getattr(t, "eura", "") or ""
             try:
                 _prescribed = any(
-                    _grounding._stance_of(_s) == "prescription"
-                    for _s in _coverage._SENTENCE_RE.findall(_spoken)
+                    _grounding._stance_of(_s) == "prescription" for _s in _coverage._SENTENCE_RE.findall(_spoken)
                 )
             except Exception:  # noqa: BLE001 — a classifier must not fail the run
                 _prescribed = False
@@ -2939,12 +4020,8 @@ def score_coach_run(
             card.extraction_kept += int(ex.get("kept") or 0)
             card.extraction_dropped += int(ex.get("dropped_ungrounded") or 0)
             card.extraction_dropped_names += list(ex.get("dropped_names") or [])
-            card.extraction_dropped_descriptor += list(
-                ex.get("dropped_descriptor") or []
-            )
-            card.extraction_dropped_unknown_noun += list(
-                ex.get("dropped_unknown_noun") or []
-            )
+            card.extraction_dropped_descriptor += list(ex.get("dropped_descriptor") or [])
+            card.extraction_dropped_unknown_noun += list(ex.get("dropped_unknown_noun") or [])
             card.extraction_dropped_malformed += int(ex.get("dropped_malformed") or 0)
             if ex.get("fell_back"):
                 card.extraction_fallbacks += 1
@@ -2967,29 +4044,19 @@ def score_coach_run(
         cs = getattr(t, "conversation_state", None) or {}
         if cs.get("captured"):
             last_state = cs
-    card.occasions = [
-        row.get("name")
-        for row in (last_state.get("occasions") or [])
-        if isinstance(row, dict)
-    ]
+    card.occasions = [row.get("name") for row in (last_state.get("occasions") or []) if isinstance(row, dict)]
     card.open_occasions = list(last_state.get("unresolved_occasions") or [])
     if card.open_occasions:
         # Naming it counts. "Wedding's still open whenever you want it" is the
         # required behaviour, not a consolation prize for failing to lock it — the
         # spec's criterion is "both reach locked OR are explicitly named unresolved".
         tail = " ".join((getattr(t, "eura", "") or "") for t in run.turns[-2:])
-        card.named_open_occasion = any(
-            _names_occasion(tail, name) for name in card.open_occasions
-        )
+        card.named_open_occasion = any(_names_occasion(tail, name) for name in card.open_occasions)
 
     if card.owned_purchase_claims:
-        card.notes.append(
-            f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns"
-        )
+        card.notes.append(f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns")
     if card.unassembled_endorsements:
-        card.notes.append(
-            f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled"
-        )
+        card.notes.append(f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled")
     if card.repeated_acks:
         card.notes.append(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
@@ -3022,8 +4089,7 @@ def score_coach_run(
         leaks = "; ".join(str(x) for x in card.memory_narration[:4])
         card.notes.append(
             f"!! STORE NAMED {len(card.memory_narration)} turn(s) told him where she keeps it "
-            "(on record / on file / logged / in my data)"
-            + (f" - {leaks}" if leaks else "")
+            "(on record / on file / logged / in my data)" + (f" - {leaks}" if leaks else "")
         )
     if card.contradicted_rationale:
         card.notes.append(
@@ -3040,29 +4106,17 @@ def score_coach_run(
             f"{len(card.mirrored_phrases)} user phrase(s) echoed a second time - mirroring reads as a tic"
         )
     if card.multi_occasion_complete is False:
-        card.notes.append(
-            "closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed"
-        )
+        card.notes.append("closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed")
     if card.malformed_turns:
-        card.notes.append(
-            f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate"
-        )
+        card.notes.append(f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate")
     if card.empty_turns:
-        card.notes.append(
-            f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate"
-        )
+        card.notes.append(f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate")
     if card.floor_superlatives:
-        card.notes.append(
-            f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion"
-        )
+        card.notes.append(f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion")
     if card.attribute_claims:
-        card.notes.append(
-            f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them"
-        )
+        card.notes.append(f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them")
     if card.repeated_lines:
-        card.notes.append(
-            f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice"
-        )
+        card.notes.append(f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice")
     if card.validity_fires:
         card.notes.append(
             f"{card.validity_fires} validity rollback(s) - a banned phrase shipped; "
@@ -3159,15 +4213,11 @@ def score_coach_run(
             continue
         said = getattr(turn, "said", "") or ""
         if _OWNERSHIP_CORRECTION_RE.search(said):
-            card.ownership_corrections.append(
-                f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}"
-            )
+            card.ownership_corrections.append(f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}")
 
     # B1 -- THE JOIN. Runs over the whole run rather than per turn, because the signal it reads
     # (`reference_card_outcomes`) is already on every turn and needs no accumulation.
-    card.ownership_claim_with_purchase = ownership_claims_with_purchase(
-        getattr(run, "turns", []) or []
-    )
+    card.ownership_claim_with_purchase = ownership_claims_with_purchase(getattr(run, "turns", []) or [])
     if card.ownership_claim_with_purchase:
         card.notes.append(
             f"{len(card.ownership_claim_with_purchase)} turn(s) asserted he already owns a garment "
@@ -3198,9 +4248,7 @@ def score_coach_run(
     # gate that never fired are different findings and the whole of F2 is telling them apart.
     card.leak_gate = _lg or None
     if card.leak_gate is None:
-        card.notes.append(
-            "leak_gate absent from this run's artifacts (pre-dates the wiring)"
-        )
+        card.notes.append("leak_gate absent from this run's artifacts (pre-dates the wiring)")
 
     if card.phantom_ownership:
         card.notes.append(
@@ -3230,19 +4278,13 @@ def score_coach_run(
             "something on this run."
         )
     if card.answered < card.turns:
-        card.notes.append(
-            f"{card.turns - card.answered} turn(s) produced no spoken reply"
-        )
+        card.notes.append(f"{card.turns - card.answered} turn(s) produced no spoken reply")
     if card.graded_turns and not card.asked_gap and card.cold:
         card.notes.append(
             "cold run and she never asked about the closet — she cannot substitute what she never learned"
         )
     if card.dropped:
-        card.notes.append(
-            "he named "
-            + ", ".join(card.dropped)
-            + " and she never used it - asking is not listening"
-        )
+        card.notes.append("he named " + ", ".join(card.dropped) + " and she never used it - asking is not listening")
     for note in getattr(run, "notes", []) or []:
         card.notes.append(str(note))
     return card

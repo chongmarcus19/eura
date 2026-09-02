@@ -98,13 +98,30 @@ def test_both_read_delivery_intents_are_reachable():
         assert _SECTION_MARK in _prompt({**_READ_TURN, "_primary_intent": intent}), intent
 
 
-def test_the_section_is_the_only_difference_between_the_two_turns():
+#: EVERY section that keys on `is_read_delivery`, named. The test below subtracts exactly these
+#: and requires the remainder to be byte-identical to a plain turn, so a section added to the
+#: reasoned fork without being reasoned about still fails here.
+#:
+#: `accessory_earns_its_place` joined on the V1 commit (item 5). Its gate used to require three
+#: ACCEPTED rows, and all five no-change contradictions in the 1,941-turn archive landed on turns
+#: with `accepted=0` -- a photo verdict, nothing proposed and nothing agreed to -- so the copy
+#: that forbids the shape was absent from every turn that produced it. A read of a whole look is
+#: the same evidence as three accepted rows, arriving by camera.
+_READ_DELIVERY_SECTIONS = ("verdict_active", "accessory_earns_its_place")
+
+
+def test_the_read_delivery_sections_are_the_only_difference_between_the_two_turns():
     """Convergence property, restated from the deleted byte-identity test: one builder, and the
-    reasoned turn differs from the plain turn by this section and nothing else."""
+    reasoned turn differs from the plain turn by the sections named above and nothing else."""
     read = _prompt(_READ_TURN)
     chat = _prompt({**_READ_TURN, "_primary_intent": "general_chat"})
     assert len(read) > len(chat)
-    assert chat == read.replace("\n\n---\n\n" + ecs._PROMPT_SECTIONS["verdict_active"], "", 1)
+    stripped = read
+    for name in _READ_DELIVERY_SECTIONS:
+        block = "\n\n---\n\n" + ecs._PROMPT_SECTIONS[name]
+        assert block in stripped, f"{name} did not render on a read-delivery turn"
+        stripped = stripped.replace(block, "", 1)
+    assert chat == stripped
 
 
 def test_the_superseded_clauses_still_ship_on_a_reasoned_turn():

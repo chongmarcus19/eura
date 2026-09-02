@@ -8,6 +8,7 @@ Pure-function coverage for the three deterministic mechanisms:
 No DB / network / LLM — all targets are pure functions, so these are fast and hermetic.
 """
 
+import pytest
 import sys
 from pathlib import Path
 
@@ -136,3 +137,58 @@ def test_p3_brand_gate_steers_aesthetics_within_controlled_vocab():
     assert _parse_taste("quiet luxury guy") == {"minimalist", "classic"}
     for tags in (_parse_taste("gorpcore"), _parse_taste("dark academia"), _parse_taste("old money")):
         assert tags <= _GRAPH_TAGS
+
+
+class TestBudgetOnlyFollowUpsKeepTheGarment:
+    """FOUND IN A PRODUCTION SESSION, 2026-09-01. Three consecutive turns from a real user:
+
+        Hoodies less than 30        -> searched
+        Less than 30                -> extracted='' -> deflected, "What are you hunting for?"
+
+    The turn before was a hoodie search. He narrowed a budget, she lost the noun, and he had to
+    say "hoodies" again to get an answer.
+
+    `under 80` and `cheaper` matched `ADJ_BUDGET_RE`; `less than 30` did not. `less expensive` was
+    in the list and the far more common `less than N` was never added — the pattern grew one
+    phrase at a time and nobody said this one until a user did.
+
+    A BARE NUMBER IS NOT A CUE, and that half matters as much: "30" alone is a size, a waist or a
+    price, and the adjuster returns the prior query VERBATIM, so a wrong guess silently re-runs a
+    search he did not ask for. The comparative has to be present.
+    """
+
+    _PRIOR = "hoodies"
+
+    @pytest.mark.parametrize(
+        "utterance",
+        [
+            "Less than 30",  # verbatim from the production session
+            "less than $30",
+            "no more than 40",
+            "up to 50 bucks",
+            "30 bucks or less",
+            "under 80",  # the shapes that already worked, kept as a guard
+            "cheaper",
+        ],
+    )
+    def test_a_budget_narrowing_reuses_the_prior_query(self, utterance):
+        assert _maybe_adjust_prior_query(utterance, self._PRIOR) == self._PRIOR
+
+    @pytest.mark.parametrize(
+        "utterance",
+        [
+            "30",  # a size, a waist or a price — unknowable
+            "size 30",
+            "what do you think of this",
+        ],
+    )
+    def test_a_bare_number_is_not_a_budget_cue(self, utterance):
+        assert _maybe_adjust_prior_query(utterance, self._PRIOR) is None
+
+    def test_a_named_garment_is_still_a_fresh_search(self):
+        """ "hoodies less than 30" names the noun, so it is a request in its own right and must NOT
+        take the adjustment path — that is the branch that makes a type switch work."""
+        assert _maybe_adjust_prior_query("hoodies less than 30", self._PRIOR) is None
+
+    def test_no_prior_means_no_adjustment(self):
+        assert _maybe_adjust_prior_query("Less than 30", None) is None

@@ -207,20 +207,19 @@ def _brevity_directive(intent: str | None, modality: str, prior_substantive: boo
     later substantive turn gets the tight cap. prior_substantive defaults True
     (tight) so a missing signal never over-grants the roomy cap.
 
-    On a TIGHT turn with commerce live (EURA_SHOP_ENABLED), the tight cap carries a
-    one-clause exemption so the proactive shop offer survives (board Problem 6). ROOMY
-    and non-commerce TIGHT are unchanged. The flag is read at call time so the harness/
-    tests can toggle it (mirrors _shop_enabled() / _maybe_arm_shop_offer).
+    A TIGHT turn always carries the one-clause commerce exemption so the proactive shop
+    offer survives (board Problem 6). Commerce is always on (board #126), so there is no
+    longer a non-commerce TIGHT. ROOMY is unchanged.
     """
     if modality != "voice" or intent not in _SUBSTANTIVE_INTENTS:
         return ""
     if not prior_substantive:
         return _BREVITY_ROOMY
-    try:
-        from utils.config import EURA_SHOP_ENABLED
-    except Exception:
-        EURA_SHOP_ENABLED = False
-    return _BREVITY_TIGHT + _BREVITY_TIGHT_COMMERCE if EURA_SHOP_ENABLED else _BREVITY_TIGHT
+    # NO FLAG CHECK (board #126). Commerce is always live, so the tight cap always carries the
+    # one-clause commerce exemption. This used to branch on EURA_SHOP_ENABLED and the branch is
+    # gone with the flag's product meaning; seven brevity tests caught the change, which is the
+    # right number for a directive that ships on every substantive voice turn.
+    return _BREVITY_TIGHT + _BREVITY_TIGHT_COMMERCE
 
 
 # ---------------------------------------------------------------------------

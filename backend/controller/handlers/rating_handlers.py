@@ -56,6 +56,49 @@ _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 FORK_READ_FAILED_LINE = "I got it, but my read didn't come together. Give me one more? [LOOK]"
 
 
+def can_coach_without_a_read(state: object, user_input: str) -> bool:
+    """Is there anything to coach from on a turn with no voiceable verdict? Never raises.
+
+    THE ALTERNATIVE IS THE STALL LINE, and 16 of the 23 stalls in the run archive are ONE turn of
+    one pack -- `doubt_dense_colour` T6, "i don't know about this one" -- with the same trace every
+    time:
+
+        T1  photo, verdict, read delivered
+        T2  "hmm not sure about the colour"  -> suggest_improvements, coached fine
+        T4  "hm, i dunno"                    -> unclear,              coached fine
+        T6  "i don't know about this one"    -> ANALYZE_OUTFIT,       STALLED
+
+    Three turns of the same shape, five turns after the only photo. The two that classified as
+    something else coached the outfit perfectly well from session state; the one that
+    re-classified as `analyze_outfit` reached the rating narrator, found no verdict for THIS
+    frame, and told him to give her another second on a read that was never coming, because no new
+    photo was.
+
+    TWO SOURCES, AND NEITHER IS THE OLD VERDICT'S CONTENT. He described it this turn, or she has
+    read an outfit at some point in this session. The second is a fact about the CONVERSATION, not
+    a licence to narrate a stale read -- that is what the frame-hash check upstream exists to
+    prevent, and speaking T1's photo as though it were now is the worse defect.
+    `_coach_rating_blind` claims no sight at all: it states the situation and lets the system
+    prompt own the camera decision, which is exactly what T2 and T4 did.
+    """
+    try:
+        from controller.coaching_keywords import supplied_the_outfit
+
+        described = supplied_the_outfit(user_input or "")
+        seen_before = bool(getattr(state, "latest_verdict", None))
+        if described or seen_before:
+            logger.info(
+                "[REASONER_DIVERGENCE] coaching from words rather than stalling | described=%s seen_before=%s",
+                described,
+                seen_before,
+            )
+            return True
+        return False
+    except Exception:  # noqa: BLE001 -- never cost the turn
+        logger.debug("blind-coach reroute check skipped", exc_info=True)
+        return False
+
+
 def _prod_disposition_from_score(score) -> str:
     """Map prod's numeric score onto the fork's disposition vocabulary, for divergence MEASUREMENT
     only (board #463 F4). Prod is a yes-machine — 8 is its default 'this is good' — so the bands are
@@ -2511,14 +2554,34 @@ class RatingHandlersMixin:
                 # `_coach_rating_blind` is the path built for coaching from a description, and it
                 # is what the repair was ASKING him to produce. Routing here rather than suppressing
                 # downstream, because the fallback's return is terminal.
-                try:
-                    from controller.coaching_keywords import supplied_the_outfit
-
-                    if supplied_the_outfit(user_input or ""):
-                        logger.info("[REASONER_DIVERGENCE] he described it — coaching from his words")
-                        return (await self._coach_rating_blind(user_input, analysis_mode))["response"]
-                except Exception:  # noqa: BLE001 — never cost the turn
-                    logger.debug("blind-coach reroute skipped", exc_info=True)
+                # AND THE SESSION KNOWS THE OUTFIT EVEN WHEN THIS TURN'S WORDS DO NOT.
+                #
+                # MEASURED: 16 of the 23 stalls in the run archive are ONE turn of one pack --
+                # `doubt_dense_colour` T6, "i don't know about this one" -- and the trace is the
+                # same every time:
+                #
+                #   T1  photo, verdict, read delivered
+                #   T2  "hmm not sure about the colour"   -> suggest_improvements, coached fine
+                #   T4  "hm, i dunno"                     -> unclear,              coached fine
+                #   T6  "i don't know about this one"     -> ANALYZE_OUTFIT,       STALLED
+                #
+                # Three turns of the same shape. The two that classified as something else coached
+                # the outfit perfectly well from session state; the one that re-classified as
+                # analyze_outfit five turns after the photo came here, found no verdict for THIS
+                # frame, and told him to give her another second on a read she was never going to
+                # produce -- because no new photo was coming.
+                #
+                # `supplied_the_outfit` was the whole condition, so a doubt turn that names no
+                # garment fell straight through to the stall. But she HAS an outfit: she read one
+                # at T1 and coached it four turns running.
+                #
+                # NOT BY NARRATING THE OLD VERDICT -- that is what the frame-hash check above
+                # exists to prevent, and reading T1's photo as though it were now is the worse
+                # defect. `_coach_rating_blind` claims no sight at all; it states the situation and
+                # lets the system prompt own the camera decision. Coaching from the conversation
+                # about an outfit she has actually seen is honest, and it is what T2 and T4 did.
+                if can_coach_without_a_read(self.state, user_input):
+                    return (await self._coach_rating_blind(user_input, analysis_mode))["response"]
                 return self._rating_narration_fallback(base_response, user_input)
 
             user_msg = _fork_msg

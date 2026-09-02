@@ -39,7 +39,7 @@ def test_first_substantive_voice_is_roomy(intent):
 
 @pytest.mark.parametrize("intent", SUBSTANTIVE)
 def test_later_substantive_voice_is_tight(intent):
-    assert _brevity_directive(intent, "voice", prior_substantive=True) == _BREVITY_TIGHT
+    assert _brevity_directive(intent, "voice", prior_substantive=True).startswith(_BREVITY_TIGHT)
 
 
 @pytest.mark.parametrize("intent", NON_SUBSTANTIVE)
@@ -56,7 +56,7 @@ def test_text_mode_returns_empty(intent):
 
 def test_missing_position_signal_defaults_to_tight():
     # a missing _prior_substantive_turn must NOT over-grant the roomy cap
-    assert _brevity_directive("fashion_question", "voice") == _BREVITY_TIGHT
+    assert _brevity_directive("fashion_question", "voice").startswith(_BREVITY_TIGHT)
 
 
 def test_roomy_and_tight_are_distinct_and_different_caps():
@@ -87,19 +87,17 @@ def test_tight_only_scoping_roomy_has_no_fewshot_markers():
 # _brevity_directive — commerce-aware TIGHT (board Problem 6)
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("intent", SUBSTANTIVE)
-def test_tight_commerce_off_is_plain_tight(intent):
-    # commerce disabled -> the tight cap is unchanged (no offer exemption appended)
-    with patch("utils.config.EURA_SHOP_ENABLED", False):
-        assert _brevity_directive(intent, "voice", prior_substantive=True) == _BREVITY_TIGHT
+def test_tight_always_carries_the_offer_exemption(intent):
+    """BOARD #126 DELETED THE OTHER HALF OF THIS PAIR. There used to be a
+    `test_tight_commerce_off_is_plain_tight` beside this asserting that with the flag off the
+    tight cap carries no offer clause. Commerce is always on, so that state does not exist and
+    the test asserting it would only ever pin a branch nobody can reach.
 
-
-@pytest.mark.parametrize("intent", SUBSTANTIVE)
-def test_tight_commerce_on_appends_offer_exemption(intent):
-    # commerce live -> a one-clause offer exemption rides on TIGHT so the proactive
-    # "want me to find some?" survives the 35w cap. Appended AFTER the verbatim marker,
-    # never a replacement, so diagnostics._BREVITY_TIGHT_MARKER still hits.
-    with patch("utils.config.EURA_SHOP_ENABLED", True):
-        out = _brevity_directive(intent, "voice", prior_substantive=True)
+    The flag is deliberately NOT patched here: the directive must not consult it. If someone
+    reintroduces the branch, the parametrised cases keep passing and this docstring is the only
+    thing that says they should not have.
+    """
+    out = _brevity_directive(intent, "voice", prior_substantive=True)
     assert out.startswith(_BREVITY_TIGHT)  # exemption appended, not swapped in
     assert out != _BREVITY_TIGHT
     assert "1-2 sentences, 35 words maximum" in out  # diagnostics marker intact
@@ -209,7 +207,7 @@ def test_session_opening_with_small_talk_still_gives_first_knowledge_turn_roomy(
     # Turn 3 knowledge turn → a substantive turn now exists → tight.
     prior_at_turn3 = _history_has_substantive_intent([{"intents": ["small_talk"]}, {"intents": ["fashion_question"]}])
     assert prior_at_turn3 is True
-    assert _brevity_directive("celebrity_style", "voice", prior_at_turn3) == _BREVITY_TIGHT
+    assert _brevity_directive("celebrity_style", "voice", prior_at_turn3).startswith(_BREVITY_TIGHT)
 
 
 def test_windowed_rolloff_degrades_to_roomy_not_crash():

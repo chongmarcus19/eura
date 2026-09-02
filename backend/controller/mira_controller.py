@@ -60,6 +60,7 @@ from controller.response_rewriter import (
     rewrite_assertive_conversational,
     suppress_repeat_farewell,
     suppress_extra_questions,
+    suppress_redundant_scoped_question,
     suppress_repeat_question,
     suppress_restatement,
     scrub_phrase_tics,
@@ -2361,6 +2362,44 @@ class MiraController(
                 final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement", _mod)
                 _rw.note_stage("suppress_restatement", _before, final_response)
 
+                # RULING A (board #133) — SCOPING BUYS THE RIGHT TO ANSWER, NOT A SECOND
+                # CHANCE TO ASK. Three measured prompt passes closed the unscoped-verdict
+                # half (0 of 9, from 6 of 6) and left the trailing ask flat at 2 of 9, with
+                # the failing line near-verbatim the NOT example that banned it. RUNS LAST OF
+                # THE QUESTION STAGES, AFTER THE WHOLE REWRITE CHAIN (family 23), so the
+                # question it judges is the one that would have shipped.
+                #
+                # `preserve_meaning` is passed `allow_loss=("closing_question",)` here and
+                # NOWHERE ELSE: that field refuses any stage that drops a turn's final "?",
+                # which is precisely this stage's job, so without the waiver it would revert
+                # every fire and ship as a no-op. `protect_the_ask` is NOT relaxed — the
+                # camera invite is ONE_OF_TWO's approved repair — and the stage declines to
+                # cut an ask on its own account as well.
+                _before = final_response
+                final_response = suppress_redundant_scoped_question(
+                    final_response,
+                    frames_read=getattr(self.state, "camera_frames_seen", None),
+                    # Read off the FSM, i.e. off the state that records HE TOLD HER, rather
+                    # than off her own sentence.
+                    occasion_known=bool(getattr(self.fsm, "occasion", None)),
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_redundant_scoped_question")
+                final_response = _rw.preserve_meaning(
+                    _before,
+                    final_response,
+                    "suppress_redundant_scoped_question",
+                    # `brand` JOINED THE WAIVER IN THE REBASE, and it is an artifact rather than a
+                    # licence. `_brands_in`'s fallback scans capitalised tokens -- deliberately, so
+                    # that an em-dash rewrite re-partitioning "the Fashion Nova Tyson Hoodie"
+                    # cannot read as a lost brand -- and this stage's entire job is to delete a
+                    # sentence that STARTS with a capitalised word ("What's the dress code on the
+                    # invite?"). Without it every fire is reverted for losing the brand "What".
+                    # Confined to this stage rather than narrowing the scan, because the scan is
+                    # load-bearing for a defect that shipped on every branded turn.
+                    allow_loss=("closing_question", "brand"),
+                )
+                _rw.note_stage("suppress_redundant_scoped_question", _before, final_response)
+
                 # 3c. A4 density measurement (detection-only). Substantive turns
                 # (knowledge/prescription/probe) ran 63-80w in Round 2 against a ≤40w
                 # target while relational turns held. Log the overage to size it in
@@ -3432,7 +3471,14 @@ class MiraController(
                 self.fsm.in_session_state["last_eura_advice"] = response_text[:300]
 
     async def _log_raw_session_turn(self, user_input: str, response: str):
-        """Fire-and-forget. Logs every turn to raw_session_logs."""
+        """Fire-and-forget. Logs every turn to raw_session_logs.
+
+        THE TURN NUMBER IS A COUNTER, NOT A LIST LENGTH. This read
+        `len(self.state.conversation_history)`, which `add_to_history` trims to the last 5 --
+        so it emitted 1, 2, 3, 4, 5, 5, 5, 5 ... and distillation, which orders its transcript
+        by this column, got the tail of every long session in whatever order the rows came back.
+        See the note beside `SessionState.turns_elapsed` for the measurement.
+        """
         try:
             # `turns_elapsed`, NOT `len(conversation_history)` — that list is truncated to the
             # last 5 entries in `add_to_history`, so this stamped turn 5, then 5, then 5, for
@@ -4064,6 +4110,25 @@ class MiraController(
             return "shop_for_item"
         return intent
 
+    def _deictic_subject(self, user_input: str = "") -> str | None:
+        """The garment a bare deictic points at, when she holds a read to point it at.
+
+        V4 gap 2. Returns None unless BOTH halves hold — see the `deictic_subject` key in
+        `_build_coaching_context` for why each is required. Never raises: a continuity hint
+        must never cost the turn.
+        """
+        try:
+            from controller.coaching_keywords import points_at_the_previous_subject
+
+            if not points_at_the_previous_subject(user_input or ""):
+                return None
+            if not getattr(self.state, "get_verdict", lambda: None)():
+                return None
+            subject = (getattr(self.state, "last_garment_subject", None) or "").strip()
+            return subject or None
+        except Exception:  # noqa: BLE001 — continuity must never cost the turn
+            return None
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -4212,6 +4277,26 @@ class MiraController(
             # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every
             # normal turn today (nothing populates it), so the fork route stays on the prod path and
             # coaching is byte-identical — the plumbing is inert until a verdict actually flows.
+            # V4 gap 2 — THE GARMENT A DEICTIC POINTS AT, ON A TURN THE FORK DOES NOT REACH.
+            #
+            # `TARGET_CONTINUITY_RULE` had exactly one injector, `compose_follow_up_rule`, whose
+            # only callers are the two follow-up injections in `selection_handlers` — both behind
+            # the reasoner fork. The measured turn is `shop_cam_worth_it` T2, and the run
+            # artifacts say `verdict_active: false` on it in BOTH the failing and the answering
+            # run while the verdict is still HELD (same frame hash, disposition yes). So the only
+            # thing that could carry the referent never ran on the only turn that needed it —
+            # family 21, the repair sitting upstream of the instrument it serves. T3 is
+            # `verdict_active: true` and answers about the shirt fluently, which is the control.
+            #
+            # NARROW ON PURPOSE, both halves required. A HELD VERDICT, because she should only
+            # assert what "it" is when she actually has a read to assert it from; and a DEICTIC
+            # POINTER, because carrying a garment into a turn that merely contains the word "it"
+            # is the failure `inherited_subject` calls worse than the one being fixed.
+            #
+            # `last_garment_subject` is already advanced for this turn — `advance_target_subject`
+            # runs at the top of `process_user_request`, long before this — so this reads the
+            # inherited value rather than recomputing it, and there is still one writer.
+            "deictic_subject": self._deictic_subject(user_input),
             "verdict": getattr(self.state, "get_verdict", lambda: None)(),
             # The photo that verdict was computed for (board #484 Q1). The narrator compares it to
             # the frame in hand and falls back to prod on a mismatch. getattr-guarded like the line

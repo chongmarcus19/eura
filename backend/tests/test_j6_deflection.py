@@ -78,5 +78,16 @@ class TestSufficiencyQuestion:
         src = inspect.getsource(ChatHandlersMixin._handle_shop_for_item)
         assert "_is_sufficiency_question(user_input)" in src
         assert "_handle_general_chat" in src
-        # The canned deflection must still be reachable for a genuine product ask.
-        assert "not pulling up products to shop just yet" in src
+        # BOARD #126 INVERTED THIS ASSERTION. It used to require the canned deflection to stay
+        # reachable for a genuine product ask. Commerce is now always on, there is no deflection
+        # arm, and the copy is deleted — so the contract is that it is GONE.
+        assert "not pulling up products to shop just yet" not in src
+        # AND THE ROUTING MUST NOT BE INSIDE A FLAG BRANCH. J6 lived inside
+        # `if not EURA_SHOP_ENABLED`, so deleting the deflection wholesale would have taken it
+        # with it and "do I need to buy a pair?" would start running a product search. This is
+        # the assertion that would have caught that.
+        # COMMENTS STRIPPED BEFORE ASSERTING. My first version matched the string anywhere in the
+        # source and failed on the comment that explains why the flag check was removed — an
+        # assertion about CODE has to read code, not prose.
+        code = "\n".join(line for line in src.splitlines() if not line.lstrip().startswith("#"))
+        assert "EURA_SHOP_ENABLED" not in code, "the sufficiency routing must not be gated on the flag again"

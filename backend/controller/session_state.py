@@ -191,6 +191,29 @@ class SessionState:
     phrase is carded instead, and only an exhausted shelf produces nothing. Session-only, never
     persisted; cleared with the rest of the temporary state."""
 
+    last_carded_phrases: list[str] = field(default_factory=list)
+    """C2 — the garment phrases she last illustrated with cards, as a referent for a deictic.
+
+    THE OPEN HALF OF C2, MEASURED IN PRODUCTION (2026-09-01) AND IN THE HARNESS 3 OF 3:
+
+        EURA: [five streetwear cards]
+        USER: Can you find me some pieces like this?
+        EURA: What are you hunting for? Name the piece and I'll pull some options.
+
+    The referent was on screen and one turn old. `shop_for_item` already resolves a deictic
+    against the shop context, but that path needs `last_shop_query` -- a PRIOR SEARCH -- and this
+    case has none: the cards came out of a coaching turn. Neither existing fallback reaches it,
+    which is exactly what the handoff said and why it needed a referent source that did not exist.
+
+    PHRASES, NOT IMAGES. `recent_card_images` above is keyed on the picture because the picture is
+    what he sees and what a repeat is measured against. A referent needs the WORDS -- "graphic
+    tee, jeans, cargos" is searchable and a Shopify CDN URL is not -- so this is a second field
+    rather than a widening of that one.
+
+    Written wherever the cards are, and only on a turn that actually carded: an empty strip leaves
+    the previous referent standing, because a coaching turn with no illustration does not mean the
+    last one stopped being what he is pointing at. Session-only, never persisted."""
+
     last_shop_query: str | None = None
     """The cleaned garment phrase of the most recent NON-EMPTY shop turn (board R3 P2). Written
     at narration (alongside last_shop_products) so only successful searches carry forward, and
@@ -334,6 +357,19 @@ class SessionState:
     #: camera state. Seeing him licenses "that length hits you right at the waist". It does not
     #: license a negative claim about his body.
     camera_frames_seen: int = 0
+    #: THE TURN NUMBER `raw_session_logs` GETS IS `turns_elapsed`, ONE SCREEN UP, and this note
+    #: is what is left of a field that turned out not to be needed.
+    #:
+    #: The writer used `len(conversation_history)`, and `add_to_history` trims that list to the
+    #: last 5 -- so it counted 1, 2, 3, 4, 5, 5, 5, 5 ... and distillation, which reads its
+    #: transcript back ordered by that column, was handed a SHUFFLED one. Measured on the session
+    #: in the handoff (`cf0e6255`, ten turns, seven numbered 5): same rows, same prompt, same
+    #: model, three reps each -- `items_worn` 0/0/0 on the shipped order and 3/3/3
+    #: chronologically. The production zero, reproduced and then removed.
+    #:
+    #: I ADDED A COUNTER FOR THIS AND `turns_elapsed` ALREADY EXISTED. Both fixes met in a rebase;
+    #: the one that reuses the counter already on this class is the one that shipped, and a second
+    #: field counting the same turns would have been the next thing to drift.
     #: HUMAN-1 is TURN-SCOPED, and `camera_frames_seen` alone cannot express that. The ruling is
     #: "live on non-photo turns, dark on PHOTO TURNS" — the licence is that she can see him NOW,
     #: not that she saw him once this session. A session-lifetime counter would take the arm dark

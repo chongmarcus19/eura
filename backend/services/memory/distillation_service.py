@@ -98,6 +98,14 @@ Rules:
 - For identity_facts, only include fields the user stated directly. Unknown → null or omit.
 - Empty arrays ([]) are fine when nothing applies. Never invent.
 - Soft rejections MUST have context — a bare "no" isn't a rejection fact, it's noise.
+- taste_signals and preference_facts are THE SAME EVIDENCE IN TWO SHAPES, not two different
+  findings. preference_facts is what he said, in his words. taste_signals is the direction that
+  fact points, so it can be matched against clothes. Every preference_fact therefore has a
+  taste_signal, and a session with preference_facts and no taste_signals is incomplete:
+    "I hate skinny jeans"            -> {"signal": "dislikes skinny fits", "direction": "negative"}
+    "I always feel overdressed at work" -> {"signal": "prefers lower formality at work", "direction": "positive"}
+  This is a RESHAPING of a fact he stated, never a new one. If preference_facts is empty because
+  he stated nothing, taste_signals is empty too.
 
 CRITICAL — items_worn must be GARMENTS FROM THIS SESSION ONLY:
 Sometimes Eura references items from PAST sessions in the transcript ("for that
@@ -170,6 +178,184 @@ def _ground_identity_name(identity_facts: dict, transcript: str) -> dict:
     cleaned = dict(identity_facts)
     cleaned.pop("name", None)
     return cleaned
+
+
+def _non_null(identity_facts: dict) -> int:
+    """Identity facts that will actually be WRITTEN, not keys the model echoed back.
+
+    The log line said `identity_keys=len(identity_facts)`, and the prompt's identity block has
+    exactly six keys -- so a model returning the whole skeleton with every value null logged as
+    six extracted facts. Production's 18:58 line read `identity_keys=6` on a session that
+    extracted nothing, and it was the only non-zero field in it: the one number that looked
+    alive was counting nulls. Six reps of the shipped prompt over six fixtures returned
+    `len()==6` and non-null 0 every time.
+
+    Counts exactly what `_merge_identity_facts` will keep, so the number in the log is the
+    number of facts that reached `users.known_facts`.
+    """
+    if not isinstance(identity_facts, dict):
+        return 0
+    return sum(1 for v in identity_facts.values() if v not in (None, "", [], {}))
+
+
+#: Words that ground nothing. A fabricated preference reuses the vocabulary of the question it
+#: was invented from ("wear", "look", "style"), so a match on one of these is not evidence that
+#: the user said anything. Deliberately short: the test is "did HE name this", and the names of
+#: garments, colours, fits and places are exactly what is missing from this list.
+_UNGROUNDING_WORDS = frozenset(
+    {
+        "about",
+        "actually",
+        "always",
+        "anything",
+        "clothes",
+        "could",
+        "does",
+        "dress",
+        "dressed",
+        "everything",
+        "feel",
+        "feels",
+        "fine",
+        "from",
+        "good",
+        "have",
+        "just",
+        "know",
+        "like",
+        "likes",
+        "look",
+        "looks",
+        "love",
+        "make",
+        "makes",
+        "more",
+        "much",
+        "need",
+        "nice",
+        "okay",
+        "prefer",
+        "prefers",
+        "really",
+        "right",
+        "said",
+        "same",
+        "something",
+        "style",
+        "sure",
+        "than",
+        "that",
+        "them",
+        "then",
+        "there",
+        "they",
+        "thing",
+        "things",
+        "think",
+        "this",
+        "user",
+        "very",
+        "want",
+        "wants",
+        "wear",
+        "wears",
+        "well",
+        "what",
+        "when",
+        "which",
+        "with",
+        "work",
+        "works",
+        "would",
+        "your",
+    }
+)
+
+_WORD_RE = re.compile(r"[a-z][a-z'-]{3,}")
+
+
+def _user_said(transcript: str) -> set[str]:
+    """Content words from the USER's turns only. `_transcript` labels every line."""
+    said = " ".join(
+        line[len("User:") :] for line in (transcript or "").splitlines() if line.startswith("User:")
+    ).lower()
+    return {w for w in _WORD_RE.findall(said) if w not in _UNGROUNDING_WORDS}
+
+
+def _ground_user_claims(summary: dict, transcript: str) -> dict:
+    """Drop preference_facts, what_worked and taste_signals with no support in a USER turn.
+
+    THE SAME BACKSTOP AS `_ground_identity_name`, ONE FIELD FAMILY OVER. The prompt is explicit
+    that these three are the USER'S and never Eura's -- "getting this wrong makes Eura quote her
+    own words back at the user as 'you said...' two sessions later". Measured on a control
+    transcript where every claim is Eura's and the user says only "Yeah" and "Okay": the shipped
+    prompt produced a preference_fact on 5 of 5 reps, twice as the literal example string from
+    the prompt's own shape ("I prefer loose fits"). That is the board #52 few-shot leak, alive in
+    a second field, writing memory Eura will later attribute to him.
+
+    IT TESTS FOR A DISTINCTIVE WORD, NOT A LITERAL QUOTE. `_ground_identity_name`'s docstring
+    warns that a literal test is right for `name` and wrong for anything the extractor
+    legitimately paraphrases -- and paraphrase is the POINT here ("they never sit right on me"
+    -> "hates skinny jeans"). A real paraphrase keeps the noun he used; a fabrication keeps only
+    the vocabulary of the question. So the test is one content word he actually said, with the
+    generic vocabulary excluded.
+
+    Measured against false negatives on the fixtures that state real preferences: 3 of 3 kept.
+    """
+    if not isinstance(summary, dict):
+        return summary
+    said = _user_said(transcript)
+    if not said:
+        return summary
+
+    def _grounded(text: str) -> bool:
+        words = {w for w in _WORD_RE.findall((text or "").lower()) if w not in _UNGROUNDING_WORDS}
+        return bool(words & said) if words else False
+
+    out = dict(summary)
+    for field in ("preference_facts", "what_worked"):
+        if field not in out:
+            continue  # add nothing the extractor did not return
+        values = out.get(field) or []
+        if not isinstance(values, list):
+            continue
+        kept = [v for v in values if isinstance(v, str) and _grounded(v)]
+        if len(kept) != len(values):
+            logger.warning(
+                "[PIPELINE] stage=distillation | ungrounded_%s_dropped=%s — no user turn says it",
+                field,
+                [v for v in values if v not in kept],
+            )
+        out[field] = kept
+
+    # A TASTE SIGNAL IS AN ABSTRACTION AWAY FROM HIS WORDS, so the lexical test is the wrong
+    # instrument for it on its own. Measured: "I always feel overdressed at work" survives as a
+    # preference_fact and its own signal, "prefers lower formality at work", shares no content
+    # word with anything he said -- a correct signal, dropped, on 5 of 5 reps.
+    #
+    # So a signal survives if it is grounded ITSELF or if any preference_fact survived: the
+    # prompt now says every signal is a reshaping of a stated fact, and a session with no
+    # grounded facts has nothing for a signal to be a reshaping OF. On the control, where every
+    # claim is Eura's and no fact survives, that takes the signals with them -- 0 of 5 reps.
+    #
+    # Coarser than the per-item test on purpose, and the asymmetry is the harm. A fabricated
+    # preference_fact is QUOTED BACK at him as something he said; a signal is a direction used
+    # for matching. Trading precision for recall is right on the second and wrong on the first.
+    signals = out.get("taste_signals") or []
+    if "taste_signals" in out and isinstance(signals, list):
+        session_has_grounded_facts = bool(out.get("preference_facts"))
+        kept_signals = [
+            sig
+            for sig in signals
+            if isinstance(sig, dict) and (session_has_grounded_facts or _grounded(str(sig.get("signal", ""))))
+        ]
+        if len(kept_signals) != len(signals):
+            logger.warning(
+                "[PIPELINE] stage=distillation | ungrounded_taste_signals_dropped=%d",
+                len(signals) - len(kept_signals),
+            )
+        out["taste_signals"] = kept_signals
+    return out
 
 
 def _merge_identity_facts(existing: dict, new: dict) -> dict:
@@ -279,6 +465,21 @@ async def distill_session_async(session_id: str, user_id: str, session_rejection
         # instead of shuffled, which no migration can retroactively do for them.
         #
         # Read raw logs (sync DB -> thread)
+        #
+        # ORDERED BY TIME, NOT BY `turn_number`, AND THE COLUMN IS WHY THE EXTRACTION WAS EMPTY.
+        # The writer set `turn_number = len(conversation_history)`, a list trimmed to the last 5,
+        # so it repeated 5 for every turn after the fifth and this ORDER BY left the tail of the
+        # session in whatever order the rows happened to come back.
+        #
+        # MEASURED ON THE SESSION THE HANDOFF REPORTS (`cf0e6255`, ten turns, seven numbered 5).
+        # Shipped order put the goodbye fourth and the two garment turns last and reversed, so
+        # the model read "I'm just playing with you man" as the frame around the garments and a
+        # prompt that says "when in doubt, EXCLUDE" excluded them. Same rows, same prompt, same
+        # model, three reps each: `items_worn` 0/0/0 by `turn_number`, 3/3/3 chronologically.
+        #
+        # THE FIX IS ON THE READ SIDE ON PURPOSE. `turns_elapsed` now writes a real counter,
+        # but that only helps sessions recorded after it ships; ordering by `timestamp` repairs
+        # every session already in the table. `turn_number` stays as the tiebreak.
         def _sync_read_turns():
             with db.get_connection() as conn:
                 cursor = conn.cursor()
@@ -344,6 +545,10 @@ async def distill_session_async(session_id: str, user_id: str, session_rejection
         ]
         embed_text = " ".join(p for p in embed_parts if p).strip() or "session"
         embedding = await embed_text_for_memory(embed_text, llm)
+
+        # The three USER-only fields, grounded against the user's own turns before anything is
+        # written. Runs BEFORE the counts are computed so the log reports what was persisted.
+        summary = _ground_user_claims(summary, transcript)
 
         identity_facts = summary.get("identity_facts") or {}
         if not isinstance(identity_facts, dict):

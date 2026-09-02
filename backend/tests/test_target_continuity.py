@@ -12,6 +12,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.coaching_keywords import asks_about_an_aspect, inherited_subject  # noqa: E402
@@ -40,6 +42,61 @@ class TestTheSubjectIsCarried:
 
     def test_an_aspect_with_no_previous_subject_inherits_nothing(self):
         assert inherited_subject("and what about sleeve length", "") == ""
+
+
+class TestADeicticPointsAtThePreviousSubject:
+    """V4 gap 1. `shop_cam_worth_it` T2, 10 of 12 on HEAD and 7 of 7 before C2:
+
+        T1  what do you think of this shirt        (photo; she coaches the shirt)
+        T2  i'm about to buy it, is it worth it    -> What's it? You left me hanging.
+
+    The turn names no garment and no aspect, so the third case cleared the subject — and the
+    `it` is an explicit pointer at what she read one turn earlier."""
+
+    def test_the_worth_it_turn_inherits_the_shirt(self):
+        assert inherited_subject("i'm about to buy it, is it worth it", "shirt") == "shirt"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "is it worth it",
+            "should i buy it",
+            "what do you think of it",
+            "how much is it",
+            "i'll keep it then",
+            "this one?",
+        ],
+    )
+    def test_the_deictic_family_carries(self, line):
+        assert inherited_subject(line, "shirt") == "shirt"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "is it cold out",
+            "how's it going",
+            "what time is it",
+            "it depends",
+            "does it rain there",
+        ],
+    )
+    def test_a_non_referential_it_does_not_carry(self, line):
+        """`it` is the most overloaded word in English and most of its uses point at nothing.
+        The pronoun alone is never enough — something has to be done to it or asked about it."""
+        assert inherited_subject(line, "shirt") == ""
+
+    def test_a_verb_with_no_deictic_object_is_not_a_pointer(self):
+        """THE FALSE POSITIVE THIS RULE SHIPPED WITH FOR ONE ITERATION. A bare `should i buy`
+        branch matched "what should I wear to a wedding" and carried the previous garment into a
+        new question — the exact failure `inherited_subject` calls worse than the one being
+        fixed. It was also redundant: "should I buy it" already matches on `buy it`."""
+        assert inherited_subject("what should i wear to a wedding", "shirt") == ""
+
+    def test_a_named_garment_still_wins_over_the_deictic(self):
+        assert inherited_subject("should i wear the boots to a wedding", "shirt") == "boot"
+
+    def test_a_deictic_with_no_previous_subject_inherits_nothing(self):
+        assert inherited_subject("is it worth it", "") == ""
 
 
 class TestTheAspectClassIsAClosedSet:
