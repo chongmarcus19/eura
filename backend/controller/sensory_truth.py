@@ -318,6 +318,31 @@ _SUBSYSTEM_RE = re.compile(
     re.I,
 )
 
+#: R3 — THE CHANNEL NARRATED AS FAILING. Deliberately NARROWER than `_FAILED_RE`, and used only
+#: by the sentence-level fallback in `false_sensory_claims`.
+#:
+#: WHY A SECOND, TIGHTER PREDICATE RATHER THAN REUSING `_FAILED_RE`. The fallback looks at a whole
+#: SENTENCE rather than a clause, so it ORs a noun anywhere against a predicate anywhere, and
+#: `_FAILED_RE` is far too broad for that span. Measured over the 2,643-turn archive, the loose
+#: version fired on two lines that are not claims about his equipment at all:
+#:
+#:   "Dark jeans aren't the call here"    -- `the call` is a CHOICE here. The noun list means the
+#:                                           API call, and that collision is pre-existing; the
+#:                                           fallback merely made it reachable.
+#:   "You have the white oxford on camera, so nothing to buy"
+#:                                        -- `on camera` is LOCATIVE and the negation is about
+#:                                           buying.
+#:
+#: Shipping a detector that calls those equipment claims is how a gate gets relaxed at report time.
+#: These verbs are the register that actually lands on a user as "your phone is broken": the
+#: CHANNEL is the subject and it is not delivering.
+_CHANNEL_FAILURE_RE = re.compile(
+    r"\b(?:com(?:e|ing)\s+through|got?\s+through|get(?:ting)?\s+through"
+    r"|show(?:ing|s)?\s+me|pick(?:ing|s)?\s+\w*\s*up|load(?:ing|ed)?"
+    r"|feed|transmit(?:ting)?)\b",
+    re.I,
+)
+
 #: A FAILURE PREDICATE. What the named component is said to have done.
 #:
 #: `dark` AND THE QUALITY WORDS ARE DELIBERATELY ABSENT, AND THAT IS A SCOPED GAP RATHER THAN AN
@@ -389,6 +414,7 @@ def false_sensory_claims(
             if not sentence:
                 continue
             affirms = bool(_AFFIRMS_SIGHT_RE.search(sentence))
+            named_in_a_clause = False
             for clause in _CLAUSE_SPLIT_RE.split(sentence):
                 clause = clause.strip()
                 if not clause:
@@ -397,10 +423,34 @@ def false_sensory_claims(
                 # failed. That is why it is checked before the evidence gate.
                 if names_a_subsystem(clause):
                     out.append(SensoryClaim("implementation_vocabulary", clause))
+                    named_in_a_clause = True
                 if not had_evidence or affirms:
                     continue
                 if denies_input(clause) and _object_is_the_whole(clause):
                     out.append(SensoryClaim("false_sensory", clause))
+            # R3 — THE CLAUSE SPLIT WAS SEPARATING THE NOUN FROM THE PREDICATE, and the wave's
+            # worst string is exactly that shape:
+            #
+            #   "Camera's on but nothing's coming through clearly"
+            #     -> "Camera's on"                    subsystem, no failure  -> not a claim
+            #     -> "nothing's coming through clearly" failure, no subsystem -> not a claim
+            #
+            # Neither half is a claim and the SENTENCE is one. Board #159 widened the noun list to
+            # reach this line and it still read clean, because the split ran first: `camera` landed
+            # in one clause and `nothing` in the other. Splitting on `but` is right for every other
+            # rule here -- it is what stops "I can see the jacket, but not the shoes" being read as
+            # a denial -- so the fix is a fallback rather than a change to the split.
+            #
+            # ONLY WHEN NO CLAUSE ALREADY FIRED, so a sentence is still counted once per kind,
+            # and gated on `_CHANNEL_FAILURE_RE` rather than the broad `_FAILED_RE` -- see the
+            # comment on that pattern for the two archive lines the broad version wrongly caught.
+            if (
+                not named_in_a_clause
+                and _SUBSYSTEM_RE.search(sentence)
+                and _CHANNEL_FAILURE_RE.search(sentence)
+                and _FAILED_RE.search(sentence)
+            ):
+                out.append(SensoryClaim("implementation_vocabulary", sentence))
         return out
     except Exception:  # noqa: BLE001 -- a detector must never cost the turn
         return []

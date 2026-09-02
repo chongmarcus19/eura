@@ -867,3 +867,75 @@ class TestTheEquipmentNounsNameTheMachineToo:
         begins is a design question. This test pins the gap so the next round reads a decision
         rather than an oversight."""
         assert not names_a_subsystem("The frame's coming through dark.")
+
+
+# ---------------------------------------------------------------------------
+# R3 (Phase H) — THE CLAUSE SPLIT WAS SEPARATING THE NOUN FROM THE PREDICATE.
+#
+# Board #159 widened `_SUBSYSTEM_RE` to reach the wave's worst line and it STILL read clean,
+# because the clause split ran first:
+#
+#   "Camera's on but nothing's coming through clearly"
+#     -> "Camera's on"                      subsystem, no failure   -> not a claim
+#     -> "nothing's coming through clearly" failure, no subsystem   -> not a claim
+#
+# Neither half is a claim and the sentence is one. The verification asked whether the rule had
+# shipped; it had, and it could not fire on this shape.
+# ---------------------------------------------------------------------------
+
+_WAVE_EQUIPMENT_CLAIMS = (
+    "Camera's on but nothing's coming through clearly",
+    "Nothing's coming through on my end",
+    "The camera's not showing me anything this turn",
+)
+
+#: Every board-approved repair line. THE FALSIFIER: these describe an inability without blaming
+#: his phone, and a widening that flags them has replaced one defect with a worse one -- she would
+#: have no legal way to say she could not read a frame.
+_APPROVED_REPAIRS = (
+    "I got that, but I couldn't read it. One more? [LOOK]",
+    "Can't see it yet — show me again. [LOOK]",
+    "I'm not reading that cleanly. Give me one more look at the full fit. [LOOK]",
+    "I got it, but my read didn't come together. Give me one more? [LOOK]",
+    "I'm not seeing an outfit here. Show me what you're wearing. [LOOK]",
+)
+
+
+@pytest.mark.parametrize("spoken", _WAVE_EQUIPMENT_CLAIMS)
+def test_an_equipment_claim_fires_even_when_split_across_clauses(spoken):
+    claims = false_sensory_claims(spoken, None, read_succeeded=False)
+    assert any(c.kind == "implementation_vocabulary" for c in claims), spoken
+
+
+@pytest.mark.parametrize("spoken", _APPROVED_REPAIRS)
+def test_every_approved_repair_line_stays_clean(spoken):
+    assert false_sensory_claims(spoken, None, read_succeeded=False) == [], spoken
+
+
+def test_a_split_denial_about_garments_is_not_an_equipment_claim():
+    """The clause split exists to stop this being read as a denial of input, and the fallback
+    must not undo it."""
+    assert false_sensory_claims("I can see the jacket, but not the shoes.", None, read_succeeded=False) == []
+
+
+@pytest.mark.parametrize(
+    "spoken",
+    [
+        # `on camera` is LOCATIVE and the negation is about buying. The first cut of the fallback
+        # used the broad `_FAILED_RE` over the whole sentence and caught this; measured on the
+        # archive, which is why the narrower `_CHANNEL_FAILURE_RE` exists.
+        "You have the white oxford on camera, so nothing to buy.",
+        "The camera's on and I can see the whole fit.",
+    ],
+)
+def test_the_sentence_fallback_does_not_fire_without_a_channel_failure(spoken):
+    assert not [
+        c for c in false_sensory_claims(spoken, None, read_succeeded=False) if c.kind == "implementation_vocabulary"
+    ]
+
+
+def test_a_sentence_is_counted_once_not_twice():
+    """The fallback runs ONLY when no clause already fired, or a sentence whose clause names the
+    subsystem outright would be booked twice and inflate the rate."""
+    claims = false_sensory_claims("Nothing's coming through on my end.", None, read_succeeded=False)
+    assert len([c for c in claims if c.kind == "implementation_vocabulary"]) == 1
