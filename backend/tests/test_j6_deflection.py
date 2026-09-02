@@ -89,9 +89,5 @@ class TestSufficiencyQuestion:
         # COMMENTS STRIPPED BEFORE ASSERTING. My first version matched the string anywhere in the
         # source and failed on the comment that explains why the flag check was removed — an
         # assertion about CODE has to read code, not prose.
-        code = "\n".join(
-            line for line in src.splitlines() if not line.lstrip().startswith("#")
-        )
-        assert "EURA_SHOP_ENABLED" not in code, (
-            "the sufficiency routing must not be gated on the flag again"
-        )
+        code = "\n".join(line for line in src.splitlines() if not line.lstrip().startswith("#"))
+        assert "EURA_SHOP_ENABLED" not in code, "the sufficiency routing must not be gated on the flag again"

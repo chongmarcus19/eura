@@ -2854,7 +2854,14 @@ _CONDITIONAL_SECTIONS = {
     # (a held verdict AND a deictic pointer) are decided in `_deictic_subject`, so the gate here
     # is just "was one resolved" — one owner for the predicate, the same argument
     # `compose_follow_up_rule` makes about reading and writing the subject in one place.
-    "deictic_referent": lambda ctx: bool((ctx or {}).get("deictic_subject")),
+    #
+    # AND NOT ON A READ-DELIVERY TURN, because there the FORK already injects
+    # `TARGET_CONTINUITY_RULE` through `compose_follow_up_rule` and the two say the same thing in
+    # different words. This section exists precisely because the fork does NOT reach the measured
+    # turn -- T2 is `verdict_active: false` -- so firing it where the fork DOES reach would spend
+    # prompt on a path that already works and put two spellings of one answer in one context,
+    # which is the drift `compose_follow_up_rule`'s own docstring argues against.
+    "deictic_referent": lambda ctx: bool((ctx or {}).get("deictic_subject")) and not is_read_delivery(ctx),
     "claim_register": lambda ctx: True,
     # E4 — only when a row about to be locked is two garments at once. Rare by design:
     # firing it on an ordinary recap would turn every lock into an interrogation.

@@ -162,12 +162,12 @@ class TestBudgetOnlyFollowUpsKeepTheGarment:
     @pytest.mark.parametrize(
         "utterance",
         [
-            "Less than 30",          # verbatim from the production session
+            "Less than 30",  # verbatim from the production session
             "less than $30",
             "no more than 40",
             "up to 50 bucks",
             "30 bucks or less",
-            "under 80",              # the shapes that already worked, kept as a guard
+            "under 80",  # the shapes that already worked, kept as a guard
             "cheaper",
         ],
     )
@@ -177,7 +177,7 @@ class TestBudgetOnlyFollowUpsKeepTheGarment:
     @pytest.mark.parametrize(
         "utterance",
         [
-            "30",                    # a size, a waist or a price — unknowable
+            "30",  # a size, a waist or a price — unknowable
             "size 30",
             "what do you think of this",
         ],
@@ -186,7 +186,7 @@ class TestBudgetOnlyFollowUpsKeepTheGarment:
         assert _maybe_adjust_prior_query(utterance, self._PRIOR) is None
 
     def test_a_named_garment_is_still_a_fresh_search(self):
-        """"hoodies less than 30" names the noun, so it is a request in its own right and must NOT
+        """ "hoodies less than 30" names the noun, so it is a request in its own right and must NOT
         take the adjustment path — that is the branch that makes a type switch work."""
         assert _maybe_adjust_prior_query("hoodies less than 30", self._PRIOR) is None
 

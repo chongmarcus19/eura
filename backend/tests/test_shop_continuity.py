@@ -457,12 +457,10 @@ class TestC2TheDeicticPointsAtTheCards:
     def test_the_cards_resolve_to_a_searchable_phrase(self):
         from controller.handlers.chat_handlers import _referent_from_cards
 
-        assert _referent_from_cards(["graphic tee", "dark jeans", "cargos"]) == (
-            "graphic tee, dark jeans, cargos"
-        )
+        assert _referent_from_cards(["graphic tee", "dark jeans", "cargos"]) == ("graphic tee, dark jeans, cargos")
 
     def test_it_answers_the_strip_rather_than_a_member_of_it(self):
-        """"Find me some PIECES like this" after a strip of five is plural and means the strip.
+        """ "Find me some PIECES like this" after a strip of five is plural and means the strip.
         Picking the first would answer a question he did not ask."""
         from controller.handlers.chat_handlers import _referent_from_cards
 

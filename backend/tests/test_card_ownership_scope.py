@@ -134,7 +134,7 @@ class TestTieIsBothAGarmentAndAVerb:
         ],
     )
     def test_the_object_test_separates_the_verb_from_the_compound_head(self, line, want):
-        """"his boots SUIT the coat" and "a navy knit TIE." are the same three tokens in the same
+        """ "his boots SUIT the coat" and "a navy knit TIE." are the same three tokens in the same
         order — determiner, garment noun, polysemous garment noun. Nothing to the LEFT can
         separate them, which is why the rule now looks right."""
         assert extract_garments(line) == want

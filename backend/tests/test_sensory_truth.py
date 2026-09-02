@@ -570,8 +570,7 @@ class TestTheNegatorMustNegatePRESENCE:
         """Run 11's phrasing. A different negator, the same substitution -- which is the argument
         for a grammatical test over a phrase list (register 13)."""
         assert _affirm(
-            "Both are too casual on their own. The denim jacket and white tee aren't enough "
-            "for a ceremony.",
+            "Both are too casual on their own. The denim jacket and white tee aren't enough for a ceremony.",
             self._READ,
         )
 
@@ -612,7 +611,9 @@ class TestTheNegatorMustNegatePRESENCE:
         the governing turn above would be suppressed again -- no clause in it opens on a negator."""
         import controller.sensory_truth as st
 
-        clauses = [c.strip() for s in st._SENTENCE_SPLIT_RE.split(self._RUN_10_T2) for c in st._CLAUSE_SPLIT_RE.split(s)]
+        clauses = [
+            c.strip() for s in st._SENTENCE_SPLIT_RE.split(self._RUN_10_T2) for c in st._CLAUSE_SPLIT_RE.split(s)
+        ]
         assert not any(st._ELLIPTICAL_DENIAL_RE.search(c) for c in clauses if c)
 
 
@@ -707,7 +708,7 @@ class TestWhatTheFirstFireFound:
         assert cc("Both are too casual on their own for a wedding.", 1), "the real defect must still count"
 
     def test_an_attribution_carries_to_the_list_it_opens(self):
-        """"But from what you own: the denim jacket is too casual. THE GREY HOODIE EVEN MORE SO."
+        """ "But from what you own: the denim jacket is too casual. THE GREY HOODIE EVEN MORE SO."
 
         Sentence two continues the same enumeration with the attribution elided — which is how
         people list things — and was flagged as an invention."""
@@ -739,7 +740,7 @@ class TestWhatTheFirstFireFound:
         assert not _affirm("You've got the grey turtleneck on camera already.", self._READ)
 
     def test_a_change_proposal_does_not_open_the_carry(self):
-        """"swap it for your denim jacket" says nothing about where the jacket is. Keeping the
+        """ "swap it for your denim jacket" says nothing about where the jacket is. Keeping the
         proposal exemption and the attribution exemption in one branch is what let a proposal
         licence every sentence after it."""
         assert _affirm(

@@ -377,11 +377,7 @@ def read_tier(artifact: Any) -> str:
             # LOW_QUALITY_IMAGE or STAGE_DISAGREEMENT and both carry board-ruled repair copy;
             # this tier names the same cell for the prompt side rather than re-deciding it.
             return READ_UNREADABLE
-        return (
-            READ_MARGINAL
-            if str(_framing(artifact).get("read_confidence") or "").lower() == "low"
-            else READ_CLEAR
-        )
+        return READ_MARGINAL if str(_framing(artifact).get("read_confidence") or "").lower() == "low" else READ_CLEAR
     except Exception:  # noqa: BLE001 — a tier must never cost the turn
         return READ_CLEAR
 

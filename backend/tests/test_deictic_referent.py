@@ -85,6 +85,32 @@ class TestTheSectionRendersAndSubstitutes:
     def test_the_token_does_not_leak_when_the_section_is_absent(self):
         assert "{deictic_subject}" not in build_coaching_prompt({})
 
+    def test_it_stands_down_where_the_fork_already_carries_the_referent(self):
+        """On a READ-DELIVERY turn `compose_follow_up_rule` injects TARGET_CONTINUITY_RULE, which
+        says the same thing in different words. This section exists BECAUSE the fork does not
+        reach the measured turn — the run artifacts have T2 as `fashion_question` with
+        `verdict_active: false` and T3 as `suggest_improvements` with it true — so firing on both
+        would spend prompt on the path that already works and put two spellings of one answer in
+        one context."""
+        from prompts.eura_coaching_system import _CONDITIONAL_SECTIONS
+
+        t3 = {  # suggest_improvements, frame in hand: the fork owns this turn
+            "deictic_subject": "shirt",
+            "verdict": {"any": "read"},
+            "verdict_frame_hash": "abc",
+            "current_frame_hash": "abc",
+            "_primary_intent": "suggest_improvements",
+        }
+        t2 = {  # the measured turn: no frame this turn, not a read-delivery intent
+            "deictic_subject": "shirt",
+            "verdict": {"any": "read"},
+            "verdict_frame_hash": "abc",
+            "current_frame_hash": None,
+            "_primary_intent": "fashion_question",
+        }
+        assert _CONDITIONAL_SECTIONS["deictic_referent"](t3) is False
+        assert _CONDITIONAL_SECTIONS["deictic_referent"](t2) is True
+
     def test_it_is_conditional_not_core(self):
         """`_CORE_SECTIONS` stays frozen so the cached prefix is untouched — the same reason
         `claim_register` is conditional despite being always-on."""
