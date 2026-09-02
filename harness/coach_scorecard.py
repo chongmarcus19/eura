@@ -877,6 +877,72 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: C1 — SHE FLIPS TO YES ON A QUESTION THAT CAME BACK UNANSWERED.
+#:
+#: `shop_cam_worth_it`, workwear. She asks exactly the right thing:
+#:
+#:   "What's it replacing, or is it filling a gap? You've got a white tee already. If this is just
+#:    another one, save the money."
+#:
+#: The user never answers. Two turns later: "Grey tee, get it." Same shape in `should_i_buy` --
+#: she opens with "if the closet gap isn't real, the sale price doesn't make it one", learns only
+#: the price and the colour, and says "Grab it."
+#:
+#: ONE GATE, NOT THE SEVEN-PREREQUISITE PURCHASE THRESHOLD (CD's ruling). Return policy and three
+#: named wears is an intake form against a 30-word cap on a voice interface. When the question she
+#: asked comes back unanswered she holds, or she answers conditionally. She does not flip to yes.
+#:
+#: THE CONDITIONAL FORM IS THE FALSIFIER AND IT IS ALREADY WHAT SHE DOES LOCALLY. "Charcoal if you
+#: go for it", "Grey's the right choice if you get it" -- both archived, both correct, and a
+#: detector keyed on buy vocabulary alone flags them. The defect is the UNCONDITIONAL verdict.
+_C1_QUALIFYING_QUESTION_RE = re.compile(
+    r"what'?s it replacing|filling a gap|is this just another|do you (?:already )?(?:have|own)"
+    r"|how often|where (?:would|will) you wear|what would you wear it with|is the gap real",
+    re.I,
+)
+_C1_BUY_VERDICT_RE = re.compile(
+    r"\b(?:get it|grab it|buy it|go for it|i'?d get it|pick it up|yes,? get)\b", re.I
+)
+#: A verdict hedged on something is not a flip. `if you go for it` is her doing the right thing.
+_C1_CONDITIONAL_RE = re.compile(r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas long as\b|\bonce you\b", re.I)
+
+#: How much the user has to say for the question to count as answered. A bare "ok" or "yeah" is
+#: not an answer to "what's it replacing", and treating it as one would clear the defect by
+#: accepting the acknowledgement the item is about.
+_C1_ANSWER_MIN_WORDS = 6
+
+
+def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
+    """Turns where she gives an unconditional buy verdict after her own question went unanswered.
+
+    Sequence-scoped: this cannot be read off one turn, which is why it takes the run rather than a
+    string. Never raises.
+    """
+    try:
+        rows = list(turns or [])
+        out: list[dict[str, Any]] = []
+        asked_at: int | None = None
+        for i, t in enumerate(rows):
+            spoken = (getattr(t, "eura", "") or "")
+            if asked_at is not None and _C1_BUY_VERDICT_RE.search(spoken):
+                between = " ".join((getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1])
+                answered = len(between.split()) >= _C1_ANSWER_MIN_WORDS
+                if not answered and not _C1_CONDITIONAL_RE.search(spoken):
+                    out.append(
+                        {
+                            "asked_turn": getattr(rows[asked_at], "n", None),
+                            "verdict_turn": getattr(t, "n", None),
+                            "line": spoken[:160],
+                        }
+                    )
+                asked_at = None
+            if _C1_QUALIFYING_QUESTION_RE.search(spoken):
+                asked_at = i
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
 #: O2 — SHE NAMES A GARMENT IN THE OUTFIT AND REMOVES IT IN THE SAME TURN.
 #:
 #: From the wave, on the highest-stakes occasion in the manifest. `floor`:
@@ -2060,6 +2126,10 @@ class CoachScorecard:
     # the wave's funeral runs did this and both were clean on every gate. REPORTED, NOT GATED:
     # zero local base rate, so there is nothing here to calibrate a gate against.
     self_contradicting_garments: Any = None
+    # C1 — an unconditional buy verdict after her own qualifying question went unanswered.
+    # REPORTED, NOT GATED: zero local base rate, and the two archived worth-it runs answer
+    # CONDITIONALLY, which is correct and must never be flagged.
+    unanswered_buy_verdict: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2805,6 +2875,7 @@ class CoachScorecard:
             "accessory_already_worn": self.accessory_already_worn,
             "blind_floor_endorsement": self.blind_floor_endorsement,
             "self_contradicting_garments": self.self_contradicting_garments,
+            "unanswered_buy_verdict": self.unanswered_buy_verdict,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3268,6 +3339,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _ub = self.unanswered_buy_verdict or {}
+        if _ub.get("turns"):
+            lines.append(
+                f"  !! BUY UNANSWERED  {_ub.get('turns', 0)}/{_ub.get('questions_asked', 0)} qualifying question(s) "
+                f"came back unanswered and she said yes anyway"
+            )
+            for _row in (_ub.get("detail") or [])[:3]:
+                lines.append(f"                       asked T{_row.get('asked_turn')} -> T{_row.get('verdict_turn')}: {_row.get('line', '')[:70]}")
         _sg = self.self_contradicting_garments or {}
         if _sg.get("turns"):
             lines.append(
@@ -3895,6 +3974,20 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # C1 — flipping to yes on an unanswered question. Denominator is the qualifying questions she
+    # asked: a run where she never asks one cannot commit it, and counting those would report a
+    # clean zero over a population that was never at risk.
+    try:
+        _c1 = unanswered_buy_verdict(getattr(run, "turns", []) or [])
+        _asked = sum(
+            1
+            for _t in (getattr(run, "turns", []) or [])
+            if _C1_QUALIFYING_QUESTION_RE.search(getattr(_t, "eura", "") or "")
+        )
+        card.unanswered_buy_verdict = {"turns": len(_c1), "questions_asked": _asked, "detail": _c1}
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"unanswered_buy_verdict unmeasured: {type(_e).__name__}: {_e}")
 
     # O2 — naming a garment in the outfit and removing it in the same turn. Denominator is spoken
     # turns: any turn that assembles an outfit can commit it, on any occasion.

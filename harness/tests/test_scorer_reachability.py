@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "unanswered_buy_verdict": (
+        (PHOTO, TEXT),
+        "C1 -- an unconditional buy verdict after her own qualifying question came back "
+        "unanswered. Sequence-scoped, so it is read off the run rather than a turn. TEXT as well "
+        "as PHOTO: the shop path takes a photo or a description. A run where she never asks a "
+        "qualifying question reports zero over zero, which is a measurement.",
+    ),
     "self_contradicting_garments": (
         (PHOTO, TEXT),
         "O2 -- a turn that names a garment in the outfit and removes it in the same breath. Both "
@@ -489,6 +496,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "unanswered_buy_verdict": (
+            {"turns": 1, "questions_asked": 2,
+             "detail": [{"asked_turn": 2, "verdict_turn": 4, "line": "Grey tee, get it."}]},
+            "1/2",
+        ),
         "self_contradicting_garments": (
             {"turns": 1, "spoken_turns": 6,
              "detail": [{"n": 5, "garments": ["bomber"], "line": "Lose the bomber."}]},
