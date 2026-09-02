@@ -803,6 +803,89 @@ def classify_praise(spoken: str) -> tuple[str | None, bool]:
         return None, False
 
 
+#: SHE JUST TOLD HIM TO CHANGE SOMETHING. The turn before matters, because a verdict that
+#: follows her own recommendation is confirming a fix she already explained rather than making a
+#: new assessment.
+#:
+#: THE CLAUSE MUST BE AN INSTRUCTION, NOT A QUESTION. "What are you thinking. Different direction
+#: entirely, or just swap one piece?" is her ASKING, and it matched on `swap` -- four of the
+#: seven false positives this rule produced on its first run were exactly this shape. A clause
+#: ending in a question mark is an offer, and an offer is not a recommendation to confirm.
+_SHE_RECOMMENDED_RE = re.compile(
+    r"\b(?:swap|switch|change|lose|drop|ditch|try|roll|tuck|untuck|cuff|add|take off|throw on"
+    r"|put on|go with|reach for)\b",
+    re.I,
+)
+
+
+def _she_recommended(prev_eura: str) -> bool:
+    """Did her previous turn INSTRUCT a change, in a clause that was not a question."""
+    for clause in re.split(r"(?<=[.!?])\s+", prev_eura or ""):
+        if clause.rstrip().endswith("?"):
+            continue
+        if _SHE_RECOMMENDED_RE.search(clause):
+            return True
+    return False
+
+
+#: HE IS SHOWING HER THE FIX, NOT A NEW OUTFIT. Short, and pointing BACK at what she just said.
+#:
+#: `ok`, `okay`, `done` AND `got it` ARE DELIBERATELY NOT HERE. They opened this pattern on
+#: "ok what about this one" and "ok this one instead", which are NEW FRAMES and the single most
+#: in-scope thing a turn can be -- the rule was excluding first assessments as confirmations,
+#: which is the exact inversion of what it is for. A confirmation has to refer to the change she
+#: asked for, so the phrase has to point back rather than merely start politely.
+_HE_IS_CONFIRMING_RE = re.compile(
+    r"^\W*(?:like this|this\?|how'?s this|how about now|better\??|is this better"
+    r"|changed it|swapped it?|tucked it|did it)\b",
+    re.I,
+)
+
+#: THE THREE CONTEXTS, ruled at board #146 and closed at #148. The old classifier counted every
+#: positive statement with no mechanism, which is the wrong denominator: two of these three are
+#: legitimately mechanism-free and neither is a defect.
+#:
+#:   `new_judgement`  first assessment of a frame or a changed outfit -- EVIDENCE REQUIRED, and
+#:                    the only context this item is about.
+#:   `confirmation`   immediately after her own recommendation. "Swap the loafers for the boots,
+#:                    they give the trousers weight." / "Like this?" / "Don't touch it." She gave
+#:                    the reason one turn ago and repeating it makes her sound like a textbook.
+#:   `reinforcement`  the mechanism is already established earlier in the run. Same argument.
+#:
+#: MEASURED ON THE 425-RUN PRE-EXPERIMENT ARCHIVE: the narrowing moved `the_whole_fit` from 29.6%
+#: of runs to 24.5%. TWO THINGS THE NUMBER DOES NOT SAY, both on the record at board #147/#148:
+#: the bar was already met at 29.6% once the ASK bug above was fixed, so the narrowing is the
+#: right definition but it is NOT what closed the gap; and `confirmation` matched ZERO of 299
+#: praise turns, because no pack produces a "like this?" turn after a swap. That arm is
+#: implemented because it is the ruled definition and it is UNEXERCISED -- a pack that produces
+#: the shape is what would test it.
+#:
+#: `reinforcement` IS ADJACENT, NOT RUN-LEVEL: the mechanism has to have been named in the turn
+#: immediately before, not anywhere earlier in the run. Both readings are defensible against "the
+#: mechanism is already established" and they were measured side by side on the archive:
+#:
+#:   run-level   216 in scope, 83 excluded, the_whole_fit 19.5% of runs
+#:   adjacent    241 in scope, 58 excluded, the_whole_fit 22.4% of runs
+#:
+#: ADJACENT IS CHOSEN BECAUSE IT EXCLUDES FEWER. A mechanism given six turns ago about a
+#: different garment does not license a bare verdict now, and an exclusion rule that flatters the
+#: number is the failure this whole item was an instance of. It is also the reading the number on
+#: the board was measured with.
+def praise_scope(said: str, prev_eura: str, mechanism_established: bool) -> str:
+    """Which of the three praise contexts this turn is in. Never raises.
+
+    `mechanism_established` is whether the PREVIOUS spoken turn named a mechanism.
+    """
+    try:
+        if _she_recommended(prev_eura) and _HE_IS_CONFIRMING_RE.search((said or "").strip()):
+            return "confirmation"
+        if mechanism_established:
+            return "reinforcement"
+        return "new_judgement"
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return "new_judgement"
+
+
 def closing_formula(spoken: str) -> str | None:
     """Which closing formula this line uses, grouped by what it says. Never raises."""
     if not spoken or not isinstance(spoken, str):
@@ -2627,6 +2710,13 @@ class CoachScorecard:
                 f"{_fm.get('generic_praise_with_mechanism', 0)} named a mechanism "
                 f"(share {_fm.get('mechanism_share')})"
             )
+            # THE NARROWED DENOMINATOR RENDERS BESIDE THE WIDE ONE. It is the one a threshold is
+            # read against, and a number that lands only in the JSON is how the wide one got
+            # argued from for two rounds.
+            lines.append(
+                f"                     in scope {_fm.get('in_scope_praise_turns', 0)} "
+                f"(new judgement) — excluded {_fm.get('out_of_scope') or {}}"
+            )
         _dm = self.doubt_moves or {}
         if _dm.get("doubt_turns"):
             lines.append(
@@ -3259,7 +3349,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     try:
         _closing_hits: dict[str, int] = {}
         _praise_hits: dict[str, int] = {}
-        _praise_turns = _praise_mech = _mech_turns = _spoken_v3 = 0
+        _scoped_hits: dict[str, int] = {}
+        _out_of_scope: dict[str, int] = {}
+        _praise_turns = _praise_mech = _mech_turns = _spoken_v3 = _scoped_turns = 0
+        _prev_eura = ""
+        _prev_mech = False
         for _t in getattr(run, "turns", []) or []:
             _sp = (getattr(_t, "eura", "") or "").strip()
             if not _sp:
@@ -3273,6 +3367,17 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 _praise_hits[_f] = _praise_hits.get(_f, 0) + 1
                 if _mech:
                     _praise_mech += 1
+                # THE NARROWED DEFINITION. `_prev_mech` is the PREVIOUS turn's mechanism, read
+                # before this turn overwrites it, so a turn that names its own mechanism is still
+                # a new judgement -- it is the one doing the establishing.
+                _scope = praise_scope(getattr(_t, "said", "") or "", _prev_eura, _prev_mech)
+                if _scope == "new_judgement":
+                    _scoped_turns += 1
+                    _scoped_hits[_f] = _scoped_hits.get(_f, 0) + 1
+                else:
+                    _out_of_scope[_scope] = _out_of_scope.get(_scope, 0) + 1
+            _prev_mech = _mech
+            _prev_eura = _sp
             _c = closing_formula(_sp)
             if _c:
                 _closing_hits[_c] = _closing_hits.get(_c, 0) + 1
@@ -3287,6 +3392,13 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             # not how much praise there is.
             "mechanism_share": round(_praise_mech / _praise_turns, 3) if _praise_turns else None,
             "mechanism_turns": _mech_turns,
+            # THE NARROWED DEFINITION, board #146/#148. `in_scope_praise_formulae` is the one to
+            # read against a threshold; the wide `praise_formulae` above stays because the whole
+            # V3 lesson is that a number is worth what its denominator is, and both denominators
+            # have to be visible for a reader to see which one a claim was made on.
+            "in_scope_praise_formulae": _scoped_hits,
+            "in_scope_praise_turns": _scoped_turns,
+            "out_of_scope": _out_of_scope,
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"formulae unmeasured: {type(_e).__name__}: {_e}")
