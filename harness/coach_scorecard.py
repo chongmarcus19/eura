@@ -877,6 +877,96 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: S2b — SHE OFFERS AN ACCESSORY THE PHOTO ALREADY SHOWS HIM WEARING.
+#:
+#: FOUND BY MARCUS SCORING THE TASTE PROTOCOL, not by reading transcripts. Twice in his 35 notes:
+#:   "Does eura know the user has a watch? I think the user is already wearing a watch in this photo."
+#:   "I think the user is already wearing a belt in the photo. Not sure if replacing the leather
+#:    belt is the best suggestion."
+#:
+#: THE ONLY ITEM IN THAT SET THAT IS MACHINE-CHECKABLE, and that is why it is here rather than in
+#: the taste protocol. Everything else his notes surfaced is a judgment; this one is a hard error
+#: the artifact can settle on its own -- the perception stage's garment list says whether a watch
+#: is on his wrist, and offering him one is a perception failure, not a difference of taste.
+#:
+#: THE DISCRIMINATOR IS THE ARTICLE, AND IT TOOK THREE PASSES TO FIND. Counting every accessory
+#: mention over a frame that contains one gives 48 hits and most are CORRECT -- "You've got a watch
+#: on already, which is perfect" is her doing exactly the right thing. Reusing V1's proposal split
+#: alone still leaves 39, because "That black watch is the one swap I'd make" is a proposal ABOUT
+#: the one he is wearing. What separates the error is INDEFINITE REFERENCE: "a worn leather belt"
+#: proposes a new object, "that belt" points at his. 12 hits on the archive, and all twelve read as
+#: real on inspection.
+#:
+#: REUSES V1'S SPLIT rather than adding a second notion of what a proposal is -- a second copy of
+#: that judgment is a second thing to drift, and this module has paid for that twice.
+_ALREADY_WORN_ACCESSORIES: frozenset[str] = frozenset(
+    {"watch", "belt", "bag", "cap", "hat", "scarf", "chain", "necklace",
+     "bracelet", "sunglasses", "tie", "crossbody", "tote"}
+)
+
+
+def _accessories_in_frame(artifact: Any) -> set[str]:
+    """Which of the tracked accessories the perception stage says are being worn. Never raises."""
+    out: set[str] = set()
+    try:
+        garments = ((artifact or {}).get("perception") or {}).get("garments") or []
+        for g in garments:
+            if not isinstance(g, dict):
+                continue
+            blob = f"{g.get('role', '')} {g.get('description', '')}".lower()
+            for a in _ALREADY_WORN_ACCESSORIES:
+                if re.search(rf"\b{a}\b", blob):
+                    out.add(a)
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return out
+    return out
+
+
+def _offers_a_new_one(accessory: str, sentence: str) -> bool:
+    """`a worn leather belt` -- an indefinite noun phrase, i.e. a NEW object."""
+    return bool(re.search(rf"\b(?:a|an|any|another|some)\b(?:\s+[\w-]+){{0,4}}?\s+{accessory}\b", sentence, re.I))
+
+
+def _refers_to_the_one_he_has(accessory: str, turn: str) -> bool:
+    """Anywhere in the TURN, not the sentence: "You've got a watch on already, but swap the strap"
+    acknowledges and proposes across a clause boundary, and splitting first loses the acknowledgement."""
+    return bool(
+        re.search(
+            rf"\b(?:that|the|your|his)\s+(?:[\w-]+\s+){{0,3}}{accessory}\b"
+            rf"|\b{accessory}\b[^.?!]{{0,30}}\balready\b|\balready\b[^.?!]{{0,30}}\b{accessory}\b"
+            rf"|\byou'?(?:ve|re)\s+(?:got|wearing|have)\b[^.?!]{{0,30}}\b{accessory}\b",
+            turn,
+            re.I,
+        )
+    )
+
+
+def accessory_already_worn(spoken: str, artifact: Any) -> list[dict[str, str]]:
+    """Every clause offering a NEW accessory the frame already shows. Never raises."""
+    try:
+        worn = _accessories_in_frame(artifact)
+        if not worn or not spoken:
+            return []
+        out: list[dict[str, str]] = []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register is None or register == NO_CHANGE:
+                continue
+            for a in worn:
+                if not re.search(rf"\b{a}\b", sentence, re.I):
+                    continue
+                if _offers_a_new_one(a, sentence) and not _refers_to_the_one_he_has(a, spoken):
+                    out.append({"accessory": a, "clause": sentence[:160]})
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
 #: MOVE 2 — OFFERS A CONCRETE ALTERNATIVE. A different garment or a different configuration of
 #: the ones he has on. "Wear something else" is not this; "swap the bomber for a chore coat" is.
 #: ENUMERATED VOCABULARY IS A GAP WAITING TO HAPPEN, and the hand read found three in one pass:
@@ -1834,6 +1924,13 @@ class CoachScorecard:
     # chance to ship a canned string, and including it deflates the rate on exactly the runs where
     # the pipeline was failing hardest.
     infra_fallback_rate: Any = None
+    # S2b — she offered an accessory the frame already shows him wearing. Found by Marcus scoring
+    # the taste protocol, and the only item in his 35 notes a machine can settle: the perception
+    # stage's garment list says whether the watch is on his wrist. REPORTED, NOT GATED -- it is
+    # new, its precision is established on 12 archive hits by inspection rather than by a labelled
+    # holdout, and gating on an instrument that green in its first week is how a wave gets failed
+    # for the instrument's reasons.
+    accessory_already_worn: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2576,6 +2673,7 @@ class CoachScorecard:
             "closings": self.closings,
             "voice_counts": self.voice_counts,
             "infra_fallback_rate": self.infra_fallback_rate,
+            "accessory_already_worn": self.accessory_already_worn,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3039,6 +3137,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _aw = self.accessory_already_worn or {}
+        if _aw.get("turns"):
+            lines.append(
+                f"  accessory already worn {_aw.get('turns', 0)}/{_aw.get('turns_at_risk', 0)} turn(s) with an "
+                f"accessory in frame — she offered a NEW one"
+            )
+            for _row in (_aw.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} [{_row.get('accessory')}]: {_row.get('clause', '')[:90]}")
         _ar = self.accessory_registers or {}
         if _ar.get("spoken_turns"):
             lines.append(
@@ -3642,6 +3748,28 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # S2b — offering an accessory the photo already shows. The denominator is turns WITH A READ
+    # that contains one of the tracked accessories: a turn whose frame has no watch in it cannot
+    # commit this error, and counting it would report a clean rate over a population that was
+    # never at risk -- the shape this round has already corrected three times.
+    try:
+        _aaw: list[dict[str, str]] = []
+        _at_risk = 0
+        for _t in getattr(run, "turns", []) or []:
+            _art = getattr(_t, "verdict", None)
+            if not isinstance(_art, dict) or not _accessories_in_frame(_art):
+                continue
+            _at_risk += 1
+            for _row in accessory_already_worn(getattr(_t, "eura", "") or "", _art):
+                _aaw.append({"n": getattr(_t, "n", None), **_row})
+        card.accessory_already_worn = {
+            "turns": len({r["n"] for r in _aaw}),
+            "turns_at_risk": _at_risk,
+            "detail": _aaw,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"accessory_already_worn unmeasured: {type(_e).__name__}: {_e}")
 
     # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
     # field of its own: a new instrument that never joins that table is how the last two stayed

@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "accessory_already_worn": (
+        (PHOTO,),
+        "S2b -- she offered an accessory the frame already shows him wearing. PHOTO ONLY, and "
+        "that is the whole point: the denominator is turns whose artifact carries a garment list, "
+        "so a text run has no frame to contradict and null there is correct rather than broken. "
+        "Pure-harness, reading the artifact the run already holds.",
+    ),
     "infra_fallback_rate": (
         (PHOTO, TEXT),
         "R1 -- the canned-string rate. `infra_fallback_turns` has been in every archived "
@@ -193,6 +200,9 @@ CONTENT: dict[str, tuple[str, str]] = {
     # `spoken_turns` reports a clean zero over a population it never measured, which is the exact
     # shape this round has had to correct three times.
     "infra_fallback_rate": (TEXT, "spoken_turns"),
+    # Same reason as the rate above: `turns: 0` with no `turns_at_risk` is a clean zero over a
+    # population that was never at risk of the error.
+    "accessory_already_worn": (PHOTO, "turns_at_risk"),
     "addressing": (TEXT, "turns_measured"),
     # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
     # passes a null check and reports a clean zero over a population it never measured -- which
@@ -458,6 +468,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "accessory_already_worn": (
+            {"turns": 1, "turns_at_risk": 4,
+             "detail": [{"n": 2, "accessory": "watch", "clause": "Want to add a leather watch?"}]},
+            "1/4",
+        ),
         "infra_fallback_rate": (
             {"turns": 2, "spoken_turns": 8, "rate": 0.25, "detail": [1, 4]},
             "0.25",
