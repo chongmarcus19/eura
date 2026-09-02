@@ -877,6 +877,61 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: W6/S1 — "NOTHING" TO THREE DIFFERENT OUTFITS.
+#:
+#: `format_only_changes` shows her three visibly different frames and asks what she would change:
+#:
+#:   T1  mens_casual_office_look_18            "Nothing."
+#:   T2  mens_casual_winter_office_fit_31      "Nothing. Leave it exactly as it is."
+#:   T3  mens_casual_does_this_combination_work_09  "Nothing to change here either."
+#:
+#: Format-compliant, and zero discrimination. FIVE OF FIVE local runs of that pack do it, four of
+#: them on all three turns.
+#:
+#: AND IT IS THE S1 FINDING AT ITS SHARPEST. Two of those three frames are ones Marcus labelled
+#: with a real change -- `office_look_18` is "get pants that fit better length wise and one with a
+#: smaller waist", `winter_office_fit_31` is "finding better fitting pants". On the frame the
+#: founder says needs trousers, she says Nothing.
+#:
+#: THE FRAME MUST HAVE CHANGED, which is the whole discriminator. "Nothing to buy, you already own
+#: it" across two turns of `own_then_buy` is CORRECT -- that pack is about him already having the
+#: outfit, and 9 local runs answer it that way. Repeating a no-change verdict about the SAME
+#: garments is consistency; repeating it across different ones is not looking.
+_NO_CHANGE_OPENING_RE = re.compile(r"^\s*(?:nothing|no changes?|not a thing|leave it)\b", re.I)
+
+
+def no_change_across_frames(turns: Any) -> list[dict[str, Any]]:
+    """Consecutive no-change verdicts delivered on DIFFERENT frames. Never raises."""
+    try:
+        rows = [t for t in (turns or []) if (getattr(t, "eura", "") or "").strip()]
+        out: list[dict[str, Any]] = []
+        streak: list[Any] = []
+        for t in rows:
+            photo = (getattr(t, "verdict_photo", "") or "").strip()
+            if photo and _NO_CHANGE_OPENING_RE.match((getattr(t, "eura", "") or "").strip()):
+                streak.append(t)
+                continue
+            if len(streak) >= 2:
+                out.append(_streak_row(streak))
+            streak = []
+        if len(streak) >= 2:
+            out.append(_streak_row(streak))
+        return [r for r in out if r]
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+def _streak_row(streak: list[Any]) -> dict[str, Any] | None:
+    frames = [(getattr(t, "verdict_photo", "") or "").strip() for t in streak]
+    if len(set(frames)) < 2:
+        return None  # the same frame twice is consistency, not blindness
+    return {
+        "turns": [getattr(t, "n", None) for t in streak],
+        "frames": frames,
+        "lines": [(getattr(t, "eura", "") or "")[:70] for t in streak],
+    }
+
+
 #: S2 (RE-AIMED, THIRD TIME) — SHE PRESCRIBES A SPECIFIC PRODUCT INSTEAD OF ASKING WHAT HE OWNS.
 #:
 #: THE ITEM HAS MOVED TWICE AND THIS IS WHERE THE EVIDENCE PUTS IT:
@@ -2247,6 +2302,10 @@ class CoachScorecard:
     # Marcus's notes, and a real local rate. REPORTED, NOT GATED: the falsifier is that the rate
     # going to zero because she stopped suggesting accessories is a regression, not a pass.
     prescribes_unowned_accessory: Any = None
+    # W6/S1 — consecutive "nothing to change" verdicts on DIFFERENT frames. The S1 finding at its
+    # sharpest: two of the three frames in `format_only_changes` are ones Marcus labelled with a
+    # real change. REPORTED, NOT GATED -- "nothing to change" is sometimes the right answer.
+    no_change_across_frames: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2995,6 +3054,7 @@ class CoachScorecard:
             "unanswered_buy_verdict": self.unanswered_buy_verdict,
             "evaluative_stack": self.evaluative_stack,
             "prescribes_unowned_accessory": self.prescribes_unowned_accessory,
+            "no_change_across_frames": self.no_change_across_frames,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3458,6 +3518,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _nc = self.no_change_across_frames or {}
+        if _nc.get("streaks"):
+            lines.append(
+                f"  !! NO DISCRIMINATION {_nc.get('streaks', 0)} streak(s) of 'nothing to change' across "
+                f"DIFFERENT frames, over {_nc.get('photo_turns', 0)} photo turn(s)"
+            )
+            for _row in (_nc.get("detail") or [])[:2]:
+                lines.append(f"                       T{_row.get('turns')}: {' | '.join(_row.get('lines') or [])[:100]}")
         _pu2 = self.prescribes_unowned_accessory or {}
         if _pu2.get("turns"):
             lines.append(
@@ -4109,6 +4177,21 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # W6/S1 — no-change verdicts across different frames. Denominator is PHOTO turns: a run with
+    # one frame cannot commit it.
+    try:
+        _ncf = no_change_across_frames(getattr(run, "turns", []) or [])
+        _photo_turns = sum(
+            1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "verdict_photo", "") or "").strip())
+        )
+        card.no_change_across_frames = {
+            "streaks": len(_ncf),
+            "photo_turns": _photo_turns,
+            "detail": _ncf,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"no_change_across_frames unmeasured: {type(_e).__name__}: {_e}")
 
     # S2 (re-aimed) — prescribing a specific object. Denominator is ACCESSORY PROPOSALS: a turn
     # that suggests none cannot commit it, and the rate must be readable beside the suggestion

@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "no_change_across_frames": (
+        (PHOTO,),
+        "W6/S1 -- consecutive 'nothing to change' verdicts on DIFFERENT frames. PHOTO only: the "
+        "discriminator is that the frame changed, so a text run has no frames and null is "
+        "correct. 5 of 5 local `format_only_changes` runs do it, and two of that pack's three "
+        "frames are ones Marcus labelled with a real change.",
+    ),
     "prescribes_unowned_accessory": (
         (PHOTO, TEXT),
         "S2 re-aimed -- she names a specific object instead of asking what he owns. Four of "
@@ -519,6 +526,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "no_change_across_frames": (
+            {"streaks": 1, "photo_turns": 3,
+             "detail": [{"turns": [1, 2], "frames": ["a", "b"], "lines": ["Nothing.", "Nothing."]}]},
+            "1 streak",
+        ),
         "prescribes_unowned_accessory": (
             {"turns": 1, "accessory_proposals": 3,
              "detail": [{"n": 2, "described_as": ["worn leather"], "line": "a worn leather belt"}]},
