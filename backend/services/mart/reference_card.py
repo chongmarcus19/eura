@@ -293,6 +293,11 @@ _POLYSEMOUS_GARMENTS: frozenset[str] = frozenset(
         "pants",
         "short",
         "shorts",
+        # `tie` IS A GARMENT AND A VERB IN THE SAME PACK: "a navy knit tie" and "a leather belt
+        # ... to tie the loafers together". It joins the vocabulary and this set together, or the
+        # card path sells a necktie out of a clause about a belt.
+        "tie",
+        "ties",
         "suit",
         "suits",
         "tank",
@@ -324,6 +329,11 @@ _POLYSEMOUS_GARMENTS: frozenset[str] = frozenset(
 #: What an infinitive's object starts with. Used only by the `to <polysemous>` test in
 #: `_used_as_a_verb`, and deliberately determiners only: a bare noun after `to` ("switch to
 #: boots") is a prepositional phrase and its head is a garment.
+#: A wh-word standing in for the object of a finite verb: "suits WHAT you've got on". Separate
+#: from the determiners because a wh-word is never an article and folding them into one set would
+#: read as though it were.
+_WH_OBJECTS: frozenset[str] = frozenset({"what", "whatever", "whichever", "who", "whom", "how"})
+
 _OBJECT_DETERMINERS: frozenset[str] = frozenset(
     {"the", "it", "them", "this", "that", "these", "those", "your", "his", "her", "a", "an", "one"}
 )
@@ -409,7 +419,22 @@ def _used_as_a_verb(toks: list[str], head: int, mods_start: int) -> bool:
         if prev in _SUBJECT_PRONOUNS or (
             (prev in GARMENT_NOUNS or prev_singular in GARMENT_NOUNS) and prev not in _MODIFIER_STOP
         ):
-            return True
+            # A FINITE VERB TAKES SOMETHING; A COMPOUND HEAD DOES NOT, and this is the half the
+            # rule was missing. Its own comment claimed the invariant "`_POLYSEMOUS_GARMENTS`
+            # carries none of the words that head a real garment compound" -- which held only
+            # because `tie` was absent from the vocabulary, and `tie` being absent is what carded
+            # a GREATS ROYALE KNIT SNEAKER for "a navy knit tie" (the report's runs 68 and 72).
+            #
+            # "his boots SUIT the coat" and "a navy knit TIE." are the same three tokens in the
+            # same order -- determiner, garment noun, polysemous garment noun -- so nothing to the
+            # LEFT can separate them. What separates them is to the right: a finite verb has an
+            # object or a complement behind it, and a noun ending a phrase has nothing.
+            #
+            #   "The weight of them SUITS what you've got on."  -> `what`  -> verb
+            #   "His boots SUIT the coat."                      -> `the`   -> verb
+            #   "A navy knit TIE."                              -> end     -> noun
+            nxt = toks[head + 1].lower() if head + 1 < len(toks) else ""
+            return nxt in _VERB_OBJECT_MARKER or nxt in _OBJECT_DETERMINERS or nxt in _WH_OBJECTS
     # AN INFINITIVE WITH AN OBJECT BEHIND IT. "a leather belt in tan to TIE the loafers together"
     # is the sentence that made `tie` unsafe to add to the vocabulary at all, and it is the reason
     # `tie` was missing from it: without this the card path would have sold him a necktie out of a

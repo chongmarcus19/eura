@@ -94,3 +94,47 @@ class TestTieIsAGarmentAndAlsoAVerb:
         """ "switch TO BOOTS" — `to` before a polysemous word is an infinitive marker only when a
         noun phrase follows it."""
         assert any("boot" in g for g in extract_garments("Switch to boots for dinner."))
+
+
+class TestTieIsBothAGarmentAndAVerb:
+    """M2's other half. "A navy knit tie" reached the card path as item_name NAVY KNIT and the
+    lookup returned a GREATS ROYALE KNIT SNEAKER — the collision the report names on runs 68 and
+    72, still sitting in the archive. `tie` was not in `GARMENT_NOUNS`, so the compound walk,
+    which heads RIGHTMOST through adjacent garment nouns, stopped on `knit`.
+
+    IT COULD NOT BE ADDED UNTIL THE VERB GUARD LEARNED TO ASK WHAT FOLLOWS. `_used_as_a_verb`
+    stated an invariant in its own comment — "`_POLYSEMOUS_GARMENTS` carries none of the words
+    that head a real garment compound" — and `tie` breaks it: "knit tie" is a real compound with a
+    polysemous head. With `tie` added and nothing else changed, "A navy knit tie" extracted
+    NOTHING, because the guard read `knit` as a subject and `tie` as a finite verb.
+    """
+
+    def test_the_collision_resolves_to_the_right_garment(self):
+        got = extract_garments("A navy knit tie. Adds polish to the blazer-and-oxford combo.")
+        assert got == ["navy knit tie"], got
+
+    def test_the_belt_clause_still_does_not_card_a_tie(self):
+        """Same pack, two turns apart. The infinitive rule is what holds this one."""
+        got = extract_garments(
+            "The one thing worth adding is a leather belt in tan or cognac to tie the loafers together."
+        )
+        assert not any("tie" in g for g in got), got
+        assert any("belt" in g for g in got), got
+
+    @pytest.mark.parametrize(
+        "line,want",
+        [
+            # THE TWO DEFECTS THE SUBJECT TEST EXISTS FOR. Both keep working: a finite verb has
+            # an object or a complement behind it.
+            ("His boots suit the coat.", ["coat"]),
+            ("The weight of them suits what you've got on.", []),
+            ("That personality suits you.", []),
+            # And a compound whose head is polysemous is a noun phrase, because nothing follows.
+            ("A navy knit tie.", ["navy knit tie"]),
+        ],
+    )
+    def test_the_object_test_separates_the_verb_from_the_compound_head(self, line, want):
+        """"his boots SUIT the coat" and "a navy knit TIE." are the same three tokens in the same
+        order — determiner, garment noun, polysemous garment noun. Nothing to the LEFT can
+        separate them, which is why the rule now looks right."""
+        assert extract_garments(line) == want
