@@ -816,9 +816,32 @@ async def classify_intents(
 
     system_msg = get_system_prompt("intent_classifier")
 
+    # PROMPT ORDER IS A CACHE DECISION, AND IT USED TO BE THE WRONG ONE.
+    #
+    # Prompt caching on every backend — OpenAI's, vLLM's, Fireworks' — is an EXACT
+    # PREFIX match: the cache covers the longest run of leading tokens identical to a
+    # previous request, and one differing byte discards everything after it. OpenAI
+    # caches automatically above 1,024 tokens, in 128-token increments.
+    #
+    # The volatile block (recent conversation, flow context, LIVE COACHING CONTEXT)
+    # used to sit HERE, above the taxonomy. It changes on essentially every turn, so
+    # every request diverged inside the first ~50 tokens and the ~3.3k-token taxonomy
+    # behind it could never be a cache hit. We paid full prefill on the entire
+    # taxonomy on every single classified turn, forever, on any provider.
+    #
+    # Now: static first (this line + the whole taxonomy + the output format), volatile
+    # last, user's message last of all. The cacheable prefix goes from ~0 to ~3.3k
+    # tokens.
+    #
+    # THE ORDER CHANGE IS NOT FREE OF BEHAVIOURAL RISK and must not be assumed safe:
+    # moving context below the taxonomy also moves it CLOSER to the question, which
+    # recency generally favours, but "generally" is not evidence. It is verified by
+    # replaying the same logged turns through both orderings and diffing the labels —
+    # probes/qwen_small_call_corpus.py captures the prompt, probes/qwen_small_call_report.py
+    # diffs the answers. This is the one prompt in the system whose output is a label
+    # rather than prose, which is exactly why it can be verified offline at all.
     prompt = f"""Analyze the user's request and identify ALL intents and their parameters.
 
-{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}{coaching_context_str}
 Available intents:
 - analyze_outfit: User wants general feedback/analysis on their outfit (e.g., "how do I look", "what do you think", "does this look good", "thoughts?", "how's this outfit")
 - rate_outfit: User explicitly wants numerical rating/score (e.g., "rate my outfit", "give me a score", "rate this", "score out of 10")
@@ -922,6 +945,7 @@ Respond with ONLY valid JSON array, no other text:
   }}
 ]
 
+{f"Recent conversation:{chr(10)}{context_str}{chr(10)}" if context_str else ""}{flow_context_str}{coaching_context_str}
 User's message: "{user_input}" """
 
     try:
