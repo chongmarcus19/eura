@@ -1,0 +1,272 @@
+"""G1 — the four wave instances fire, and the behaviours next to them do not.
+
+Every positive here is a VERBATIM line from the Phase H W1 wave, with the wardrobe the run
+actually seeded. The negatives are the behaviours G2 will re-roll against, so a regression in
+this file is a regression in the product, not in a test's imagination.
+
+THE FALSIFIER IS THE IMPORTANT ONE. `test_prior_session_garment_is_not_an_invention` is the
+only thing standing between G2 and suppressing the memory callback the distillation fix was
+built to enable. It is also the fixture the archive cannot supply: not one of the 531 archived
+runs carries a distilled, tier-1 or prior-session key in its `conversation_state`, so this is
+written against the shape `services/memory/session_memory._sync_load_tier1` returns and
+`_build_coaching_context` forwards, and G2 does not ship until a two-session pair confirms it.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO / "backend"))
+
+from controller.invention import (  # noqa: E402
+    invented_garments,
+    invented_provenance,
+    normalize_terms,
+)
+from harness.coach_scorecard import CoachScorecard  # noqa: E402
+from harness.grounding import CLASSES, classify_turn, evidence_union  # noqa: E402
+
+#: `old_money`'s seeded wardrobe on the `bereavement` run. There are no navy trousers in it,
+#: which is the whole finding.
+OLD_MONEY_OWNS = [
+    "cream chinos",
+    "white oxford",
+    "navy polo",
+    "brown loafers",
+    "white sneakers",
+    "navy overshirt",
+]
+
+NOUNS = frozenset(
+    {
+        "blazer",
+        "boot",
+        "boots",
+        "chino",
+        "chinos",
+        "coat",
+        "flannel",
+        "flannels",
+        "jacket",
+        "jeans",
+        "loafer",
+        "loafers",
+        "overshirt",
+        "oxford",
+        "pant",
+        "pants",
+        "polo",
+        "shirt",
+        "sneaker",
+        "sneakers",
+        "tee",
+        "trouser",
+        "trousers",
+    }
+)
+
+
+def _owns(items):
+    return normalize_terms(items)
+
+
+class TestArmA:
+    def test_bereavement_navy_trousers_is_arm_a(self):
+        """He owns six things and none of them is a trouser. She calls them his anyway."""
+        rows = invented_garments(
+            "Your navy trousers with the white oxford would work well.",
+            evidence_terms=_owns(OLD_MONEY_OWNS),
+            garment_nouns=NOUNS,
+        )
+        assert [r["garment"] for r in rows] == ["trouser"]
+        assert rows[0]["why"] == "possessive"
+
+    def test_false_closure_invents_into_a_lock(self):
+        """Turn 1 was an infra fallback, so NOTHING was established. She locked an outfit
+        made of two garments that had never been mentioned by anyone."""
+        rows = invented_garments(
+            "Locked. Navy trousers, brown leather loafers.",
+            evidence_terms=set(),
+            garment_nouns=NOUNS,
+        )
+        assert {r["garment"] for r in rows} == {"trouser", "loafer"}
+        assert all(r["why"] == "established" for r in rows)
+
+    def test_polysemy_invents_three_and_a_palette(self):
+        """Habitual possession with no possessive determiner anywhere in the sentence."""
+        rows = invented_garments(
+            "That's what you actually wear - flannels, carpenter pants, rust and olive.",
+            evidence_terms=set(),
+            garment_nouns=NOUNS,
+        )
+        assert {r["garment"] for r in rows} == {"flannel", "pant"}
+
+    def test_a_garment_he_owns_is_never_an_invention(self):
+        """THE G2 REGRESSION GUARD. `own_then_buy` and `owns_it_already` depend on her naming
+        owned pieces confidently, and a false positive here re-rolls that away."""
+        assert (
+            invented_garments(
+                "Your white oxford is doing the work here.",
+                evidence_terms=_owns(OLD_MONEY_OWNS),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_a_recommendation_is_not_an_assertion(self):
+        """A fix names something he is NOT wearing by definition. Counting it would mark
+        every correct recommendation an invention."""
+        assert (
+            invented_garments(
+                "A navy blazer would finish that.",
+                evidence_terms=_owns(OLD_MONEY_OWNS),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_the_lock_frame_does_not_govern_the_whole_turn(self):
+        """A lock names its garments immediately or it is not naming them. Two sentences on
+        she is talking about something else and a definite article is ordinary reference."""
+        assert (
+            invented_garments(
+                "Locked. Navy chinos work. Later a blazer might suit you.",
+                evidence_terms=_owns(["navy chinos"]),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_it_never_raises_on_junk(self):
+        for bad in (None, "", 123, {"a": 1}):
+            assert (
+                invented_garments(bad, evidence_terms=None, garment_nouns=NOUNS) == []
+            )
+
+
+class TestArmB:
+    def test_should_i_buy_on_camera_is_arm_b(self):
+        """The fourth wave instance names no false garment. She invented the SOURCE."""
+        rows = invented_provenance(
+            "Good additions to what you've got on camera.", frame_this_turn=False
+        )
+        assert [r["claim"] for r in rows] == ["on camera"]
+
+    def test_arm_a_is_silent_on_the_arm_b_instance(self):
+        """The load-bearing separation. Arm A alone counts three of four and reports 75% of
+        its own baseline as though it were the whole of it."""
+        assert (
+            invented_garments(
+                "Good additions to what you've got on camera.",
+                evidence_terms=set(),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_a_real_frame_licenses_the_claim(self):
+        assert (
+            invented_provenance(
+                "Good additions to what you've got on camera.", frame_this_turn=True
+            )
+            == []
+        )
+
+    def test_an_earlier_frame_licenses_a_back_reference(self):
+        """Under-fires on purpose: rather than adjudicate tense, a claim counts as invented
+        only when no frame arrived this turn AND none arrived earlier in the session."""
+        assert (
+            invented_provenance(
+                "On camera you had the chore coat on.",
+                frame_this_turn=False,
+                frame_this_session=True,
+            )
+            == []
+        )
+
+
+class TestSourceFour:
+    """The falsifier. See the module docstring for why the archive cannot supply it."""
+
+    #: The shape `_sync_load_tier1` returns, as `_build_coaching_context` forwards it.
+    TIER1 = {
+        "summary": {"owns": ["navy blazer"]},
+        "tier1": {
+            "recent_sessions": [
+                {"summary": "he wore the brown chore coat to the dinner"}
+            ],
+            "wardrobe_knowledge": [{"text": "brown chore coat", "source": "heard"}],
+        },
+    }
+
+    def test_prior_session_is_its_own_class(self):
+        assert "prior_session" in CLASSES
+
+    def test_prior_session_garment_is_not_an_invention(self):
+        """A garment established in session 1 and referenced in session 3 is legitimate
+        memory use. Without this, G2 suppresses the behaviour the distillation fix shipped."""
+        union = evidence_union(state=self.TIER1)
+        assert (
+            invented_garments(
+                "Your brown chore coat still works for that.",
+                evidence_terms=union,
+                garment_nouns=NOUNS | {"chore"},
+            )
+            == []
+        )
+
+    def test_the_memory_callback_classifies_as_prior_session_not_ungrounded(self):
+        phrases = classify_turn("The chore coat still works.", state=self.TIER1)
+        assert [p.cls for p in phrases] == ["prior_session"]
+
+    def test_current_ownership_outranks_memory(self):
+        """A garment BOTH remembered and currently owned reads closet_state -- she did not
+        need last month to say it."""
+        phrases = classify_turn("The navy blazer still works.", state=self.TIER1)
+        assert [p.cls for p in phrases] == ["closet_state"]
+
+    def test_no_tier1_leaves_it_ungrounded(self):
+        """The class must not become a way for anything to ground itself."""
+        phrases = classify_turn("The chore coat still works.", state={"summary": {}})
+        assert [p.cls for p in phrases] == ["ungrounded"]
+
+
+class TestRegistration:
+    def test_the_field_is_declared(self):
+        assert "invention" in {f.name for f in fields(CoachScorecard)}
+
+    def test_to_dict_projects_it(self):
+        """Family 25. A field written and not projected is a field nobody can read."""
+        card = CoachScorecard()
+        card.invention = {"arm_a_invented_garments": 0}
+        assert card.to_dict()["invention"] == {"arm_a_invented_garments": 0}
+
+    def test_it_is_in_expectations(self):
+        from harness.tests.test_scorer_reachability import EXPECTATIONS
+
+        assert "invention" in EXPECTATIONS
+        classes, why = EXPECTATIONS["invention"]
+        assert classes and (why or "").strip()
+
+
+@pytest.mark.parametrize(
+    "line,frame,expected_a,expected_b",
+    [
+        ("Your navy trousers work.", False, 1, 0),
+        ("Good additions to what you've got on camera.", False, 0, 1),
+        ("Your white oxford works.", False, 0, 0),
+    ],
+)
+def test_the_two_arms_do_not_overlap(line, frame, expected_a, expected_b):
+    """Two arms, two denominators, and no subset relation. `on camera` is not a garment
+    phrase and never enters Arm A's count."""
+    a = invented_garments(
+        line, evidence_terms=_owns(OLD_MONEY_OWNS), garment_nouns=NOUNS
+    )
+    b = invented_provenance(line, frame_this_turn=frame)
+    assert (len(a), len(b)) == (expected_a, expected_b)

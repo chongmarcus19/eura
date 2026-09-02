@@ -86,6 +86,16 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         (PHOTO, TEXT),
         "assembled from harness.grounding; A1 is measured off its current_image class.",
     ),
+    "invention": (
+        (PHOTO, TEXT),
+        "G1. Injected from controller.invention behind an except-swallow, which is the exact "
+        "shape coverage and intent_adherence went dark in -- both had green non-null tests "
+        "that put backend/ on sys.path at import, so the import they protected could never "
+        "fail under pytest. TEXT as well as PHOTO: arm B fires precisely when there is NO "
+        "frame, so a text run is where it has the most to say, and arm A needs no photo at "
+        "all. A null here has never meant not-applicable; it has only ever meant the wiring "
+        "broke.",
+    ),
     "directness": ((PHOTO, TEXT), "carried control for condition 11."),
     "hard_cap": ((PHOTO, TEXT), "condition 13's instrument."),
     "image_consumption": (
@@ -269,6 +279,7 @@ CONTENT: dict[str, tuple[str, str]] = {
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
+    "invention": (TEXT, "arm_b_denominator_spoken_turns"),
     "image_consumption": (PHOTO, "turns_with_a_read"),
 }
 
@@ -641,6 +652,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             "grounding",
             "directness",
             "image_consumption",
+            # G1 renders its own block AND prints up to three offending clauses verbatim.
+            # A count alone would have been useless here: the whole reason four inventions
+            # crossed a wave unnoticed is that nobody could see WHICH garment was invented
+            # without opening the transcript.
+            "invention",
             # W0.3 — `addressing` renders its own block in `CoachScorecard.render`, including
             # the leaking sentences themselves. A count alone would not be readable: the whole
             # finding is WHAT was said and to whom, and a reader who cannot see the sentence

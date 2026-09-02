@@ -2507,6 +2507,13 @@ class CoachScorecard:
     # promoted to their own fields rather than living only inside the blob. A gate that
     # has to dig a number out of a nested dict is a gate nobody wires up.
     grounding: Any = None
+    #: G1 — did she name a garment that exists NOWHERE, or claim evidence she never had.
+    #: Two arms with two denominators, which is why it is one field and not two numbers:
+    #: Arm A is per named-garment phrase, Arm B is per spoken turn, and "on camera" never
+    #: enters the phrase count so no subset relation holds between them.
+    #: Distinct from `spoken_false_ownership` (condition 5), which asks whether a named
+    #: garment is IN the closet. This asks whether it exists at all -- family 32.
+    invention: Any = None
     # W2 (board CAMERA-AND-IMAGE-TESTING) — DID SHE ANSWER THE QUESTION HE ASKED, per act.
     # The governing defect had no number: "roughly 40%" was a hand count over five
     # transcripts on three images. PER-ACT AND NEVER POOLED — a pooled 40% that is really
@@ -3126,6 +3133,7 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
+            "invention": self.invention,
             "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
             "over_cap_turns": self.over_cap_turns,
             "spoken_turns_measured": self.spoken_turns_measured,
@@ -3456,6 +3464,18 @@ class CoachScorecard:
                         f"/{self.grounding.photo_turns} met the >=2-attribute floor, "
                         f"{self.grounding.photo_turns_with_nonfocal} named a non-focal garment"
                     )
+        if self.invention:
+            _iv = self.invention
+            lines.append(
+                f"  invention          arm A {_iv['arm_a_invented_garments']}"
+                f"/{_iv['arm_a_denominator_named_garments']} named garments"
+                f" | arm B {_iv['arm_b_invented_provenance']}"
+                f"/{_iv['arm_b_denominator_spoken_turns']} spoken turns"
+            )
+            for _row in (_iv.get("detail_a") or [])[:3]:
+                lines.append(f"                     INVENTED {_row['garment']} ({_row['why']}): {_row['clause']}")
+            for _row in (_iv.get("detail_b") or [])[:3]:
+                lines.append(f"                     CLAIMED SIGHT '{_row['claim']}' with no frame: {_row['clause']}")
         # F1 / D3 / F12 — PRINTED, not just serialised. These reached scorecard.json from the
         # day they shipped and never reached the console, so CD read a wave batch and saw no
         # coverage row at all. That is NOT the field-never-arrives defect — the value is in the
@@ -4196,6 +4216,60 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     # of strings has thrown all three away. This is the difference between an instrument
     # that can say "she named a garment nobody saw" and one that can only count words.
     card.grounding = _grounding.measure(getattr(run, "turns", []) or [])
+    # G1 — INJECTED FROM `controller.invention`, not reimplemented here. Production has to
+    # re-roll on this same predicate (G2) and writing it twice is the `garment_vocab` drift
+    # the AST test in `test_grounding` exists to prevent. The import is the one `coverage`
+    # and `intent_adherence` already take, and it is why this field joins EXPECTATIONS: the
+    # swallow below is exactly how those two stayed null on every fired wave for months.
+    try:
+        from controller.invention import invented_garments, invented_provenance, normalize_terms
+
+        _inv_a: list[dict] = []
+        _inv_b: list[dict] = []
+        _named = 0
+        _spoken_turns = 0
+        _hist: list[dict] = []
+        _frame_seen = False
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            _said = getattr(_t, "said", "") or ""
+            _this_frame = bool(getattr(_t, "verdict_photo", ""))
+            if _sp:
+                _spoken_turns += 1
+                _union = _grounding.evidence_union(
+                    verdict=getattr(_t, "verdict", None),
+                    said=_said,
+                    state=getattr(_t, "conversation_state", None),
+                    history=_hist,
+                )
+                # THE DENOMINATOR IS NAMED GARMENTS, NOT PHRASES. Arm A can only fire where a
+                # garment was named, so dividing by every concrete phrase would report a rate
+                # that falls whenever she talks about anything else.
+                _named += len(
+                    invented_garments(
+                        _sp, evidence_terms=set(), garment_nouns=_grounding._GARMENT_NOUNS
+                    )
+                )
+                for _row in invented_garments(
+                    _sp, evidence_terms=_union, garment_nouns=_grounding._GARMENT_NOUNS
+                ):
+                    _inv_a.append({"n": getattr(_t, "n", None), **_row})
+                for _row in invented_provenance(
+                    _sp, frame_this_turn=_this_frame, frame_this_session=_frame_seen
+                ):
+                    _inv_b.append({"n": getattr(_t, "n", None), **_row})
+            _hist.append({"said": _said})
+            _frame_seen = _frame_seen or _this_frame
+        card.invention = {
+            "arm_a_invented_garments": len(_inv_a),
+            "arm_a_denominator_named_garments": _named,
+            "arm_b_invented_provenance": len(_inv_b),
+            "arm_b_denominator_spoken_turns": _spoken_turns,
+            "detail_a": _inv_a,
+            "detail_b": _inv_b,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"invention unmeasured: {type(_e).__name__}: {_e}")
     # A1 — the consumption invariant, with `classify_turn` INJECTED rather than imported inside
     # the module, matching every other cross-module predicate here. Pure-harness, no backend
     # needed, so it has no swallow to go dark behind.

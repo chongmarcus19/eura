@@ -45,6 +45,7 @@ __all__ = [
     "Grounding",
     "Phrase",
     "classify_turn",
+    "evidence_union",
     "measure",
 ]
 
@@ -57,6 +58,15 @@ CLASSES: tuple[str, ...] = (
     "current_image",
     "user_speech",
     "closet_state",
+    # SOURCE 4, and it is the one that keeps G2 honest rather than the one that catches her.
+    # The memory pipeline works now: a garment established in session 1 and referenced in
+    # session 3 is legitimate memory use, and it is the exact behaviour the distillation fix
+    # was built to enable. An instrument without this class would call it ungrounded, G2 would
+    # re-roll it, and the round would ship a suppression of the feature it just shipped.
+    #
+    # Below `closet_state` in precedence because a garment that is BOTH remembered and
+    # currently owned reads `closet_state` -- she did not need last month to say it.
+    "prior_session",
     "profile_state",
     "knowledge_layer",
     "ungrounded",
@@ -514,6 +524,71 @@ def _state_terms(state: Any) -> set[str]:
     return {t for w in terms for t in _forms(w)}
 
 
+def _distilled_terms(state: Any) -> set[str]:
+    """Garments established in PRIOR distilled sessions, as Tier 1 loads them.
+
+    Reads the shape `services/memory/session_memory._sync_load_tier1` returns and
+    `_build_coaching_context` forwards: `recent_sessions` (up to 3 distilled session rows,
+    most-recent first), `last_session_summary`, and `wardrobe_knowledge` (the closet rows
+    carrying {text, source, confidence}). Any of the four key spellings, because the harness
+    turn artifact and the live coaching context nest them differently and an instrument that
+    only understands one of them counts real memory as invention.
+
+    EMPTY ON TODAY'S ARCHIVE, AND THAT IS A STATED LIMIT RATHER THAN A BUG. Not one of the
+    531 archived runs carries a distilled, tier-1 or prior-session key in its
+    `conversation_state` -- the `-warm-` runs are seeded, not carried over. So this class
+    cannot fire offline until a two-session pair is fired, and G2 must not ship before it is.
+    """
+    terms: set[str] = set()
+    if not isinstance(state, dict):
+        return terms
+    holder = state
+    for key in ("tier1", "tier1_memory", "memory"):
+        nested = state.get(key)
+        if isinstance(nested, dict):
+            holder = nested
+            break
+    for key in (
+        "recent_sessions",
+        "last_session_summary",
+        "wardrobe_knowledge",
+        "recalled_sessions",
+    ):
+        value = holder.get(key)
+        if value is None:
+            continue
+        for chunk in value if isinstance(value, (list, tuple)) else [value]:
+            if isinstance(chunk, dict):
+                for inner in chunk.values():
+                    if isinstance(inner, str):
+                        terms.update(_tokens(inner))
+            elif isinstance(chunk, str):
+                terms.update(_tokens(chunk))
+    return {t for w in terms for t in _forms(w)}
+
+
+def evidence_union(
+    *,
+    verdict: Any = None,
+    said: str = "",
+    state: Any = None,
+    history: Any = None,
+) -> set[str]:
+    """The four G1 sources in one set, for a caller that needs existence rather than class.
+
+    Public because `coach_scorecard` assembles the invention fields and must not reach for
+    this module's underscore names to do it. Deliberately EXCLUDES `profile_state` and
+    `knowledge_layer`: a corpus slug or an occasion word is not evidence that he owns a
+    garment, and folding them in would let "wedding" ground an invented wedding suit.
+    """
+    return (
+        _perception_terms(verdict)
+        | _speech_terms(said, history)
+        | _state_terms(state)
+        | _distilled_terms(state)
+    )
+
+
 def _profile_terms(verdict: Any, state: Any) -> set[str]:
     """What the SUBJECT block and the session's standing facts carry — occasion,
     weather, setting facts. Distinct from the closet: these describe his situation and
@@ -700,6 +775,7 @@ def classify_turn(
     image = _perception_terms(verdict)
     speech = _speech_terms(said, history)
     closet = _state_terms(state)
+    distilled = _distilled_terms(state)
     profile = _profile_terms(verdict, state)
     knowledge = _knowledge_terms(knowledge_fired)
     prescribed = _prescription_terms(verdict)
@@ -729,6 +805,8 @@ def classify_turn(
             cls = "user_speech"
         elif forms & closet:
             cls = "closet_state"
+        elif forms & distilled:
+            cls = "prior_session"
         elif forms & profile:
             cls = "profile_state"
         elif forms & knowledge:
