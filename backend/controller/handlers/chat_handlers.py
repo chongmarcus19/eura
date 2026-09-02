@@ -1083,6 +1083,27 @@ def _deflect_line(state: object) -> str:
     return "What are you hunting for? Name the piece and I'll pull some options."
 
 
+def _referent_from_cards(phrases: list[str] | None) -> str:
+    """The garment phrase a deictic points at when the only thing on screen is her cards.
+
+    JOINS THEM RATHER THAN PICKING ONE. "Find me some pieces like this" after a strip of five is
+    plural and means the strip, not a member of it; picking the first would answer a question he
+    did not ask. Capped at three because the query is a search string and a five-garment string
+    matches nothing.
+
+    Deliberately NOT deduplicated to a category the way `_category_from_last_products` is: that
+    function exists because product TITLES are noisy retail strings, and these phrases are hers --
+    "graphic tee", "dark jeans" -- already the words a search wants.
+    """
+    # A BARE STRING IS NOT A LIST OF PHRASES. Iterating one yields characters, and every
+    # character passes an `isinstance(p, str)` check -- so a malformed stash would have resolved
+    # "cargos" into "c, a, r" and searched it. Caught by the fixture, which is what it is for.
+    if not isinstance(phrases, (list, tuple)):
+        return ""
+    kept = [p.strip() for p in phrases if isinstance(p, str) and p.strip()][:3]
+    return ", ".join(kept)
+
+
 def _category_from_last_products(products: list[dict] | None) -> str:
     """The garment category the last shown picks agreed on, or "" when they did not.
 
@@ -2769,6 +2790,18 @@ Top colors: {color_summary}.
                     *(getattr(state, "recent_card_images", None) or []),
                     shown,
                 ][-CARD_MEMORY_TURNS:]
+            # C2 — THE PHRASES, for the deictic that points at what is on screen. Written beside
+            # the image memory because this is the one place that knows what was carded, and
+            # written ONLY when something carded: an empty strip leaves the previous referent
+            # standing, since a coaching turn with no illustration does not mean the last one
+            # stopped being the thing he is pointing at.
+            _phrases = [
+                str(c.get("item_name") or "").strip()
+                for c in (cards or [])
+                if isinstance(c, dict) and str(c.get("item_name") or "").strip()
+            ]
+            if _phrases and state is not None:
+                state.last_carded_phrases = _phrases
             return cards
         except Exception as e:
             logger.warning(f"reference cards skipped (non-fatal): {e}")
@@ -2985,10 +3018,22 @@ Top colors: {color_summary}.
         # is the same language the camera invocation uses, and on a voice-first product with
         # explicit invocation, the garment on his body must keep winning when there is one. This
         # only runs once she is holding nothing.
-        if not _is_searchable(query) and _shop_context_is_fresh(self.state) and _DEICTIC_RE.search(user_input or ""):
-            _referent = getattr(self.state, "last_shop_query", None) or _category_from_last_products(
-                getattr(self.state, "last_shop_products", None)
-            )
+        if not _is_searchable(query) and _DEICTIC_RE.search(user_input or ""):
+            _referent = ""
+            if _shop_context_is_fresh(self.state):
+                _referent = getattr(self.state, "last_shop_query", None) or _category_from_last_products(
+                    getattr(self.state, "last_shop_products", None)
+                )
+            # C2's OPEN HALF. The two sources above both need a PRIOR SEARCH, and the measured
+            # case has none: she carded five streetwear pieces out of a COACHING turn and he said
+            # "find me some pieces like this". The referent was on screen and one turn old, and
+            # nothing could see it.
+            #
+            # ORDERED LAST, behind both shop sources, for the same reason the held read outranks
+            # all three: the more specific referent wins, and a phrase SHE searched is closer to
+            # what he asked for than one she happened to illustrate with.
+            if not _referent:
+                _referent = _referent_from_cards(getattr(self.state, "last_carded_phrases", None))
             if _referent:
                 logger.info(
                     "shop_for_item: deictic %r resolved from shop context -> %r",
