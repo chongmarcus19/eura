@@ -76,7 +76,20 @@ PERCEPTION_RULES = (
     "one the photo is ABOUT — most prominent, most centred, most fully shown — put the count and "
     "your choice in `subjects`, and describe ONLY that person. A garment list blended from two "
     "people describes an outfit that does not exist, and every stage after you will reason about it "
-    "as though it did."
+    "as though it did.\n"
+    "7. IF THERE IS NO CLOTHING IN THIS FRAME AT ALL, RETURN AN EMPTY `garments` LIST AND SAY SO. "
+    "A pet, a landscape, a room, a screenshot of text, a dark or empty frame — none of these "
+    "contains a garment, and `garments: []` with read_confidence 'high' is the CORRECT and "
+    "COMPLETE answer for them. Do not infer a plausible outfit because the schema has a garment "
+    "field. Put what the frame actually shows in `subjects.reading` ('a screenshot of a notes "
+    "app', 'a golden retriever') so the stage downstream can say something true about it.\n"
+    "   THE TEST IS WHETHER CLOTHING IS PRESENT, NOT WHETHER SOMEONE IS WEARING IT. A garment "
+    "held up to the camera, laid flat, on a hanger, in a product shot or in a grid of items for "
+    "sale IS clothing: LIST IT. He is often asking about a piece he is holding or about to buy, "
+    "and an empty list there tells him you cannot see a shirt he is pointing the camera at.\n"
+    "   This is also a DIFFERENT answer from a bad read: 'high' with an empty list means you "
+    "looked clearly and there is no clothing here, whereas 'low' means you could not see. Never "
+    "use one for the other."
 )
 
 
@@ -215,6 +228,11 @@ _OBSERVATION_FIELDS = (
     "        //   and a candid of a stranger look identical. Do not guess: unknown is acted on\n"
     "        //   as if it were the user, so a wrong 'third_party' interrupts him to ask whose\n"
     "        //   photo it is while he is standing in front of his own mirror.\n"
+    # RULE 7'S EMIT SIDE. `garments: []` was always expressible and never DOCUMENTED, and an
+    # undocumented empty case in a schema that shows one populated example reads as "fill this in".
+    # Two of five archived runs on a notes screenshot returned three confident garments at
+    # read_confidence high, closet-matched to the seeded wardrobe -- the model complied because
+    # complying was the only documented answer.
     '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
     '"description": str, "colors": [str], "colorway": str, "pattern": str|null, '
     '"fit_descriptors": [str], "material": str|null}],\n'
@@ -224,6 +242,9 @@ _OBSERVATION_FIELDS = (
     '        //   trim", and both are ["black","white"].\n'
     '        // pattern: the print or graphic, specifically ("cartoon eyeball print", "3-inch\n'
     '        //   houndstooth"), or null when the garment is plain. "patterned" is not a pattern.\n'
+    "        // EMPTY IS A REAL ANSWER, not a failure: [] means nobody in the frame is wearing\n"
+    "        //   clothes. See rule 7. Pair it with read_confidence 'high' and a subjects.reading\n"
+    "        //   naming what the frame actually is.\n"
     '  "palette": [str],\n'
     '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
     '"full_body_visible": bool}'

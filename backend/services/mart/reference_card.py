@@ -2072,7 +2072,9 @@ async def resolve_reference_cards(
             logger.warning("[REFCARD] lookup raised for %r (no card): %s", phrase, card)
             continue
         if card is not None:
-            title = str(card.get("title") or card.get("name") or "")
+            # `_title` is the private carrier from `_lookup`; `title`/`name` keep working for any
+            # caller that builds a card the old way.
+            title = str(card.get("_title") or card.get("title") or card.get("name") or "")
             if title and not category_matches(phrase, title):
                 # A8 — the picture is of the wrong kind of thing. Reported rather than silently
                 # dropped, so a reader can tell "no honest illustration exists" from "the index
@@ -2098,6 +2100,10 @@ async def resolve_reference_cards(
         out.extend(group)
     for c in out:
         c.pop("_slot", None)
+        # `_title` is the SKU title and must not reach the client. The label is her phrase, and
+        # the whole reason the title was dropped in the first place is that it carries the brand
+        # ("Stan Ray Painter Pant"). It exists only so the A8 gate above can read it.
+        c.pop("_title", None)
     _log(Outcome.CARDED, ", ".join(c["item_name"][:24] for c in out), extra=f" cards={len(out)}")
     return out
 
@@ -2215,6 +2221,18 @@ async def _lookup(phrase: str, gender: str, ctx: Any = None, seen_images: frozen
     card = {
         "item_name": phrase.strip(),
         "image_url": str(row.get("image_url") or "").strip(),
+        # C3 — THE TITLE, CARRIED PRIVATELY SO THE A8 GATE CAN READ IT.
+        #
+        # `resolve_reference_cards` checks `category_matches(phrase, title)` and reads the title
+        # off `card.get("title") or card.get("name")`. This dict had neither, so `title` was always
+        # "", the `if title and ...` guard was always False, and A8 HAS NEVER EXECUTED ON A
+        # REFERENCE CARD -- it runs only on the shop path, which does carry titles. A gate written
+        # for two surfaces, live on one.
+        #
+        # Underscore-prefixed and stripped before the card leaves this module: the label stays her
+        # phrase, for the reason the comment above gives. Restoring `title` as a public key would
+        # put "Stan Ray Painter Pant" back on screen, which is the defect that comment prevented.
+        "_title": str(row.get("title") or "").strip(),
     }
     if not card["item_name"] or not card["image_url"]:
         _log(Outcome.NO_IMAGE, phrase, extra=" reason=unrenderable")

@@ -94,6 +94,14 @@ def _canon_color(word: str) -> str:
 # words (Outerwear/Footwear/Eyewear/Soft Goods) aren't nouns, so it returns '' for them.
 # A small STATIC map (not a parser) recovers a dedup key for those; anything unmapped stays
 # NULL (per spec — a missed dedup is the safe failure direction).
+#: Umbrellas that name an unambiguous BODY REGION, and therefore outrank a title noun that says
+#: something else. A thing on your feet is not a knit whatever the title calls it.
+#:
+#: The coarse umbrellas are deliberately absent: `outerwear`, `soft goods` and `accessories` are
+#: broad enough that the title is the better signal, and overriding on them would flatten a
+#: "Quilted Liner Jacket" from `jacket` to `jacket` at best and to something wrong at worst.
+_UMBRELLA_OVERRIDES_TITLE: frozenset[str] = frozenset({"shoe", "bag", "hat", "sunglasses"})
+
 _UMBRELLA_CATEGORY: dict[str, str] = {
     "outerwear": "jacket",
     "jackets": "jacket",
@@ -412,10 +420,34 @@ def _resolve_category(title: str, product_type: str, brand_name: str = "") -> st
     cat = canonical_garment(_SLEEVE_RE.sub(" ", base)) or canonical_garment(
         _SLEEVE_RE.sub(" ", _strip_brand(title, brand_name))
     )
+    umbrella = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")
+    # C3 — AN EXPLICIT PHYSICAL product_type BEATS A TITLE NOUN FROM A DIFFERENT BODY REGION.
+    #
+    # `GREATS-Mens-RoyaleKnit2.0` is a SNEAKER. `canonical_garment` finds `knit` in the title, and
+    # `knit` is deliberately left unmapped in `_GARMENT_FAMILY` so it keys as its own family -- so
+    # the shoe was persisted with `canonical_category = "knit"`. Then `canonical_garment("fine
+    # knit")` also returns `knit`, `query.py` filters `canonical_category = 'knit'`, and a
+    # reference card labelled "fine knit" renders a sneaker.
+    #
+    # THIS IS A DIFFERENT FIX FROM THE KNIT-TIE ONE. That added `tie` to `GARMENT_NOUNS` -- the
+    # PHRASE side, for one word. Ingestion was never touched, so every phrase whose last garment
+    # noun is `knit` still lands on the same shelf. The layer that owns it is here.
+    #
+    # NARROW ON PURPOSE. Only the four umbrellas that name an unambiguous body region override --
+    # a thing on your feet is not a knit whatever the title says. `outerwear`, `soft goods` and
+    # `accessories` do NOT override, because they are coarse enough that a title noun is genuinely
+    # more informative: a "Quilted Liner Jacket" under product_type Outerwear should stay `jacket`
+    # by its title, not be flattened.
+    #
+    # The class is already documented two screens up -- "the non-garment token wins
+    # canonical_category (D4 sock, D9 pin, D11 colorway)" -- and its stated structural fix is
+    # `_REKEY_HEADS`/`_DROP_HEADS`, which are keyed on the LAST WORD. A title ending "2.0" is in
+    # neither table, so that mechanism could not reach this one.
+    if cat and umbrella and umbrella != cat and umbrella in _UMBRELLA_OVERRIDES_TITLE:
+        return umbrella
     if cat:
         return cat
-    cat = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")
-    return cat or None
+    return umbrella or None
 
 
 def _extract_colors(product: dict[str, Any]) -> list[str]:

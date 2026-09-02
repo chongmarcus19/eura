@@ -287,6 +287,18 @@ class CoachTurn:
     # applies here too: the audit and the crossed replay were only ever shown to share a
     # failure by carrying the string, and a rate would have hidden that.
     reasoner_error: str = ""
+    # R2/1c — WHICH KIND OF READ THIS TURN GOT: refused / broke / complied.
+    #
+    # ADDED AFTER THE CANARY DROPPED IT, and the drop is the same defect one file over. The MCP
+    # has emitted `read_outcome` since the 1b commit; this loop's hand-written key list did not
+    # copy it, so it arrived at `run.json` as absent -- exactly what the comment above
+    # `reasoner_error` describes happening to THAT field, in the same list, for the same reason.
+    # Family 25 with my own name on it, one commit after adding a test that asserts other
+    # people's fields survive to `to_dict`.
+    #
+    # 1b's exit is unreadable without it: a fire where the stage refuses every time reads
+    # "15/15 terminal" while never exercising the arm that fabricates.
+    read_outcome: str = ""
     # WORKSTREAM B — which format instruction THIS turn carried, stamped from the pack rather
     # than inferred from her reply. Inferring the instruction out of the user's phrasing is a
     # second detector that can be wrong, and a grid whose rows are wrong grades the wrong thing
@@ -572,6 +584,23 @@ class CoachRun:
                 and raw.strip() != (t.eura or "").strip()
             ):
                 out.append(f"  [RAW] {raw.strip()}")
+            # WHICH STAGE CHANGED THE LINE. `note_stage` has recorded this since D4 and the
+            # transcript has never rendered it, so five findings that "bottom out here" -- its
+            # own docstring names run 5's [LOOK] amputation among them -- have had to be
+            # diagnosed without it.
+            #
+            # THE FOURTH AMPUTATION IS WHY THIS SHIPS NOW. `photo_junk` T2 emitted "Flip the
+            # camera on and show me — way faster than describing it." and spoke "Way faster
+            # than describing it." Every stage in the chain is wrapped in `protect_the_ask`,
+            # and that guard reverts this exact pair when tested directly -- so the culprit
+            # could not be identified from the transcript at all. The record existed in
+            # `run.json` the whole time and no reader ever saw it.
+            #
+            # Only rendered when the chain actually changed the text, which `note_stage`
+            # already guarantees by skipping no-op stages.
+            for _st in (rw.get("stages") or [])[:6]:
+                if isinstance(_st, dict) and _st.get("stage"):
+                    out.append(f"  [STAGE] {_st.get('stage')}: {str(_st.get('before', ''))[:70]!r} -> {str(_st.get('after', ''))[:70]!r}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
@@ -969,6 +998,7 @@ async def run_coach_loop(
                 sdiff = result.get("state_diff")
                 turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
                 turn.reasoner_error = str(result.get("reasoner_error") or "")
+                turn.read_outcome = str(result.get("read_outcome") or "")
                 prods = result.get("products")
                 turn.products = prods if isinstance(prods, list) else []
                 grade = result.get("shop_grade")

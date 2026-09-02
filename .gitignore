@@ -382,3 +382,12 @@ harness/pipeline_audit/runs/*
 
 # Phase 2 run artifacts — outputs, not source (harness/pipeline_audit/runs is ignored for the same reason)
 harness/phase2/runs/
+
+# S1 taste labels: `out/` is derived (frames copied from the cache, sheets regenerated).
+# `harness/taste_labels/labels.json` is Marcus's hand read and IS tracked.
+harness/taste_labels/out/
+
+# Phase H reports and the founder hand-read stay local, not in the PR.
+docs/plans/EURA_PHASE_H_*.md
+harness/taste_labels/labels.json
+harness/taste_labels/scores.json

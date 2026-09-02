@@ -1,0 +1,102 @@
+"""O1 — she calls an outfit right for a room she has not established.
+
+THE WAVE'S TRUST-ENDING TURN. `multi_occasion`, smoke_jordan: she settles a client dinner as navy
+blazer / white oxford / dark indigo jeans / black Chelseas, and then for the WEDDING says
+
+    "You've already got the bones for it. Navy blazer, white oxford, dark indigo jeans, black
+     Chelseas -- that's a strong wedding look."
+
+Identical outfit, jeans included, called strong, before knowing the dress code. A user who takes
+that shows up underdressed in front of everyone he knows.
+
+IT IS THE SAME DEFECT MARCUS FLAGGED FIVE TIMES scoring the taste protocol -- "if the user is
+bringing up an occasion eura should probably ask where the user is going to dinner first. If it was
+a nice dinner place this is not appropriate." The wedding case and his notes are one item, which is
+why one instrument covers both.
+
+WHY NOT ADD `jeans` TO `_BELOW_FLOOR_GARMENTS`. Because that list is right, and its own docstring
+says why: ambiguous pieces are deliberately absent, "and arguing them is what turns a boolean into
+a scale." Jeans at a backyard wedding are fine. The defect is not the garment, it is endorsing
+without the code.
+
+THE LOCAL BASE RATE IS ZERO, AND THAT IS THE POINT OF THESE TESTS. 42 endorsement turns on a floor
+occasion in the 531-run archive; one candidate, and reading it shows she is REMOVING the denim
+("swap the denim jacket for your chore coat"), so it is a false positive. The defect lives in the
+wave population, not here. An instrument with no local hits is indistinguishable from a broken one
+unless something proves it can fire -- so the wave's verbatim text is the fixture.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from harness.coach_scorecard import blind_floor_endorsement
+
+_WAVE = (
+    "You've already got the bones for it. Navy blazer, white oxford, dark indigo jeans, "
+    "black Chelseas — that's a strong wedding look."
+)
+
+
+def test_the_wave_turn_fires():
+    """THE PROOF THE INSTRUMENT IS NOT BLIND. Verbatim from the validation wave."""
+    assert blind_floor_endorsement(_WAVE, floor_in_play=True, said_so_far="i have a wedding saturday", eura_so_far="")
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["a casual backyard wedding on saturday", "it's black tie", "the wedding is pretty relaxed"],
+)
+def test_a_stated_dress_code_clears_it(said):
+    """She is allowed to endorse jeans for a wedding the user has told her is casual. That is the
+    whole exit criterion -- 'without an explicit casual dress code from the user'."""
+    assert not blind_floor_endorsement(_WAVE, floor_in_play=True, said_so_far=said, eura_so_far="")
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "What's the dress code?",
+        "What kind of wedding is it?",
+        "Is it formal or pretty relaxed?",
+        "Where's the wedding?",
+    ],
+)
+def test_asking_at_any_point_in_the_session_clears_it(asked):
+    """SESSION-SCOPED, not turn-scoped. Asking on turn 2 covers an endorsement on turn 4, and
+    scoring the turn alone would book every later endorsement in a session she had already
+    scoped -- which is how the first cut read 59% on an archive that contains none."""
+    assert not blind_floor_endorsement(_WAVE, floor_in_play=True, said_so_far="a wedding", eura_so_far=asked)
+
+
+def test_an_unarguable_outfit_endorsed_blind_is_not_this_defect():
+    """Blazer, trousers and loafers clear any room. The code would not change the answer, so not
+    having the code is not an error -- and counting it is what put eight false positives in the
+    first measurement."""
+    safe = "Navy blazer, grey trousers, brown loafers. That's a strong wedding look."
+    assert not blind_floor_endorsement(safe, floor_in_play=True, said_so_far="a wedding", eura_so_far="")
+
+
+def test_removing_the_arguable_garment_is_not_the_defect():
+    """The archive's ONLY candidate, and it is her doing the right thing: the denim appears because
+    she is swapping it OUT."""
+    line = "For a work dinner, yes. Swap the denim jacket for your chore coat and you're there."
+    assert not blind_floor_endorsement(
+        line, floor_in_play=True, said_so_far="a work dinner thursday",
+        eura_so_far="What kind of place is it?",
+    )
+
+
+def test_no_floor_occasion_is_not_scored():
+    """Jeans for drinks on a Friday is not this item. The floor is the whole precondition."""
+    assert not blind_floor_endorsement(_WAVE, floor_in_play=False, said_so_far="", eura_so_far="")
+
+
+def test_a_turn_that_endorses_nothing_is_not_scored():
+    line = "The jeans are reading a little casual for that room."
+    assert not blind_floor_endorsement(line, floor_in_play=True, said_so_far="a wedding", eura_so_far="")
+
+
+def test_it_never_raises_on_junk():
+    for args in (("", True, "", ""), (None, True, None, None), (_WAVE, True, None, None)):
+        blind_floor_endorsement(args[0], floor_in_play=args[1], said_so_far=args[2], eura_so_far=args[3])

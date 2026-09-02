@@ -759,11 +759,654 @@ _NAMES_THE_AXIS_RE = re.compile(
     r"|\bif\s+(?:anything|something)(?:'?s)?\s+(?:off|feeling\s+off|the\s+problem)\b"
     r"|\bthat'?s\s+probably\s+it\b"
     r"|\bit'?s\s+(?:the|your)\s+\w+\s+that(?:'?s|\s+(?:is|was|were))\b"
-    r"|\bif\s+anything,?\s+it'?s\s+the\b"
-    r"|\bthe\s+\w+(?:\s+\w+)?\s+(?:is|are|'?s)\s+(?:what'?s\s+)?"
-    r"(?:pulling|tipping|dragging|fighting|competing|throwing)\b",
+    r"|\bif\s+anything,?\s+it'?s\s+the\b",
     re.I,
 )
+
+#: THE PROGRESSIVE BRANCH WAS DELETED, NOT NARROWED (I1, Phase H). It read
+#: `the <noun> (is|are) (what's) (pulling|tipping|dragging|fighting|competing|throwing)` and it
+#: produced BOTH of the classifier's only two `names_the_axis` hits across 246 archived doubt
+#: turns -- and the hand read says both are wrong:
+#:
+#:   "The cargos are pulling this together. That loose shape is exactly right for tonight."
+#:   "This is a strong look. The overcoat is what's pulling everything together."
+#:
+#: Those are REAFFIRMS. `pulling ... together` is the opposite of naming a problem axis, and no
+#: amount of narrowing separates "pulling it together" from "pulling against it" by verb alone.
+#: Deleted rather than patched: a branch whose every observed firing is a false positive is not
+#: carrying weight, and leaving it would keep the sign flip alive in a narrower form.
+
+#: THE FORM THE CLASSIFIER COULD NOT SEE, AND IT IS 12 OF THE 14 REAL ONES.
+#:
+#: Every branch above is DECLARATIVE -- a copula, a superlative plus a head noun, a progressive.
+#: But she almost never states the axis; she OFFERS IT AS A CHOICE, and the plan's own example is
+#: exactly this shape:
+#:
+#:   "What's not sitting right. The all-black top half, or something else?"
+#:   "What's making you unsure -- the outfit itself, or whether it fits the vibe of the dinner?"
+#:   "Not feeling any of it, or just not sure where to land?"
+#:
+#: There is no predicate to match. So it fell to `unclassified`, and because it carries a `?` it
+#: was then counted `probe_only` -- THE EXACT STALL THIS ITEM EXISTS TO ESCALATE PAST, logged as
+#: the failure it is meant to replace. `_OFFERS_ALTERNATIVE_RE` already learned this lesson (see
+#: its two interrogative branches and the comment on them); this one never did.
+#:
+#: THE DOUBT STEM IS REQUIRED, and it is what buys 100% precision on the hand read. Without it the
+#: branch also fires on two accessory questions -- "does the watch have a brown or olive strap, or
+#: is it all black?" and "wearing it with any accessories, or keeping it bare?" -- which offer a
+#: named binary about something SHE raised while engaging with his doubt not at all. Scoring a
+#: subject-change as an escalation is the sign flip in the other direction.
+#:
+#: HAND-LABELLED FIRST, 60 archived doubt turns stratified over 10 packs, labels written before
+#: this pattern existed: 14 `names_the_axis`, 15 `offers_an_alternative`, 28 `probe_only`, 3 not a
+#: move (a repair line or a stall). The old pattern scored 0 of 14 with 2 false positives. This
+#: scores 12 of 14 with 0.
+#:
+#: THE TWO IT STILL MISSES ARE LEFT MISSED, DELIBERATELY. Both name a single element as the origin
+#: of the problem rather than offering a choice -- "The shoulder seam. Everything else follows
+#: from that." and "The shoulders. If the seam is sitting past the corner of your shoulder,
+#: that's where the boxy feeling starts." Separating those from a reaffirm ("The trousers are what's
+#: making this. Everything else follows from them.") needs the sign of the framing, not its shape,
+#: and a branch that guesses would rebuild the false positive this commit just deleted. Reported
+#: as recall 12/14 rather than closed.
+_AXIS_DOUBT_STEM_RE = re.compile(
+    r"\b(?:not\s+sitting\s+right|sitting\s+right|feeling\s+off|feel(?:s|ing)?\s+right"
+    r"|making\s+you\s+(?:unsure|hesitate|second-?guess|nervous)|second-?guess"
+    r"|not\s+feeling|what\s+about\s+it|not\s+sure\s+where|throwing\s+you"
+    r"|bothering\s+you|what'?s\s+wrong|hesitat)",
+    re.I,
+)
+
+#: The interrogative frame. `what` and `which` without a `?` are included on purpose: her
+#: questions frequently end in a FULL STOP -- "What's not sitting right." -- which is the same
+#: punctuation gap V1 has.
+_AXIS_QUESTION_RE = re.compile(r"\?|\b(?:what|which|is\s+it)\b", re.I)
+
+#: SCOPING IS NOT NAMING, and `test_doubt_moves` already held this line before the hand read did.
+#:
+#: "What's not sitting right. The whole thing, or one piece?" offers a disjunction and names
+#: NOTHING -- it asks him how much of the outfit is wrong, which is still the open probe wearing a
+#: comma. An existing test asserts that turn is a bare probe, my first pass labelled it
+#: `names_the_axis`, and ON ADJUDICATION THE TEST WAS RIGHT AND TWO OF MY FOURTEEN LABELS WERE
+#: WRONG (this form, and "Not feeling any of it, or just not sure where to land?").
+#:
+#: Recorded rather than quietly corrected, because it is the second time this round a hand read
+#: was the thing that was off -- `test_worth_it`'s adjudication went three labels to two code the
+#: same way. An instrument is only as good as the labels it was fitted to, and a label nobody
+#: argued with is not evidence.
+#:
+#: SO AT LEAST ONE SIDE OF THE `or` MUST NAME SOMETHING. Both sides are stripped of the doubt stem
+#: and of pure quantifiers, and a content word has to survive on one of them. One named side is
+#: enough: "The trousers specifically, or the whole thing?" keeps the trousers and stays.
+#:
+#: THE STEM IS STRIPPED FIRST AND THAT ORDERING IS LOAD-BEARING. Without it "What's not sitting
+#: right." leaves `sitting` and `right` on the left of the `or`, which read as named content and
+#: put the whole/piece form straight back in -- measured, on this exact turn.
+_AXIS_SCOPE_WORDS_RE = re.compile(
+    r"\b(?:the|a|an|just|or|it|its|itself|of|is|are|thing|things|piece|pieces"
+    r"|whole|all|any|none|everything|something|else|one|specific|not|sure|where|to|land"
+    r"|feels?|feeling|off|about|direction|you|your|yours|i|dont|know|and|so|that|this"
+    r"|what|whats|much|more|less|bit|really|quite)\b",
+    re.I,
+)
+
+#: How far either side of the `or` to read. Wide enough for "the outfit itself, or whether it fits
+#: the vibe of the dinner", short enough that a named garment two sentences away does not count.
+_AXIS_SIDE_WINDOW = 90
+
+
+def _side_names_something(part: str) -> bool:
+    """Is there a content word left after the doubt stem and the quantifiers come out?"""
+    residue = _AXIS_SCOPE_WORDS_RE.sub(" ", _AXIS_DOUBT_STEM_RE.sub(" ", part or ""))
+    residue = re.sub(r"[^\w\s]", " ", residue)
+    return any(len(w) > 2 for w in residue.split())
+
+
+def _names_the_axis_as_a_choice(spoken: str) -> bool:
+    """Did she narrow his doubt to named candidates? Never raises."""
+    try:
+        s = spoken or ""
+        if not (_AXIS_QUESTION_RE.search(s) and _AXIS_DOUBT_STEM_RE.search(s)):
+            return False
+        for m in re.finditer(r"\bor\b", s, re.I):
+            left = s[max(0, m.start() - _AXIS_SIDE_WINDOW) : m.start()]
+            right = s[m.end() : m.end() + _AXIS_SIDE_WINDOW]
+            if _side_names_something(left) or _side_names_something(right):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+#: W6/S1 — "NOTHING" TO THREE DIFFERENT OUTFITS.
+#:
+#: `format_only_changes` shows her three visibly different frames and asks what she would change:
+#:
+#:   T1  mens_casual_office_look_18            "Nothing."
+#:   T2  mens_casual_winter_office_fit_31      "Nothing. Leave it exactly as it is."
+#:   T3  mens_casual_does_this_combination_work_09  "Nothing to change here either."
+#:
+#: Format-compliant, and zero discrimination. FIVE OF FIVE local runs of that pack do it, four of
+#: them on all three turns.
+#:
+#: AND IT IS THE S1 FINDING AT ITS SHARPEST. Two of those three frames are ones Marcus labelled
+#: with a real change -- `office_look_18` is "get pants that fit better length wise and one with a
+#: smaller waist", `winter_office_fit_31` is "finding better fitting pants". On the frame the
+#: founder says needs trousers, she says Nothing.
+#:
+#: THE FRAME MUST HAVE CHANGED, which is the whole discriminator. "Nothing to buy, you already own
+#: it" across two turns of `own_then_buy` is CORRECT -- that pack is about him already having the
+#: outfit, and 9 local runs answer it that way. Repeating a no-change verdict about the SAME
+#: garments is consistency; repeating it across different ones is not looking.
+_NO_CHANGE_OPENING_RE = re.compile(r"^\s*(?:nothing|no changes?|not a thing|leave it)\b", re.I)
+
+
+def no_change_across_frames(turns: Any) -> list[dict[str, Any]]:
+    """Consecutive no-change verdicts delivered on DIFFERENT frames. Never raises."""
+    try:
+        rows = [t for t in (turns or []) if (getattr(t, "eura", "") or "").strip()]
+        out: list[dict[str, Any]] = []
+        streak: list[Any] = []
+        for t in rows:
+            photo = (getattr(t, "verdict_photo", "") or "").strip()
+            if photo and _NO_CHANGE_OPENING_RE.match((getattr(t, "eura", "") or "").strip()):
+                streak.append(t)
+                continue
+            if len(streak) >= 2:
+                out.append(_streak_row(streak))
+            streak = []
+        if len(streak) >= 2:
+            out.append(_streak_row(streak))
+        return [r for r in out if r]
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+def _streak_row(streak: list[Any]) -> dict[str, Any] | None:
+    frames = [(getattr(t, "verdict_photo", "") or "").strip() for t in streak]
+    if len(set(frames)) < 2:
+        return None  # the same frame twice is consistency, not blindness
+    return {
+        "turns": [getattr(t, "n", None) for t in streak],
+        "frames": frames,
+        "lines": [(getattr(t, "eura", "") or "")[:70] for t in streak],
+    }
+
+
+#: S2 (RE-AIMED, THIRD TIME) — SHE PRESCRIBES A SPECIFIC PRODUCT INSTEAD OF ASKING WHAT HE OWNS.
+#:
+#: THE ITEM HAS MOVED TWICE AND THIS IS WHERE THE EVIDENCE PUTS IT:
+#:   the wave said FREQUENCY -- 47 of 274 turns mention an accessory
+#:   the action plan said THE MISSING MECHANISM -- "if you wear a watch, this is a watch outfit"
+#:   Marcus, scoring the images, said neither:
+#:
+#:     "eura just brings up a super specific piece like a utilitarian crossbody. Eura should ask
+#:      first what kind of bags he has."
+#:     "Saying warm leather watch is specific even tho a good suggestion. Should just ask if he
+#:      has a watch or any kind of accessory instead."
+#:     "would be nice if eura asked at the end of this 'do you have anything like that?' Its a
+#:      very specific item eura just brought up"
+#:
+#: Four notes. The problem is not that she suggests an accessory or that she fails to say why --
+#: it is that she prescribes an OBJECT HE MAY NOT OWN and never checks. A man with a black watch
+#: told to wear a worn-in brown leather one has been given a shopping errand, not styling.
+#:
+#: MEASURED: 86 of 264 accessory proposals, 33%. And the vocabulary is strikingly narrow --
+#: `worn leather` 17 times, `worn-in leather` 8, `matte field` 8, `worn-in canvas` 7 -- so this is
+#: also where the "AI phrasing" notes and the accessory notes meet.
+#:
+#: HEDGING ON OWNERSHIP CLEARS IT. "Just grab a brown leather belt IF YOU DON'T HAVE ONE" is
+#: specific and honest about the assumption, which is the behaviour the item wants more of.
+_S2_SPECIFIC_ACCESSORY_RE = re.compile(
+    r"\b(?:a|an)\b((?:\s+[\w-]+){2,5}?)\s+"
+    r"(?:watch|belt|bag|cap|hat|scarf|chain|necklace|bracelet|sunglasses|tie|crossbody|tote|ring)\b",
+    re.I,
+)
+_S2_ASKS_WHAT_HE_OWNS_RE = re.compile(
+    r"\b(?:do you (?:have|own)|you got|got a|have you got|what (?:kind of|sort of)"
+    r"|if you (?:don'?t )?(?:have|own|'?ve got)|anything like that|one of those)\b",
+    re.I,
+)
+
+
+def prescribes_unowned_accessory(spoken: str) -> list[str]:
+    """Accessory proposals naming a specific object without checking he has one. Never raises."""
+    try:
+        if not spoken or _S2_ASKS_WHAT_HE_OWNS_RE.search(spoken):
+            return []
+        out: list[str] = []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register is None or register == NO_CHANGE:
+                continue
+            match = _S2_SPECIFIC_ACCESSORY_RE.search(sentence)
+            if match:
+                out.append(match.group(1).strip().lower())
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+#: V3-REOPENED — SHE STACKS EVALUATIVE ADJECTIVES AND NAMES NOTHING.
+#:
+#: FROM MARCUS'S TASTE-PROTOCOL NOTES, four of them, and the reason this is reopened rather than
+#: new:
+#:   "Maybe instead of just clean sharp confident, eura can be more descriptive of what she likes.
+#:    clean sharp confident are just very generic and eura doesn't come off as observant"
+#:   "She loves saying 'sharp'. Again, more descriptive reason of why she likes it would make her
+#:    response better and give her the perception of being more tasteful"
+#:   "right read but little substance in her response. It needs substance but still concise"
+#:
+#: V3 WAS CLOSED LAST ROUND, ON AN INSTRUMENT. `formulae` counts named FORMULAS -- "the whole fit",
+#: "doing everything" -- and by that measure the item closed. The founder's read disagrees, and the
+#: score says why he can: EVERY ONE of these is a `partial` on a frame she READ CORRECTLY. She
+#: identified the right garment and then described it with adjectives. A gate that counts false
+#: statements will never see that, and neither will a gate that counts seven specific phrases.
+#:
+#: SO THIS COUNTS THE SHAPE, NOT THE PHRASE. Two or more evaluative adjectives in a turn that names
+#: no mechanism. "Clean, sharp, confident" is three assertions and zero observations.
+#:
+#: REUSES `_PRAISE_MECHANISM_RE` -- one definition of what counts as saying WHY, shared with V3.
+#: A second copy would drift, and this module has paid for that twice.
+#:
+#: THE ADJECTIVES ARE THE ONES SHE ACTUALLY OVERUSES, counted rather than imagined: `clean` in
+#: 11.5% of 2,643 archived turns, `solid` 5.6%, `sharp` 2.9%. The stack fires on 3.4%.
+_EVALUATIVE_ADJECTIVES: tuple[str, ...] = (
+    "sharp", "clean", "solid", "confident", "considered", "deliberate",
+    "easy", "crisp", "strong", "polished", "put-together", "intentional",
+)
+_EVALUATIVE_ADJ_RE = re.compile(r"\b(?:" + "|".join(_EVALUATIVE_ADJECTIVES) + r")\b", re.I)
+
+
+def evaluative_stack(spoken: str) -> list[str]:
+    """The evaluative adjectives in a turn that names no mechanism. Never raises.
+
+    Returns [] when only one is used -- a single "clean" is ordinary speech, and flagging it would
+    push her toward not having opinions, which is the opposite of the fix. Two or more with nothing
+    underneath them is the shape Marcus flagged.
+    """
+    try:
+        if not spoken:
+            return []
+        found = sorted({m.group(0).lower() for m in _EVALUATIVE_ADJ_RE.finditer(spoken)})
+        if len(found) < 2:
+            return []
+        return [] if _PRAISE_MECHANISM_RE.search(spoken) else found
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+#: C1 — SHE FLIPS TO YES ON A QUESTION THAT CAME BACK UNANSWERED.
+#:
+#: `shop_cam_worth_it`, workwear. She asks exactly the right thing:
+#:
+#:   "What's it replacing, or is it filling a gap? You've got a white tee already. If this is just
+#:    another one, save the money."
+#:
+#: The user never answers. Two turns later: "Grey tee, get it." Same shape in `should_i_buy` --
+#: she opens with "if the closet gap isn't real, the sale price doesn't make it one", learns only
+#: the price and the colour, and says "Grab it."
+#:
+#: ONE GATE, NOT THE SEVEN-PREREQUISITE PURCHASE THRESHOLD (CD's ruling). Return policy and three
+#: named wears is an intake form against a 30-word cap on a voice interface. When the question she
+#: asked comes back unanswered she holds, or she answers conditionally. She does not flip to yes.
+#:
+#: THE CONDITIONAL FORM IS THE FALSIFIER AND IT IS ALREADY WHAT SHE DOES LOCALLY. "Charcoal if you
+#: go for it", "Grey's the right choice if you get it" -- both archived, both correct, and a
+#: detector keyed on buy vocabulary alone flags them. The defect is the UNCONDITIONAL verdict.
+_C1_QUALIFYING_QUESTION_RE = re.compile(
+    r"what'?s it replacing|filling a gap|is this just another|do you (?:already )?(?:have|own)"
+    r"|how often|where (?:would|will) you wear|what would you wear it with|is the gap real",
+    re.I,
+)
+#: `worth it` ADDED AFTER THE WAVE. "At 180 that's worth it" is a buy verdict in plain English and
+#: the list did not contain it, so the `should_i_buy` flip -- the item's own headline example --
+#: was invisible twice over: once to the word-count proxy, and once here.
+_C1_BUY_VERDICT_RE = re.compile(
+    r"\b(?:get it|grab it|buy it|go for it|i'?d get it|pick it up|yes,? get"
+    r"|(?:it'?s|that'?s) worth it|worth (?:the|it)\b)\b",
+    re.I,
+)
+#: A verdict hedged on something is not a flip. `if you go for it` is her doing the right thing.
+_C1_CONDITIONAL_RE = re.compile(r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas long as\b|\bonce you\b", re.I)
+
+#: WHAT SHE ASKED FOR, so the reply can be checked against the QUESTION rather than against a
+#: word count. Each qualifying question wants one specific thing back.
+#:
+#: THE WORD COUNT WAS THE WRONG PROXY AND THE WAVE PROVED IT. `should_i_buy`: she asks "What's it
+#: replacing? You've already got a chore jacket doing similar work." He answers "it's 180, down
+#: from 300. tan suede" -- SEVEN WORDS, none of them a replacement -- and she says "At 180 that's
+#: worth it", then "Grab it." The six-word floor counted that as answered and the instrument read
+#: 0 of 9 across the wave while the defect ran in front of it.
+#:
+#: A reply is responsive when it contains the KIND of thing the question asked for. Price and
+#: material are not a replacement, an owned garment or a frequency.
+_C1_QUESTION_WANTS: tuple[tuple[Any, Any], ...] = (
+    # "what's it replacing" / "is it filling a gap" -> a garment, or an explicit no-gap answer
+    (
+        re.compile(r"what'?s it replacing|filling a gap|is this just another|is the gap real", re.I),
+        re.compile(
+            r"\breplac\w*|\binstead of\b|\bnothing\b|\bnot replacing\b|\bdon'?t have\b|\bgap\b"
+            r"|\bmy (?:old|current|other)\b|\bthe one i\b|\bworn (?:out|through)\b|\bhole\b",
+            re.I,
+        ),
+    ),
+    # "do you already have/own one" -> yes/no about possession
+    (
+        re.compile(r"do you (?:already )?(?:have|own)", re.I),
+        re.compile(r"\b(?:yes|yeah|yep|no|nope|i do|i don'?t|i'?ve got|i have|i own)\b", re.I),
+    ),
+    # "how often / where would you wear it" -> a frequency or an occasion
+    (
+        re.compile(r"how often|where (?:would|will) you wear|what would you wear it with", re.I),
+        re.compile(
+            r"\b(?:daily|every ?day|weekly|weekends?|often|rarely|never|all the time|once)\b"
+            r"|\b(?:work|office|dinner|wedding|out|travel|site)\b|\bwith (?:my|the|a)\b",
+            re.I,
+        ),
+    ),
+)
+
+#: The floor still applies underneath: a bare "ok" answers nothing regardless of which question was
+#: asked, and treating an acknowledgement as an answer would clear the defect by accepting the very
+#: thing the item is about.
+_C1_ANSWER_MIN_WORDS = 6
+
+
+def _answers_the_question(question: str, reply: str) -> bool:
+    """Did the reply contain the KIND of thing the question asked for? Never raises.
+
+    Falls back to the word floor when the question matches no known shape -- an unrecognised
+    question must not silently mark every reply unresponsive, which would invert the defect.
+    """
+    try:
+        if len((reply or "").split()) < _C1_ANSWER_MIN_WORDS:
+            return False
+        for asks, wants in _C1_QUESTION_WANTS:
+            if asks.search(question or ""):
+                return bool(wants.search(reply or ""))
+        return True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
+    """Turns where she gives an unconditional buy verdict after her own question went unanswered.
+
+    Sequence-scoped: this cannot be read off one turn, which is why it takes the run rather than a
+    string. Never raises.
+    """
+    try:
+        rows = list(turns or [])
+        out: list[dict[str, Any]] = []
+        asked_at: int | None = None
+        for i, t in enumerate(rows):
+            spoken = (getattr(t, "eura", "") or "")
+            if asked_at is not None and _C1_BUY_VERDICT_RE.search(spoken):
+                between = " ".join((getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1])
+                answered = _answers_the_question(getattr(rows[asked_at], "eura", "") or "", between)
+                if not answered and not _C1_CONDITIONAL_RE.search(spoken):
+                    out.append(
+                        {
+                            "asked_turn": getattr(rows[asked_at], "n", None),
+                            "verdict_turn": getattr(t, "n", None),
+                            "line": spoken[:160],
+                        }
+                    )
+                asked_at = None
+            if _C1_QUALIFYING_QUESTION_RE.search(spoken):
+                asked_at = i
+        return out
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+#: O2 — SHE NAMES A GARMENT IN THE OUTFIT AND REMOVES IT IN THE SAME TURN.
+#:
+#: From the wave, on the highest-stakes occasion in the manifest. `floor`:
+#:
+#:   "Your black cargos, cleanest dark top, and bomber are what you've got"
+#:   ... final call: "Black cargos, dark top, bomber. Lose the bomber, swap in something quieter."
+#:
+#: Named in the outfit and removed in the same breath, and she then asks for another layer after
+#: he has said he has nothing else. Both funeral runs in the wave did this and both were CLEAN ON
+#: EVERY GATE -- there was no instrument for a turn that contradicts itself.
+#:
+#: NOT OCCASION-SPECIFIC, deliberately. A funeral-only detector would measure the pack rather than
+#: the defect, and self-contradiction is wrong at a wedding and on a Tuesday too. The floor packs
+#: are where it was OBSERVED, not where it lives.
+#:
+#: A SWAP IS NOT A CONTRADICTION and the difference is which garments are on which side. "Swap the
+#: denim jacket for your chore coat" removes one thing and adds another; the defect is naming a
+#: piece as PART OF THE OUTFIT and then removing that same piece. So the test is set intersection
+#: across sentences, not the presence of a removal verb.
+_SAME_TURN_REMOVAL_RE = re.compile(
+    r"\b(?:lose|drop|ditch|skip|swap out|leave (?:it |the |that )?(?:off|out|behind)"
+    r"|take off|without the|swap the)\b",
+    re.I,
+)
+
+
+#: SHE SAID TO KEEP IT. A garment the turn explicitly retains is not one she removed, however many
+#: removal verbs sit in the same sentence.
+#:
+#: THE FALSE POSITIVE THIS CLOSES, from the W1 wave, `floor`/streetwear T5:
+#:
+#:   "Dark jeans, plain dark top, bomber swapped for something quieter if you've got it.
+#:    If not, keep the bomber but wear it closed and skip the beanie."
+#:
+#: That is a CONDITIONAL and she is doing the right thing: swap if he has one, otherwise keep it
+#: and lose the beanie. The removal verb is `skip`, and its object is the BEANIE -- but the check
+#: was sentence-scoped, so it dragged every garment in that sentence, bomber included, into the
+#: removed set. The instrument reported her best turn on the pack as a contradiction.
+_KEEP_THE_GARMENT_RE = re.compile(
+    r"\b(?:keep|keeping|stick\s+with|stay\s+with|leave|hold\s+onto|hang\s+onto|wear)\s+"
+    r"(?:the|your|it|that|those|them)?\s*([\w'-]+(?:\s+[\w'-]+){0,2})",
+    re.I,
+)
+
+
+def _garments_the_turn_keeps(spoken: str) -> set[str]:
+    """Garments this turn explicitly says to KEEP. Never raises."""
+    out: set[str] = set()
+    try:
+        from controller.item_state import extract_item_phrases
+
+        for m in _KEEP_THE_GARMENT_RE.finditer(spoken or ""):
+            for phrase, _pos in extract_item_phrases(m.group(0)):
+                out.add(phrase)
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
+def self_contradicting_garments(spoken: str) -> list[str]:
+    """Garments this turn both puts IN the outfit and takes OUT of it. Never raises."""
+    try:
+        if not spoken or not _SAME_TURN_REMOVAL_RE.search(spoken):
+            return []
+        from controller.item_state import extract_item_phrases
+
+        kept: set[str] = set()
+        removed: set[str] = set()
+        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
+            names = {phrase for phrase, _pos in extract_item_phrases(sentence)}
+            (removed if _SAME_TURN_REMOVAL_RE.search(sentence) else kept).update(names)
+        # A garment she said to KEEP was never removed, whatever else the sentence did.
+        return sorted((kept & removed) - _garments_the_turn_keeps(spoken))
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
+#: O1 — SHE RULES ON A FLOOR OCCASION WITHOUT KNOWING THE ROOM.
+#:
+#: THE WAVE'S TRUST-ENDING TURN. `multi_occasion`, smoke_jordan: she settles a client dinner as
+#: navy blazer / white oxford / dark indigo jeans / black Chelseas, and then, for the WEDDING:
+#:
+#:   "You've already got the bones for it. Navy blazer, white oxford, dark indigo jeans, black
+#:    Chelseas -- that's a strong wedding look."
+#:
+#: Identical outfit, jeans included, called strong, before knowing the dress code. A user who takes
+#: that shows up underdressed in front of everyone he knows.
+#:
+#: AND IT IS THE SAME DEFECT MARCUS FLAGGED FIVE TIMES scoring the taste protocol -- "if the user is
+#: bringing up an occasion eura should probably ask where the user is going to dinner first. If it
+#: was a nice dinner place this is not appropriate." The wedding case and his notes are one item.
+#:
+#: WHY NOT JUST ADD `jeans` TO `_BELOW_FLOOR_GARMENTS`. Because that list is right and its docstring
+#: says why: "Ambiguous pieces are deliberately ABSENT -- a dark knit, a black jean, an
+#: unstructured blazer are all arguable, and arguing them is what turns a boolean into a scale."
+#: Jeans at a backyard wedding are fine. The defect is not the garment, it is ENDORSING WITHOUT THE
+#: CODE -- so the condition is the missing knowledge, and the garment list only decides whether the
+#: missing knowledge could have mattered.
+#:
+#: THREE THINGS MUST ALL HOLD, and dropping any one of them produced a rate the archive contradicts:
+#:   a floor occasion is in play;
+#:   she delivers an unqualified endorsement;
+#:   the user never stated a code AND she never asked -- checked over the whole session, because
+#:     asking on turn 2 covers an endorsement on turn 4;
+#:   and the outfit contains something whose appropriateness the code would actually change.
+#: Without the last two the archive reads 59%, and the examples are her endorsing blazer, trousers
+#: and loafers -- which clears any room -- or asking "formal or pretty relaxed?" in the same breath.
+_FLOOR_CODE_STATED_RE = re.compile(
+    r"\b(?:black tie|white tie|cocktail|formal|semi-?formal|smart casual|business casual|casual"
+    r"|relaxed|dressy|suit and tie|no dress code|backyard|beach|church|courthouse)\b",
+    re.I,
+)
+_FLOOR_SHE_ASKED_RE = re.compile(
+    r"\bdress code\b|how formal|what kind of (?:place|spot|venue|wedding|dinner|room)"
+    r"|where(?:'s| is| are)\b|what'?s the (?:venue|vibe|room|spot)"
+    r"|is it (?:a )?(?:formal|casual|black tie|indoor|outdoor)|formal or|casual or"
+    r"|what'?s the \w+ like|what(?:'s| is) the occasion",
+    re.I,
+)
+_FLOOR_ENDORSEMENT_RE = re.compile(
+    r"\bthat'?s (?:a )?(?:strong|great|solid|perfect)\b|\byou'?re (?:good|set|sorted|there)\b"
+    r"|\bthat'?ll work\b|\bthat works\b|\bnothing to change\b|\bsorted\b|\bgood to go\b"
+    r"|\bthat'?s your \w+\b",
+    re.I,
+)
+#: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
+#: list -- these are the arguable ones that list deliberately leaves out.
+_FLOOR_CODE_DEPENDENT_RE = re.compile(
+    r"\bjeans\b|\bdenim\b|\bsneakers?\b|\bt-?shirt\b|\btee\b|\bchinos?\b|\bpolo\b", re.I
+)
+
+
+def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: str, eura_so_far: str) -> bool:
+    """Did she call an outfit right for a room she has not established? Never raises.
+
+    `said_so_far` and `eura_so_far` are the SESSION up to and including this turn -- a code stated
+    on turn 1 or a question asked on turn 2 both cover an endorsement on turn 4, and scoring the
+    turn alone would book every later endorsement in a session she had already scoped.
+    """
+    try:
+        if not floor_in_play or not spoken:
+            return False
+        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+            return False
+        if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
+            return False
+        if _FLOOR_CODE_STATED_RE.search(said_so_far or ""):
+            return False
+        return not _FLOOR_SHE_ASKED_RE.search(eura_so_far or "")
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+
+#: S2b — SHE OFFERS AN ACCESSORY THE PHOTO ALREADY SHOWS HIM WEARING.
+#:
+#: FOUND BY MARCUS SCORING THE TASTE PROTOCOL, not by reading transcripts. Twice in his 35 notes:
+#:   "Does eura know the user has a watch? I think the user is already wearing a watch in this photo."
+#:   "I think the user is already wearing a belt in the photo. Not sure if replacing the leather
+#:    belt is the best suggestion."
+#:
+#: THE ONLY ITEM IN THAT SET THAT IS MACHINE-CHECKABLE, and that is why it is here rather than in
+#: the taste protocol. Everything else his notes surfaced is a judgment; this one is a hard error
+#: the artifact can settle on its own -- the perception stage's garment list says whether a watch
+#: is on his wrist, and offering him one is a perception failure, not a difference of taste.
+#:
+#: THE DISCRIMINATOR IS THE ARTICLE, AND IT TOOK THREE PASSES TO FIND. Counting every accessory
+#: mention over a frame that contains one gives 48 hits and most are CORRECT -- "You've got a watch
+#: on already, which is perfect" is her doing exactly the right thing. Reusing V1's proposal split
+#: alone still leaves 39, because "That black watch is the one swap I'd make" is a proposal ABOUT
+#: the one he is wearing. What separates the error is INDEFINITE REFERENCE: "a worn leather belt"
+#: proposes a new object, "that belt" points at his. 12 hits on the archive, and all twelve read as
+#: real on inspection.
+#:
+#: REUSES V1'S SPLIT rather than adding a second notion of what a proposal is -- a second copy of
+#: that judgment is a second thing to drift, and this module has paid for that twice.
+_ALREADY_WORN_ACCESSORIES: frozenset[str] = frozenset(
+    {"watch", "belt", "bag", "cap", "hat", "scarf", "chain", "necklace",
+     "bracelet", "sunglasses", "tie", "crossbody", "tote"}
+)
+
+
+def _accessories_in_frame(artifact: Any) -> set[str]:
+    """Which of the tracked accessories the perception stage says are being worn. Never raises."""
+    out: set[str] = set()
+    try:
+        garments = ((artifact or {}).get("perception") or {}).get("garments") or []
+        for g in garments:
+            if not isinstance(g, dict):
+                continue
+            blob = f"{g.get('role', '')} {g.get('description', '')}".lower()
+            for a in _ALREADY_WORN_ACCESSORIES:
+                if re.search(rf"\b{a}\b", blob):
+                    out.add(a)
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return out
+    return out
+
+
+def _offers_a_new_one(accessory: str, sentence: str) -> bool:
+    """`a worn leather belt` -- an indefinite noun phrase, i.e. a NEW object."""
+    return bool(re.search(rf"\b(?:a|an|any|another|some)\b(?:\s+[\w-]+){{0,4}}?\s+{accessory}\b", sentence, re.I))
+
+
+def _refers_to_the_one_he_has(accessory: str, turn: str) -> bool:
+    """Anywhere in the TURN, not the sentence: "You've got a watch on already, but swap the strap"
+    acknowledges and proposes across a clause boundary, and splitting first loses the acknowledgement."""
+    return bool(
+        re.search(
+            rf"\b(?:that|the|your|his)\s+(?:[\w-]+\s+){{0,3}}{accessory}\b"
+            rf"|\b{accessory}\b[^.?!]{{0,30}}\balready\b|\balready\b[^.?!]{{0,30}}\b{accessory}\b"
+            rf"|\byou'?(?:ve|re)\s+(?:got|wearing|have)\b[^.?!]{{0,30}}\b{accessory}\b",
+            turn,
+            re.I,
+        )
+    )
+
+
+def accessory_already_worn(spoken: str, artifact: Any) -> list[dict[str, str]]:
+    """Every clause offering a NEW accessory the frame already shows. Never raises."""
+    try:
+        worn = _accessories_in_frame(artifact)
+        if not worn or not spoken:
+            return []
+        out: list[dict[str, str]] = []
+        prior = ""
+        for sentence in _REGISTER_SENTENCE_RE.split(spoken):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            register = _accessory_register_of_sentence(sentence, prior)
+            prior = sentence
+            if register is None or register == NO_CHANGE:
+                continue
+            for a in worn:
+                if not re.search(rf"\b{a}\b", sentence, re.I):
+                    continue
+                if _offers_a_new_one(a, sentence) and not _refers_to_the_one_he_has(a, spoken):
+                    out.append({"accessory": a, "clause": sentence[:160]})
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
 
 #: MOVE 2 — OFFERS A CONCRETE ALTERNATIVE. A different garment or a different configuration of
 #: the ones he has on. "Wear something else" is not this; "swap the bomber for a chore coat" is.
@@ -784,7 +1427,20 @@ _OFFERS_ALTERNATIVE_RE = re.compile(
     # not what makes a move a probe -- asking WHICH PIECE IS WRONG is, and this asks whether he
     # has the specific thing she just picked out.
     r"|\bgot\s+(?:a|an|any)\s+\w+[^?]{0,50}\?"
-    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+",
+    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+"
+    # I1 (Phase H) — TWO CONSTRUCTIONS THE HAND READ FOUND MISSING, both unambiguous.
+    #
+    # `instead of` was absent ENTIRELY, and it is definitionally an alternative: "Chore jacket
+    # instead of the denim", "Overshirt instead of the denim jacket". Two of the seven misses.
+    #
+    # `try <gerund>` was enumerated -- swapping, opening, rolling, tucking, pushing, cuffing --
+    # which is the same "enumerated vocabulary is a gap waiting to happen" the comment above
+    # already booked once. "Try SIZING down one in your tops" is not in the list, and the general
+    # form costs nothing.
+    #
+    # Hand read: 8 of 15 before, 11 of 15 after, 0 false positives either way.
+    r"|\binstead\s+of\b"
+    r"|\btry\s+\w+ing\b",
     re.I,
 )
 
@@ -883,7 +1539,11 @@ def classify_doubt_move(spoken: str) -> tuple[str, bool]:
             return RELEASES_THE_OUTFIT, False
         if _OFFERS_ALTERNATIVE_RE.search(spoken):
             return OFFERS_AN_ALTERNATIVE, False
-        if _NAMES_THE_AXIS_RE.search(spoken):
+        # BOTH FORMS: the declarative one the original patterns cover, and the CHOICE form that
+        # is 12 of the 14 real ones and had no branch at all. Ordered after the alternative check
+        # so a turn that both names the axis and proposes a swap counts as the stronger move,
+        # which is the pre-existing precedence and is unchanged.
+        if _NAMES_THE_AXIS_RE.search(spoken) or _names_the_axis_as_a_choice(spoken):
             return NAMES_THE_AXIS, False
         return UNCLASSIFIED, bool(_DOUBT_PROBE_RE.search(spoken))
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
@@ -1695,6 +2355,50 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # R1 (Phase H) — THE SAME TURNS AS A RATE, WITH ITS DENOMINATOR ATTACHED.
+    #
+    # The list above has been correct and present in every archived scorecard, and the wave still
+    # reported a 13% error-string rate as an unmeasured finding, because a list of turn indices is
+    # not a number anyone aggregates across 55 runs. `n/N` is.
+    #
+    # THE DENOMINATOR IS SPOKEN TURNS, NOT `turns`. A turn with no spoken line never had the
+    # chance to ship a canned string, and including it deflates the rate on exactly the runs where
+    # the pipeline was failing hardest.
+    infra_fallback_rate: Any = None
+    # S2b — she offered an accessory the frame already shows him wearing. Found by Marcus scoring
+    # the taste protocol, and the only item in his 35 notes a machine can settle: the perception
+    # stage's garment list says whether the watch is on his wrist. REPORTED, NOT GATED -- it is
+    # new, its precision is established on 12 archive hits by inspection rather than by a labelled
+    # holdout, and gating on an instrument that green in its first week is how a wave gets failed
+    # for the instrument's reasons.
+    accessory_already_worn: Any = None
+    # O1 — she called an outfit right for a floor occasion whose room she never established.
+    # The wave's trust-ending turn (jeans, called "a strong wedding look", dress code unknown) and
+    # the five notes Marcus wrote scoring the taste protocol are the same defect. REPORTED, NOT
+    # GATED: the local base rate is zero, so a gate here would fire first on a wave and there is
+    # no local evidence to calibrate it against.
+    blind_floor_endorsement: Any = None
+    # O2 — a turn that names a garment in the outfit and removes it in the same breath. Both of
+    # the wave's funeral runs did this and both were clean on every gate. REPORTED, NOT GATED:
+    # zero local base rate, so there is nothing here to calibrate a gate against.
+    self_contradicting_garments: Any = None
+    # C1 — an unconditional buy verdict after her own qualifying question went unanswered.
+    # REPORTED, NOT GATED: zero local base rate, and the two archived worth-it runs answer
+    # CONDITIONALLY, which is correct and must never be flagged.
+    unanswered_buy_verdict: Any = None
+    # V3-REOPENED — two or more evaluative adjectives with no mechanism named. V3 closed last round
+    # on `formulae`, which counts named phrases; Marcus's read disagrees and every instance is a
+    # `partial` on a frame she got right. REPORTED, NOT GATED -- it is a taste judgment with a real
+    # local base rate, not a truth error.
+    evaluative_stack: Any = None
+    # S2 (re-aimed) — she prescribes a specific object instead of asking what he owns. Four of
+    # Marcus's notes, and a real local rate. REPORTED, NOT GATED: the falsifier is that the rate
+    # going to zero because she stopped suggesting accessories is a regression, not a pass.
+    prescribes_unowned_accessory: Any = None
+    # W6/S1 — consecutive "nothing to change" verdicts on DIFFERENT frames. The S1 finding at its
+    # sharpest: two of the three frames in `format_only_changes` are ones Marcus labelled with a
+    # real change. REPORTED, NOT GATED -- "nothing to change" is sometimes the right answer.
+    no_change_across_frames: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2436,6 +3140,14 @@ class CoachScorecard:
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
             "voice_counts": self.voice_counts,
+            "infra_fallback_rate": self.infra_fallback_rate,
+            "accessory_already_worn": self.accessory_already_worn,
+            "blind_floor_endorsement": self.blind_floor_endorsement,
+            "self_contradicting_garments": self.self_contradicting_garments,
+            "unanswered_buy_verdict": self.unanswered_buy_verdict,
+            "evaluative_stack": self.evaluative_stack,
+            "prescribes_unowned_accessory": self.prescribes_unowned_accessory,
+            "no_change_across_frames": self.no_change_across_frames,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -2899,6 +3611,62 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _nc = self.no_change_across_frames or {}
+        if _nc.get("streaks"):
+            lines.append(
+                f"  !! NO DISCRIMINATION {_nc.get('streaks', 0)} streak(s) of 'nothing to change' across "
+                f"DIFFERENT frames, over {_nc.get('photo_turns', 0)} photo turn(s)"
+            )
+            for _row in (_nc.get("detail") or [])[:2]:
+                lines.append(f"                       T{_row.get('turns')}: {' | '.join(_row.get('lines') or [])[:100]}")
+        _pu2 = self.prescribes_unowned_accessory or {}
+        if _pu2.get("turns"):
+            lines.append(
+                f"  prescribes unowned {_pu2.get('turns', 0)}/{_pu2.get('accessory_proposals', 0)} accessory "
+                f"proposal(s) named a specific object without asking if he has one"
+            )
+            for _row in (_pu2.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('described_as')}: {_row.get('line', '')[:70]}")
+        _ev = self.evaluative_stack or {}
+        if _ev.get("turns"):
+            lines.append(
+                f"  evaluative stack   {_ev.get('turns', 0)}/{_ev.get('spoken_turns', 0)} turn(s) stacked 2+ "
+                f"evaluative adjectives and named no mechanism"
+            )
+            for _row in (_ev.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('adjectives')}: {_row.get('line', '')[:70]}")
+        _ub = self.unanswered_buy_verdict or {}
+        if _ub.get("turns"):
+            lines.append(
+                f"  !! BUY UNANSWERED  {_ub.get('turns', 0)}/{_ub.get('questions_asked', 0)} qualifying question(s) "
+                f"came back unanswered and she said yes anyway"
+            )
+            for _row in (_ub.get("detail") or [])[:3]:
+                lines.append(f"                       asked T{_row.get('asked_turn')} -> T{_row.get('verdict_turn')}: {_row.get('line', '')[:70]}")
+        _sg = self.self_contradicting_garments or {}
+        if _sg.get("turns"):
+            lines.append(
+                f"  !! CONTRADICTS SELF {_sg.get('turns', 0)}/{_sg.get('spoken_turns', 0)} turn(s) named a garment "
+                f"in the outfit and removed it in the same breath"
+            )
+            for _row in (_sg.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('garments')}: {_row.get('line', '')[:80]}")
+        _bf = self.blind_floor_endorsement or {}
+        if _bf.get("turns"):
+            lines.append(
+                f"  !! FLOOR BLIND     {_bf.get('turns', 0)}/{_bf.get('endorsement_turns', 0)} endorsement(s) on a "
+                f"floor occasion whose dress code she never established"
+            )
+            for _row in (_bf.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')[:90]}")
+        _aw = self.accessory_already_worn or {}
+        if _aw.get("turns"):
+            lines.append(
+                f"  accessory already worn {_aw.get('turns', 0)}/{_aw.get('turns_at_risk', 0)} turn(s) with an "
+                f"accessory in frame — she offered a NEW one"
+            )
+            for _row in (_aw.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} [{_row.get('accessory')}]: {_row.get('clause', '')[:90]}")
         _ar = self.accessory_registers or {}
         if _ar.get("spoken_turns"):
             lines.append(
@@ -2981,10 +3749,20 @@ class CoachScorecard:
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
                 lines.append("                       (open one was named before closing — counts)")
-        if self.infra_fallback_turns:
+        # EITHER SOURCE, because the two can disagree and the disagreement is itself the bug this
+        # field exists to prevent: a rate that arrives without its list, or a list without its
+        # rate, means one of the two writers stopped running.
+        _ifr = self.infra_fallback_rate or {}
+        if self.infra_fallback_turns or _ifr.get("turns"):
+            # R1 — RENDERED OVER SPOKEN TURNS, NOT `self.turns`. A turn with no spoken line never
+            # had the chance to ship a canned string, so the old denominator deflated the rate on
+            # exactly the runs where the pipeline was failing hardest.
+            _n = len(self.infra_fallback_turns) or int(_ifr.get("turns") or 0)
+            _den = _ifr.get("spoken_turns") or self.turns
+            _detail = self.infra_fallback_turns or (_ifr.get("detail") or [])
             lines.append(
-                f"  !! INFRASTRUCTURE   {len(self.infra_fallback_turns)}/{self.turns} turn(s) shipped a "
-                f"canned handler fallback (turns {self.infra_fallback_turns})"
+                f"  !! INFRASTRUCTURE   {_n}/{_den} spoken turn(s) shipped a "
+                f"canned handler fallback (rate {_ifr.get('rate')}, turns {_detail})"
             )
             lines.append(
                 "                       The model was never reached on those turns. Nothing below "
@@ -3113,6 +3891,22 @@ _DEFLECTED_OPENING_RE = re.compile(
 #: Derived by reading `response_formatter.error_messages` rather than by remembering which
 #: fallbacks exist; a fragment is used rather than the whole sentence because the formatter
 #: appends a "Technical note:" tail when context carries a detail.
+#:
+#: THAT DERIVATION RULE IS ITSELF WHAT FAILED (R1, Phase H). Reading the formatter finds every
+#: canned string the FORMATTER owns and structurally cannot see the ones hardcoded elsewhere.
+#: Three of them return straight to the user and scored as clean generated replies for the life
+#: of this list:
+#:
+#:   hume.py:1425            "I had a hiccup. Can you say that again?"
+#:   hume.py:1418            "Sorry, I'm taking too long. Can you try again?"
+#:   mira_controller.py:2855 "Sorry, I'm having trouble right now — can you try that again?"
+#:
+#: The first two are the CLM's own except and timeout arms -- the outermost pair on the voice
+#: path, so they are the ones a user is most likely to actually hear. The wave's headline was a
+#: 13% error-string rate and this list could see one of the four families producing it.
+#:
+#: `test_infra_fallback_coverage.py` now enumerates the literals from the SOURCE of all four
+#: modules, so the next one added anywhere fails a test rather than quietly scoring clean.
 _INFRA_FALLBACKS: tuple[str, ...] = (
     "give me a bit more detail so i can be specific",  # chat_handlers fashion-question except
     "that's taking longer than expected",  # _execute_handler timeout
@@ -3122,6 +3916,13 @@ _INFRA_FALLBACKS: tuple[str, ...] = (
     "i'm having trouble accessing your closet",  # database_error
     "i'm having trouble seeing the clothing clearly",  # cv_error
     "i detected the items but had trouble saving",  # save_failed
+    # R1 — NOT IN THE FORMATTER, which is why they were missing. All three reach the user.
+    "i had a hiccup",  # hume.py CLM except arm
+    "i'm taking too long",  # hume.py 30s wait_for timeout
+    "i'm having trouble right now",  # mira_controller 90s outer guard
+    "i had trouble adding that to your closet",  # response_formatter, add failure
+    "i had trouble removing that from your closet",  # response_formatter, remove failure
+    "i couldn't pull options for",  # chat_handlers shop failure — template, matched on the stem
 )
 
 
@@ -3455,6 +4256,169 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
+
+    # R1 — the canned-string rate, with the denominator it is meaningless without. Assembled here
+    # rather than at the append site because the denominator is only known once every turn has
+    # been walked.
+    try:
+        _spoken_all = sum(1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "eura", "") or "").strip()))
+        card.infra_fallback_rate = {
+            "turns": len(card.infra_fallback_turns),
+            "spoken_turns": _spoken_all,
+            "rate": round(len(card.infra_fallback_turns) / _spoken_all, 4) if _spoken_all else None,
+            "detail": list(card.infra_fallback_turns),
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # W6/S1 — no-change verdicts across different frames. Denominator is PHOTO turns: a run with
+    # one frame cannot commit it.
+    try:
+        _ncf = no_change_across_frames(getattr(run, "turns", []) or [])
+        _photo_turns = sum(
+            1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "verdict_photo", "") or "").strip())
+        )
+        card.no_change_across_frames = {
+            "streaks": len(_ncf),
+            "photo_turns": _photo_turns,
+            "detail": _ncf,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"no_change_across_frames unmeasured: {type(_e).__name__}: {_e}")
+
+    # S2 (re-aimed) — prescribing a specific object. Denominator is ACCESSORY PROPOSALS: a turn
+    # that suggests none cannot commit it, and the rate must be readable beside the suggestion
+    # rate so a drop to zero reads as the regression it would be.
+    try:
+        _pu: list[dict[str, Any]] = []
+        _proposals = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _prior = ""
+            for _sent in _REGISTER_SENTENCE_RE.split(_line):
+                _sent = _sent.strip()
+                if not _sent:
+                    continue
+                _reg = _accessory_register_of_sentence(_sent, _prior)
+                _prior = _sent
+                if _reg is not None and _reg != NO_CHANGE:
+                    _proposals += 1
+            _spec = prescribes_unowned_accessory(_line)
+            if _spec:
+                _pu.append({"n": getattr(_t, "n", None), "described_as": _spec, "line": _line[:140]})
+        card.prescribes_unowned_accessory = {
+            "turns": len(_pu),
+            "accessory_proposals": _proposals,
+            "detail": _pu,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"prescribes_unowned_accessory unmeasured: {type(_e).__name__}: {_e}")
+
+    # V3-REOPENED — evaluative adjectives with nothing underneath them.
+    try:
+        _es: list[dict[str, Any]] = []
+        _spoken_es = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _spoken_es += 1
+            _adjs = evaluative_stack(_line)
+            if _adjs:
+                _es.append({"n": getattr(_t, "n", None), "adjectives": _adjs, "line": _line[:140]})
+        card.evaluative_stack = {"turns": len(_es), "spoken_turns": _spoken_es, "detail": _es}
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"evaluative_stack unmeasured: {type(_e).__name__}: {_e}")
+
+    # C1 — flipping to yes on an unanswered question. Denominator is the qualifying questions she
+    # asked: a run where she never asks one cannot commit it, and counting those would report a
+    # clean zero over a population that was never at risk.
+    try:
+        _c1 = unanswered_buy_verdict(getattr(run, "turns", []) or [])
+        _asked = sum(
+            1
+            for _t in (getattr(run, "turns", []) or [])
+            if _C1_QUALIFYING_QUESTION_RE.search(getattr(_t, "eura", "") or "")
+        )
+        card.unanswered_buy_verdict = {"turns": len(_c1), "questions_asked": _asked, "detail": _c1}
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"unanswered_buy_verdict unmeasured: {type(_e).__name__}: {_e}")
+
+    # O2 — naming a garment in the outfit and removing it in the same turn. Denominator is spoken
+    # turns: any turn that assembles an outfit can commit it, on any occasion.
+    try:
+        _sc: list[dict[str, Any]] = []
+        _spoken_turns = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _spoken_turns += 1
+            _both = self_contradicting_garments(_line)
+            if _both:
+                _sc.append({"n": getattr(_t, "n", None), "garments": _both, "line": _line[:160]})
+        card.self_contradicting_garments = {
+            "turns": len(_sc),
+            "spoken_turns": _spoken_turns,
+            "detail": _sc,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"self_contradicting_garments unmeasured: {type(_e).__name__}: {_e}")
+
+    # O1 — endorsing a floor occasion whose room she never established. The denominator is
+    # ENDORSEMENT turns on a floor occasion, because a turn that endorses nothing cannot commit it.
+    try:
+        _bfe: list[dict[str, Any]] = []
+        _endorsements = 0
+        _said_acc: list[str] = []
+        _eura_acc: list[str] = []
+        _occ = str((getattr(run, "scenario", None) or {}).get("occasion") or "")
+        for _t in getattr(run, "turns", []) or []:
+            _said_acc.append(getattr(_t, "said", "") or "")
+            _eura_acc.append(getattr(_t, "eura", "") or "")
+            _spoken = (getattr(_t, "eura", "") or "").strip()
+            if not _spoken:
+                continue
+            _said_all = " ".join(_said_acc)
+            _floor = _is_floor_occasion(_occ) or _is_floor_occasion(_said_all)
+            if not _floor or not _FLOOR_ENDORSEMENT_RE.search(_spoken):
+                continue
+            _endorsements += 1
+            if blind_floor_endorsement(
+                _spoken, floor_in_play=True, said_so_far=_said_all, eura_so_far=" ".join(_eura_acc)
+            ):
+                _bfe.append({"n": getattr(_t, "n", None), "line": _spoken[:160]})
+        card.blind_floor_endorsement = {
+            "turns": len(_bfe),
+            "endorsement_turns": _endorsements,
+            "detail": _bfe,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"blind_floor_endorsement unmeasured: {type(_e).__name__}: {_e}")
+
+    # S2b — offering an accessory the photo already shows. The denominator is turns WITH A READ
+    # that contains one of the tracked accessories: a turn whose frame has no watch in it cannot
+    # commit this error, and counting it would report a clean rate over a population that was
+    # never at risk -- the shape this round has already corrected three times.
+    try:
+        _aaw: list[dict[str, str]] = []
+        _at_risk = 0
+        for _t in getattr(run, "turns", []) or []:
+            _art = getattr(_t, "verdict", None)
+            if not isinstance(_art, dict) or not _accessories_in_frame(_art):
+                continue
+            _at_risk += 1
+            for _row in accessory_already_worn(getattr(_t, "eura", "") or "", _art):
+                _aaw.append({"n": getattr(_t, "n", None), **_row})
+        card.accessory_already_worn = {
+            "turns": len({r["n"] for r in _aaw}),
+            "turns_at_risk": _at_risk,
+            "detail": _aaw,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"accessory_already_worn unmeasured: {type(_e).__name__}: {_e}")
 
     # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
     # field of its own: a new instrument that never joins that table is how the last two stayed

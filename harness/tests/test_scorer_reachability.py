@@ -132,6 +132,65 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "no_change_across_frames": (
+        (PHOTO,),
+        "W6/S1 -- consecutive 'nothing to change' verdicts on DIFFERENT frames. PHOTO only: the "
+        "discriminator is that the frame changed, so a text run has no frames and null is "
+        "correct. 5 of 5 local `format_only_changes` runs do it, and two of that pack's three "
+        "frames are ones Marcus labelled with a real change.",
+    ),
+    "prescribes_unowned_accessory": (
+        (PHOTO, TEXT),
+        "S2 re-aimed -- she names a specific object instead of asking what he owns. Four of "
+        "Marcus's taste-protocol notes, 33% of accessory proposals in the archive. TEXT as well "
+        "as PHOTO: an accessory suggestion needs no frame. Its DENOMINATOR is the point -- the "
+        "rate must be readable beside the suggestion count so a drop to zero reads as the "
+        "regression it would be.",
+    ),
+    "evaluative_stack": (
+        (PHOTO, TEXT),
+        "V3-REOPENED -- two or more evaluative adjectives with no mechanism named. V3 closed last "
+        "round on `formulae`, which counts named phrases; the founder's read disagrees and every "
+        "instance is a `partial` on a frame she got right. TEXT as well as PHOTO -- praise needs "
+        "no frame. Real local base rate, 3.4%, so a zero here means the writer stopped.",
+    ),
+    "unanswered_buy_verdict": (
+        (PHOTO, TEXT),
+        "C1 -- an unconditional buy verdict after her own qualifying question came back "
+        "unanswered. Sequence-scoped, so it is read off the run rather than a turn. TEXT as well "
+        "as PHOTO: the shop path takes a photo or a description. A run where she never asks a "
+        "qualifying question reports zero over zero, which is a measurement.",
+    ),
+    "self_contradicting_garments": (
+        (PHOTO, TEXT),
+        "O2 -- a turn that names a garment in the outfit and removes it in the same breath. Both "
+        "of the wave's funeral runs did this and both were clean on every gate. TEXT as well as "
+        "PHOTO: assembling an outfit needs no frame, and a run with none reports zero over its "
+        "spoken turns, which is a measurement.",
+    ),
+    "blind_floor_endorsement": (
+        (PHOTO, TEXT),
+        "O1 -- she called an outfit right for a floor occasion whose room she never established. "
+        "The wave's trust-ending turn and five of Marcus's taste-protocol notes are the same "
+        "defect. TEXT as well as PHOTO: an occasion is named in words and needs no frame. A run "
+        "with no floor occasion reports zero over zero endorsements, which is a measurement.",
+    ),
+    "accessory_already_worn": (
+        (PHOTO,),
+        "S2b -- she offered an accessory the frame already shows him wearing. PHOTO ONLY, and "
+        "that is the whole point: the denominator is turns whose artifact carries a garment list, "
+        "so a text run has no frame to contradict and null there is correct rather than broken. "
+        "Pure-harness, reading the artifact the run already holds.",
+    ),
+    "infra_fallback_rate": (
+        (PHOTO, TEXT),
+        "R1 -- the canned-string rate. `infra_fallback_turns` has been in every archived "
+        "scorecard and the wave still reported 13% of runs shipping an error string as an "
+        "UNMEASURED finding, because a list of turn indices is not a number anyone aggregates "
+        "across 55 runs. Pure-harness, so null only ever means the writer stopped running; a run "
+        "with no canned turns reports zero over its spoken turns, which is a measurement and not "
+        "an absence. TEXT as well as PHOTO -- six of the eight emission sites need no frame.",
+    ),
     "accessory_registers": (
         (PHOTO, TEXT),
         "V1 (item 5) -- the three-way register split. Pure-harness like `addressing`, so it has "
@@ -180,6 +239,28 @@ NULL_ON_FIXTURES_BY_DESIGN = {
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
+    # THE DENOMINATOR IS THE POINT OF THIS FIELD. A rate that forwards `turns: 0` with no
+    # `spoken_turns` reports a clean zero over a population it never measured, which is the exact
+    # shape this round has had to correct three times.
+    "infra_fallback_rate": (TEXT, "spoken_turns"),
+    # Same reason as the rate above: `turns: 0` with no `turns_at_risk` is a clean zero over a
+    # population that was never at risk of the error.
+    "accessory_already_worn": (PHOTO, "turns_at_risk"),
+    "self_contradicting_garments": (TEXT, "spoken_turns"),
+    "evaluative_stack": (TEXT, "spoken_turns"),
+    # `prescribes_unowned_accessory` IS DELIBERATELY NOT HERE. Its denominator is accessory
+    # PROPOSALS and NEITHER fixture contains one -- measured, not assumed. Zero is the correct
+    # answer on both, and forcing it non-null is what this file's header warns leads to a granted
+    # exemption. Behavioural coverage is in `test_prescribes_unowned_accessory.py`.
+    #
+    # Worth noting on its own: the two fixtures carry no accessory suggestion at all, which is a
+    # thin basis for V1's own reachability row one table up.
+    # `blind_floor_endorsement` IS DELIBERATELY NOT HERE. Its denominator is endorsement turns ON A
+    # FLOOR OCCASION, and neither fixture is on one -- so zero is the correct answer rather than a
+    # broken writer. Forcing it non-null is what this file's own header warns against: it "pushes
+    # the next person toward an exemption, and an exemption granted to silence a wrong failure is
+    # how a real absence gets in later." The behavioural coverage lives in
+    # `test_blind_floor_endorsement.py`, on inputs that actually contain the turn.
     "addressing": (TEXT, "turns_measured"),
     # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
     # passes a null check and reports a clean zero over a population it never measured -- which
@@ -441,6 +522,48 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
                 "out_of_scope": {"reinforcement": 1},
             },
             "formulaic praise",
+        ),
+        # R1 — the token is the RATE, because the rate is the thing the list could not give a
+        # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
+        # reported its 13% as unmeasured.
+        "no_change_across_frames": (
+            {"streaks": 1, "photo_turns": 3,
+             "detail": [{"turns": [1, 2], "frames": ["a", "b"], "lines": ["Nothing.", "Nothing."]}]},
+            "1 streak",
+        ),
+        "prescribes_unowned_accessory": (
+            {"turns": 1, "accessory_proposals": 3,
+             "detail": [{"n": 2, "described_as": ["worn leather"], "line": "a worn leather belt"}]},
+            "1/3",
+        ),
+        "evaluative_stack": (
+            {"turns": 2, "spoken_turns": 9,
+             "detail": [{"n": 1, "adjectives": ["clean", "sharp"], "line": "Clean, sharp."}]},
+            "2/9",
+        ),
+        "unanswered_buy_verdict": (
+            {"turns": 1, "questions_asked": 2,
+             "detail": [{"asked_turn": 2, "verdict_turn": 4, "line": "Grey tee, get it."}]},
+            "1/2",
+        ),
+        "self_contradicting_garments": (
+            {"turns": 1, "spoken_turns": 6,
+             "detail": [{"n": 5, "garments": ["bomber"], "line": "Lose the bomber."}]},
+            "1/6",
+        ),
+        "blind_floor_endorsement": (
+            {"turns": 1, "endorsement_turns": 3,
+             "detail": [{"n": 5, "line": "that's a strong wedding look"}]},
+            "1/3",
+        ),
+        "accessory_already_worn": (
+            {"turns": 1, "turns_at_risk": 4,
+             "detail": [{"n": 2, "accessory": "watch", "clause": "Want to add a leather watch?"}]},
+            "1/4",
+        ),
+        "infra_fallback_rate": (
+            {"turns": 2, "spoken_turns": 8, "rate": 0.25, "detail": [1, 4]},
+            "0.25",
         ),
         "doubt_moves": (
             {

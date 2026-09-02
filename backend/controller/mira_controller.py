@@ -1297,6 +1297,31 @@ class MiraController(
             logger.warning("[CAMERA_MISS] asked to look but emitted no marker: %s", cleaned[:120])
         return cleaned
 
+    def _note_canned_turn(self, where: str, exc: Exception | None) -> None:
+        """R1 — record that THIS turn shipped a canned apology rather than an answer.
+
+        NOTHING DISTINGUISHED ONE FROM A REAL TURN. All eight `format_error_response("api_error")`
+        sites return `{"response": str, "data": None}` -- the same shape a good coaching turn
+        returns -- and `turn_record.note(controller_error=...)` was written only in `hume.py`, on
+        the two arms where the exception escapes to the CLM. The six controller-side sites return
+        NORMALLY, so they left no trace in the turn record at all and a 13% error rate was
+        invisible to every instrument that reads it.
+
+        `where` names the site rather than the exception class, because two sites can raise the
+        same class for unrelated reasons and the question the log has to answer is which path
+        shipped the apology.
+
+        Never raises: telemetry does not get to cost a turn that has already failed once.
+        """
+        try:
+            from services.observability import turn_record
+
+            turn_record.note(
+                controller_error=(f"{where}: {type(exc).__name__}: {exc}"[:500] if exc is not None else where)
+            )
+        except Exception:  # pragma: no cover — telemetry never gates coaching
+            pass
+
     async def process_user_request(
         self, user_input: str, return_full_result: bool = False, cv_context: dict | None = None
     ) -> str:
@@ -2161,7 +2186,16 @@ class MiraController(
                         )
 
                     except Exception as e:
-                        logger.error(f"Handler failed for {intent_data['intent']}: {e}")
+                        # R1 — `exc_info` ADDED. This is the site that produces the documented
+                        # F-021 class and it logged the message and the intent and no frame, so
+                        # the one canned string a user actually hears could not be traced from
+                        # prod logs at all. Every other emission site in the handlers already
+                        # logs with a traceback; this one, the most common, did not.
+                        logger.error(
+                            f"Handler failed for {intent_data['intent']}: {type(e).__name__}: {e}",
+                            exc_info=True,
+                        )
+                        self._note_canned_turn(f"handler:{intent_data['intent']}", e)
                         error_response = {"response": format_error_response("api_error"), "data": None}
                         responses.append(error_response)
 
@@ -2169,6 +2203,17 @@ class MiraController(
                 # The response_combiner module is kept on disk (potential future
                 # use) but `combine_responses` is no longer reachable from this
                 # code path. `responses` always has len == 1 after Fix 2.
+                # R1 — THE SILENT BRANCH. `responses` is empty when an intent list was cleared and
+                # nothing appended, and this shipped a canned apology with NO log line of any kind:
+                # invisible in prod, invisible in the turn record, and shaped exactly like a real
+                # answer at the API boundary. It is the only one of the eight emission sites that
+                # left no trace at all.
+                if not responses:
+                    logger.error(
+                        "No handler produced a response — shipping api_error. "
+                        f"intents={[i.get('intent') for i in (intents or [])]}"
+                    )
+                    self._note_canned_turn("empty_responses", None)
                 final_response = responses[0]["response"] if responses else format_error_response("api_error")
 
                 # D4 -- COUNT THE PROBES. Written here rather than in the gate because the gate

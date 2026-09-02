@@ -2214,6 +2214,10 @@ class RatingHandlersMixin:
         except Exception as e:
             label = "analysis" if analysis_mode else "rating"
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
+            # R1 — see selection_handlers: caught here, returned normally, invisible to the
+            # controller. This is the camera path, so it is the arm a "rate me" turn fails on.
+            # See selection_handlers: mixin, so the attribute is not guaranteed.
+            getattr(self, "_note_canned_turn", lambda *_a, **_k: None)(f"handler:{label}", e)
             return {"response": format_error_response("api_error"), "data": None}
 
     def _read_is_in_flight(self) -> bool:
@@ -2249,6 +2253,30 @@ class RatingHandlersMixin:
         coaching personality shows up on the next turn when she delivers the
         deep read. Saving the ~1s Gemini call here makes Turn 2 feel instant.
         """
+        # R2 — A BRIDGE PROMISES A READ THAT IS STILL COMING. Once the look has already FAILED,
+        # that promise is false and a second bridge is how a turn never becomes an answer.
+        #
+        # FOUND BY THE CANARY, and it is the mechanism behind a wave finding nobody had explained:
+        # `nonfashion_pet` and `photo_junk` "stall both turns, never terminal". Turn 1 emits a
+        # bridge while the read runs; the read then REFUSES; turn 2 emits another bridge. The
+        # state is correct the whole time -- `[CARD-GATE] not_clothing` fires -- and the line that
+        # says so is never spoken, so the routing fix alone left the user with two shrugs.
+        #
+        # THE COMMENT ON THE GATE ABOVE STAYS TRUE AND THIS DOES NOT CONTRADICT IT. It says the
+        # bridge "carries no claim to gate", and that holds while a read is PENDING. It stops
+        # holding once the read has failed: "Let me take a closer look" then asserts she is
+        # looking at something she has already given up on, which is the register R3 is about.
+        #
+        # `_look_repair` returns "" when `look_state` is unset, so this is silent on turn 1 while
+        # the read is genuinely in flight -- which is the case the bridge exists for.
+        _look_failed = _look_repair(self.state)
+        if _look_failed:
+            logger.info(
+                "[LOOK_STATE] repair spoken instead of a bridge | state=%s",
+                getattr(self.state, "look_state", None),
+            )
+            return {"response": _look_failed, "data": None}
+
         import random
 
         # NEUTRAL SET WHEN THE OCCASION IS NOT HIS. `_resolve_occasion` falls back to "casual",

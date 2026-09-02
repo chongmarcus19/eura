@@ -1110,6 +1110,15 @@ class SelectionHandlersMixin:
 
         except Exception as e:
             logger.error(f"Complementary search failed: {e}", exc_info=True)
+            # R1 — the handler catches its own exception and returns NORMALLY, so the
+            # controller's except arm never sees it and nothing marks the turn as canned.
+            # A traceback in the log is not the same as a turn a rate can count.
+            # DEFENSIVE ON THE ATTRIBUTE, not just inside the helper. `_note_canned_turn`
+            # lives on MiraController and this is a MIXIN, so an uncomposed use -- a test
+            # binding one method to a bare object, which this suite does elsewhere -- would
+            # raise AttributeError out of the except arm whose whole job is to RETURN a
+            # handled error. Telemetry must not convert a handled failure into an unhandled one.
+            getattr(self, "_note_canned_turn", lambda *_a, **_k: None)("handler:find_complementary", e)
             return {"response": format_error_response("api_error"), "data": None}
 
     async def _handle_check_compatibility(self, params: dict, user_input: str, context: dict) -> dict:

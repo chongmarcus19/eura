@@ -328,6 +328,10 @@ async def call_verdict_llm(
     # ONE attempt, not a loop. A persistent failure is a real signal, and burying it under three
     # retries would cost latency on every genuine break to hide a defect worth seeing.
     last_error = ""
+    # A2 — WHICH KIND OF FAILURE THE LAST ATTEMPT WAS. Carried because the raise below used to
+    # construct a bare `ReasonerError`, which threw the subclass away and with it the only signal
+    # that separates "the model declined this frame" from "the model broke". See the raise.
+    last_was_refusal = False
     verdict_block = None
     for attempt in (1, 2):
         try:
@@ -338,6 +342,7 @@ async def call_verdict_llm(
             # across the suite and widening it to carry one diagnostic would have been the more
             # invasive change, not the safer one.
             last_error = str(_ref)
+            last_was_refusal = True
             if attempt == 1:
                 logger.warning("[REASONER_RETRY] stage=verdict attempt=1 refused: %s", last_error)
                 continue
@@ -351,18 +356,20 @@ async def call_verdict_llm(
             # that is not there.
             hint = " (empty response — the model may have spent max_tokens before emitting)" if not text.strip() else ""
             last_error = f"verdict from {model} returned non-JSON{hint}: {text[:300]!r}"
+            last_was_refusal = False
         else:
             if "verdict" in parsed and "mechanics" in parsed:
                 verdict_block = parsed
                 break
             last_error = f"verdict_block from {model} missing keys: {list(parsed.keys())}"
+            last_was_refusal = False
         if attempt == 1:
             # LOGGED WHETHER OR NOT THE RETRY SAVES IT. A retry that silently rescues a call
             # turns a measurable defect rate into an invisible one, and the pre-fix rate is
             # exactly what F3 has to report against.
             logger.warning("[REASONER_RETRY] stage=verdict attempt=1 failed: %s", last_error)
     if verdict_block is None:
-        raise ReasonerError(last_error)
+        raise (ReasonerRefusal if last_was_refusal else ReasonerError)(last_error)
 
     run = PhaseRun(
         phase="verdict",
@@ -692,6 +699,7 @@ async def run_observation_room(
     # was in `message.refusal` all along — ten completion tokens and an apology. Stale prose sitting
     # directly on the thing it misexplains is how the last three of these lasted a round each.
     last_error = ""
+    last_was_refusal = False
     payload = None
     for attempt in (1, 2):
         try:
@@ -699,8 +707,10 @@ async def run_observation_room(
             payload = _parse_json(text)
         except ReasonerRefusal as _ref:
             last_error = str(_ref)
+            last_was_refusal = True
         except json.JSONDecodeError:
             last_error = f"observation+room from {model} returned non-JSON: {text[:300]!r}"
+            last_was_refusal = False
         else:
             break
         if attempt == 1:
@@ -709,7 +719,16 @@ async def run_observation_room(
             # the one condition 14 reports.
             logger.warning("[REASONER_RETRY] stage=observation_room attempt=1 failed: %s", last_error)
     if payload is None:
-        raise ReasonerError(last_error)
+        # A2 — THE SUBCLASS, NOT THE BASE. This line is why `LookState.NOT_CLOTHING` was
+        # unreachable in production for the life of the tier. `ReasonerRefusal`'s own docstring
+        # says "only the NAME moves, and the name is the finding" -- and then both retry loops
+        # constructed a fresh `ReasonerError`, so `_is_refusal` (rating_handlers.py:1133) was
+        # always False, `refused` was always False, and every dog, screenshot and landscape landed
+        # on INVALID_MODEL_OUTPUT: "I got that, but I couldn't read it. One more?" -- the exact
+        # line look_state.py:958-960 says must never ship for this case, because it invites a
+        # second photo of the dog. This is the stage where it mattered: 6 of the round's 8 real
+        # schema failures were observation+room, every one a refusal on a garmentless frame.
+        raise (ReasonerRefusal if last_was_refusal else ReasonerError)(last_error)
 
     if subject.occasion:
         observation = payload.get("observation")
