@@ -174,12 +174,32 @@ def test_a_missing_confidence_field_is_not_a_confident_report_of_absence():
     assert classify_look(artifact=art, has_frame=True) is not LookState.NOT_CLOTHING
 
 
-def test_the_read_speaking_still_wins_the_disagreement():
+def test_a_low_confidence_silence_still_loses_to_the_read():
     """`PS 10.53.08` -- a marketplace grid of twelve second-hand hoodies. OBSERVATION could not
     say "many garments, none of them worn"; THE READ described the collection and was right.
-    That stays a disagreement rather than being silently called a dog."""
-    art = _artifact([], "high", judgment="a range of casual graphic hoodies")
+
+    THE AUDIT'S SIGNAL IS `low`, WHICH IS THE POINT. Both of its disagreeing cells carry low
+    confidence, and a low-confidence silence is not evidence of absence -- so this still falls
+    through to a disagreement for a human to resolve."""
+    art = _artifact([], "low", judgment="a range of casual graphic hoodies")
     assert classify_look(artifact=art, has_frame=True) is LookState.STAGE_DISAGREEMENT
+
+
+def test_a_confident_absence_now_outranks_the_read():
+    """OVERTURNED BY THE CANARY, and recorded rather than quietly swapped.
+
+    My first cut deferred to THE READ whenever it spoke. Fired on the box, the notes screenshot
+    came back with OBSERVATION at HIGH confidence and zero garments -- the deliberate rule-7
+    answer -- and THE READ describing the screenshot anyway. That landed on STAGE_DISAGREEMENT
+    and she said "I'm not reading that cleanly. Give me one more look", which invites him to
+    re-send the notes app: the exact failure `look_state.py:958-960` warns about, reached by a
+    different door.
+
+    `high` + empty is not a silence. It is a positive assertion that she looked and there are no
+    worn clothes, which is the field board #8 said would settle the precedence question once
+    there was evidence to write a rule from."""
+    art = _artifact([], "high", judgment="a range of casual graphic hoodies")
+    assert classify_look(artifact=art, has_frame=True) is LookState.NOT_CLOTHING
 
 
 def test_a_populated_read_is_untouched():

@@ -343,11 +343,23 @@ def classify_look(
         # absence, and because "Can't see it yet -- show me again" is a claim about the frame's
         # QUALITY, which is false and unhelpful for a notes screenshot.
         #
-        # THE READ IS STILL ALLOWED TO OVERRULE IT. `PS 10.53.08` -- a marketplace grid of twelve
-        # second-hand hoodies -- is the case: OBSERVATION could not say "many garments, none of
-        # them worn" and THE READ described the collection correctly. That stays a disagreement
-        # for a human to resolve rather than being silently called a dog.
-        if observation_reports_no_garments(artifact) and not _read_said_something(artifact):
+        # A CONFIDENT REPORT OF ABSENCE OUTRANKS THE READ, and the canary is why this changed.
+        #
+        # The first cut deferred to THE READ here, on the marketplace-grid reasoning below. Fired
+        # on the box, the notes screenshot came back with OBSERVATION at high confidence and ZERO
+        # garments -- the deliberate rule-7 answer -- and THE READ describing the screenshot
+        # anyway. So it landed on STAGE_DISAGREEMENT and she said "I'm not reading that cleanly.
+        # Give me one more look", which invites him to re-send the notes app: the exact failure
+        # the A10 comment below warns about, reached by a different door.
+        #
+        # THE AUDIT'S REASONING IS UNTOUCHED because it was about a DIFFERENT SIGNAL. Both of its
+        # disagreeing cells carry `low` confidence -- IMG_3820 returned [] with occluded=['person']
+        # -- and a low-confidence silence is not evidence of absence, which is still true and still
+        # falls through to the branch below. `observation_reports_no_garments` requires high or
+        # medium: not a silence, a positive assertion that it looked and there are no worn clothes.
+        # That is the field board #8 said would resolve the precedence question once there was
+        # evidence to write one from, and this is the evidence.
+        if observation_reports_no_garments(artifact):
             return LookState.NOT_CLOTHING
         # Both stages silent = nothing readable. THE READ speaking = they disagree.
         #
