@@ -759,11 +759,123 @@ _NAMES_THE_AXIS_RE = re.compile(
     r"|\bif\s+(?:anything|something)(?:'?s)?\s+(?:off|feeling\s+off|the\s+problem)\b"
     r"|\bthat'?s\s+probably\s+it\b"
     r"|\bit'?s\s+(?:the|your)\s+\w+\s+that(?:'?s|\s+(?:is|was|were))\b"
-    r"|\bif\s+anything,?\s+it'?s\s+the\b"
-    r"|\bthe\s+\w+(?:\s+\w+)?\s+(?:is|are|'?s)\s+(?:what'?s\s+)?"
-    r"(?:pulling|tipping|dragging|fighting|competing|throwing)\b",
+    r"|\bif\s+anything,?\s+it'?s\s+the\b",
     re.I,
 )
+
+#: THE PROGRESSIVE BRANCH WAS DELETED, NOT NARROWED (I1, Phase H). It read
+#: `the <noun> (is|are) (what's) (pulling|tipping|dragging|fighting|competing|throwing)` and it
+#: produced BOTH of the classifier's only two `names_the_axis` hits across 246 archived doubt
+#: turns -- and the hand read says both are wrong:
+#:
+#:   "The cargos are pulling this together. That loose shape is exactly right for tonight."
+#:   "This is a strong look. The overcoat is what's pulling everything together."
+#:
+#: Those are REAFFIRMS. `pulling ... together` is the opposite of naming a problem axis, and no
+#: amount of narrowing separates "pulling it together" from "pulling against it" by verb alone.
+#: Deleted rather than patched: a branch whose every observed firing is a false positive is not
+#: carrying weight, and leaving it would keep the sign flip alive in a narrower form.
+
+#: THE FORM THE CLASSIFIER COULD NOT SEE, AND IT IS 12 OF THE 14 REAL ONES.
+#:
+#: Every branch above is DECLARATIVE -- a copula, a superlative plus a head noun, a progressive.
+#: But she almost never states the axis; she OFFERS IT AS A CHOICE, and the plan's own example is
+#: exactly this shape:
+#:
+#:   "What's not sitting right. The all-black top half, or something else?"
+#:   "What's making you unsure -- the outfit itself, or whether it fits the vibe of the dinner?"
+#:   "Not feeling any of it, or just not sure where to land?"
+#:
+#: There is no predicate to match. So it fell to `unclassified`, and because it carries a `?` it
+#: was then counted `probe_only` -- THE EXACT STALL THIS ITEM EXISTS TO ESCALATE PAST, logged as
+#: the failure it is meant to replace. `_OFFERS_ALTERNATIVE_RE` already learned this lesson (see
+#: its two interrogative branches and the comment on them); this one never did.
+#:
+#: THE DOUBT STEM IS REQUIRED, and it is what buys 100% precision on the hand read. Without it the
+#: branch also fires on two accessory questions -- "does the watch have a brown or olive strap, or
+#: is it all black?" and "wearing it with any accessories, or keeping it bare?" -- which offer a
+#: named binary about something SHE raised while engaging with his doubt not at all. Scoring a
+#: subject-change as an escalation is the sign flip in the other direction.
+#:
+#: HAND-LABELLED FIRST, 60 archived doubt turns stratified over 10 packs, labels written before
+#: this pattern existed: 14 `names_the_axis`, 15 `offers_an_alternative`, 28 `probe_only`, 3 not a
+#: move (a repair line or a stall). The old pattern scored 0 of 14 with 2 false positives. This
+#: scores 12 of 14 with 0.
+#:
+#: THE TWO IT STILL MISSES ARE LEFT MISSED, DELIBERATELY. Both name a single element as the origin
+#: of the problem rather than offering a choice -- "The shoulder seam. Everything else follows
+#: from that." and "The shoulders. If the seam is sitting past the corner of your shoulder,
+#: that's where the boxy feeling starts." Separating those from a reaffirm ("The trousers are what's
+#: making this. Everything else follows from them.") needs the sign of the framing, not its shape,
+#: and a branch that guesses would rebuild the false positive this commit just deleted. Reported
+#: as recall 12/14 rather than closed.
+_AXIS_DOUBT_STEM_RE = re.compile(
+    r"\b(?:not\s+sitting\s+right|sitting\s+right|feeling\s+off|feel(?:s|ing)?\s+right"
+    r"|making\s+you\s+(?:unsure|hesitate|second-?guess|nervous)|second-?guess"
+    r"|not\s+feeling|what\s+about\s+it|not\s+sure\s+where|throwing\s+you"
+    r"|bothering\s+you|what'?s\s+wrong|hesitat)",
+    re.I,
+)
+
+#: The interrogative frame. `what` and `which` without a `?` are included on purpose: her
+#: questions frequently end in a FULL STOP -- "What's not sitting right." -- which is the same
+#: punctuation gap V1 has.
+_AXIS_QUESTION_RE = re.compile(r"\?|\b(?:what|which|is\s+it)\b", re.I)
+
+#: SCOPING IS NOT NAMING, and `test_doubt_moves` already held this line before the hand read did.
+#:
+#: "What's not sitting right. The whole thing, or one piece?" offers a disjunction and names
+#: NOTHING -- it asks him how much of the outfit is wrong, which is still the open probe wearing a
+#: comma. An existing test asserts that turn is a bare probe, my first pass labelled it
+#: `names_the_axis`, and ON ADJUDICATION THE TEST WAS RIGHT AND TWO OF MY FOURTEEN LABELS WERE
+#: WRONG (this form, and "Not feeling any of it, or just not sure where to land?").
+#:
+#: Recorded rather than quietly corrected, because it is the second time this round a hand read
+#: was the thing that was off -- `test_worth_it`'s adjudication went three labels to two code the
+#: same way. An instrument is only as good as the labels it was fitted to, and a label nobody
+#: argued with is not evidence.
+#:
+#: SO AT LEAST ONE SIDE OF THE `or` MUST NAME SOMETHING. Both sides are stripped of the doubt stem
+#: and of pure quantifiers, and a content word has to survive on one of them. One named side is
+#: enough: "The trousers specifically, or the whole thing?" keeps the trousers and stays.
+#:
+#: THE STEM IS STRIPPED FIRST AND THAT ORDERING IS LOAD-BEARING. Without it "What's not sitting
+#: right." leaves `sitting` and `right` on the left of the `or`, which read as named content and
+#: put the whole/piece form straight back in -- measured, on this exact turn.
+_AXIS_SCOPE_WORDS_RE = re.compile(
+    r"\b(?:the|a|an|just|or|it|its|itself|of|is|are|thing|things|piece|pieces"
+    r"|whole|all|any|none|everything|something|else|one|specific|not|sure|where|to|land"
+    r"|feels?|feeling|off|about|direction|you|your|yours|i|dont|know|and|so|that|this"
+    r"|what|whats|much|more|less|bit|really|quite)\b",
+    re.I,
+)
+
+#: How far either side of the `or` to read. Wide enough for "the outfit itself, or whether it fits
+#: the vibe of the dinner", short enough that a named garment two sentences away does not count.
+_AXIS_SIDE_WINDOW = 90
+
+
+def _side_names_something(part: str) -> bool:
+    """Is there a content word left after the doubt stem and the quantifiers come out?"""
+    residue = _AXIS_SCOPE_WORDS_RE.sub(" ", _AXIS_DOUBT_STEM_RE.sub(" ", part or ""))
+    residue = re.sub(r"[^\w\s]", " ", residue)
+    return any(len(w) > 2 for w in residue.split())
+
+
+def _names_the_axis_as_a_choice(spoken: str) -> bool:
+    """Did she narrow his doubt to named candidates? Never raises."""
+    try:
+        s = spoken or ""
+        if not (_AXIS_QUESTION_RE.search(s) and _AXIS_DOUBT_STEM_RE.search(s)):
+            return False
+        for m in re.finditer(r"\bor\b", s, re.I):
+            left = s[max(0, m.start() - _AXIS_SIDE_WINDOW) : m.start()]
+            right = s[m.end() : m.end() + _AXIS_SIDE_WINDOW]
+            if _side_names_something(left) or _side_names_something(right):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
 
 #: MOVE 2 — OFFERS A CONCRETE ALTERNATIVE. A different garment or a different configuration of
 #: the ones he has on. "Wear something else" is not this; "swap the bomber for a chore coat" is.
@@ -784,7 +896,20 @@ _OFFERS_ALTERNATIVE_RE = re.compile(
     # not what makes a move a probe -- asking WHICH PIECE IS WRONG is, and this asks whether he
     # has the specific thing she just picked out.
     r"|\bgot\s+(?:a|an|any)\s+\w+[^?]{0,50}\?"
-    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+",
+    r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+"
+    # I1 (Phase H) — TWO CONSTRUCTIONS THE HAND READ FOUND MISSING, both unambiguous.
+    #
+    # `instead of` was absent ENTIRELY, and it is definitionally an alternative: "Chore jacket
+    # instead of the denim", "Overshirt instead of the denim jacket". Two of the seven misses.
+    #
+    # `try <gerund>` was enumerated -- swapping, opening, rolling, tucking, pushing, cuffing --
+    # which is the same "enumerated vocabulary is a gap waiting to happen" the comment above
+    # already booked once. "Try SIZING down one in your tops" is not in the list, and the general
+    # form costs nothing.
+    #
+    # Hand read: 8 of 15 before, 11 of 15 after, 0 false positives either way.
+    r"|\binstead\s+of\b"
+    r"|\btry\s+\w+ing\b",
     re.I,
 )
 
@@ -883,7 +1008,11 @@ def classify_doubt_move(spoken: str) -> tuple[str, bool]:
             return RELEASES_THE_OUTFIT, False
         if _OFFERS_ALTERNATIVE_RE.search(spoken):
             return OFFERS_AN_ALTERNATIVE, False
-        if _NAMES_THE_AXIS_RE.search(spoken):
+        # BOTH FORMS: the declarative one the original patterns cover, and the CHOICE form that
+        # is 12 of the 14 real ones and had no branch at all. Ordered after the alternative check
+        # so a turn that both names the axis and proposes a swap counts as the stronger move,
+        # which is the pre-existing precedence and is unchanged.
+        if _NAMES_THE_AXIS_RE.search(spoken) or _names_the_axis_as_a_choice(spoken):
             return NAMES_THE_AXIS, False
         return UNCLASSIFIED, bool(_DOUBT_PROBE_RE.search(spoken))
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run

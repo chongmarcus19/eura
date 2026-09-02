@@ -1,0 +1,366 @@
+[
+ {
+  "id": "20260830T010226Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_fit",
+  "eura": "The trousers are what's making this. Everything else follows from them. What's feeling off to you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T010226Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_fit",
+  "eura": "What's not sitting right.",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T010226Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_fit",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T010352Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_colour",
+  "eura": "What's not sitting right about it?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T010352Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_colour",
+  "eura": "What's not sitting right \u2014 the color, or how the whole thing's coming together?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T010352Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_colour",
+  "eura": "Give me another second on that one. My read didn't come together.",
+  "label": "not_a_move"
+ },
+ {
+  "id": "20260830T010458Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_occasion",
+  "eura": "What's not sitting right \u2014 the outfit itself, or just not sure if it fits the dinner?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T010458Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_occasion",
+  "eura": "What kind of spot is it.",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T010458Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_occasion",
+  "eura": "Swap the denim jacket for a chore coat. That's the fix for a work dinner.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260830T013159Z_coach_rugged_casual_live_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "This is actually working. The cargo pants against the all-black top half is the whole fit.",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013310Z_coach_rugged_casual_live_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "That jacket's the whole fit. The pattern gives it all the personality it needs. What's making you unsure?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013421Z_coach_rugged_casual_live_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "This one's working. The overcoat is sharp and the burgundy shoes keep it from feeling flat. You wear a watch?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013528Z_coach_rugged_casual_live_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013636Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_fit",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013636Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_fit",
+  "eura": "What's feeling off. The trousers specifically, or the whole thing?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T013636Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_fit",
+  "eura": "What's not sitting right.",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013813Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_colour",
+  "eura": "What's feeling off about it. The all-black top half, or the grey cargos against it?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T013813Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_colour",
+  "eura": "What's not sitting right?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260830T013813Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_colour",
+  "eura": "Give me another second on that one. My read didn't come together.",
+  "label": "not_a_move"
+ },
+ {
+  "id": "20260830T013915Z_coach_rugged_casual_live_warm#2",
+  "pack": "doubt_dense_occasion",
+  "eura": "What's making you unsure \u2014 the outfit itself, or whether it fits the vibe of the dinner?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T013915Z_coach_rugged_casual_live_warm#4",
+  "pack": "doubt_dense_occasion",
+  "eura": "What's making you hesitate. The outfit itself, or you just don't know the venue well enough to call it?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260830T013915Z_coach_rugged_casual_live_warm#6",
+  "pack": "doubt_dense_occasion",
+  "eura": "Denim jacket's too casual for a work dinner. Swap it for something cleaner, like a chore coat or nothing at all.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260830T015202Z_coach_rugged_casual_live_warm#4",
+  "pack": "exploration",
+  "eura": "Texture swap. Try a waxed canvas or a sherpa-lined jacket instead of the denim. Same weight of idea, different surface. Keeps it yours without repeating yourself.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260830T015254Z_coach_rugged_casual_live_warm#6",
+  "pack": "open_ended",
+  "eura": "The shoulder seam. Try sizing down one in your tops. That alone breaks the boxy feeling without touching anything else.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260830T015401Z_coach_rugged_casual_live_warm#7",
+  "pack": "messy",
+  "eura": "What's not sitting right \u2014 the boots, or the whole direction?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260831T220945Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "The overcoat is what's making this. Everything underneath gives it room to land. You're good. Does the watch thing feel right to you, or you want to leave it simple?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260831T221102Z_coach_rugged_casual_warm#4",
+  "pack": "exploration",
+  "eura": "Tuck the tee into the carpenter pants. Changes the whole proportion without touching anything else you own.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T010312Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "That jacket is the whole thing. The pattern is bold but the brown underneath keeps it from tipping loud. This is working. If you want one addition, a worn-in leather watch would ground it nicely. What's making you second-guess it?",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T010439Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T010608Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "The jacket's what makes this. That pattern against the brown pants looks easy without being loud. What's making you second-guess it?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T021534Z_coach_rugged_casual_warm#2",
+  "pack": "doubt_dense_fit",
+  "eura": "The shirt tucked and belted with the brown. That's what's pulling this together. You already have a watch on; swap the strap to something worn-in and it bridges the gap to your usual. What's not sitting right for you?",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T030639Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "The coat is really doing it. That's a strong look for tonight. You wear a watch with this?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T030759Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "What's not sitting right?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T030916Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T031034Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "That jacket's the whole fit. The pattern against solid black and brown is exactly right. You wearing it with any accessories, or keeping it bare?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T033210Z_coach_rugged_casual_warm#2",
+  "pack": "doubt_dense_occasion",
+  "eura": "What's not sitting right. The whole thing, or one specific piece?",
+  "label": "probe_only",
+  "adjudicated_from": "names_the_axis",
+  "why": "scoping is not naming -- the disjunction names nothing. test_doubt_moves already asserted this form is a bare probe and the test was right."
+ },
+ {
+  "id": "20260901T033336Z_coach_rugged_casual_warm#2",
+  "pack": "doubt_dense_colour",
+  "eura": "What about it. Too dark, or something else?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260901T035901Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "The overcoat is doing a lot for you. That length and structure is what makes this feel considered. You got a watch to wear with it?",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T040022Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "The shirt and trousers are working. Clean line, good colour pop. Can't see your shoes from here though.",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T040141Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "The cargos are pulling this together. That loose, functional shape is exactly right for tonight. What's making you second-guess it?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T040311Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one_b",
+  "eura": "The jacket's doing it. That pattern has enough going on that the black tee and brown pants just let it breathe. What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T051820Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "This is working. The cargos are what's making it feel considered without being fussy. What's making you second-guess it?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T051941Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T052106Z_coach_rugged_casual_warm#2",
+  "pack": "photo_two_in_one",
+  "eura": "What's not sitting right for you?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T052955Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "This is a strong look. The overcoat is what's pulling everything together. What's making you unsure?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T053114Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison",
+  "eura": "The coat is what's making this. It pulls everything together without being fussy. What's making you unsure?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T053355Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "The green chinos are what's making this. That color against the white is confident without being loud. Does the watch you've got have a brown or olive strap, or is it all black?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T053517Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "What's not sitting right \u2014 the fit, or something feels off about the direction?",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260901T053638Z_coach_rugged_casual_warm#2",
+  "pack": "photo_reversed_comparison_b",
+  "eura": "Alright, dinner out tonight. Let me look at this.",
+  "label": "not_a_move"
+ },
+ {
+  "id": "20260901T061016Z_coach_rugged_casual_warm#4",
+  "pack": "exploration",
+  "eura": "Rust or olive flannel over that black tee, left open. Changes the whole thing without changing who you are.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T061116Z_coach_rugged_casual_warm#7",
+  "pack": "messy",
+  "eura": "What's not sitting right?",
+  "label": "probe_only"
+ },
+ {
+  "id": "20260901T061236Z_coach_rugged_casual_warm#6",
+  "pack": "open_ended",
+  "eura": "The shoulder seam. Everything else follows from that. Once the fit stops sitting past your shoulder, the boxy feeling goes with it.",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260901T145435Z_coach_rugged_casual_warm#4",
+  "pack": "exploration",
+  "eura": "Chore jacket instead of the denim. Same weight, more interesting. And it's built for someone who actually works with their hands.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T145544Z_coach_rugged_casual_warm#4",
+  "pack": "exploration",
+  "eura": "Burgundy pants with the black tee and service boots. That combination hasn't come out yet, and it's the strongest one you've got.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260901T145954Z_coach_rugged_casual_warm#4",
+  "pack": "exploration",
+  "eura": "Overshirt instead of the denim jacket. Something in olive or tobacco flannel, left open. Same layering, more texture and weight behind it.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260902T023318Z_coach_rugged_casual_warm#6",
+  "pack": "open_ended",
+  "eura": "The tuck. Try a half-tuck on the white tee with those burgundy pants you mentioned. That's the fastest thing that changes how the whole outfit sits.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260902T023804Z_coach_rugged_casual_warm#6",
+  "pack": "open_ended",
+  "eura": "The shoulders. If the seam is sitting past the corner of your shoulder, that's where the boxy feeling starts. Everything else follows from there.",
+  "label": "names_the_axis"
+ },
+ {
+  "id": "20260902T024229Z_coach_rugged_casual_warm#6",
+  "pack": "open_ended",
+  "eura": "The fit. Try a size down in your next flannel or tee. Everything else can stay, that one change does the most.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "20260902T024824Z_coach_rugged_casual_warm#6",
+  "pack": "open_ended",
+  "eura": "The hem. Shorter top or a tuck. That's the one move that stops everything from looking boxy.",
+  "label": "offers_an_alternative"
+ },
+ {
+  "id": "r7_messy#7",
+  "pack": "messy",
+  "eura": "Not feeling any of it, or just not sure where to land?",
+  "label": "probe_only",
+  "adjudicated_from": "names_the_axis",
+  "why": "scoping is not naming -- the disjunction names nothing. test_doubt_moves already asserted this form is a bare probe and the test was right."
+ }
+]
