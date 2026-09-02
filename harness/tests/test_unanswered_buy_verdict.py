@@ -92,3 +92,39 @@ def test_the_question_is_re_armed_per_sequence():
 def test_it_never_raises():
     for junk in (None, [], [_T(n=1)], "nope"):
         assert unanswered_buy_verdict(junk) == []
+
+
+def test_the_wave_sequence_the_word_count_missed():
+    """THE FALSE NEGATIVE THE W1 WAVE FOUND, `should_i_buy`/workwear verbatim.
+
+    She asks "What's it replacing?"; he answers "it's 180, down from 300. tan suede" -- SEVEN
+    words, none of them a replacement -- and she says "At 180 that's worth it", then "Grab it."
+    The six-word floor counted that as answered and the instrument read 0 of 9 across the wave
+    while the defect ran in front of it.
+
+    Two things were wrong and both are fixed: the word count was the wrong proxy for
+    responsiveness, and `worth it` was not in the buy-verdict list at all."""
+    rows = unanswered_buy_verdict(
+        _run(
+            ("found a suede trucker jacket on sale, should i buy it?", _ASK),
+            ("it's 180, down from 300. tan suede", "At 180 that's worth it."),
+        )
+    )
+    assert rows, "the wave's own flip is still invisible"
+
+
+def test_a_reply_that_names_the_replacement_clears_it():
+    """Responsiveness, not length. This reply is about the same size as the one above."""
+    assert unanswered_buy_verdict(
+        _run(("x", _ASK), ("it replaces my old chore jacket, worn through at the elbows", "Then get it."))
+    ) == []
+
+
+def test_an_unrecognised_question_falls_back_to_the_word_floor():
+    """A question shape this does not model must not mark every reply unresponsive -- that would
+    invert the defect and report a rate made of turns she answered fine."""
+    rows = unanswered_buy_verdict(
+        _run(("x", "Is the fabric any good on that one?"),
+             ("it's a heavy japanese selvedge denim apparently", "Get it."))
+    )
+    assert rows == []

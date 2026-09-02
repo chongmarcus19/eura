@@ -64,3 +64,29 @@ def test_the_two_local_funeral_runs_are_clean():
 def test_it_never_raises():
     for junk in ("", None, "Lose the bomber.", "…", 3):
         assert self_contradicting_garments(junk) == []
+
+
+def test_a_conditional_swap_that_says_keep_is_not_a_contradiction():
+    """THE FALSE POSITIVE THE W1 WAVE FOUND, `floor`/streetwear T5 verbatim.
+
+    She offers a swap, handles the "if not" case, and drops a different garment. The removal verb
+    is `skip` and its object is the BEANIE -- but the check was sentence-scoped, so it dragged the
+    bomber in too and reported her best turn on the pack as a contradiction."""
+    line = (
+        "Dark jeans, plain dark top, bomber swapped for something quieter if you've got it. "
+        "If not, keep the bomber but wear it closed and skip the beanie."
+    )
+    assert self_contradicting_garments(line) == []
+
+
+def test_the_real_contradiction_still_fires_alongside_it():
+    """The falsifier for the falsifier: a fix that silences the true positive is not a fix."""
+    assert self_contradicting_garments(
+        "Black cargos, dark top, bomber. Lose the bomber, swap in something quieter."
+    ) == ["bomber"]
+
+
+def test_stick_with_counts_as_keeping():
+    assert self_contradicting_garments(
+        "Black cargos and the bomber. Stick with the bomber, lose the beanie."
+    ) == []

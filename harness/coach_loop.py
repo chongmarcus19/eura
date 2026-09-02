@@ -584,6 +584,23 @@ class CoachRun:
                 and raw.strip() != (t.eura or "").strip()
             ):
                 out.append(f"  [RAW] {raw.strip()}")
+            # WHICH STAGE CHANGED THE LINE. `note_stage` has recorded this since D4 and the
+            # transcript has never rendered it, so five findings that "bottom out here" -- its
+            # own docstring names run 5's [LOOK] amputation among them -- have had to be
+            # diagnosed without it.
+            #
+            # THE FOURTH AMPUTATION IS WHY THIS SHIPS NOW. `photo_junk` T2 emitted "Flip the
+            # camera on and show me — way faster than describing it." and spoke "Way faster
+            # than describing it." Every stage in the chain is wrapped in `protect_the_ask`,
+            # and that guard reverts this exact pair when tested directly -- so the culprit
+            # could not be identified from the transcript at all. The record existed in
+            # `run.json` the whole time and no reader ever saw it.
+            #
+            # Only rendered when the chain actually changed the text, which `note_stage`
+            # already guarantees by skipping no-op stages.
+            for _st in (rw.get("stages") or [])[:6]:
+                if isinstance(_st, dict) and _st.get("stage"):
+                    out.append(f"  [STAGE] {_st.get('stage')}: {str(_st.get('before', ''))[:70]!r} -> {str(_st.get('after', ''))[:70]!r}")
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
