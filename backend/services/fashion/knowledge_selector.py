@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 import time
 from typing import Any
@@ -220,6 +221,9 @@ def select_knowledge(
     _n_entries, idf_map = _corpus_idf(entries)
 
     current_state = context.get("current_state")
+    # S1 — computed ONCE per turn, not per entry. Empty when the flag is off or no read
+    # arrived, and an empty set makes `_score_entry` arithmetically identical to today.
+    vision_terms = _vision_terms(context) if _s1_enabled() else set()
     scored: list[tuple[float, dict[str, Any]]] = []
     for entry in entries:
         score = _score_entry(
@@ -232,6 +236,7 @@ def select_knowledge(
             user_taste_directions=taste_directions,
             current_state=current_state,
             idf_map=idf_map,
+            vision_terms=vision_terms,
         )
         if score > min_relevance and _context_anchor_ok(entry, context_min_coverage):
             scored.append((score, entry))
@@ -264,9 +269,13 @@ def select_knowledge(
         # have drifted apart — which is the failure this fallback makes survivable
         # rather than silent, not one it fixes.
         _oov = f" | occasion_oov={_raw_occasion!r}" if occasion_out_of_vocab else ""
+        # S1 — SAY WHETHER THE WIRE CARRIED ANYTHING. `vision_terms=0` on a photo turn is the
+        # difference between "the read had nothing to say" and "the flag is off", and without
+        # it in the line the only way to tell them apart is to reproduce the turn.
+        _vis = f" | vision_terms={len(vision_terms)}" if _s1_enabled() else ""
         logger.info(
             f"[PIPELINE] stage=knowledge_select | entries={len(selected)} | "
-            f"domains={_domains} | rules={_rules}{_oov} | "
+            f"domains={_domains} | rules={_rules}{_oov}{_vis} | "
             f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
         )
         _metrics = context.get("_pipeline_metrics") if isinstance(context, dict) else None
@@ -509,6 +518,79 @@ _IDF_MIN: float = 0.05
 # cases, 0.5 recovers 15, 1.0 recovers 14.
 _SLUG_TOPICALITY_WEIGHT: float = 0.25
 
+# ---------------------------------------------------------------------------
+# S1 — the vision read as a scoring input
+#
+# THE SELECTOR HAS NEVER SEEN THE PHOTO. It scores on transcript keywords, occasion, taste
+# direction and coaching moment; the only thing it reads about the camera is the BOOLEAN
+# `camera_active`. The read feeds the coaching prompt and the selector feeds the coaching
+# prompt, and the two never meet.
+#
+# So on a frame whose read names a heavy trouser break, the proportion entries -- which exist,
+# and are good -- cannot score, because nothing in the transcript says "break" and the only
+# thing that knows about it is an artifact the selector does not open. Salience is a wiring
+# problem before it is a taste problem, and this is the wire.
+#
+# THE CONTEXT ALREADY CARRIES THE READ. `_build_coaching_context` puts `verdict` (the whole
+# reasoner artifact) and `cv_output` into the dict, `build_coaching_prompt` passes that dict
+# to `select_knowledge` verbatim, and this function has been ignoring both. Nothing upstream
+# changes.
+_S1_FLAG = "EURA_S1_VISION_SELECTOR"
+
+#: Weight on the vision addend. POSITIVE-ONLY BY CONSTRUCTION: it can only raise a score, so
+#: at a fixed `min_relevance` it can admit an entry and never suppress one. The failure mode
+#: is dilution of the top 3, not starvation -- which is why this round does not touch
+#: `min_relevance` (0.4 since Step 4b, not the 0.08 three documents still say) or
+#: `max_entries`. If the measurement says the cap must move, that is its own flagged change.
+_VISION_WEIGHT: float = 0.35
+
+
+def _s1_enabled() -> bool:
+    """Read at call time, not import time, so a test can flip it without a reload."""
+    return os.getenv(_S1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _vision_terms(context: dict[str, Any]) -> set[str]:
+    """Every word the READ recorded about what is in the frame.
+
+    MIRRORS `harness/grounding._perception_terms` KEY FOR KEY, and `test_selector_vision`
+    parses that function with `ast` and fails on any divergence. Two answers to "what did the
+    read say" is how three defects reached production last round, and the harness scores the
+    same artifact this scores.
+
+    Reads `perception` rather than the whole artifact on purpose: `verdict_block` and
+    `situation_block` are JUDGMENTS about the frame rather than records of it, and scoring
+    retrieval on her own conclusions would feed her opinion back to herself as evidence.
+
+    Empty on a turn with no read, which is the flag-off path and the honest degenerate one.
+    """
+    terms: set[str] = set()
+    verdict = context.get("verdict")
+    if isinstance(verdict, dict):
+        perception = verdict.get("perception")
+        if isinstance(perception, dict):
+            for garment in perception.get("garments") or []:
+                if not isinstance(garment, dict):
+                    continue
+                for key in ("role", "description", "colorway", "pattern", "material"):
+                    terms.update(_tokenize(str(garment.get(key) or "")))
+                for key in ("colors", "fit_descriptors"):
+                    for entry in garment.get(key) or []:
+                        terms.update(_tokenize(str(entry)))
+            for entry in perception.get("palette") or []:
+                terms.update(_tokenize(str(entry)))
+    # `cv_output` is the same sight, in the shape `_sight_context` hands to the prompt. It is
+    # read alongside rather than instead of the artifact because the two are populated by
+    # different stages and a turn can have either.
+    for item in context.get("cv_output") or []:
+        if isinstance(item, dict):
+            for value in item.values():
+                if isinstance(value, str):
+                    terms.update(_tokenize(value))
+        elif isinstance(item, str):
+            terms.update(_tokenize(item))
+    return terms
+
 
 def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bool:
     """Soft anchor gate: context-type entries must clear `context_min_coverage`
@@ -647,6 +729,7 @@ def _score_entry(
     user_taste_directions: set[str],
     current_state: str | None = None,
     idf_map: dict[str, float] | None = None,
+    vision_terms: set[str] | None = None,
     explain: bool = False,
 ):
     """Compute a relevance score. 0.0 means the entry was filtered out.
@@ -685,6 +768,8 @@ def _score_entry(
             "actionability_bias": 1.0,
             "surface_mismatch": False,
             "surface_penalty": 1.0,
+            "vision_overlap": set(),
+            "vision_score": 0.0,
             "final": 0.0,
         }
         if explain
@@ -843,6 +928,28 @@ def _score_entry(
     else:
         keyword_score = 0.0
 
+    # S1 — THE READ, SCORED AS ITS OWN DIMENSION AND NOT FOLDED INTO THE KEYWORDS.
+    # Separate because the two answer different questions -- "what did he say" and "what is
+    # he wearing" -- and because a vision term merged into `transcript_keywords` would be
+    # invisible in the `explain=True` breakdown, which is the only way anyone can tell
+    # whether this wire is carrying anything.
+    #
+    # ADDED AFTER `coverage_score` IS CAPTURED, deliberately, and for the reason the
+    # topicality term below is: the context anchor gate asks "does this entry cover enough of
+    # what he SAID to belong here", and letting the photo answer that question would loosen a
+    # precision gate with a signal it was never calibrated against.
+    vision_score = 0.0
+    vision_overlap: set[str] = set()
+    if vision_terms and entry_keywords:
+        vision_overlap = vision_terms & entry_keywords
+        _denom = math.sqrt(len(entry_keywords))
+        if vision_overlap and _denom:
+            _weighted = sum((idf_map or {}).get(kw, _IDF_MIN) for kw in vision_overlap)
+            vision_score = _VISION_WEIGHT * (_weighted / _denom)
+    if bd is not None:
+        bd["vision_overlap"] = set(vision_overlap)
+        bd["vision_score"] = vision_score
+
     # Round 4 Step 4b: expose the normalized IDF-weighted overlap as
     # `coverage_score` on the entry — how well this entry's distinctive keywords
     # cover the turn, before domain/confidence/taste multipliers. Consumed
@@ -978,7 +1085,22 @@ def _score_entry(
     # Surface mismatch soft penalty (see comment on entry_surfaces filter).
     surface_penalty = _SURFACE_MISMATCH_PENALTY if surface_mismatch else 1.0
 
-    final = keyword_score * domain_boost * confidence_weight * taste_boost * actionability_bias * surface_penalty
+    # S1 — THE VISION TERM RIDES THE SAME MULTIPLIERS AS THE KEYWORD TERM, added before them
+    # rather than bolted onto the product. An entry retrieved because of the photo should
+    # still be subject to domain boost, confidence weight and taste fit; a vision addend
+    # applied after them would let a low-confidence entry win on a garment word.
+    #
+    # This is also what lets the read retrieve an entry the transcript could never reach:
+    # "how's this look" has no keywords, `keyword_score` is 0.0, and a heavy break in the
+    # read is the only signal on the turn. That case is the whole reason S1 exists.
+    final = (
+        (keyword_score + vision_score)
+        * domain_boost
+        * confidence_weight
+        * taste_boost
+        * actionability_bias
+        * surface_penalty
+    )
     if bd is not None:
         bd["domain"] = domain
         bd["domain_boost"] = domain_boost
