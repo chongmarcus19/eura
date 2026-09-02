@@ -3466,6 +3466,8 @@ class CoachScorecard:
                     )
         if self.invention:
             _iv = self.invention
+            if _iv.get("unmeasured_error"):
+                lines.append(f"  invention          UNMEASURED — {_iv['unmeasured_error']}")
             lines.append(
                 f"  invention          arm A {_iv['arm_a_invented_garments']}"
                 f"/{_iv['arm_a_denominator_named_garments']} named garments"
@@ -4245,13 +4247,26 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 # THE DENOMINATOR IS NAMED GARMENTS, NOT PHRASES. Arm A can only fire where a
                 # garment was named, so dividing by every concrete phrase would report a rate
                 # that falls whenever she talks about anything else.
+                # THE STANCE TEST IS INJECTED, not owned by `invention`. `_stance_of` is four
+                # shapes deep and every one of them was added because a real transcript
+                # defeated the version before it; a copy inside `invention` would be the
+                # second source of truth that module exists to prevent.
+                def _is_prescription(_s: str) -> bool:
+                    return _grounding._stance_of(_s) == "prescription"
+
                 _named += len(
                     invented_garments(
-                        _sp, evidence_terms=set(), garment_nouns=_grounding._GARMENT_NOUNS
+                        _sp,
+                        evidence_terms=set(),
+                        garment_nouns=_grounding._GARMENT_NOUNS,
+                        is_prescription=_is_prescription,
                     )
                 )
                 for _row in invented_garments(
-                    _sp, evidence_terms=_union, garment_nouns=_grounding._GARMENT_NOUNS
+                    _sp,
+                    evidence_terms=_union,
+                    garment_nouns=_grounding._GARMENT_NOUNS,
+                    is_prescription=_is_prescription,
                 ):
                     _inv_a.append({"n": getattr(_t, "n", None), **_row})
                 for _row in invented_provenance(
@@ -4260,7 +4275,13 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                     _inv_b.append({"n": getattr(_t, "n", None), **_row})
             _hist.append({"said": _said})
             _frame_seen = _frame_seen or _this_frame
+        # A ZERO WITH AN ERROR BESIDE IT IS NOT A ZERO. `invention.LAST_ERROR` is how a
+        # swallowed crash inside the predicate reaches a reader -- it made arm A read a
+        # clean 0.000 across all 531 runs once already, and it looked like a fixed defect.
+        from controller import invention as _invention_mod
+
         card.invention = {
+            "unmeasured_error": _invention_mod.LAST_ERROR,
             "arm_a_invented_garments": len(_inv_a),
             "arm_a_denominator_named_garments": _named,
             "arm_b_invented_provenance": len(_inv_b),

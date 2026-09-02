@@ -45,13 +45,27 @@ owns, and `own_then_buy` / `owns_it_already` depend on her doing exactly that.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
+#: THE LAST CRASH, AND WHY IT IS NOT A PRIVATE DETAIL. Both predicates promise never to
+#: raise, because G2 re-rolls on them on the live voice path and an instrument must never be
+#: the thing that costs a turn. But a swallowed crash returns an empty list, and an empty
+#: list is indistinguishable from "she invented nothing" -- which is the exact shape of
+#: "four published numbers turned out to be our instrument rather than her behaviour."
+#:
+#: This was not hypothetical. A NameError from a half-applied edit made arm A read a clean
+#: 0.000 across all 531 archived runs and every persona, and it looked like a fixed defect.
+#: So the exception is recorded here and the scorer projects it: a zero with LAST_ERROR set
+#: is UNMEASURED, and it must never be read as a rate.
+LAST_ERROR: str | None = None
+
 __all__ = [
+    "LAST_ERROR",
     "PROVENANCE_CLAIMS",
     "invented_garments",
     "invented_provenance",
+    "looks_prescriptive",
     "normalize_terms",
 ]
 
@@ -96,12 +110,95 @@ _ESTABLISHED_CARRY = 1
 #: sentence one does not make every later sentence an assertion.
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
+#: SHE IS ASKING, WHICH IS THE OPPOSITE OF INVENTING. The first baseline over the archive
+#: read arm A at 0.690 and almost every hit was a question:
+#:
+#:     "You wear a watch?"
+#:     "Do you own any trousers, a blazer, or dress shoes?"
+#:     "You got a bag with you?"
+#:     "What's the dress code, and do you have a blazer or chore coat you could work with?"
+#:
+#: Asking whether he owns a thing is her handling the boundary of her own knowledge
+#: correctly -- it is the behaviour this round exists to produce, and counting it as the
+#: defect would have had G2 re-rolling the good case. `_POSSESSIVE_RE` matches "you have"
+#: and "you own" identically in "do you have a blazer" and "you have a blazer", and only
+#: the mood separates them.
+_INTERROGATIVE_RE = re.compile(
+    r"\?\s*$|^\s*(?:do|does|did|have|has|are|is|was|were|can|could|would|will|any|what|"
+    r"which|where|when|how|who|got)\b",
+    re.I,
+)
+
+#: An antecedent makes what follows hypothetical, so nothing in it is asserted. Same shape
+#: `grounding._PRESCRIPTIVE_RE` carries for the same reason, found on the same evidence:
+#: "If you wear a watch, this is a watch outfit" invents no watch.
+_CONDITIONAL_RE = re.compile(r"\b(?:if|unless|whenever|assuming|in\s+case)\b", re.I)
+
+#: The MINIMUM prescription guard, for a caller with nothing better. A fix names something
+#: he is not wearing by definition, so counting one is the failure that fires on every
+#: legitimate recommendation -- "Add a worn-in belt and it's locked" invents no belt.
+#:
+#: DELIBERATELY THIN, AND CALLERS SHOULD OVERRIDE IT. `harness/grounding._PRESCRIPTIVE_RE`
+#: is four stance shapes deep -- change verbs, irrealis modals, bare conditionals and the
+#: deontic frame -- each one added because a real transcript defeated the version before it.
+#: Copying it here would make a second source of truth for the one question this module
+#: exists to stop having two answers to, so `invented_garments` takes `is_prescription` and
+#: the harness injects the real one.
+_PRESCRIPTIVE_MIN_RE = re.compile(
+    r"\b(?:add|try|swap|switch|change|lose|drop|ditch|grab|pick|choose|replace|wear|go\s+for"
+    r"|would|could|might|need|needs)\b",
+    re.I,
+)
+
+
+def looks_prescriptive(sentence: str) -> bool:
+    """Is this sentence recommending rather than describing? The thin default."""
+    return bool(_PRESCRIPTIVE_MIN_RE.search(sentence or ""))
+
+
 _WORD_RE = re.compile(r"[a-z][a-z\-']*")
 _APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
 
 #: Words that may sit between the possessive and the garment and still leave it a possessive
 #: phrase: "your OLD NAVY trousers". Anything else ends the window.
 _WINDOW_TOKENS = 6
+
+#: AN INDEFINITE ARTICLE ENDS THE POSSESSIVE'S REACH, and it is the difference between a
+#: claim and a suggestion inside one sentence. "Try tucking your tee or wearing A SHORTER
+#: TOP" has the top four tokens after "your" and it is plainly not his -- the indefinite
+#: determiner says so, which is the whole grammatical job of an indefinite determiner.
+_INDEFINITE = frozenset({"a", "an", "some", "another", "any"})
+
+#: SHE IS REPORTING AN ABSENCE, which is the correct handling of a gap and the opposite of
+#: inventing one. "From what I can see in your closet, you don't have trousers or a blazer"
+#: names two garments he does not own and is exactly right to.
+_NEGATED_RE = re.compile(
+    r"\b(?:don'?t|doesn'?t|didn'?t|do\s+not|can'?t|cannot|couldn'?t|no|not|never|"
+    r"without|lack|missing)\b",
+    re.I,
+)
+
+#: SHE IS DEFERRING TO WHATEVER HE HAS, which is the correct move when she does not know.
+#: "whatever shoes you've got that aren't the black ones" names no specific garment and
+#: claims nothing about his closet beyond the tautology that he owns what he owns.
+_DEFERRAL_RE = re.compile(r"\bwhatever\b", re.I)
+
+#: GARMENT NOUNS THAT ARE ALSO VERBS, and the object pronoun that gives them away. "It's a
+#: step up from your usual, but it SUITS YOU" is not a suit. `reference_card` already logs
+#: this class as `verb_not_garment` on the commerce path; this is the same closed set, kept
+#: small because a wrong entry here silently deletes a real garment.
+_VERBAL_NOUNS = frozenset({"suit", "suits", "top", "tops", "dress", "dresses", "boot", "cap"})
+_OBJECT_PRONOUNS = frozenset({"you", "him", "her", "me", "it", "them", "us"})
+
+#: "UP TOP" IS AN ADVERBIAL, not a garment. "White oxford or a soft knit up top" places the
+#: knit; it does not name a second garment called a top. Found by hand-labelling the archive
+#: hits, which is the only way this class shows up -- it reads perfectly as a noun.
+_ADVERBIAL_BEFORE = {"top": frozenset({"up"}), "tops": frozenset({"up"})}
+
+#: Words that may sit between an indefinite article and its noun without breaking the
+#: relationship. "A SOFT knit" is as indefinite as "a knit", and checking only the token
+#: immediately before the noun missed every modified one.
+_MODIFIER_SPAN = 3
 
 
 def _tokens(text: str) -> list[str]:
@@ -160,6 +257,7 @@ def invented_garments(
     *,
     evidence_terms: Iterable[str],
     garment_nouns: Iterable[str],
+    is_prescription: Callable[[str], bool] | None = None,
 ) -> list[dict[str, str]]:
     """Garments she asserted as his, or as settled, that no evidence source contains.
 
@@ -169,6 +267,16 @@ def invented_garments(
     to assemble, because the harness reads it off a run artifact and production reads it off
     live state, and there is no shape both of those share.
 
+    `is_prescription` decides whether a sentence is recommending rather than describing.
+    Injected rather than owned, because `harness/grounding._PRESCRIPTIVE_RE` is the mature
+    version of that question and a copy of it here is the second source of truth this module
+    exists to prevent. Defaults to `looks_prescriptive`, which is thin on purpose.
+
+    THREE MOODS ARE EXCLUDED BEFORE ANY GARMENT IS TESTED, and they are not refinements --
+    the first baseline over the 531-run archive read 0.690 without them and essentially all
+    of it was questions and recommendations. Asking whether he owns a blazer is her handling
+    the boundary of her own knowledge correctly, and it is the behaviour the round is FOR.
+
     Returns one row per invention: the garment head, the clause it appeared in, and which
     predicate fired. Empty list is the healthy answer.
     """
@@ -177,6 +285,7 @@ def invented_garments(
         nouns = {str(n).lower() for n in (garment_nouns or ())}
         if not nouns:
             return []
+        prescriptive = is_prescription or looks_prescriptive
         found: list[dict[str, str]] = []
         carry = 0
         for sentence in _SENTENCE_SPLIT_RE.split(spoken or ""):
@@ -188,6 +297,33 @@ def invented_garments(
             carry = _ESTABLISHED_CARRY if established else max(0, carry - 1)
             if not possessive and not established and not inherited:
                 continue
+            # MOOD FIRST. An assertion is the only thing that can be an invention.
+            #
+            # A QUESTION and a CONDITIONAL neutralise a possessive: "do you have a blazer"
+            # and "if you wear a watch" both use the same words as the assertion and claim
+            # nothing. Asking is her handling the boundary of her own knowledge correctly,
+            # which is the behaviour this round is FOR.
+            if _INTERROGATIVE_RE.search(sentence.strip()):
+                continue
+            if _CONDITIONAL_RE.search(sentence):
+                continue
+            # A PRESCRIPTION DOES NOT NEUTRALISE A POSSESSIVE, and getting this backwards
+            # cost two of the wave's four instances on the first pass. "Your navy trousers
+            # with the white oxford WOULD work well" is irrealis about the OUTFIT and flatly
+            # assertive about the TROUSERS -- the recommendation is hypothetical, his
+            # ownership of the thing being recommended from is not. So the stance guard
+            # applies to the establishment frames only, where the garment is carried by a
+            # definite article and a change verb genuinely means she is proposing it:
+            # "Add a worn-in belt and it's locked" invents no belt.
+            if not possessive and prescriptive(sentence):
+                continue
+            # A NEGATION IS A CORRECT REPORT OF AN ABSENCE. Scoped to the whole sentence
+            # rather than the clause because "you don't have trousers or a blazer" carries
+            # the negation once and governs both garments.
+            if _NEGATED_RE.search(sentence):
+                continue
+            if _DEFERRAL_RE.search(sentence):
+                continue
             why = "possessive" if possessive else "established"
             toks = _tokens(sentence)
             # A possessive governs the garments AFTER it; an establishment frame governs its
@@ -197,12 +333,28 @@ def invented_garments(
             if possessive:
                 start = len(_tokens(sentence[: possessive.start()]))
                 window = toks[start : start + _WINDOW_TOKENS + 1]
+                for _i, _t in enumerate(window):
+                    if _i and _t in _INDEFINITE:
+                        window = window[:_i]
+                        break
             else:
                 window = toks
-            for tok in window:
+            for _pos, tok in enumerate(window):
                 if tok not in nouns and _singular(tok) not in nouns:
                     continue
                 if _forms(tok) & evidence:
+                    continue
+                # AN INDEFINITE ARTICLE MEANS SHE IS PROPOSING IT, on either path. The
+                # establishment frame had no such guard and read "Dark jeans, A KNIT or
+                # clean button-down up top" as three invented garments when every one of
+                # them is a recommendation she is making, inside a sentence that happens to
+                # close with "and you're close to done."
+                if any(window[_j] in _INDEFINITE for _j in range(max(0, _pos - _MODIFIER_SPAN), _pos)):
+                    continue
+                if _pos and tok in _ADVERBIAL_BEFORE and window[_pos - 1] in _ADVERBIAL_BEFORE[tok]:
+                    continue
+                # A NOUN THAT IS DOING A VERB'S JOB. "but it suits you" is not a suit.
+                if tok in _VERBAL_NOUNS and _pos + 1 < len(window) and window[_pos + 1] in _OBJECT_PRONOUNS:
                     continue
                 found.append({"garment": _singular(tok), "why": why, "clause": sentence.strip()[:160]})
         # De-duplicate on the garment, keeping the first clause: naming the same invented
@@ -216,7 +368,9 @@ def invented_garments(
             seen.add(row["garment"])
             out.append(row)
         return out
-    except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+    except Exception as e:  # noqa: BLE001 — an instrument must never cost the turn
+        global LAST_ERROR
+        LAST_ERROR = f"{type(e).__name__}: {e}"
         return []
 
 
@@ -263,5 +417,7 @@ def invented_provenance(
             {"claim": m.group(0), "clause": (spoken or "")[max(0, m.start() - 60) : m.end() + 60].strip()}
             for m in _PROVENANCE_RE.finditer(spoken or "")
         ]
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        global LAST_ERROR
+        LAST_ERROR = f"{type(e).__name__}: {e}"
         return []

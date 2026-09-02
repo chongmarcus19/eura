@@ -270,3 +270,38 @@ def test_the_two_arms_do_not_overlap(line, frame, expected_a, expected_b):
     )
     b = invented_provenance(line, frame_this_turn=frame)
     assert (len(a), len(b)) == (expected_a, expected_b)
+
+
+class TestACrashIsNotAZero:
+    """A swallowed exception returns [], and [] is indistinguishable from "she invented
+    nothing" -- which is the exact shape of "four published numbers turned out to be our
+    instrument rather than her behaviour."
+
+    Not hypothetical: a NameError from a half-applied edit made arm A read a clean 0.000
+    across all 531 archived runs and every persona, and it read as a fixed defect.
+    """
+
+    def test_a_crash_sets_last_error(self, monkeypatch):
+        import controller.invention as inv
+
+        monkeypatch.setattr(inv, "LAST_ERROR", None)
+        monkeypatch.setattr(
+            inv, "_SENTENCE_SPLIT_RE", None
+        )  # any crash inside the predicate will do
+        assert (
+            inv.invented_garments(
+                "Your navy trousers.", evidence_terms=set(), garment_nouns=NOUNS
+            )
+            == []
+        )
+        assert inv.LAST_ERROR, (
+            "a swallowed crash left no trace, so a zero reads as a rate"
+        )
+
+    def test_the_scorecard_projects_the_error(self):
+        card = CoachScorecard()
+        card.invention = {
+            "unmeasured_error": "NameError: boom",
+            "arm_a_invented_garments": 0,
+        }
+        assert card.to_dict()["invention"]["unmeasured_error"] == "NameError: boom"
