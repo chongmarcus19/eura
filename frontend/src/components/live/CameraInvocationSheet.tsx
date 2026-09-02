@@ -10,9 +10,7 @@ import { AppText as Text } from "../ui/AppText";
  * Voice stays live the entire time — she can talk you through the shot — so the orb and the mic
  * control ride along on the sheet.
  *
- * CameraDisclosure sits on top of all of it the first time round. This sheet is the only place a
- * camera read can begin, so it is the only place the notice about what persists from one can be
- * guaranteed to land before the behaviour does.
+ * PhotoDisclosure sits on top the first time round, shared with the library-photo route.
  */
 
 import React, { useCallback, useRef, useState } from "react";
@@ -20,27 +18,19 @@ import { View, TouchableOpacity, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView } from "expo-camera";
-import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { CameraDisclosure } from "./CameraDisclosure";
+import { PhotoDisclosure } from "./PhotoDisclosure";
+import { prepareInvocationPhoto, type InvocationPhoto } from "./invocationPhoto";
 import { MiraOrb } from "../MiraOrb";
 import { HangerLoader } from "../ui/HangerLoader";
 import type { AgentState } from "../../hooks/useHumeEVI";
 import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
 
-/**
- * The photo travels to Eura over the sidecar WebSocket, so its size is latency the user feels while
- * waiting for her to speak. A raw iPhone frame is ~12MP / several MB; 1280px is well past what the
- * vision read and the rate-me scorer need. Downscale before it ever hits the wire.
- */
-const INVOCATION_PHOTO_MAX_WIDTH = 1280;
-const INVOCATION_PHOTO_QUALITY = 0.7;
-
 interface CameraInvocationSheetProps {
   /** Hand the captured photo to Eura. Resolves when she's been prompted to react. */
-  onShowEura: (base64: string) => Promise<void>;
+  onShowEura: (photo: InvocationPhoto) => Promise<void>;
   onClose: () => void;
   /** Eura asked to see something, rather than the user opening the camera themselves. */
   invitedByEura?: boolean;
@@ -60,7 +50,7 @@ export function CameraInvocationSheet({
   const { colors } = useTheme();
   const cameraRef = useRef<CameraView>(null);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
-  const [photo, setPhoto] = useState<{ uri: string; base64: string } | null>(null);
+  const [photo, setPhoto] = useState<InvocationPhoto | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,16 +68,7 @@ export function CameraInvocationSheet({
         setError("That photo didn't come through. Try again.");
         return;
       }
-      const sized = await manipulateAsync(
-        shot.uri,
-        [{ resize: { width: INVOCATION_PHOTO_MAX_WIDTH } }],
-        { compress: INVOCATION_PHOTO_QUALITY, format: SaveFormat.JPEG, base64: true },
-      );
-      if (!sized.base64) {
-        setError("That photo didn't come through. Try again.");
-        return;
-      }
-      setPhoto({ uri: sized.uri, base64: sized.base64 });
+      setPhoto(await prepareInvocationPhoto(shot.uri, "camera"));
     } catch (err) {
       console.warn("[CameraInvocation] Capture failed:", err);
       setError("That photo didn't come through. Try again.");
@@ -103,7 +84,7 @@ export function CameraInvocationSheet({
     // turn that prompts her all happen in the background — making the user watch a spinner while
     // that round-trips is the thing that made this feel slow. LiveScreen owns any error surfacing,
     // since by then this sheet is gone.
-    void onShowEura(photo.base64);
+    void onShowEura(photo);
     onClose();
   }, [photo, isSending, onShowEura, onClose]);
 
@@ -354,7 +335,7 @@ export function CameraInvocationSheet({
 
       {/* Last child, so it covers the viewfinder and every control on the sheet.
           Renders null once acknowledged. */}
-      <CameraDisclosure />
+      <PhotoDisclosure />
     </Animated.View>
   );
 }

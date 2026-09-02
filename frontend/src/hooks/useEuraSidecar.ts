@@ -140,6 +140,8 @@ interface UseEuraSidecarReturn {
   sendAddToCloset: (imageBytes: Uint8Array) => void;
   /** Report what only the phone knows: camera permission, and a declined look. */
   sendCameraFeedback: (feedback: CameraFeedback) => void;
+  /** Leave transient visual-processing mode after a library/history photo. */
+  settlePhotoContext: () => void;
   /**
    * Explicit camera invocation: hand Eura a photo she was invited to look at.
    * Sends the frame (0x03) and resolves once the backend acks that its camera read landed, so the
@@ -633,6 +635,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     [sendJSON],
   );
 
+  const settlePhotoContext = useCallback(() => {
+    sendJSON({ type: "photo_context_settled" });
+  }, [sendJSON]);
+
   const sendInvocationFrame = useCallback(
     (imageBytes: Uint8Array): Promise<InvocationAck> => {
       if (wsRef.current?.readyState !== WebSocket.OPEN) {
@@ -710,6 +716,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     sendVisualizeOutfit,
     sendAddToCloset,
     sendCameraFeedback,
+    settlePhotoContext,
     sendInvocationFrame,
   };
 }

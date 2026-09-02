@@ -88,7 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Not an onboarding flag, but it must move with them for the same reason: it
       // is device-scoped, so leaving it set would mean the next account on this
       // device is never shown what Eura keeps from a camera read.
-      PRIVACY_KEYS.CAMERA_DISCLOSURE_SEEN,
+      PRIVACY_KEYS.PHOTO_DISCLOSURE_SEEN,
     ]);
     setHasCompletedOnboardingState(false);
   }, []);

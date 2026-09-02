@@ -20,6 +20,7 @@ import {
   RotateCcw,
   MessageCircle,
   Camera as CameraIcon,
+  Images,
 } from "lucide-react-native";
 import Animated, {
   Easing,
@@ -45,6 +46,10 @@ import { useEuraSidecar, type CameraFeedback } from "../hooks/useEuraSidecar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
 import { CameraInvocationSheet } from "../components/live/CameraInvocationSheet";
+import { PhotoReviewSheet } from "../components/live/PhotoReviewSheet";
+import { SessionPhotoTray } from "../components/live/SessionPhotoTray";
+import { prepareInvocationPhoto, type InvocationPhoto } from "../components/live/invocationPhoto";
+import { shareSessionPhoto } from "../components/live/sessionPhotos";
 import { AtelierBackdrop, ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
@@ -185,6 +190,9 @@ export function LiveScreen() {
   // opened the camera themselves and thought better of it has declined nothing.
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [invitedByEura, setInvitedByEura] = useState(false);
+  const [libraryPhoto, setLibraryPhoto] = useState<InvocationPhoto | null>(null);
+  const [isPickingVoicePhoto, setIsPickingVoicePhoto] = useState(false);
+  const [sessionPhotos, setSessionPhotos] = useState<InvocationPhoto[]>([]);
   const photoSentRef = useRef(false);
   // Mirrors isCameraOpen for the invoke guard, which is memoised with no deps (it's an option to
   // useEuraSidecar, so it must be stable) and would otherwise read a stale `false` forever.
@@ -340,6 +348,7 @@ export function LiveScreen() {
     dismissReferenceCards,
     dismissShopProducts,
     sendInvocationFrame,
+    settlePhotoContext,
   } = useEuraSidecar(sidecarOptions);
 
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
@@ -388,18 +397,28 @@ export function LiveScreen() {
   // Runs in the BACKGROUND — the camera sheet closes the moment the user taps "Show Eura", so this
   // must never throw at a component that's already gone. It owns its own failure surfacing.
   const handleShowEuraPhoto = useCallback(
-    async (base64: string) => {
+    async (photo: InvocationPhoto, cameraSheetWasOpen = false) => {
       setIsShowingEura(true);
       photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
       try {
-        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const bytes = Uint8Array.from(atob(photo.base64), (c) => c.charCodeAt(0));
 
-        const ack = await sendInvocationFrame(bytes);
+        const ackPromise = sendInvocationFrame(bytes);
+        if (!cameraSheetWasOpen) {
+          // `0x03` deliberately enters the backend's transient Camera Mode before set_frame so
+          // speculative vision can start. A real camera sheet reports `open:false` as it closes;
+          // a library/history photo has no sheet, so settle that same mode without inventing a
+          // physical-camera "closed" event. Both messages use one WebSocket and therefore arrive
+          // frame-first, settle-second.
+          settlePhotoContext();
+        }
+        const ack = await ackPromise;
         if (ack === "superseded") return; // a newer photo owns the turn now
         if (ack === "not_connected") {
           Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
           return;
         }
+        setSessionPhotos((current) => shareSessionPhoto(current, photo));
 
         if (!sendUserInput(SHOW_EURA_PROMPT)) {
           Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
@@ -411,7 +430,7 @@ export function LiveScreen() {
         setIsShowingEura(false);
       }
     },
-    [sendInvocationFrame, sendUserInput],
+    [sendInvocationFrame, sendUserInput, settlePhotoContext],
   );
 
   // Derived state
@@ -552,6 +571,8 @@ export function LiveScreen() {
   useEffect(() => {
     if (wasSessionActiveRef.current && !isSessionActive) {
       setSessionArtifacts([]);
+      setSessionPhotos([]);
+      setLibraryPhoto(null);
       setActiveArtifactId(null);
       artifactSequenceRef.current = 0;
       lastArtifactSignatureRef.current = null;
@@ -875,6 +896,33 @@ export function LiveScreen() {
     sendCameraFeedback({ open: true });
   }, [sendCameraFeedback]);
 
+  const handleOpenVoiceLibrary = useCallback(async () => {
+    if (isPickingVoicePhoto || isShowingEura) return;
+    setIsPickingVoicePhoto(true);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 1,
+        selectionLimit: 1,
+      });
+      if (result.canceled) return;
+      const asset = result.assets?.[0];
+      if (!asset?.uri) {
+        Alert.alert("Couldn't use that photo", "Choose another photo and try again.");
+        return;
+      }
+      setLibraryPhoto(await prepareInvocationPhoto(asset.uri, "library"));
+    } catch (err) {
+      console.warn("[LiveScreen] Photo library failed:", err);
+      Alert.alert("Couldn't open Photos", "Check photo access in Settings and try again.", [
+        { text: "Not now", style: "cancel" },
+        { text: "Open Settings", onPress: () => Linking.openSettings() },
+      ]);
+    } finally {
+      setIsPickingVoicePhoto(false);
+    }
+  }, [isPickingVoicePhoto, isShowingEura]);
+
   // Closing the camera. If SHE asked to see and they closed it without showing her, that's the
   // silent no — she needs to hear it, or she'll cheerfully ask again two turns later.
   const handleCloseCamera = useCallback(() => {
@@ -946,16 +994,17 @@ export function LiveScreen() {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        base64: true,
-        quality: 0.8,
+        quality: 1,
+        selectionLimit: 1,
       });
       if (result.canceled) return;
       const asset = result.assets?.[0];
-      if (!asset?.base64) {
+      if (!asset?.uri) {
         setChatError("Selected image could not be processed. Try another photo.");
         return;
       }
-      setChatAttachment({ uri: asset.uri, base64: asset.base64 });
+      const prepared = await prepareInvocationPhoto(asset.uri, "library");
+      setChatAttachment({ uri: prepared.uri, base64: prepared.base64 });
     } catch {
       setChatError("Could not open photo library — check permissions");
     }
@@ -1405,7 +1454,11 @@ export function LiveScreen() {
                     // large empty area below this stage, so merely starting a
                     // call must not re-center the orb upward. Artifacts do use
                     // that lower space and retain the larger safety clearance.
-                    (isSessionActive && activeArtifact ? 88 : 28),
+                    (isSessionActive && activeArtifact
+                      ? sessionPhotos.length > 0
+                        ? 132
+                        : 88
+                      : 28),
                 }}
               >
                 <MiraOrb
@@ -1646,14 +1699,57 @@ export function LiveScreen() {
             {/* Mute and camera appear only after the orb has started a call. */}
             {interactionMode === "voice" && isSessionActive && !areBeatsActive && (
               <View className="absolute bottom-0 left-0 right-0 pb-8 pt-3 z-10">
+                <SessionPhotoTray
+                  photos={sessionPhotos}
+                  disabled={
+                    connectionStatus !== "connected" || !isSidecarConnected || isShowingEura
+                  }
+                  onReshare={(photo) => void handleShowEuraPhoto(photo, false)}
+                />
                 <View
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "center",
-                    gap: 36,
+                    gap: 24,
                   }}
                 >
+                  <TouchableOpacity
+                    onPress={handleOpenVoiceLibrary}
+                    disabled={
+                      connectionStatus !== "connected" ||
+                      !isSidecarConnected ||
+                      isShowingEura ||
+                      isPickingVoicePhoto
+                    }
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 24,
+                      backgroundColor: withAlpha(colors.foreground, 0.15),
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity:
+                        connectionStatus === "connected" &&
+                        isSidecarConnected &&
+                        !isShowingEura &&
+                        !isPickingVoicePhoto
+                          ? 1
+                          : 0.45,
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose a photo for Eura"
+                    accessibilityHint="Opens your photo library"
+                    accessibilityState={{
+                      disabled:
+                        connectionStatus !== "connected" ||
+                        !isSidecarConnected ||
+                        isShowingEura ||
+                        isPickingVoicePhoto,
+                    }}
+                  >
+                    <Images color={colors.foreground} size={22} />
+                  </TouchableOpacity>
                   <TouchableOpacity
                     onPress={toggleAudio}
                     style={{
@@ -1680,7 +1776,9 @@ export function LiveScreen() {
                       sockets are ready rather than accepting a photo with nowhere to go. */}
                   <TouchableOpacity
                     onPress={handleOpenCamera}
-                    disabled={connectionStatus !== "connected" || !isSidecarConnected}
+                    disabled={
+                      connectionStatus !== "connected" || !isSidecarConnected || isShowingEura
+                    }
                     style={{
                       width: 48,
                       height: 48,
@@ -1688,13 +1786,17 @@ export function LiveScreen() {
                       backgroundColor: withAlpha(colors.foreground, 0.15),
                       alignItems: "center",
                       justifyContent: "center",
-                      opacity: connectionStatus === "connected" && isSidecarConnected ? 1 : 0.45,
+                      opacity:
+                        connectionStatus === "connected" && isSidecarConnected && !isShowingEura
+                          ? 1
+                          : 0.45,
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Show Eura something"
                     accessibilityHint="Opens the camera so you can take a photo for Eura"
                     accessibilityState={{
-                      disabled: connectionStatus !== "connected" || !isSidecarConnected,
+                      disabled:
+                        connectionStatus !== "connected" || !isSidecarConnected || isShowingEura,
                     }}
                   >
                     <CameraIcon color={colors.foreground} size={22} />
@@ -1770,12 +1872,20 @@ export function LiveScreen() {
         {/* The camera — the only time it exists. On screen means on. */}
         {interactionMode === "voice" && isCameraOpen && (
           <CameraInvocationSheet
-            onShowEura={handleShowEuraPhoto}
+            onShowEura={(photo) => handleShowEuraPhoto(photo, true)}
             onClose={handleCloseCamera}
             invitedByEura={invitedByEura}
             agentState={agentState}
             isAudioEnabled={isAudioEnabled}
             onToggleAudio={toggleAudio}
+          />
+        )}
+        {interactionMode === "voice" && libraryPhoto && (
+          <PhotoReviewSheet
+            photo={libraryPhoto}
+            onShowEura={(photo) => handleShowEuraPhoto(photo, false)}
+            onChooseAnother={() => void handleOpenVoiceLibrary()}
+            onClose={() => setLibraryPhoto(null)}
           />
         )}
       </View>

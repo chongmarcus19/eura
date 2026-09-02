@@ -81,7 +81,8 @@ export const ONBOARDING_KEYS = {
  * told what Eura keeps from a photo.
  */
 export const PRIVACY_KEYS = {
-  // The one-time notice shown over the camera, before the first photo can be taken,
-  // explaining that garment cuttings and embeddings persist from a camera read.
-  CAMERA_DISCLOSURE_SEEN: "hasSeenCameraDisclosure",
+  // Keep the stored value stable: this began as a camera-only notice, but now covers every photo
+  // Eura is explicitly shown. Existing acknowledgements remain valid because the retained-data
+  // behaviour and disclosure copy did not change.
+  PHOTO_DISCLOSURE_SEEN: "hasSeenCameraDisclosure",
 } as const;

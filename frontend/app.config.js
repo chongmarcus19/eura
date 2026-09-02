@@ -142,7 +142,7 @@ export default {
           },
           {
             // Camera frames on explicit invocation, and photos attached to a
-            // chat turn (LiveScreen.tsx:519). Segmented crops persist server-side.
+            // text or voice turn. Segmented crops persist server-side.
             NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePhotosorVideos",
             NSPrivacyCollectedDataTypeLinked: true,
             NSPrivacyCollectedDataTypeTracking: false,

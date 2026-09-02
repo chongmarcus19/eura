@@ -303,6 +303,18 @@ async def handle_inbound(session: Session, message: dict) -> None:
             log_tag=session.session_id,
         )
 
+    elif msg_type == "photo_context_settled":
+        # A voice-library photo uses the same 0x03 frame path as a camera photo, including the
+        # brief Camera Mode needed to start speculative vision before the spoken turn. There is no
+        # physical camera sheet to report `open:false`, though, and fabricating that event corrupts
+        # the camera trail. Settle only the processing mode; the photo remains the current frame.
+        controller = (await _acquire_live_controller(session.user_id))[0] if session.user_id else None
+        if controller is not None:
+            try:
+                controller.set_camera(False)
+            except Exception:
+                logger.debug(f"[{session.session_id}] Could not settle library photo context", exc_info=True)
+
     else:
         logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
 

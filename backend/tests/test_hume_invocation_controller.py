@@ -161,6 +161,20 @@ def test_camera_feedback_without_a_user_is_a_noop(monkeypatch):
     assert hume_mod._controllers == {}
 
 
+def test_library_photo_settles_visual_mode_without_fabricating_camera_events(monkeypatch):
+    ctrl = _CamController()
+    ctrl.state.record_camera_event("shown")
+    events_before = list(ctrl.state.camera_events)
+    calls = []
+    ctrl.set_camera = lambda active: calls.append(active)
+    monkeypatch.setattr(hume_mod, "_controllers", {"u1": ctrl})
+
+    asyncio.run(handle_inbound(_RecordingSession(user_id="u1"), {"type": "photo_context_settled"}))
+
+    assert calls == [False]
+    assert ctrl.state.camera_events == events_before
+
+
 # ---------------------------------------------------------------------------
 # THE ROUTING TRAP. There are TWO Session objects per user and only ONE can talk to the phone:
 #   - the SIDECAR's, keyed by Hume's chatId -> has the websocket
