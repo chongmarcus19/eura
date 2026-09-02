@@ -55,10 +55,14 @@ _CONTENT_TYPE_FIELD = (
     "        //   grid of twelve listings is not an outfit no matter how many garments it shows.\n"
     "        //   ONE product page with ONE big hoodie photo is the same call as the grid: the\n"
     "        //   photo fills the screen, and the screen is still what you are looking at.\n"
-    "        // unreadable: there IS clothing but you genuinely cannot make it out -- too dark to\n"
-    "        //   resolve, too blurred, too cropped. DIM IS NOT UNREADABLE. If you can name the\n"
-    "        //   pieces at all, the frame is readable and you read it; saying otherwise refuses\n"
-    "        //   a real answer to someone standing in a badly-lit room, which is most rooms.\n"
+    "        // unreadable: there IS clothing and you genuinely cannot make ANY of it out -- no\n"
+    "        //   colour, no silhouette, nothing you could name out loud. THIS IS THE NARROWEST\n"
+    "        //   ANSWER HERE AND IT COSTS HIM THE TURN, so it is the last one you reach for.\n"
+    "        //   DIM IS NOT UNREADABLE AND BLURRED IS NOT UNREADABLE. If you can say 'a green\n"
+    "        //   top and white shorts' -- without the fabric, the fit or any detail -- the frame\n"
+    "        //   is READABLE. Read it, and set read_confidence to low. Refusing a photo he\n"
+    "        //   thinks is fine is worse than coaching from a rough read: he is standing in a\n"
+    "        //   badly-lit room, which is most rooms.\n"
 )
 
 
