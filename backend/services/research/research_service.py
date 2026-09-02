@@ -11,9 +11,11 @@ Cut: deep research (too vague to define/test)
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import time
 from enum import Enum
 
 import httpx
@@ -115,7 +117,83 @@ def _weather_to_outfit_context(weather: dict) -> str:
     return ". ".join(parts)
 
 
+# --- weather cache ----------------------------------------------------------
+#
+# Tomorrow.io was called live on EVERY get_weather, and until now that was
+# tolerable only because the one caller was session-init ambient context, which
+# fires at most twice an hour per session (AMBIENT_REFRESH_SEC). The live page's
+# weather glance changes that: it resolves on mount, on foreground, and on
+# location change, for every user on the app's main screen. Uncached, a single
+# user tapping between tabs can spend a day's quota.
+#
+# Keyed by the location STRING as passed — "40.69,-73.99" and "Brooklyn" are
+# different keys even when they name the same place, which is correct: they are
+# different queries and Tomorrow.io may answer them differently.
+#
+# WHY ERRORS ARE CACHED TOO, briefly. A missing API key or a 429 fails instantly,
+# so an uncached error path is an unthrottled retry loop — the failure mode that
+# turns a rate-limit blip into a sustained hammering. A short negative TTL makes
+# a broken key cost one call a minute instead of one per mount.
+WEATHER_CACHE_TTL_SEC = float(os.getenv("WEATHER_CACHE_TTL_SEC", "900"))  # 15 min
+WEATHER_ERROR_CACHE_TTL_SEC = 60.0
+
+# location -> (expires_at_monotonic, weather_dict)
+_weather_cache: dict[str, tuple[float, dict]] = {}
+# location -> in-flight task, so N concurrent misses make ONE upstream call.
+# Without this the cache is useless against exactly the burst it exists for: a
+# cold mount that fires the hook twice, or both transports resolving at once.
+_weather_inflight: dict[str, asyncio.Task] = {}
+
+
+def _weather_cached(location: str) -> dict | None:
+    """The live entry for `location`, or None when absent/expired."""
+    entry = _weather_cache.get(location)
+    if entry is None:
+        return None
+    expires_at, weather = entry
+    if time.monotonic() >= expires_at:
+        _weather_cache.pop(location, None)
+        return None
+    return weather
+
+
 async def get_weather(location: str) -> dict:
+    """Structured weather for outfit context, cached for WEATHER_CACHE_TTL_SEC.
+
+    Same contract as before — returns the weather dict, or {"error": ...}. Never
+    raises: callers treat weather as a silent enhancement, not a gate.
+    """
+    cached = _weather_cached(location)
+    if cached is not None:
+        return cached
+
+    # Join the in-flight call rather than starting a second one. `shield` is
+    # deliberate: ambient context runs this under asyncio.wait_for
+    # (AMBIENT_BUDGET_SEC = 1.5s), and without the shield the first caller's
+    # timeout would cancel the shared task out from under every other waiter.
+    existing = _weather_inflight.get(location)
+    if existing is not None:
+        return await asyncio.shield(existing)
+
+    task = asyncio.ensure_future(_fetch_weather(location))
+    _weather_inflight[location] = task
+    try:
+        weather = await asyncio.shield(task)
+    finally:
+        # Only clear the slot once the task is actually finished — a caller that
+        # timed out and walked away must not strand the entry, and must not
+        # remove a task still serving other waiters.
+        if task.done():
+            _weather_inflight.pop(location, None)
+        else:
+            task.add_done_callback(lambda _t, loc=location: _weather_inflight.pop(loc, None))
+
+    ttl = WEATHER_ERROR_CACHE_TTL_SEC if weather.get("error") else WEATHER_CACHE_TTL_SEC
+    _weather_cache[location] = (time.monotonic() + ttl, weather)
+    return weather
+
+
+async def _fetch_weather(location: str) -> dict:
     """
     Tomorrow.io — structured weather data for outfit context.
     Feeds into generation engine and coaching prompt.

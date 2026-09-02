@@ -19,6 +19,8 @@ from pydantic import BaseModel
 from api.auth import get_current_user, rate_limiter
 from api.models import UserModel
 from api.schemas import ApiResponse
+from services.agent.agent_tools import get_current_season
+from services.research.research_service import get_weather
 from services.weather import city_index
 
 logger = logging.getLogger(__name__)
@@ -268,3 +270,111 @@ async def search_weather_locations(q: str = "", current_user: dict = Depends(get
         # An empty list is a better failure than a 500 here: the sheet shows "no
         # matches" and the user can try another spelling.
         return {"success": True, "data": {"results": []}, "error": None}
+
+
+# --- weather glance ---------------------------------------------------------
+#
+# The one place weather crosses the wire to the app. Everywhere else it is
+# resolved server-side and handed straight to the coaching prompt
+# (controller/ambient_context.py) — Eura uses it, she does not report it.
+#
+# This exists for the ambient weather glance on the live screen: a single icon in the
+# top-left saying what it is like outside, which is the smallest possible way to
+# show that Eura already knows. It is READ-ONLY and derives nothing new — the
+# location is the one the user already picked, and the weather is the same
+# Tomorrow.io call the coaching path makes, sharing its cache.
+#
+# ALWAYS 200 with a body, never an error status. The chip is decoration on a
+# voice screen; a failed weather lookup must degrade to "show the season" or
+# "show nothing", never to a red state or a retry storm. `season` is therefore
+# always present — it is a pure month+hemisphere function with no upstream — and
+# the weather fields are the ones that may be null.
+
+
+@router.get("/weather", response_model=ApiResponse)
+async def get_current_weather(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Current conditions for the user's stored location, plus the calendar season."""
+    user_id = current_user["user_id"]
+
+    # Generous: the client caches and refreshes on foreground, so a normal user
+    # spends a handful of calls an hour. The limit is here to stop a broken build
+    # looping, not to ration ordinary use. Tomorrow.io itself is protected by the
+    # service-level cache, so a burst that passes this costs nothing upstream.
+    is_limited, _remaining, reset_time = rate_limiter.is_rate_limited(
+        f"weather_glance:{user_id}", limit=60, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many weather requests",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    stored: dict[str, Any] = {}
+    try:
+        stored = user_model.get_weather_location_display(user_id) or {}
+    except Exception as e:
+        # A DB hiccup costs the weather, not the response: season still resolves.
+        logger.warning(f"[{user_id}] weather glance location lookup failed (non-fatal): {e}")
+
+    location = stored.get("location")
+
+    payload: dict[str, Any] = {
+        "hasLocation": bool(location),
+        "label": stored.get("label"),
+        "weatherCode": None,
+        "description": None,
+        "temperatureF": None,
+        "feelsLikeF": None,
+        # Filled in below once the hemisphere is known.
+        "season": None,
+    }
+
+    payload["season"] = get_current_season(_hemisphere_for(location)).get("season")
+
+    if not location:
+        return {"success": True, "data": payload, "error": None}
+
+    try:
+        weather = await get_weather(location)
+    except Exception as e:
+        # get_weather returns {"error": ...} rather than raising, so this is the
+        # belt to that braces. Either way the client falls back to the season.
+        logger.warning(f"[{user_id}] weather glance lookup failed (non-fatal): {e}")
+        return {"success": True, "data": payload, "error": None}
+
+    if weather.get("error"):
+        logger.info(f"[{user_id}] weather glance unavailable: {weather['error']}")
+        return {"success": True, "data": payload, "error": None}
+
+    temp = weather.get("temperature_f")
+    feels = weather.get("feels_like_f")
+    payload.update(
+        {
+            "weatherCode": weather.get("weather_code"),
+            "description": weather.get("description"),
+            "temperatureF": round(temp) if temp is not None else None,
+            "feelsLikeF": round(feels) if feels is not None else None,
+        }
+    )
+    return {"success": True, "data": payload, "error": None}
+
+
+def _hemisphere_for(location: str | None) -> str:
+    """Southern when the stored location is a "lat,lon" south of the equator.
+
+    Fixes the `# TODO: derive from location` in services/agent/proactive_context.py
+    for this one surface. It matters more than it looks: with the hemisphere
+    hardcoded north, the whole southern hemisphere sees a snowflake in January,
+    which is the single most obviously-wrong thing this chip could do.
+
+    Anything that is not a coordinate pair (rows written before the city picker
+    hold a typed city name) falls back to northern, which is where the users are.
+    """
+    if not location:
+        return "northern"
+    try:
+        lat_str, _lon_str = location.split(",", 1)
+        return "southern" if float(lat_str) < 0 else "northern"
+    except (ValueError, AttributeError):
+        return "northern"

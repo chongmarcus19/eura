@@ -50,6 +50,7 @@ import { PhotoReviewSheet } from "../components/live/PhotoReviewSheet";
 import { SessionPhotoTray } from "../components/live/SessionPhotoTray";
 import { prepareInvocationPhoto, type InvocationPhoto } from "../components/live/invocationPhoto";
 import { shareSessionPhoto } from "../components/live/sessionPhotos";
+import { WeatherGlance } from "../components/live/WeatherGlance";
 import { AtelierBackdrop, ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
@@ -1201,6 +1202,11 @@ export function LiveScreen() {
             }}
           >
             {interactionMode === "voice" && <AtelierBackdrop />}
+
+            {/* Ambient weather — one emoji + temperature (top left).
+                Same gate as the mode toggle opposite it: onboarding is full-bleed
+                and owns the whole screen, so nothing floats over it. */}
+            {!isOnboardingExperienceActive && <WeatherGlance />}
 
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
             {!isOnboardingExperienceActive && (

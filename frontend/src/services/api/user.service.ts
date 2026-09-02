@@ -84,3 +84,36 @@ export async function updateWeatherLocation(
 ): Promise<WeatherLocation> {
   return http.put<WeatherLocation>("/profile/weather-location", { location, label });
 }
+
+// --- weather glance ---------------------------------------------------------
+//
+// The ONLY place weather reaches the app. Everywhere else Eura resolves it
+// server-side and coaches with it silently (backend/controller/ambient_context.py);
+// this endpoint exists purely so the live screen can show a glyph saying she
+// already knows.
+//
+// The route never fails loudly: it answers 200 with nulls when the user has no
+// location, when Tomorrow.io is unavailable, or when the key is unset. `season`
+// is the one field that is always populated — it is a pure month + hemisphere
+// function with nothing upstream of it — which is what makes the chip degrade to
+// a seasonal glyph instead of disappearing.
+
+export interface WeatherGlance {
+  /** False when the user never picked a city. Weather fields are null then. */
+  hasLocation: boolean;
+  /** The city label, e.g. "Brooklyn, New York, United States". */
+  label: string | null;
+  /** Tomorrow.io weather code — see components/live/weatherIcon.ts. */
+  weatherCode: number | null;
+  description: string | null;
+  temperatureF: number | null;
+  /** What Eura coaches on. The chip shows temperatureF; see weatherIcon.ts. */
+  feelsLikeF: number | null;
+  /** "late_summer", "winter", … Always present. */
+  season: string | null;
+}
+
+/** Current conditions for the user's stored city, plus the calendar season. */
+export async function getWeatherGlance(): Promise<WeatherGlance> {
+  return http.get<WeatherGlance>("/profile/weather");
+}

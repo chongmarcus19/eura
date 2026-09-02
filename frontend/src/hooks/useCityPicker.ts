@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as userService from "../services/api/user.service";
+import { invalidateWeatherGlance } from "./useWeatherGlance";
 import type { CitySearchResult } from "../services/api/user.service";
 
 /** Long enough that a keystroke burst is one request, short enough to feel live. */
@@ -106,6 +107,10 @@ export function useCityPicker({ loadExisting = false, onSaved }: Options = {}) {
     try {
       const saved = await userService.updateWeatherLocation(city.query, city.label);
       setLabel(saved.label);
+      // The live screen's weather chip caches on a 15-minute TTL. Without this
+      // it would keep showing the OLD city's weather until the timer expired,
+      // which reads as the setting not having worked.
+      void invalidateWeatherGlance();
       onSavedRef.current?.(saved.label);
       return true;
     } catch (err: any) {
@@ -122,6 +127,9 @@ export function useCityPicker({ loadExisting = false, onSaved }: Options = {}) {
     try {
       await userService.updateWeatherLocation(null, null);
       setLabel(null);
+      // Same reason as in `choose` — clearing must drop the chip back to the
+      // seasonal fallback now, not in fifteen minutes.
+      void invalidateWeatherGlance();
       onSavedRef.current?.(null);
       return true;
     } catch (err: any) {
