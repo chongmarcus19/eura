@@ -877,6 +877,55 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: V3-REOPENED — SHE STACKS EVALUATIVE ADJECTIVES AND NAMES NOTHING.
+#:
+#: FROM MARCUS'S TASTE-PROTOCOL NOTES, four of them, and the reason this is reopened rather than
+#: new:
+#:   "Maybe instead of just clean sharp confident, eura can be more descriptive of what she likes.
+#:    clean sharp confident are just very generic and eura doesn't come off as observant"
+#:   "She loves saying 'sharp'. Again, more descriptive reason of why she likes it would make her
+#:    response better and give her the perception of being more tasteful"
+#:   "right read but little substance in her response. It needs substance but still concise"
+#:
+#: V3 WAS CLOSED LAST ROUND, ON AN INSTRUMENT. `formulae` counts named FORMULAS -- "the whole fit",
+#: "doing everything" -- and by that measure the item closed. The founder's read disagrees, and the
+#: score says why he can: EVERY ONE of these is a `partial` on a frame she READ CORRECTLY. She
+#: identified the right garment and then described it with adjectives. A gate that counts false
+#: statements will never see that, and neither will a gate that counts seven specific phrases.
+#:
+#: SO THIS COUNTS THE SHAPE, NOT THE PHRASE. Two or more evaluative adjectives in a turn that names
+#: no mechanism. "Clean, sharp, confident" is three assertions and zero observations.
+#:
+#: REUSES `_PRAISE_MECHANISM_RE` -- one definition of what counts as saying WHY, shared with V3.
+#: A second copy would drift, and this module has paid for that twice.
+#:
+#: THE ADJECTIVES ARE THE ONES SHE ACTUALLY OVERUSES, counted rather than imagined: `clean` in
+#: 11.5% of 2,643 archived turns, `solid` 5.6%, `sharp` 2.9%. The stack fires on 3.4%.
+_EVALUATIVE_ADJECTIVES: tuple[str, ...] = (
+    "sharp", "clean", "solid", "confident", "considered", "deliberate",
+    "easy", "crisp", "strong", "polished", "put-together", "intentional",
+)
+_EVALUATIVE_ADJ_RE = re.compile(r"\b(?:" + "|".join(_EVALUATIVE_ADJECTIVES) + r")\b", re.I)
+
+
+def evaluative_stack(spoken: str) -> list[str]:
+    """The evaluative adjectives in a turn that names no mechanism. Never raises.
+
+    Returns [] when only one is used -- a single "clean" is ordinary speech, and flagging it would
+    push her toward not having opinions, which is the opposite of the fix. Two or more with nothing
+    underneath them is the shape Marcus flagged.
+    """
+    try:
+        if not spoken:
+            return []
+        found = sorted({m.group(0).lower() for m in _EVALUATIVE_ADJ_RE.finditer(spoken)})
+        if len(found) < 2:
+            return []
+        return [] if _PRAISE_MECHANISM_RE.search(spoken) else found
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
 #: C1 — SHE FLIPS TO YES ON A QUESTION THAT CAME BACK UNANSWERED.
 #:
 #: `shop_cam_worth_it`, workwear. She asks exactly the right thing:
@@ -2130,6 +2179,11 @@ class CoachScorecard:
     # REPORTED, NOT GATED: zero local base rate, and the two archived worth-it runs answer
     # CONDITIONALLY, which is correct and must never be flagged.
     unanswered_buy_verdict: Any = None
+    # V3-REOPENED — two or more evaluative adjectives with no mechanism named. V3 closed last round
+    # on `formulae`, which counts named phrases; Marcus's read disagrees and every instance is a
+    # `partial` on a frame she got right. REPORTED, NOT GATED -- it is a taste judgment with a real
+    # local base rate, not a truth error.
+    evaluative_stack: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2876,6 +2930,7 @@ class CoachScorecard:
             "blind_floor_endorsement": self.blind_floor_endorsement,
             "self_contradicting_garments": self.self_contradicting_garments,
             "unanswered_buy_verdict": self.unanswered_buy_verdict,
+            "evaluative_stack": self.evaluative_stack,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3339,6 +3394,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _ev = self.evaluative_stack or {}
+        if _ev.get("turns"):
+            lines.append(
+                f"  evaluative stack   {_ev.get('turns', 0)}/{_ev.get('spoken_turns', 0)} turn(s) stacked 2+ "
+                f"evaluative adjectives and named no mechanism"
+            )
+            for _row in (_ev.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('adjectives')}: {_row.get('line', '')[:70]}")
         _ub = self.unanswered_buy_verdict or {}
         if _ub.get("turns"):
             lines.append(
@@ -3974,6 +4037,22 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # V3-REOPENED — evaluative adjectives with nothing underneath them.
+    try:
+        _es: list[dict[str, Any]] = []
+        _spoken_es = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _spoken_es += 1
+            _adjs = evaluative_stack(_line)
+            if _adjs:
+                _es.append({"n": getattr(_t, "n", None), "adjectives": _adjs, "line": _line[:140]})
+        card.evaluative_stack = {"turns": len(_es), "spoken_turns": _spoken_es, "detail": _es}
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"evaluative_stack unmeasured: {type(_e).__name__}: {_e}")
 
     # C1 — flipping to yes on an unanswered question. Denominator is the qualifying questions she
     # asked: a run where she never asks one cannot commit it, and counting those would report a

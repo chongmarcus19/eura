@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "evaluative_stack": (
+        (PHOTO, TEXT),
+        "V3-REOPENED -- two or more evaluative adjectives with no mechanism named. V3 closed last "
+        "round on `formulae`, which counts named phrases; the founder's read disagrees and every "
+        "instance is a `partial` on a frame she got right. TEXT as well as PHOTO -- praise needs "
+        "no frame. Real local base rate, 3.4%, so a zero here means the writer stopped.",
+    ),
     "unanswered_buy_verdict": (
         (PHOTO, TEXT),
         "C1 -- an unconditional buy verdict after her own qualifying question came back "
@@ -225,6 +232,7 @@ CONTENT: dict[str, tuple[str, str]] = {
     # population that was never at risk of the error.
     "accessory_already_worn": (PHOTO, "turns_at_risk"),
     "self_contradicting_garments": (TEXT, "spoken_turns"),
+    "evaluative_stack": (TEXT, "spoken_turns"),
     # `blind_floor_endorsement` IS DELIBERATELY NOT HERE. Its denominator is endorsement turns ON A
     # FLOOR OCCASION, and neither fixture is on one -- so zero is the correct answer rather than a
     # broken writer. Forcing it non-null is what this file's own header warns against: it "pushes
@@ -496,6 +504,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "evaluative_stack": (
+            {"turns": 2, "spoken_turns": 9,
+             "detail": [{"n": 1, "adjectives": ["clean", "sharp"], "line": "Clean, sharp."}]},
+            "2/9",
+        ),
         "unanswered_buy_verdict": (
             {"turns": 1, "questions_asked": 2,
              "detail": [{"asked_turn": 2, "verdict_turn": 4, "line": "Grey tee, get it."}]},
