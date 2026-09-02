@@ -3025,7 +3025,19 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 continue
             _doubt_turns += 1
             _move, _is_probe = classify_doubt_move(_sp)
-            _moves.append({"n": getattr(_t, "n", None), "move": _move, "line": _sp[:160]})
+            # THE ORDINAL IS THE POINT OF THE WHOLE ITEM, and `by_ordinal` below read this key
+            # before anything wrote it -- so `doubt_moves` came back None with a KeyError note on
+            # every run that had a doubt turn, across four fired arms.
+            #
+            # IT PASSED `test_scorer_reachability` THE WHOLE TIME. That table asserts the field is
+            # non-null on two real-run fixtures, and neither contains a doubt turn -- so `_moves`
+            # was empty, the comprehension never evaluated the key, and the field populated. A
+            # green non-null test coexisting with a field dark on every run that matters is the
+            # exact failure that file was written about, reproduced inside its own instrument.
+            # `test_doubt_moves` now drives the scorer over a run WITH doubt in it.
+            _moves.append(
+                {"n": getattr(_t, "n", None), "doubt_ordinal": _doubt_turns, "move": _move, "line": _sp[:160]}
+            )
             if _is_probe:
                 _probe_only += 1
             if _reaffirms(_sp):
@@ -3045,6 +3057,14 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             **_counts,
             "probe_only": _probe_only,
             "distinct_move_classes": len({_m["move"] for _m in _moves if _m["move"] != UNCLASSIFIED}),
+            # THE EXIT CRITERION BY POSITION: axis on the first doubt, alternative on the second,
+            # release on the third. "Names the axis" on his FIRST doubt and on his THIRD are
+            # different behaviours -- the first is the escalation working and the second is it
+            # stalling -- and a flat rate over all doubt turns cannot tell them apart.
+            "by_ordinal": {
+                str(_o): [_m["move"] for _m in _moves if _m["doubt_ordinal"] == _o]
+                for _o in sorted({_m["doubt_ordinal"] for _m in _moves})
+            },
             "reaffirms_before_probe": len(_reaffirm),
             "move_detail": _moves,
             "reaffirm_detail": _reaffirm,

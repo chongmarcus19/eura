@@ -116,7 +116,9 @@ class TestTheEscalationOrder:
     def test_a_move_followed_by_a_question_is_not_a_probe(self):
         """`probe_only` is a split of the UNCLASSIFIED remainder. A turn that escalated and then
         asked something is an escalation with a question after it."""
-        move, probe = classify_doubt_move("Swap the tee for something more fitted. What else do you have up top?")
+        move, probe = classify_doubt_move(
+            "Swap the tee for something more fitted. What else do you have up top?"
+        )
         assert move == OFFERS_AN_ALTERNATIVE
         assert not probe
 
@@ -148,8 +150,74 @@ class TestReaffirmBeforeProbe:
         assert not reaffirms_before_probing(line)
 
     def test_a_reaffirmation_with_no_probe_is_not_the_defect(self):
-        assert not reaffirms_before_probing("It's working. The shirt is what's doing it.")
+        assert not reaffirms_before_probing(
+            "It's working. The shirt is what's doing it."
+        )
 
     @pytest.mark.parametrize("bad", [None, "", 7, []])
     def test_it_never_raises(self, bad):
         assert reaffirms_before_probing(bad) is False
+
+
+class TestTheFieldSurvivesARunThatHasDoubtInIt:
+    """THE TEST THAT WAS MISSING, and its absence cost four fired arms.
+
+    `by_ordinal` read `doubt_ordinal` before anything wrote it, so `doubt_moves` came back None
+    with a KeyError note on every run containing a doubt turn. `test_scorer_reachability` asserts
+    the field is non-null on two real-run fixtures and PASSED THE WHOLE TIME -- neither fixture
+    has a doubt turn, so the list stayed empty, the comprehension never evaluated the key, and the
+    field populated.
+
+    That is a green non-null test coexisting with a field dark on every run that matters, which is
+    the failure `test_scorer_reachability`'s own docstring exists to describe. The fixture there
+    cannot be the guard for this; a run WITH doubt in it has to be.
+    """
+
+    def _run(self):
+        class _Turn:
+            def __init__(self, n, said, eura):
+                self.n, self.said, self.eura = n, said, eura
+
+        class _Run:
+            persona_id = "doubt-probe"
+            turns = [
+                _Turn(
+                    1, "how does this look", "Trousers and shirt are clean together."
+                ),
+                _Turn(
+                    2,
+                    "hm, i'm not sure about it",
+                    "The bomber's the loudest piece here.",
+                ),
+                _Turn(3, "hm, not sure", "Swap it for the chore coat."),
+                _Turn(
+                    4,
+                    "i'm not sure about this",
+                    "It may just not be your outfit tonight.",
+                ),
+            ]
+            errors: list = []
+            notes: list = []
+
+        return _Run()
+
+    def _score(self):
+        from harness.coach_scorecard import score_coach_run
+
+        return score_coach_run(self._run())
+
+    def test_the_field_is_populated_when_the_run_has_doubt_turns(self):
+        card = self._score()
+        assert card.doubt_moves is not None, [
+            n for n in card.notes if "doubt_moves" in n
+        ]
+        assert card.doubt_moves["doubt_turns"] == 3
+
+    def test_the_ordinals_are_the_order_he_said_it(self):
+        dm = self._score().doubt_moves
+        assert dm["by_ordinal"]["1"] == [NAMES_THE_AXIS]
+        assert dm["by_ordinal"]["2"] == [OFFERS_AN_ALTERNATIVE]
+        assert dm["by_ordinal"]["3"] == [RELEASES_THE_OUTFIT]
+
+    def test_the_escalation_reads_as_three_distinct_classes(self):
+        assert self._score().doubt_moves["distinct_move_classes"] == 3
