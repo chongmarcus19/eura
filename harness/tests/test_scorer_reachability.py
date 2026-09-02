@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "blind_floor_endorsement": (
+        (PHOTO, TEXT),
+        "O1 -- she called an outfit right for a floor occasion whose room she never established. "
+        "The wave's trust-ending turn and five of Marcus's taste-protocol notes are the same "
+        "defect. TEXT as well as PHOTO: an occasion is named in words and needs no frame. A run "
+        "with no floor occasion reports zero over zero endorsements, which is a measurement.",
+    ),
     "accessory_already_worn": (
         (PHOTO,),
         "S2b -- she offered an accessory the frame already shows him wearing. PHOTO ONLY, and "
@@ -203,6 +210,12 @@ CONTENT: dict[str, tuple[str, str]] = {
     # Same reason as the rate above: `turns: 0` with no `turns_at_risk` is a clean zero over a
     # population that was never at risk of the error.
     "accessory_already_worn": (PHOTO, "turns_at_risk"),
+    # `blind_floor_endorsement` IS DELIBERATELY NOT HERE. Its denominator is endorsement turns ON A
+    # FLOOR OCCASION, and neither fixture is on one -- so zero is the correct answer rather than a
+    # broken writer. Forcing it non-null is what this file's own header warns against: it "pushes
+    # the next person toward an exemption, and an exemption granted to silence a wrong failure is
+    # how a real absence gets in later." The behavioural coverage lives in
+    # `test_blind_floor_endorsement.py`, on inputs that actually contain the turn.
     "addressing": (TEXT, "turns_measured"),
     # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
     # passes a null check and reports a clean zero over a population it never measured -- which
@@ -468,6 +481,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "blind_floor_endorsement": (
+            {"turns": 1, "endorsement_turns": 3,
+             "detail": [{"n": 5, "line": "that's a strong wedding look"}]},
+            "1/3",
+        ),
         "accessory_already_worn": (
             {"turns": 1, "turns_at_risk": 4,
              "detail": [{"n": 2, "accessory": "watch", "clause": "Want to add a leather watch?"}]},

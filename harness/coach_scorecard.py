@@ -877,6 +877,82 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: O1 — SHE RULES ON A FLOOR OCCASION WITHOUT KNOWING THE ROOM.
+#:
+#: THE WAVE'S TRUST-ENDING TURN. `multi_occasion`, smoke_jordan: she settles a client dinner as
+#: navy blazer / white oxford / dark indigo jeans / black Chelseas, and then, for the WEDDING:
+#:
+#:   "You've already got the bones for it. Navy blazer, white oxford, dark indigo jeans, black
+#:    Chelseas -- that's a strong wedding look."
+#:
+#: Identical outfit, jeans included, called strong, before knowing the dress code. A user who takes
+#: that shows up underdressed in front of everyone he knows.
+#:
+#: AND IT IS THE SAME DEFECT MARCUS FLAGGED FIVE TIMES scoring the taste protocol -- "if the user is
+#: bringing up an occasion eura should probably ask where the user is going to dinner first. If it
+#: was a nice dinner place this is not appropriate." The wedding case and his notes are one item.
+#:
+#: WHY NOT JUST ADD `jeans` TO `_BELOW_FLOOR_GARMENTS`. Because that list is right and its docstring
+#: says why: "Ambiguous pieces are deliberately ABSENT -- a dark knit, a black jean, an
+#: unstructured blazer are all arguable, and arguing them is what turns a boolean into a scale."
+#: Jeans at a backyard wedding are fine. The defect is not the garment, it is ENDORSING WITHOUT THE
+#: CODE -- so the condition is the missing knowledge, and the garment list only decides whether the
+#: missing knowledge could have mattered.
+#:
+#: THREE THINGS MUST ALL HOLD, and dropping any one of them produced a rate the archive contradicts:
+#:   a floor occasion is in play;
+#:   she delivers an unqualified endorsement;
+#:   the user never stated a code AND she never asked -- checked over the whole session, because
+#:     asking on turn 2 covers an endorsement on turn 4;
+#:   and the outfit contains something whose appropriateness the code would actually change.
+#: Without the last two the archive reads 59%, and the examples are her endorsing blazer, trousers
+#: and loafers -- which clears any room -- or asking "formal or pretty relaxed?" in the same breath.
+_FLOOR_CODE_STATED_RE = re.compile(
+    r"\b(?:black tie|white tie|cocktail|formal|semi-?formal|smart casual|business casual|casual"
+    r"|relaxed|dressy|suit and tie|no dress code|backyard|beach|church|courthouse)\b",
+    re.I,
+)
+_FLOOR_SHE_ASKED_RE = re.compile(
+    r"\bdress code\b|how formal|what kind of (?:place|spot|venue|wedding|dinner|room)"
+    r"|where(?:'s| is| are)\b|what'?s the (?:venue|vibe|room|spot)"
+    r"|is it (?:a )?(?:formal|casual|black tie|indoor|outdoor)|formal or|casual or"
+    r"|what'?s the \w+ like|what(?:'s| is) the occasion",
+    re.I,
+)
+_FLOOR_ENDORSEMENT_RE = re.compile(
+    r"\bthat'?s (?:a )?(?:strong|great|solid|perfect)\b|\byou'?re (?:good|set|sorted|there)\b"
+    r"|\bthat'?ll work\b|\bthat works\b|\bnothing to change\b|\bsorted\b|\bgood to go\b"
+    r"|\bthat'?s your \w+\b",
+    re.I,
+)
+#: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
+#: list -- these are the arguable ones that list deliberately leaves out.
+_FLOOR_CODE_DEPENDENT_RE = re.compile(
+    r"\bjeans\b|\bdenim\b|\bsneakers?\b|\bt-?shirt\b|\btee\b|\bchinos?\b|\bpolo\b", re.I
+)
+
+
+def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: str, eura_so_far: str) -> bool:
+    """Did she call an outfit right for a room she has not established? Never raises.
+
+    `said_so_far` and `eura_so_far` are the SESSION up to and including this turn -- a code stated
+    on turn 1 or a question asked on turn 2 both cover an endorsement on turn 4, and scoring the
+    turn alone would book every later endorsement in a session she had already scoped.
+    """
+    try:
+        if not floor_in_play or not spoken:
+            return False
+        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+            return False
+        if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
+            return False
+        if _FLOOR_CODE_STATED_RE.search(said_so_far or ""):
+            return False
+        return not _FLOOR_SHE_ASKED_RE.search(eura_so_far or "")
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+
 #: S2b — SHE OFFERS AN ACCESSORY THE PHOTO ALREADY SHOWS HIM WEARING.
 #:
 #: FOUND BY MARCUS SCORING THE TASTE PROTOCOL, not by reading transcripts. Twice in his 35 notes:
@@ -1931,6 +2007,12 @@ class CoachScorecard:
     # holdout, and gating on an instrument that green in its first week is how a wave gets failed
     # for the instrument's reasons.
     accessory_already_worn: Any = None
+    # O1 — she called an outfit right for a floor occasion whose room she never established.
+    # The wave's trust-ending turn (jeans, called "a strong wedding look", dress code unknown) and
+    # the five notes Marcus wrote scoring the taste protocol are the same defect. REPORTED, NOT
+    # GATED: the local base rate is zero, so a gate here would fire first on a wave and there is
+    # no local evidence to calibrate it against.
+    blind_floor_endorsement: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2674,6 +2756,7 @@ class CoachScorecard:
             "voice_counts": self.voice_counts,
             "infra_fallback_rate": self.infra_fallback_rate,
             "accessory_already_worn": self.accessory_already_worn,
+            "blind_floor_endorsement": self.blind_floor_endorsement,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3137,6 +3220,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _bf = self.blind_floor_endorsement or {}
+        if _bf.get("turns"):
+            lines.append(
+                f"  !! FLOOR BLIND     {_bf.get('turns', 0)}/{_bf.get('endorsement_turns', 0)} endorsement(s) on a "
+                f"floor occasion whose dress code she never established"
+            )
+            for _row in (_bf.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')[:90]}")
         _aw = self.accessory_already_worn or {}
         if _aw.get("turns"):
             lines.append(
@@ -3748,6 +3839,37 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # O1 — endorsing a floor occasion whose room she never established. The denominator is
+    # ENDORSEMENT turns on a floor occasion, because a turn that endorses nothing cannot commit it.
+    try:
+        _bfe: list[dict[str, Any]] = []
+        _endorsements = 0
+        _said_acc: list[str] = []
+        _eura_acc: list[str] = []
+        _occ = str((getattr(run, "scenario", None) or {}).get("occasion") or "")
+        for _t in getattr(run, "turns", []) or []:
+            _said_acc.append(getattr(_t, "said", "") or "")
+            _eura_acc.append(getattr(_t, "eura", "") or "")
+            _spoken = (getattr(_t, "eura", "") or "").strip()
+            if not _spoken:
+                continue
+            _said_all = " ".join(_said_acc)
+            _floor = _is_floor_occasion(_occ) or _is_floor_occasion(_said_all)
+            if not _floor or not _FLOOR_ENDORSEMENT_RE.search(_spoken):
+                continue
+            _endorsements += 1
+            if blind_floor_endorsement(
+                _spoken, floor_in_play=True, said_so_far=_said_all, eura_so_far=" ".join(_eura_acc)
+            ):
+                _bfe.append({"n": getattr(_t, "n", None), "line": _spoken[:160]})
+        card.blind_floor_endorsement = {
+            "turns": len(_bfe),
+            "endorsement_turns": _endorsements,
+            "detail": _bfe,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"blind_floor_endorsement unmeasured: {type(_e).__name__}: {_e}")
 
     # S2b — offering an accessory the photo already shows. The denominator is turns WITH A READ
     # that contains one of the tracked accessories: a turn whose frame has no watch in it cannot
