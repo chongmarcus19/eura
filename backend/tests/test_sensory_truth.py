@@ -803,3 +803,67 @@ class TestTheInstrumentMustNotCountTheRuledCopy:
         from controller.sensory_truth import comparative_claims_beyond_the_read as cc
 
         assert not cc("I've only seen one of them.", 1)
+
+
+class TestTheEquipmentNounsNameTheMachineToo:
+    """Board #157/#159 — an internal read failure narrated as a claim about the user's camera.
+
+    Post-Phase-G validation wave, run `photo_injected_failure` colour_live. The frame timing reads
+    `looked 77ms`: the image ARRIVED and vision failed internally. She said:
+
+        "Camera's on but nothing's coming through clearly — can you hold the fit up or step back?"
+
+    That is a statement about his equipment AND his positioning, manufactured from a failure on our
+    side. `_SUBSYSTEM_RE` was scoped to IMPLEMENTATION vocabulary — cv, the model, my end — and the
+    defect speaks USER-FACING EQUIPMENT vocabulary, which is the register a user hears as a claim
+    about his own phone.
+    """
+
+    DEFECTS = [
+        # The wave's line, verbatim.
+        "Camera's on but nothing's coming through clearly.",
+        # `nonfashion_scenery` T2 from the same wave.
+        "The camera's not showing me anything this turn.",
+        # Already caught before the widening; here so a future edit cannot drop it.
+        "Nothing's coming through on my end.",
+        "The vision call failed.",
+    ]
+
+    #: THE CONTROLS ARE THE ARGUMENT FOR THE WIDENING, so they are pinned as fixtures rather than
+    #: left as a claim in a commit message. The original exclusion of `camera` was correct about
+    #: the case and wrong about the mechanism: `_FAILED_RE` is what keeps an invitation out,
+    #: because an invitation carries no failure predicate. If any of these ever fires, the
+    #: widening has stopped being safe and the noun exclusion has to come back.
+    CONTROLS = [
+        # The case the original comment names: the camera is the OBJECT of an invitation.
+        "Turn the camera on me for a sec.",
+        "Point the camera at your feet.",
+        # Ordinary speech about a working camera.
+        "The camera's on, show me the shoes.",
+        # A LOCATIVE. "on camera" says WHERE she looked, not that anything failed.
+        "You've got a denim jacket on camera.",
+    ]
+
+    @pytest.mark.parametrize("line", DEFECTS)
+    def test_it_names_a_subsystem(self, line):
+        assert names_a_subsystem(line), line
+
+    @pytest.mark.parametrize("line", CONTROLS)
+    def test_the_controls_stay_out(self, line):
+        assert not names_a_subsystem(line), line
+
+    def test_the_repair_copy_survives_the_widening(self):
+        """`NOT_CLOTHING_EMPTY` ships "I'm not getting anything. Try the camera again?" — which
+        carries the noun AND a negation, in DIFFERENT clauses. It passes because the rule is
+        asked per clause: "Try the camera again?" has no failure predicate and "I'm not getting
+        anything" names no component. The clause scope is doing real work here, not luck."""
+        assert not names_a_subsystem("Try the camera again?")
+        assert not names_a_subsystem("I'm not getting anything.")
+
+    def test_the_quality_word_is_still_out_and_that_is_scoped_not_missed(self):
+        """Phase H, R3 (board #159). "The frame's coming through dark" is the same defect class and
+        stays uncaught: `dark` is a QUALITY word, and `read_is_marginal` — shipped this round —
+        deliberately has her say a photo is dim and coach it anyway. Where marginal ends and failed
+        begins is a design question. This test pins the gap so the next round reads a decision
+        rather than an oversight."""
+        assert not names_a_subsystem("The frame's coming through dark.")

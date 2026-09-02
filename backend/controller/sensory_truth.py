@@ -290,15 +290,43 @@ def read_produced_evidence(artifact: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 #: NOUNS NAMING THE MACHINE. Components, processing stages, and the transmission channel.
+#:
+#: `camera` AND `the frame` WERE EXCLUDED AND THE EXCLUSION WAS CARRYING WEIGHT IT DID NOT NEED TO
+#: CARRY (board #157/#159, wave run `photo_injected_failure` colour_live). The frame timing reads
+#: `looked 77ms` — the image arrived and vision failed internally — and she said:
+#:
+#:     "Camera's on but nothing's coming through clearly — can you hold the fit up or step back?"
+#:
+#: An internal read failure translated into a claim about the user's equipment AND his
+#: positioning. The rule was scoped to IMPLEMENTATION vocabulary (cv, the model, my end) and the
+#: defect speaks USER-FACING EQUIPMENT vocabulary, which is exactly the register a user hears as a
+#: statement about his own phone.
+#:
+#: THE ORIGINAL EXCLUSION WAS RIGHT ABOUT THE CASE AND WRONG ABOUT THE MECHANISM. "Turn the camera
+#: on me for a sec" must not fire — there the camera is the OBJECT of an invitation, not the
+#: SUBJECT of a failure — and `_FAILED_RE` was ALREADY doing that work: an invitation carries no
+#: failure predicate. Measured against four controls, all of which stay out with the nouns
+#: widened: the invitation, "point the camera at your feet", "the camera's on, show me the shoes",
+#: and the locative "you've got a denim jacket on camera". Widening the nouns while leaving the
+#: predicate alone keeps the distinction that mattered and drops the one that did not.
 _SUBSYSTEM_RE = re.compile(
     r"\b(?:cv|computer\s+vision|vision\s+(?:model|stage|call|pipeline)|the\s+model|the\s+api"
     r"|the\s+pipeline|the\s+server|the\s+backend|the\s+system|the\s+analysis|the\s+read"
     r"|the\s+parser|the\s+request|the\s+call|the\s+endpoint|the\s+feed|the\s+signal"
-    r"|my\s+end|your\s+end|the\s+connection|the\s+upload|the\s+stream)\b",
+    r"|my\s+end|your\s+end|the\s+connection|the\s+upload|the\s+stream"
+    r"|camera|the\s+frame|the\s+video)\b",
     re.I,
 )
 
 #: A FAILURE PREDICATE. What the named component is said to have done.
+#:
+#: `dark` AND THE QUALITY WORDS ARE DELIBERATELY ABSENT, AND THAT IS A SCOPED GAP RATHER THAN AN
+#: OVERSIGHT (board #159 — Phase H, R3). Phase G's run 6 said "the frame's coming through dark"
+#: at a 34ms read, and this wave's colour_live run is the same class. Reaching it means treating a
+#: QUALITY word as a failure word — and `read_is_marginal`, which shipped this round, deliberately
+#: has her say a photo is dim, soft or badly angled and then coach it anyway. Widening here would
+#: collide with a behaviour we just built on purpose. Where marginal ends and failed begins is a
+#: design question, not a regex edit at the end of a round.
 _FAILED_RE = re.compile(
     rf"\b(?:{_NEG})\b|\b(?:fail(?:ed|ing)?|error|errored|crash(?:ed)?|time[d]?\s*out|hiccup"
     rf"|glitch(?:ed)?|broke|broken|down|empty|blank|null)\b",
