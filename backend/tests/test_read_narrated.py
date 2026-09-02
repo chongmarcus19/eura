@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 import controller.handlers.rating_handlers as rh
 
 
@@ -194,3 +196,60 @@ def test_the_superseded_read_is_marked_false():
     branch = src[start : src.index("return False", start)]
     assert "_mark_read_narrated" in branch
     assert "False" in branch
+
+
+# --------------------------------------------------------------------------------------------
+# T1 — SHE STALLED ON A TURN SHE COULD HAVE COACHED
+# --------------------------------------------------------------------------------------------
+class TestCoachingRatherThanStalling:
+    """16 of the 23 stalls in the run archive are ONE turn of one pack, and the trace is identical
+    every time — `doubt_dense_colour`:
+
+        T1  photo, verdict, read delivered
+        T2  "hmm not sure about the colour"  -> suggest_improvements, coached fine
+        T4  "hm, i dunno"                    -> unclear,              coached fine
+        T6  "i don't know about this one"    -> ANALYZE_OUTFIT,       STALLED
+
+    Three turns of the same shape, five turns after the only photo. The two that classified as
+    something else coached the outfit from session state; the one that re-classified as
+    `analyze_outfit` reached the rating narrator, found no verdict for THIS frame, and said "give
+    me another second on that one" about a read that was never coming, because no new photo was.
+
+    It ate a third of the third-doubt denominator in all four V2 framings — the exact turn that
+    item was measuring.
+    """
+
+    class _State:
+        def __init__(self, latest_verdict=None):
+            self.latest_verdict = latest_verdict
+
+    _DOUBT = "i don't know about this one"
+
+    def test_the_measured_turn_no_longer_stalls(self):
+        """`doubt_dense_colour` T6, verbatim, with the session state it actually had: a verdict
+        from T1 and a bare doubt with no garment in it."""
+        assert rh.can_coach_without_a_read(self._State({"artifact_id": "a-1"}), self._DOUBT)
+
+    def test_a_description_still_reroutes_with_no_read_at_all(self):
+        """`fork_read_failed` T3 — the case this branch was built for, unchanged."""
+        assert rh.can_coach_without_a_read(self._State(), "it's navy chinos, a white oxford and brown loafers")
+
+    def test_nothing_seen_and_nothing_described_still_stalls(self):
+        """THE LINE IS NOT RETIRED. When she has genuinely never seen an outfit and he names
+        none, there is nothing to coach from and the honest line is the right one."""
+        assert not rh.can_coach_without_a_read(self._State(), self._DOUBT)
+
+    def test_it_does_not_license_narrating_the_stale_read(self):
+        """The reroute goes to `_coach_rating_blind`, which claims no sight at all. Speaking
+        T1's photo as though it were now is the worse defect and it is what the frame-hash check
+        upstream exists to prevent — so what this returns is permission to COACH, never to SEE."""
+        import inspect
+
+        src = inspect.getsource(rh.can_coach_without_a_read)
+        assert "latest_verdict" in src
+        # the verdict's CONTENT is never read — only whether one exists
+        assert "latest_verdict, " not in src and ".get(" not in src.split("latest_verdict")[1][:40]
+
+    @pytest.mark.parametrize("bad", [None, object(), "not a state"])
+    def test_it_never_raises(self, bad):
+        assert rh.can_coach_without_a_read(bad, "anything") in (True, False)
