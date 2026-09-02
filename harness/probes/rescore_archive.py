@@ -78,7 +78,9 @@ def persona_owns(persona_id: str, cache: dict) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default=str(_REPO / "harness" / "runs"))
-    ap.add_argument("--write", action="store_true", help="overwrite scorecard.json in place")
+    ap.add_argument(
+        "--write", action="store_true", help="overwrite scorecard.json in place"
+    )
     ap.add_argument("--report", default="", help="write a JSON summary here")
     args = ap.parse_args(argv)
 
@@ -145,7 +147,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     print(json.dumps(summary, indent=1))
     if args.report:
-        Path(args.report).write_text(json.dumps({"summary": summary, "rows": rows}, indent=1))
+        Path(args.report).write_text(
+            json.dumps({"summary": summary, "rows": rows}, indent=1)
+        )
     return 0
 
 
