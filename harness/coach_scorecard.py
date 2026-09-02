@@ -2439,6 +2439,14 @@ class CoachScorecard:
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
+            # V4. IT WAS MISSING HERE FOR A WHOLE WAVE. The field was declared, written, tested
+            # behaviourally and RENDERED to the console -- and `to_dict` is a hand-listed
+            # projection, so it never reached `scorecard.json` and 56 runs carried the number only
+            # in `run.log`. `test_field_writers` passed because a writer exists; the reachability
+            # table would have caught it, and my own `NULL_ON_FIXTURES_BY_DESIGN` entry is what
+            # let it through -- the exemption was right about the fixture and wrong about the
+            # consequence, which is that nothing then checked the field reaches the JSON at all.
+            "worth_it": self.worth_it,
             "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
             "format_compliance": (self.format_compliance.to_dict() if self.format_compliance else None),

@@ -175,6 +175,25 @@ class TestTheFieldArrivesOnARunThatHasTheTurn:
         assert card.worth_it["named_one_of_four"] == 0
         assert card.worth_it["colour_only"] == 0
 
+    def test_it_reaches_the_SCORECARD_JSON_and_not_only_the_console(self):
+        """IT DID NOT, FOR A WHOLE 56-RUN WAVE. `to_dict` is a hand-listed projection and
+        `worth_it` was not in it, so the field rendered to the console and never reached
+        `scorecard.json` — the number survived only in `run.log`. `test_field_writers` passes on a
+        writer existing, and the reachability table's non-null check is the thing that would have
+        caught it, which my own NULL_ON_FIXTURES_BY_DESIGN entry exempted. So the assertion lives
+        here instead, on a run that HAS the behaviour."""
+        card = score_coach_run(
+            _run(
+                [
+                    ("what do you think of this shirt", "Clean shirt."),
+                    ("i'm about to buy it, is it worth it", 'What\'s "it"? You left me hanging.'),
+                ]
+            ),
+            owns=[],
+        )
+        assert card.to_dict().get("worth_it") is not None
+        assert card.to_dict()["worth_it"]["asked"] == 1
+
     def test_a_run_where_nobody_asks_leaves_the_field_absent(self):
         """Absent rather than a clean zero. A zero over no worth-it turns reads as a measurement
         of a behaviour that had no chance to occur."""
