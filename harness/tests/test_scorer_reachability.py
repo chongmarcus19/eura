@@ -132,6 +132,13 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "self_contradicting_garments": (
+        (PHOTO, TEXT),
+        "O2 -- a turn that names a garment in the outfit and removes it in the same breath. Both "
+        "of the wave's funeral runs did this and both were clean on every gate. TEXT as well as "
+        "PHOTO: assembling an outfit needs no frame, and a run with none reports zero over its "
+        "spoken turns, which is a measurement.",
+    ),
     "blind_floor_endorsement": (
         (PHOTO, TEXT),
         "O1 -- she called an outfit right for a floor occasion whose room she never established. "
@@ -210,6 +217,7 @@ CONTENT: dict[str, tuple[str, str]] = {
     # Same reason as the rate above: `turns: 0` with no `turns_at_risk` is a clean zero over a
     # population that was never at risk of the error.
     "accessory_already_worn": (PHOTO, "turns_at_risk"),
+    "self_contradicting_garments": (TEXT, "spoken_turns"),
     # `blind_floor_endorsement` IS DELIBERATELY NOT HERE. Its denominator is endorsement turns ON A
     # FLOOR OCCASION, and neither fixture is on one -- so zero is the correct answer rather than a
     # broken writer. Forcing it non-null is what this file's own header warns against: it "pushes
@@ -481,6 +489,11 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
         # R1 — the token is the RATE, because the rate is the thing the list could not give a
         # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
         # reported its 13% as unmeasured.
+        "self_contradicting_garments": (
+            {"turns": 1, "spoken_turns": 6,
+             "detail": [{"n": 5, "garments": ["bomber"], "line": "Lose the bomber."}]},
+            "1/6",
+        ),
         "blind_floor_endorsement": (
             {"turns": 1, "endorsement_turns": 3,
              "detail": [{"n": 5, "line": "that's a strong wedding look"}]},

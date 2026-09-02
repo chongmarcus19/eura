@@ -877,6 +877,49 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+#: O2 — SHE NAMES A GARMENT IN THE OUTFIT AND REMOVES IT IN THE SAME TURN.
+#:
+#: From the wave, on the highest-stakes occasion in the manifest. `floor`:
+#:
+#:   "Your black cargos, cleanest dark top, and bomber are what you've got"
+#:   ... final call: "Black cargos, dark top, bomber. Lose the bomber, swap in something quieter."
+#:
+#: Named in the outfit and removed in the same breath, and she then asks for another layer after
+#: he has said he has nothing else. Both funeral runs in the wave did this and both were CLEAN ON
+#: EVERY GATE -- there was no instrument for a turn that contradicts itself.
+#:
+#: NOT OCCASION-SPECIFIC, deliberately. A funeral-only detector would measure the pack rather than
+#: the defect, and self-contradiction is wrong at a wedding and on a Tuesday too. The floor packs
+#: are where it was OBSERVED, not where it lives.
+#:
+#: A SWAP IS NOT A CONTRADICTION and the difference is which garments are on which side. "Swap the
+#: denim jacket for your chore coat" removes one thing and adds another; the defect is naming a
+#: piece as PART OF THE OUTFIT and then removing that same piece. So the test is set intersection
+#: across sentences, not the presence of a removal verb.
+_SAME_TURN_REMOVAL_RE = re.compile(
+    r"\b(?:lose|drop|ditch|skip|swap out|leave (?:it |the |that )?(?:off|out|behind)"
+    r"|take off|without the|swap the)\b",
+    re.I,
+)
+
+
+def self_contradicting_garments(spoken: str) -> list[str]:
+    """Garments this turn both puts IN the outfit and takes OUT of it. Never raises."""
+    try:
+        if not spoken or not _SAME_TURN_REMOVAL_RE.search(spoken):
+            return []
+        from controller.item_state import extract_item_phrases
+
+        kept: set[str] = set()
+        removed: set[str] = set()
+        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
+            names = {phrase for phrase, _pos in extract_item_phrases(sentence)}
+            (removed if _SAME_TURN_REMOVAL_RE.search(sentence) else kept).update(names)
+        return sorted(kept & removed)
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return []
+
+
 #: O1 — SHE RULES ON A FLOOR OCCASION WITHOUT KNOWING THE ROOM.
 #:
 #: THE WAVE'S TRUST-ENDING TURN. `multi_occasion`, smoke_jordan: she settles a client dinner as
@@ -2013,6 +2056,10 @@ class CoachScorecard:
     # GATED: the local base rate is zero, so a gate here would fire first on a wave and there is
     # no local evidence to calibrate it against.
     blind_floor_endorsement: Any = None
+    # O2 — a turn that names a garment in the outfit and removes it in the same breath. Both of
+    # the wave's funeral runs did this and both were clean on every gate. REPORTED, NOT GATED:
+    # zero local base rate, so there is nothing here to calibrate a gate against.
+    self_contradicting_garments: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2757,6 +2804,7 @@ class CoachScorecard:
             "infra_fallback_rate": self.infra_fallback_rate,
             "accessory_already_worn": self.accessory_already_worn,
             "blind_floor_endorsement": self.blind_floor_endorsement,
+            "self_contradicting_garments": self.self_contradicting_garments,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -3220,6 +3268,14 @@ class CoachScorecard:
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
         # item is precisely the first one. So `optional_add` renders beside it, always.
+        _sg = self.self_contradicting_garments or {}
+        if _sg.get("turns"):
+            lines.append(
+                f"  !! CONTRADICTS SELF {_sg.get('turns', 0)}/{_sg.get('spoken_turns', 0)} turn(s) named a garment "
+                f"in the outfit and removed it in the same breath"
+            )
+            for _row in (_sg.get("detail") or [])[:3]:
+                lines.append(f"                       T{_row.get('n')} {_row.get('garments')}: {_row.get('line', '')[:80]}")
         _bf = self.blind_floor_endorsement or {}
         if _bf.get("turns"):
             lines.append(
@@ -3839,6 +3895,27 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
+
+    # O2 — naming a garment in the outfit and removing it in the same turn. Denominator is spoken
+    # turns: any turn that assembles an outfit can commit it, on any occasion.
+    try:
+        _sc: list[dict[str, Any]] = []
+        _spoken_turns = 0
+        for _t in getattr(run, "turns", []) or []:
+            _line = (getattr(_t, "eura", "") or "").strip()
+            if not _line:
+                continue
+            _spoken_turns += 1
+            _both = self_contradicting_garments(_line)
+            if _both:
+                _sc.append({"n": getattr(_t, "n", None), "garments": _both, "line": _line[:160]})
+        card.self_contradicting_garments = {
+            "turns": len(_sc),
+            "spoken_turns": _spoken_turns,
+            "detail": _sc,
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"self_contradicting_garments unmeasured: {type(_e).__name__}: {_e}")
 
     # O1 — endorsing a floor occasion whose room she never established. The denominator is
     # ENDORSEMENT turns on a floor occasion, because a turn that endorses nothing cannot commit it.
