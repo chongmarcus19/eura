@@ -7,17 +7,13 @@ import asyncio
 import base64
 import logging
 
-import numpy as np
-
 from controller.constants import CATEGORY_KEYWORDS
 from controller.handlers import attach_display_images
 from controller.response_formatter import (
-    format_complementary_response,
     format_error_response,
     format_outfit_generation_response,
 )
 from controller.session_state import ConversationFlow
-from methods.generation import suggest_complementary_items
 from methods.retrieval import get_closet_items, get_item_by_id
 
 logger = logging.getLogger(__name__)
@@ -1038,196 +1034,79 @@ class SelectionHandlersMixin:
         return {"response": response, "data": improvements}
 
     async def _handle_complementary_search(self, params: dict, user_input: str, context: dict) -> dict:
-        """
-        Handle: "What goes well with this?" or "What goes well with my black pants?"
+        """Handle: "What goes with this?" — over a photo, or over nothing at all.
 
-        Workflow (Frame-First):
-        1. Check if frame exists -> process frame (Scenario 1)
-        2. If no frame -> search closet (Scenario 2 - fallback)
-        3. Call suggest_complementary_items()
-        4. Format response
+        WHAT THIS USED TO BE, because the deletion is the change. With a frame in hand it ran the
+        full CV pipeline INLINE ON THE TURN: batched GPT-4V analysis -> FASHN segmentation ->
+        FashionCLIP embeddings -> deterministic seed selection -> a pgvector search of the user's
+        closet. Prod 2026-09-02 measured `handler_execution ms=117671` on that path and answered
+        `Found 0 complementary items`. Two minutes, no answer.
+
+        AND IT COULD NOT BE FIXED WITH A TIMEOUT. This intent already had a 20s cap and the request
+        a 90s one; both fired ~117s late, because the embedding calls are synchronous CPU inference
+        on the event loop and an asyncio timer cannot fire while the loop is blocked. The health
+        checks in that log are all stamped one second apart at the moment the loop freed — a photo
+        turn was stalling the whole worker, not just its own request.
+
+        NOTHING WAS LOST BY DELETING IT. The internal closet is fed by a SEPARATE fire-and-forget
+        path (closet_ingest.spawn_invocation_frame, wired on the voice door, which already runs the
+        pipeline through asyncio.to_thread). This handler's segmentation was a second, older
+        implementation of the same read whose output was discarded when the turn ended — and the
+        closet it searched stopped being a product surface a long time before that.
+
+        WHAT IT IS NOW. One cheap vision read (`frame_subject`, ~3s, cached per photo, bounded), the
+        phrase handed to the coaching path through `params`, and the fashion knowledge layer answers.
+        `_handle_fashion_question` already arms the shop offer and resolves reference cards, so the
+        commerce loop and the visual both come along.
+
+        THE INTENT SURVIVES ON PURPOSE — only the body collapsed. `find_complementary` is in
+        `knowledge_selector._SHOPPING_INTENTS` (a different entry set than a styling question), maps
+        to COACHING_CLOTHING in `intent_to_state`, carries its own timeout budget, and is on the
+        thinking-ack allowlist so voice covers its wait. Routing the utterance to `fashion_question`
+        at the classifier instead would have moved all four, invisibly, inside a latency fix.
         """
+        # Function-local, like every other reference_card reach in the handlers: it keeps the
+        # controller package importable without pulling the mart in, and it is the seam a test
+        # monkeypatches. `utils.config` as a MODULE, not `from ... import` — the value is bound at
+        # import either way in prod, but a module attribute is what a flag test can flip
+        # (same pattern as EURA_VISUAL_CARDS_ENABLED in reference_card.resolve_reference_cards).
+        import utils.config as cfg
+        from services.mart.reference_card import cards_outrank_shop_offer
 
         try:
-            seed_item_desc = params.get("seed_item", "")
-            seed_category = params.get("category")  # Category of the seed item
-
-            # Determine target category for complementary items
-            # If seed is pants -> find top, and vice versa
-            target_category = None
-            if seed_category == "pants":
-                target_category = "top"
-            elif seed_category == "top":
-                target_category = "pants"
-
-            # SCENARIO 1: Frame exists - analyze what user is holding/wearing
+            # THE FRAME ARM AND THE NO-FRAME ARM NOW AGREE. They always should have: the no-frame
+            # arm has routed here since Fix 3 (2026-05-27), on the grounds that Eura is taste-first
+            # and has no closet to search. That reasoning never depended on whether a photo existed.
+            subject = None
             if self.state.current_frame and not self.state.is_frame_stale():
-                logger.info("Using frame for complementary search (Scenario 1 - BATCHED)")
-
-                # Step 1: BATCHED ANALYSIS - Single API call
-                batched_analysis = await self._analyze_frame_batched(self.state.current_frame)
-                image_type = batched_analysis.get("image_type", "worn")
-                logger.info(f"Batched analysis: type={image_type}, items={batched_analysis.get('item_count', 0)}")
-
-                # Step 2: Process based on type (using pre-computed data)
-                if image_type == "handheld" or image_type == "laid_flat":
-                    processed_items = await self._process_handheld_item_batched(
-                        self.state.current_frame, batched_analysis
-                    )
-                else:  # worn
-                    processed_items = await self._process_worn_items_batched(self.state.current_frame, batched_analysis)
-
-                if not processed_items:
-                    return {
-                        "response": "I'm having trouble seeing the item clearly. Can you adjust the camera?",
-                        "data": None,
-                    }
-
-                # Step 3: SEED SELECTION (deterministic, not just "first item")
-                seed_scope = params.get("seed_scope", "item")
-                semantic_warning = False
-
-                if seed_scope == "outfit":
-                    # Multi-seed: use all major garments (exclude accessories AND target category)
-                    major_items = [
-                        i
-                        for i in processed_items
-                        if i["semantics"].get("category") in ["top", "pants", "dress", "outerwear"]
-                    ]
-
-                    # CRITICAL: Exclude target category from seed (avoid bias)
-                    # "Pants for this outfit" should seed from top/jacket, not existing pants
-                    if target_category:
-                        major_items = [i for i in major_items if i["semantics"].get("category") != target_category]
-
-                    if not major_items:
-                        # Fallback: use all processed items if filter removed everything
-                        major_items = processed_items
-
-                    # Compute combined embedding with normalization
-                    seed_embeddings = []
-                    for item in major_items:
-                        emb = np.array(item["image_embedding"])
-                        # L2 normalize each embedding
-                        emb = emb / (np.linalg.norm(emb) + 1e-8)
-                        seed_embeddings.append(emb)
-
-                    # Weighted average (equal weights for now; could use bbox_area * confidence)
-                    combined_embedding = np.mean(seed_embeddings, axis=0)
-                    # L2 normalize final vector
-                    combined_embedding = combined_embedding / (np.linalg.norm(combined_embedding) + 1e-8)
-
-                    seed_item = {"image_embedding": combined_embedding.tolist()}
-                    seed_type = None  # Don't pass "outfit" - use None for multi-seed
-                    logger.info(f"Using outfit seed: {len(major_items)} items combined (excluding {target_category})")
-
-                    # Check if any items had parsing failures
-                    if any(i["semantics"].get("_parsing_failed") for i in major_items):
-                        semantic_warning = True
+                if getattr(cfg, "EURA_COMPLEMENTARY_COACHING", True):
+                    subject = await self.frame_subject()
                 else:
-                    # Single-seed: pick best matching item using policy
-                    seed_item = self._select_seed_item(processed_items, seed_item_desc, seed_category)
-                    seed_type = seed_item["semantics"].get("category", "top")
+                    # Flag OFF is not a return to the CV pipeline — that code is gone. It only skips
+                    # the read, so she coaches blind: the same turn as before the frame arm existed,
+                    # and still ~110s faster than what this replaced.
+                    logger.info("[PIPELINE] stage=reroute | from=find_complementary | reason=coaching_flag_off")
 
-                    # Check for parsing failures
-                    if seed_item.get("semantics", {}).get("_parsing_failed"):
-                        # Check if we have a usable embedding despite parsing failure
-                        if "image_embedding" not in seed_item or not seed_item["image_embedding"]:
-                            return {
-                                "response": "I'm having trouble analyzing the item. Try re-centering it in the frame or ensuring good lighting.",
-                                "data": None,
-                            }
-                        # We have embedding - proceed but warn user
-                        logger.warning("Proceeding with recommendation despite semantic parsing failure")
-                        semantic_warning = True
+            if subject:
+                # A COPY, never a mutation of the caller's dict. `params` is the classifier's
+                # artifact and is read again after the handler returns (FSM bookkeeping, the
+                # pipeline summary); a handler that edits it in place is editing the record of what
+                # the classifier said.
+                params = {**params, "_shown_subject": subject}
 
-                    logger.info(f"Using frame item: {seed_type} - {seed_item['semantics'].get('display_name')}")
+            logger.info(
+                "[PIPELINE] stage=reroute | from=find_complementary | to=fashion_question | "
+                f"reason={'frame_read' if subject else 'no_frame_no_closet'}"
+            )
 
-                # Extract seed embedding
-                seed_embedding = seed_item["image_embedding"]
-                seed_item_category = (
-                    seed_item.get("semantics", {}).get("category", "top") if seed_scope == "item" else None
-                )
-                seed_tone = seed_item.get("semantics", {}).get("tone", "neutral") if seed_scope == "item" else "neutral"
-
-                # Determine target category if not already set
-                if not target_category:
-                    if seed_item_category:  # Single item seed
-                        if seed_item_category == "pants":
-                            target_category = "top"
-                        elif seed_item_category == "top":
-                            target_category = "pants"
-                    # For outfit-level (seed_item_category is None), target_category stays None
-                    # This finds items that match the overall vibe
-
-                # Step 5: Call complementary search with embedding
-                result = await asyncio.to_thread(
-                    suggest_complementary_items,
-                    seed_embedding=seed_embedding,
-                    seed_category=seed_item_category,
-                    seed_tone=seed_tone,
-                    user_id=self.user_id,
-                    category=target_category,
-                    top_k=3,
-                )
-
-            # SCENARIO 2: No camera frame. Eura is taste-first, not closet-first —
-            # there is no closet to search. Route to coaching as a styling /
-            # recommendation question instead of the old closet lookup, which
-            # produced "I don't see any X in your closet. Would you like to add
-            # some?" ghosts (Fix 3). The user asking what pairs with / where to
-            # get something is a fashion question, not an inventory query.
-            else:
-                logger.info(
-                    "[PIPELINE] stage=reroute | from=find_complementary | to=fashion_question | reason=no_frame_no_closet"
-                )
+            # CARDS WIN ON THIS TURN. Two gates in `_maybe_reference_cards` would otherwise blank
+            # the strip on exactly the turn that most needs it — an armed shop offer ("...want me to
+            # find some?"), and condition 9's "his own photo is the primary visual". Neither applies
+            # here: the card shows the TROUSERS she just named, not a catalogue copy of his jersey.
+            # Ruled by Marcus, 2026-09-02; see reference_card._CARDS_OUTRANK_SHOP for the mechanism
+            # and why it is a ContextVar rather than a flag on this (shared, concurrent) controller.
+            with cards_outrank_shop_offer():
                 return await self._handle_fashion_question(params, user_input, context)
-
-            # Check for errors
-            if "error" in result:
-                return {"response": result["error"], "data": None}
-
-            # Add images to suggestions
-            attach_display_images(self.db, result.get("suggestions", []))
-
-            # Format response — base_response is the template; re-narrate
-            # through coaching prompt so we pick ONE item and commit rather
-            # than listing "X, Y, or Z".
-            base_response = format_complementary_response(result)
-
-            suggestions_list = result.get("suggestions") or []
-            suggestion_labels = []
-            for item in suggestions_list[:3]:
-                sem = item.get("semantic_data") or {}
-                label = (
-                    sem.get("display_name")
-                    or f"{sem.get('color') or item.get('color', '')} {sem.get('base_type') or item.get('category', 'item')}".strip()
-                )
-                if label:
-                    suggestion_labels.append(label)
-
-            seed = result.get("seed_item") or {}
-            seed_sem = seed.get("semantic_data") or {}
-            seed_label = (
-                seed_sem.get("display_name")
-                or f"{seed.get('color', '')} {seed.get('category', '')}".strip()
-                or "the piece"
-            )
-
-            response_text = await self._narrate_selection_coaching(
-                base_response,
-                user_input,
-                {"kind": "complementary", "seed": seed_label, "items": suggestion_labels},
-            )
-
-            # Store in state
-            self.state.last_suggested_items = suggestions_list
-
-            # Set conversation flow to SEARCH
-            self.state.set_flow(ConversationFlow.SEARCH)
-            logger.info("Set conversation flow to SEARCH")
-
-            return {"response": response_text, "data": result}
 
         except Exception as e:
             logger.error(f"Complementary search failed: {e}", exc_info=True)

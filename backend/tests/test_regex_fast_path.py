@@ -328,9 +328,9 @@ class TestRegexFastPathClosingSignals:
         )
 
 
-# --------------------------------------------------------------------------- #
-# Pass 26.3 — styling-pairing phrases skip the LLM classifier → fashion_question #
-# --------------------------------------------------------------------------- #
+# ----------------------------------------------------------------------------- #
+# Pass 26.3 — styling-pairing phrases skip the LLM → find_complementary           #
+# ----------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "text",
     [
@@ -341,16 +341,36 @@ class TestRegexFastPathClosingSignals:
         "what should I pair with the blazer?",
         "what matches the navy blazer?",
         "what works with cargos?",
+        # The adverb form. A real voice run asked this, matched NOTHING here, and reached
+        # find_complementary only because the LLM happened to agree — two phrasings of one
+        # question taking two different routes.
+        "what goes well with this?",
+        "what goes best with these?",
     ],
 )
-def test_pass26_3_styling_pairing_routes_to_fashion_question(text):
-    # Unanchored, and fashion_question precedes find_complementary + shop_for_item in
-    # dict order, so these win the fast-path and never reach the LLM classifier.
+def test_pass26_3_styling_pairing_routes_to_find_complementary(text):
+    """DESTINATION CHANGED 2026-09-02; the guarantee did not.
+
+    26.3 existed to keep these off shop_for_item, and parked them on fashion_question because
+    find_complementary's handler then ran a 117-second CV pipeline. That handler now reads the
+    photo once and delegates to `_handle_fashion_question`, so the ANSWER is produced by the
+    same code either way — what moves is the intent label, and with it the knowledge-selector
+    entry set (_SHOPPING_INTENTS), the FSM state (COACHING_CLOTHING), the handler budget, and
+    whether the turn is a countable commerce entry point.
+    """
     result = _try_regex_fast_path(text)
     assert result is not None, f"{text!r} did not match fast-path"
-    assert result[0]["intent"] == "fashion_question", (
-        f"{text!r} matched as {result[0]['intent']!r}, expected fashion_question (Pass 26.3)"
+    assert result[0]["intent"] == "find_complementary", (
+        f"{text!r} matched as {result[0]['intent']!r}, expected find_complementary (Pass 26.3)"
     )
+
+
+@pytest.mark.parametrize("text", ["what goes wrong with this outfit?", "what goes on with these?"])
+def test_the_adverb_widening_is_an_allowlist_not_a_wildcard(text):
+    """`goes (well|best) with`, not `goes \w+ with`. "What goes wrong with this" is a complaint."""
+    result = _try_regex_fast_path(text)
+    got = result[0]["intent"] if result else None
+    assert got != "find_complementary", f"{text!r} should not fast-path as a pairing question"
 
 
 @pytest.mark.parametrize(

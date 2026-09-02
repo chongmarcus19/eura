@@ -301,6 +301,96 @@ class ImageProcessingMixin:
             raise ValueError(f"Could not process image: {e!s}")
 
     # ============================================
+    # THE CHEAP READ
+    # ============================================
+
+    #: Ceiling on the one vision call a coaching turn is allowed to wait for. Sized against the
+    #: turn it sits inside, not against the model: `find_complementary` has 20s total and the
+    #: coaching LLM alone budgets 10s, so 4s is what is actually spare. Past it she answers
+    #: frame-blind, which is a good answer about clothes rather than a timeout about nothing.
+    FRAME_SUBJECT_TIMEOUT_S = 4.0
+
+    async def frame_subject(self) -> str | None:
+        """One short phrase for what the photo in hand SHOWS, or None.
+
+        "white and navy USA basketball jersey" — enough for the coaching path to talk about the
+        garment without segmenting it. ONE gpt-4o-mini call, cached by frame hash: a captured frame
+        is that outfit until it is replaced (session_state.is_frame_stale), so a whole conversation
+        about one photo pays for one read.
+
+        WHY THIS EXISTS AT ALL, given two other reads of the same frame already do. The closet
+        ingest's read is voice-only, flag-gated, and deliberately lands a turn LATE (closet_ingest
+        .spawn_invocation_frame) — it cannot serve the turn it arrives on, and on the text door it
+        never runs. The reasoner verdict is a ~42s pipeline the text door declines outright
+        (prewarm=False at api/routes/conversation.py). Neither can answer "what is he showing me"
+        inside a coaching turn. Consolidating the three belongs to the closet workstream; this is
+        the one that had to exist for a photo turn to stop taking two minutes.
+
+        NEVER RAISES, NEVER OVERRUNS. None on a failure, None on a timeout, and None is a complete
+        answer: the caller coaches frame-blind, which is the turn we shipped before this and 110
+        seconds faster than the pipeline it replaces.
+        """
+        frame = getattr(self.state, "current_frame", None)
+        if not frame:
+            return None
+
+        # hasattr, not a direct call: `_frame_hash` lives on RatingHandlersMixin and this is
+        # ImageProcessingMixin — resolved only by MiraController composing both. Tests build fake
+        # controllers from a single mixin, and the local convention for this cross-mixin reach is
+        # to degrade rather than AttributeError (selection_handlers.py:189, chat_handlers.py:1634).
+        frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+
+        # A None hash BYPASSES the cache in both directions. It cannot be stored (set_frame_subject
+        # refuses it) and it must not be read, because a stored None would make `None == None` a
+        # HIT and serve the next photo the previous photo's description.
+        cached = self.state.get_frame_subject(frame_hash)
+        if cached:
+            logger.info("[FRAME_SUBJECT] cache=hit | subject=%s", cached)
+            return cached
+
+        try:
+            batched = await asyncio.wait_for(self._analyze_frame_batched(frame), timeout=self.FRAME_SUBJECT_TIMEOUT_S)
+        except TimeoutError:
+            # SLOWNESS, NOT FAILURE, is the likely event here, and the first draft of this only
+            # handled the exception. A vision call that is merely slow would have run the turn into
+            # its handler timeout and answered "Sorry, I'm having trouble right now" — a worse turn
+            # than coaching blind, on a request that is now genuinely cheap.
+            logger.warning("[FRAME_SUBJECT] timeout after %ss — coaching blind", self.FRAME_SUBJECT_TIMEOUT_S)
+            return None
+        except Exception:
+            logger.warning("[FRAME_SUBJECT] read failed — coaching blind", exc_info=True)
+            return None
+
+        subject = self._subject_phrase(batched)
+        if not subject:
+            logger.info("[FRAME_SUBJECT] cache=miss | subject=none_detected")
+            return None
+
+        self.state.set_frame_subject(frame_hash, subject)
+        logger.info("[FRAME_SUBJECT] cache=miss | subject=%s", subject)
+        return subject
+
+    @staticmethod
+    def _subject_phrase(batched: dict | None) -> str | None:
+        """The one garment phrase out of a batched analysis, or None.
+
+        `display_name` already reads like a person describing a thing ("USA basketball jersey"), so
+        colour is only prepended when the name does not already carry it — "navy navy blazer" is the
+        failure this guards.
+        """
+        items = (batched or {}).get("items_detected") or []
+        if not items or not isinstance(items[0], dict):
+            return None
+        item = items[0]
+        name = str(item.get("display_name") or item.get("base_type") or "").strip()
+        if not name:
+            return None
+        color = str(item.get("color") or "").strip()
+        if color and color.lower() not in name.lower():
+            name = f"{color} {name}"
+        return name[:80]
+
+    # ============================================
     # COMPUTER VISION PIPELINE HELPERS
     # ============================================
 

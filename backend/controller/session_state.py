@@ -368,6 +368,21 @@ class SessionState:
     """When latest_cv_context was captured — coaching only uses it while it's fresh (see
     get_fresh_cv_context), so a look she saw early doesn't get styled against a whole session later."""
 
+    frame_subject: str | None = None
+    """One short phrase for what the photo in hand SHOWS ("white and navy USA basketball jersey"),
+    from the cheap one-call vision read (ImageProcessingMixin.frame_subject). The THIRD artifact
+    derived from a frame, alongside latest_cv_context and latest_verdict, and deliberately separate
+    from both: cv_context is the closet ingest's segmented read (voice-only, lands a turn LATE), and
+    the verdict is the ~42s reasoner the text door declines outright. This one is ~3s and answers a
+    narrower question — "what is he showing me" — for a coaching turn that needs to say something
+    about it NOW."""
+
+    frame_subject_hash: str | None = None
+    """Fingerprint of the photo frame_subject describes. Same discipline as
+    latest_verdict_frame_hash: the description travels with the identity of its photo, so a read of
+    the PREVIOUS outfit can never answer about this one. None when the writer had no hash — in which
+    case nothing is stored at all (see set_frame_subject)."""
+
     latest_verdict: dict | None = None
     """The reasoner's verdict artifact (full VerdictArtifact dict) for the outfit currently in
     play, or None. Feeds the coaching FORK via _build_coaching_context -> coaching_context["verdict"]
@@ -820,6 +835,28 @@ class SessionState:
         """The fingerprint of the photo get_verdict()'s artifact was computed for, or None."""
         return self.latest_verdict_frame_hash
 
+    def set_frame_subject(self, frame_hash: str | None, subject: str | None):
+        """Cache the cheap read for the photo identified by frame_hash.
+
+        NO-OP WHEN frame_hash IS None, which is the whole reason this is a method and not two
+        assignments. An unkeyed description cannot be matched back to a photo, and storing it under
+        None makes `None == None` a cache HIT on the next photo — handing the new frame the previous
+        frame's description, which is exactly the failure the hash exists to prevent."""
+        if frame_hash is None:
+            return
+        self.frame_subject = subject
+        self.frame_subject_hash = frame_hash
+
+    def get_frame_subject(self, frame_hash: str | None) -> str | None:
+        """The cheap read for THIS photo, or None.
+
+        No freshness window, matching is_frame_stale: a captured frame is that outfit until a new
+        frame supersedes it or the session ends. A None frame_hash is always a MISS (see
+        set_frame_subject) — never a match against a stored None."""
+        if frame_hash is None or self.frame_subject_hash != frame_hash:
+            return None
+        return self.frame_subject
+
     def prewarm_ordering(self, turn_started_at: float | None = None) -> dict | None:
         """A2 — the ordering answer for THIS frame, or None when there is nothing to say.
 
@@ -1013,6 +1050,8 @@ class SessionState:
         self.look_state = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None
+        self.frame_subject = None
+        self.frame_subject_hash = None
         # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it
         # described is no longer in play (board #381).
         self.latest_verdict = None

@@ -7,7 +7,6 @@ import asyncio
 import logging
 import random
 
-import numpy as np
 
 from controller.constants import CATEGORY_KEYWORDS, GENERATION_COMPARISON_KEYWORDS
 from controller.handlers import attach_display_images
@@ -1056,90 +1055,3 @@ class GenerationHandlersMixin:
         except Exception as e:
             logger.error(f"Outfit refinement failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
-
-    def _select_seed_item(self, processed_items: list[dict], seed_item_desc: str, seed_category: str | None) -> dict:
-        """
-        Select best seed item from frame using deterministic policy.
-
-        Priority:
-        1. Match seed_item text description using embedding similarity (if provided)
-        2. Match seed_category (if provided as disambiguation)
-        3. Pick dominant garment using category priority
-
-        Args:
-            processed_items: List of items extracted from frame
-            seed_item_desc: User's description like "floral top" or "these jeans"
-            seed_category: Expected category like "top" or "pants"
-
-        Returns:
-            Best matching item dict
-        """
-        from services.computer_vision import generate_text_embedding
-
-        if not processed_items:
-            raise ValueError("No items to select from")
-
-        # Rule 1: Match seed_item text description using embeddings
-        if seed_item_desc:
-            self._ensure_cv_models_loaded()
-
-            # Generate text embedding for user's description
-            query_embedding = generate_text_embedding(
-                seed_item_desc, self.fashionclip_model, self.fashionclip_processor
-            )
-
-            # Find item with highest cosine similarity
-            best_match = None
-            best_score = -1
-
-            for item in processed_items:
-                item_emb = np.array(item["text_embedding"])
-                query_emb = np.array(query_embedding)
-
-                # Cosine similarity
-                similarity = np.dot(query_emb, item_emb) / (np.linalg.norm(query_emb) * np.linalg.norm(item_emb) + 1e-8)
-
-                # Optionally gate by seed_category if provided
-                if seed_category and item["semantics"].get("category") != seed_category:
-                    similarity *= 0.5  # Penalize but don't exclude
-
-                if similarity > best_score:
-                    best_score = similarity
-                    best_match = item
-
-            if best_match and best_score > 0.3:  # Threshold for confidence
-                logger.info(
-                    f"Selected seed by text embedding: '{seed_item_desc}' -> {best_match['semantics'].get('display_name')} (score={best_score:.3f})"
-                )
-                return best_match
-
-        # Rule 2: Filter by seed_category if provided (disambiguation)
-        candidates = processed_items
-        if seed_category:
-            # Normalize category names
-            category_mapping = {
-                "pants": "pants",
-                "jeans": "pants",
-                "trousers": "pants",
-                "shirt": "top",
-                "jacket": "top",
-                "coat": "top",
-                "top": "top",
-            }
-            normalized_category = category_mapping.get(seed_category, seed_category)
-
-            category_matches = [i for i in processed_items if i["semantics"].get("category") == normalized_category]
-            if category_matches:
-                candidates = category_matches
-                logger.info(f"Filtered to {len(candidates)} items matching seed_category={seed_category}")
-
-        # Rule 3: Pick dominant item using category priority
-        category_priority = {"top": 1, "pants": 2, "dress": 1, "outerwear": 1, "shoes": 3, "accessories": 4}
-
-        candidates.sort(key=lambda x: category_priority.get(x["semantics"].get("category", "accessories"), 999))
-
-        selected = candidates[0]
-        logger.info(
-            f"Selected seed by priority: {selected['semantics'].get('display_name')} ({selected['semantics'].get('category')})"
-        )
-        return selected

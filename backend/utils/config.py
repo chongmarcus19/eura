@@ -829,6 +829,27 @@ EURA_VISUAL_CARDS_ENABLED = os.getenv("EURA_VISUAL_CARDS_ENABLED", "").strip().l
 )
 
 
+# =============================================================================
+# Complementary-search coaching path (controller/handlers/selection_handlers.py)
+# =============================================================================
+# EURA_COMPLEMENTARY_COACHING gates the REROUTE only — "what goes with this?" over a photo
+# answering through the coaching path (one cheap vision read -> fashion knowledge layer)
+# instead of the segmentation + FashionCLIP + closet-vector-search pipeline that preceded it.
+#
+# DEFAULT ON. The flag exists so a bad week can be undone without a deploy, the way
+# CV_NONWORN_MODEL and EURA_SHOP_SOURCE_QUALITY can. It does NOT restore the old pipeline —
+# that code is gone, and it measured 117s on a real prod turn (2026-09-02) while returning
+# zero results. OFF simply skips the frame read, so the turn is the frame-blind coaching
+# answer the no-frame arm has always given. Call-time read (mirrors EURA_VISUAL_CARDS_ENABLED)
+# so a flip takes effect on the next request rather than the next deploy.
+EURA_COMPLEMENTARY_COACHING = os.getenv("EURA_COMPLEMENTARY_COACHING", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+
 # ---------------------------------------------------------------------------
 # Revised-transcript supersession (voice door)
 # ---------------------------------------------------------------------------

@@ -2005,9 +2005,29 @@ Top colors: {color_summary}.
             # (d2): the held read, when there is one for the frame in hand. "what about the shoes?"
             # classifies as a fashion question — and it is exactly the turn that used to invent.
             _held_read = self._fork_followup_context(coaching_ctx)
+
+            # WHAT SHE IS LOOKING AT, when a caller has already read the photo for her.
+            #
+            # `_shown_subject` is set by `_handle_complementary_search` from ONE cheap vision call
+            # ("white and navy USA basketball jersey") so a "what goes with this?" turn can talk
+            # about the garment without segmenting it. This handler is otherwise frame-blind: it
+            # never touches `current_frame`, and the only other way a photo reaches it is the fork
+            # verdict above, which requires a read she has already VOICED.
+            #
+            # THROUGH params, NOT THROUGH user_input, and that is the whole design. Prepending the
+            # phrase to the transcript looked like the smaller change and reaches three places it
+            # has no business reaching: the knowledge selector scores `context["transcript"]`
+            # keywords (knowledge_selector.py) so injected garment nouns move which entries clear
+            # the relevance floor and can flip the coaching moment; `needs_closet` above is a
+            # lexical test on this same string, so a subject containing "outfit" or "wearing" loads
+            # the closet context this path exists to avoid. `params` was inert here — this handler
+            # read neither params nor context — which is what makes it the free seam.
+            _shown = str((params or {}).get("_shown_subject") or "").strip()
+            _shown_line = f"He is showing you a photo of: {_shown}.\n" if _shown else ""
             if needs_closet:
                 user_msg = (
                     f'The user asked: "{user_input[:2000]}"\n'
+                    f"{_shown_line}"
                     f"{_held_read}\n"
                     "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
                     "Focus on practical, actionable tips.\n"
@@ -2018,6 +2038,7 @@ Top colors: {color_summary}.
             else:
                 user_msg = (
                     f'The user asked: "{user_input[:2000]}"\n'
+                    f"{_shown_line}"
                     f"{_held_read}\n"
                     "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
                     "Focus on practical, actionable tips.\n\n"
@@ -2653,10 +2674,24 @@ Top colors: {color_summary}.
         try:
             from services.mart.reference_card import recent_user_text, resolve_reference_cards
 
-            from services.mart.reference_card import Outcome, note_suppressed
+            from services.mart.reference_card import (
+                Outcome,
+                begin_card_turn,
+                cards_outrank_shop,
+                note_suppressed,
+            )
+
+            # Start this turn's outcome record before any gate below can decline into it. The
+            # resolver resets it too, but the gates that return early never reach the resolver.
+            begin_card_turn()
+
+            # THE CALLER MAY HAVE RULED THAT CARDS WIN ON THIS TURN. Read once, applied to the two
+            # gates below that would otherwise blank the strip on exactly the turn that needs it.
+            # See `reference_card._CARDS_OUTRANK_SHOP` for who sets it and why it is a ContextVar.
+            _cards_win = cards_outrank_shop()
 
             state = getattr(self, "state", None)
-            if state is not None and getattr(state, "shop_pending_offered", False):
+            if state is not None and getattr(state, "shop_pending_offered", False) and not _cards_win:
                 # a shop turn owns the card surface this turn — never compete
                 note_suppressed(Outcome.SHOP_OWNS_SURFACE)
                 return []
@@ -2714,15 +2749,41 @@ Top colors: {color_summary}.
             # classifies as fashion_question and is still about the five products she just
             # returned. `last_shop_products` is wiped at the start of every shop turn, so it
             # means THIS conversation's live recommendation and not a stale one.
+            # NARROWED TO ONE GARMENT (2026-09-02), rather than exempted per turn. A first cut let
+            # `_cards_win` skip this gate the way it skips the shop-offer one above — which would
+            # have let a "what goes with this?" turn card a catalogue copy of the very jersey he is
+            # holding up, re-opening the case the rule was ruled for in order to fix a case it was
+            # never about. `_cards_win` is deliberately NOT read here: the per-garment check below
+            # is strictly better, because it declines that one piece on EVERY path instead of
+            # trading the whole rule for the whole strip.
             _shop_recommendation = bool(getattr(state, "last_shop_products", None))
+            _shown_in_photo: str | None = None
             if state is not None and not _shop_recommendation:
                 try:
                     _vh = getattr(state, "get_verdict_frame_hash", lambda: None)()
                     _fh = self._frame_hash() if hasattr(self, "_frame_hash") else None
                     if _vh and _fh and _vh == _fh:
-                        logger.info("[REFCARD] suppressed | reason=user_photo_is_primary_visual")
-                        note_suppressed(Outcome.USER_PHOTO_PRIMARY)
-                        return []
+                        # HIS PHOTO IS ON SCREEN. What that forbids is a catalogue picture of the
+                        # piece he is holding — not a picture of the trousers she just told him to
+                        # pair with it. When we know WHAT is in the photo, hand it to the resolver
+                        # and let it decline that one garment (see `_is_the_photographed_garment`).
+                        # getattr with a None-returning default, NOT a direct call. A state
+                        # object without this accessor (an older session, a probe built from a
+                        # SimpleNamespace) would raise into the broad `except` below and skip the
+                        # gate ENTIRELY — turning a narrowing into a silent repeal, which is worse
+                        # than either behaviour on purpose. Missing accessor reads as "unknown
+                        # photo contents", which is the blackout.
+                        _get_subject = getattr(state, "get_frame_subject", None)
+                        _shown_in_photo = _get_subject(_fh) if callable(_get_subject) else None
+                        if not _shown_in_photo:
+                            # WE DO NOT KNOW WHAT HE IS HOLDING, so we cannot tell whether a card
+                            # competes with it. Fall back to the original blackout: suppressing is
+                            # the conservative direction for a rule being narrowed, and this is the
+                            # behaviour every turn had before the narrowing.
+                            logger.info("[REFCARD] suppressed | reason=user_photo_is_primary_visual")
+                            note_suppressed(Outcome.USER_PHOTO_PRIMARY)
+                            return []
+                        logger.info("[REFCARD] photo=%s | carding complements only", _shown_in_photo)
                 except Exception:  # noqa: BLE001 — a card gate must never cost the answer
                     logger.debug("[REFCARD] photo-primary check failed", exc_info=True)
             # Read the gender already in memory; never trigger a tier-1 load for a card.
@@ -2739,6 +2800,9 @@ Top colors: {color_summary}.
                 # HEDGED and UNSPOKEN registers are deliberately NOT passed, because a heard
                 # item at 0.6 confidence is not something we should refuse to show him.
                 owned_items=self._verified_owned_items(),
+                # The garment in his photo, when there is one and we know it — the resolver
+                # declines a card for THAT piece and keeps the rest of the strip.
+                shown_in_photo=_shown_in_photo,
             )
             # REMEMBER WHAT HE SAW. Written here rather than inside the resolver because the
             # resolver is a pure function of one reply and the memory is a property of the

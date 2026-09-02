@@ -684,12 +684,51 @@ def _is_generic_rule(response_text: str, phrase: str) -> bool:
 
     Scoped to the noun's OWN sentence, the same scoping `_is_recap` uses and for the same
     reason: a turn that teaches a rule and then recommends a piece must keep the piece.
+
+    THE MODAL HAS TO BE ABOUT THIS GARMENT. Found on a real voice run (2026-09-02), on a turn
+    that was pure recommendation:
+
+        "The jersey's the statement, so everything else should stay quiet: dark joggers or
+         cargos, clean white sneakers."
+
+    All THREE garments were declined. The sentence does contain `<subject> should`, but the
+    subject is "everything else" — the pieces after the colon are the recommendation the rule is
+    introducing, which is the single most natural shape for this kind of advice. Checking only
+    "is there a modal in this sentence" reads a rule-plus-recommendation as rule-only and drops
+    every illustration on the turn, and this module says twice over that a false suppression is
+    the expensive direction: a missed one is a stray card, a false one silently withholds a
+    picture she meant to show him.
+
+    So the noun must appear in the matched SUBJECT span. "Shirt cuffs want to sit at the wrist
+    bone" still suppresses — "cuffs" is what the modal is about. "...everything else should stay
+    quiet: dark joggers" no longer does.
     """
     sentence = _sentence_with(response_text, phrase)
     noun = _head_noun(phrase)
     if not sentence or not noun or _definite_before(sentence, noun):
         return False
-    return bool(_GENERIC_RULE_RE.search(sentence))
+    m = _GENERIC_RULE_RE.search(sentence)
+    if not m:
+        return False
+    # `m.group(0)` is the subject-plus-modal span, which is exactly the scope this test wants —
+    # the same discipline as `_definite_before` reading the determiner off the garment rather
+    # than off the whole sentence, and it is the same class of bug that fixed.
+    return bool(re.search(rf"\b{re.escape(noun)}s?\b", m.group(0), re.IGNORECASE))
+
+
+def _is_the_photographed_garment(phrase: str, shown_in_photo: str | None) -> bool:
+    """Is this the piece he is holding up, rather than something to pair with it?
+
+    Head-noun identity, the same notion `card_identity` uses elsewhere: "blue football jersey" in
+    the photo suppresses a card for "jersey" or "the football jersey", and leaves "dark jeans"
+    alone. Deliberately NOT a substring test — "tee" is inside "steel-toe" and a looser match
+    would silently reinstate the blackout it replaces.
+    """
+    if not shown_in_photo:
+        return False
+    subject_noun = _head_noun(shown_in_photo)
+    noun = _head_noun(phrase)
+    return bool(subject_noun) and bool(noun) and subject_noun.lower() == noun.lower()
 
 
 def _is_interrogative(response_text: str, phrase: str) -> bool:
@@ -1595,6 +1634,54 @@ _CARD_OUTCOMES: contextvars.ContextVar[list[tuple[str, str]] | None] = contextva
 )
 
 
+#: THE CARD SURFACE IS NOT ALWAYS THE SHOP'S TO TAKE.
+#:
+#: Two gates in `_maybe_reference_cards` zero the strip on a photo turn, and both are right for the
+#: case they were ruled for and wrong for this one:
+#:   - `shop_pending_offered` — "a shop turn owns the card surface". But that flag means SHE OFFERED,
+#:     not "products are on screen". On a turn whose reply ends "...want me to find some?" the
+#:     surface is empty and the suppression buys nothing.
+#:   - condition 9 — "no stock card while his own photo is the primary visual". Ruled for a turn
+#:     where she is coaching the fit he is WEARING, where a catalogue photo is a worse picture of
+#:     his own jacket. On a complementary turn the card shows the TROUSERS, not his jersey — it
+#:     reinforces the recommendation, which is the same reasoning that already exempted a shop
+#:     recommendation (ruling 1, 2026-08-30).
+#:
+#: So one narrow, opt-in exemption, set by the caller that has ruled for its own turn.
+#:
+#: A CONTEXTVAR, NOT AN ATTRIBUTE ON THE CONTROLLER. The controller is a TTLCache-shared object
+#: serving overlapping turns (api/routes/conversation.py, and rating_handlers' R2 comment documents
+#: the interleaving in detail). `self._flag = True` with a `finally` clear lets turn A's cleanup
+#: clear turn B's flag mid-flight — which is `_reasoner_prewarm_inflight` again, under a new name.
+#: A ContextVar is per-task by construction. `default=False` is immutable, so unlike `_CARD_OUTCOMES`
+#: there is nothing to share; the reset is still by TOKEN, because nested use must restore what it
+#: found rather than assume False.
+_CARDS_OUTRANK_SHOP: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "reference_cards_outrank_shop_offer", default=False
+)
+
+
+def cards_outrank_shop_offer():
+    """Context manager: on THIS turn, an armed shop offer and the user's own photo do not suppress
+    reference cards. Scoped to the calling task; restores the previous value by token."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _scope():
+        token = _CARDS_OUTRANK_SHOP.set(True)
+        try:
+            yield
+        finally:
+            _CARDS_OUTRANK_SHOP.reset(token)
+
+    return _scope()
+
+
+def cards_outrank_shop() -> bool:
+    """Has the caller ruled that cards win on this turn? (see _CARDS_OUTRANK_SHOP)"""
+    return bool(_CARDS_OUTRANK_SHOP.get())
+
+
 def card_outcomes() -> list[dict[str, str]]:
     """What happened to every garment on the turn just resolved, as `[{outcome, phrase}]`.
 
@@ -1602,6 +1689,24 @@ def card_outcomes() -> list[dict[str, str]]:
     `resolve_reference_cards` has not run in this context.
     """
     return [{"outcome": o, "phrase": p} for o, p in (_CARD_OUTCOMES.get() or [])]
+
+
+def begin_card_turn() -> None:
+    """Start a turn's outcome record. Call once, before any gate can decline.
+
+    `resolve_reference_cards` resets the record when it starts — but a turn declined at the gate
+    BEFORE the resolver never reaches that reset, so `note_suppressed` appended onto whatever the
+    previous turn left behind. Surfaced by a test that asserted the exact outcome list for a
+    suppressed turn and got the prior turn's decline sitting in front of its own. In prod this is
+    an observability defect rather than a behavioural one — the strip is still correct — but the
+    outcomes are the record we reach for when asking why a strip was empty, and one that quietly
+    reports another turn's reasons is worse than no record. Exactly the leak `_CARD_OUTCOMES`'s own
+    note warns about, from the one direction it did not cover.
+
+    Fresh list, not `.clear()`, for the reason given on `_CARD_OUTCOMES`: gathered lookups share
+    the list OBJECT, so rebinding is what isolates this turn.
+    """
+    _CARD_OUTCOMES.set([])
 
 
 def note_suppressed(outcome: str, reason: str = "") -> None:
@@ -1756,6 +1861,7 @@ async def resolve_reference_cards(
     style: Any = None,
     recent_card_images: list[list[str]] | None = None,
     owned_items: Any = (),
+    shown_in_photo: str | None = None,
 ) -> list[dict]:
     """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
@@ -1814,6 +1920,25 @@ async def resolve_reference_cards(
             _log(Outcome.GENERIC_RULE, phrase)
         elif not _is_novel(phrase, user_text):
             _log(Outcome.NOT_NOVEL, phrase)
+        elif _is_the_photographed_garment(phrase, shown_in_photo):
+            # CONDITION 9, PER GARMENT (2026-09-02). The ruling — "no stock card while his own
+            # photo is the primary visual" — was enforced as a TURN-LEVEL blackout: a verdict for
+            # the frame in hand meant no cards at all. Measured on a real voice run, that cost the
+            # whole strip on a turn of pure recommendation ("Clean tee, dark jeans, white
+            # sneakers." over a photo of a jersey), and on voice it cost EVERY such turn, because
+            # a camera invocation always prewarms the reasoner.
+            #
+            # The ruling's own words are about ONE garment: "a catalogue photo is a worse picture
+            # of his own jacket". That is true of the jacket and false of the trousers he is not
+            # wearing — a card for those illustrates the recommendation instead of competing with
+            # his photo, which is exactly the case the shop-recommendation exemption was already
+            # carved for (ruling 1, 2026-08-30). So the gate keeps its meaning and loses its blast
+            # radius: the garment IN the photo is still never carded.
+            #
+            # Unknown photo contents fall back to the blackout — see `_maybe_reference_cards`.
+            # If we cannot tell what he is holding, we cannot tell whether a card competes with it,
+            # and suppressing is the conservative direction for a rule being narrowed.
+            _log(Outcome.USER_PHOTO_PRIMARY, phrase)
         elif is_verified_owned(phrase, owned_items):
             # A4 — HE ALREADY HAS THIS ONE. `Outcome.ALREADY_OWNED` was declared on 2026-08-26
             # alongside NEGATED and DESCRIBES_ANOTHER, described in its own comment as "a card

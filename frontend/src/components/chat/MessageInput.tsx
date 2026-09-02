@@ -1,8 +1,16 @@
 import { AppTextInput as TextInput } from "../ui/AppText";
 import { AppText as Text } from "../ui/AppText";
 import React, { useEffect, useState } from "react";
-import { View, TouchableOpacity } from "react-native";
+import { Pressable, useWindowDimensions, View, TouchableOpacity } from "react-native";
 import { Image } from "expo-image";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { Camera, Images, Plus, Send, X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 
@@ -37,12 +45,42 @@ export function MessageInput({
   onFocusInput,
 }: MessageInputProps) {
   const { colors, colorScheme } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const canSend = (value.trim().length > 0 || attachment) && !isSending;
+  const reduceMotion = useReducedMotion();
+
+  // The menu stays mounted (hidden) so its size is known before the first open —
+  // the pop scales about the "+" button, which needs real width/height to offset.
+  const [menuSize, setMenuSize] = useState({ width: 190, height: 104 });
+  const menuProgress = useSharedValue(0);
 
   useEffect(() => {
     if (attachment || isSending) setAttachmentMenuOpen(false);
   }, [attachment, isSending]);
+
+  useEffect(() => {
+    menuProgress.value = attachmentMenuOpen
+      ? reduceMotion
+        ? withTiming(1, { duration: 120 })
+        : withSpring(1, { damping: 14, stiffness: 260, mass: 0.6 })
+      : withTiming(0, { duration: 110, easing: Easing.out(Easing.quad) });
+  }, [attachmentMenuOpen, reduceMotion, menuProgress]);
+
+  const menuAnimatedStyle = useAnimatedStyle(() => {
+    // Scale about the bottom-left corner (where the "+" sits) instead of the center.
+    const scale = reduceMotion ? 1 : 0.82 + 0.18 * menuProgress.value;
+    const shrink = 1 - scale;
+    return {
+      // Opacity leads the spring so the menu reads as solid while it is still settling.
+      opacity: Math.min(1, menuProgress.value * 1.8),
+      transform: [
+        { translateX: (-menuSize.width / 2) * shrink },
+        { translateY: (menuSize.height / 2) * shrink },
+        { scale },
+      ],
+    };
+  });
 
   const chooseAttachmentSource = (source: "camera" | "library") => {
     setAttachmentMenuOpen(false);
@@ -61,9 +99,36 @@ export function MessageInput({
         paddingBottom: 8 + bottomInset,
       }}
     >
+      {/* Tap-outside-to-dismiss. Extends above this bar to cover the chat area —
+          same out-of-bounds overlay the menu itself already relies on. */}
       {attachmentMenuOpen && (
-        <View
+        <Pressable
+          onPress={() => setAttachmentMenuOpen(false)}
           style={{
+            position: "absolute",
+            left: -12,
+            right: -12,
+            bottom: 0,
+            top: -windowHeight,
+            zIndex: 10,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Close attachment menu"
+        />
+      )}
+
+      <Animated.View
+        pointerEvents={attachmentMenuOpen ? "auto" : "none"}
+        accessibilityElementsHidden={!attachmentMenuOpen}
+        importantForAccessibility={attachmentMenuOpen ? "auto" : "no-hide-descendants"}
+        onLayout={({ nativeEvent }) => {
+          const { width, height } = nativeEvent.layout;
+          setMenuSize((prev) =>
+            prev.width === width && prev.height === height ? prev : { width, height },
+          );
+        }}
+        style={[
+          {
             position: "absolute",
             left: 12,
             bottom: 58 + bottomInset,
@@ -79,47 +144,48 @@ export function MessageInput({
             shadowOpacity: 0.16,
             shadowRadius: 14,
             elevation: 8,
+          },
+          menuAnimatedStyle,
+        ]}
+        accessibilityRole="menu"
+      >
+        <TouchableOpacity
+          onPress={() => chooseAttachmentSource("camera")}
+          style={{
+            minHeight: 46,
+            paddingHorizontal: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            borderRadius: 12,
           }}
-          accessibilityRole="menu"
+          accessibilityRole="menuitem"
+          accessibilityLabel="Take photo"
         >
-          <TouchableOpacity
-            onPress={() => chooseAttachmentSource("camera")}
-            style={{
-              minHeight: 46,
-              paddingHorizontal: 12,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-              borderRadius: 12,
-            }}
-            accessibilityRole="menuitem"
-            accessibilityLabel="Take photo"
-          >
-            <Camera size={20} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
-              Take photo
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => chooseAttachmentSource("library")}
-            style={{
-              minHeight: 46,
-              paddingHorizontal: 12,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-              borderRadius: 12,
-            }}
-            accessibilityRole="menuitem"
-            accessibilityLabel="Choose from photos"
-          >
-            <Images size={20} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
-              Photo library
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+          <Camera size={20} color={colors.foreground} />
+          <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
+            Take photo
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => chooseAttachmentSource("library")}
+          style={{
+            minHeight: 46,
+            paddingHorizontal: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            borderRadius: 12,
+          }}
+          accessibilityRole="menuitem"
+          accessibilityLabel="Choose from photos"
+        >
+          <Images size={20} color={colors.foreground} />
+          <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "500" }}>
+            Photo library
+          </Text>
+        </TouchableOpacity>
+      </Animated.View>
 
       {/* Attachment preview */}
       {attachment && (

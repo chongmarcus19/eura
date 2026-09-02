@@ -27,8 +27,8 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway). This is now the ONLY CLM/sidecar implementation — the standalone `hume/` variant on port 8100 was deleted (nobody ran it, and it silently drifted from prod).
 
 ### Dormant files
-Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
-- `backend/methods/generation/` (9 modules + `__init__.py`, ~7,039 lines — outfit generation pipeline; disabled behind runtime gate)
+Routing-severed or retired. Do not modify because they're not in active use, not because they're load-bearing:
+- `backend/methods/generation/` (9 modules + `__init__.py`, ~7,039 lines — outfit generation pipeline). **Dormancy is by ROUTING, not by a gate.** There is no runtime gate over this package — the only flag in it is `USE_SCORECARD_GENERATION` (`__init__.py`), which picks between two scorers and defaults ON. Individual symbols stay reachable through top-level imports in the handlers, and one of them (`suggest_complementary_items`) ran on a live prod turn on 2026-09-02 for 117 seconds before that call site was deleted. Treat "dormant" as "no user phrase routes to the pipeline", and check the call site before assuming a symbol here is cold.
 - `backend/methods/outfit_scorecard.py` (533 lines — outfit quality evaluation; dormant)
 
 ## Architecture
@@ -205,7 +205,7 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
 
 ### Dormant — do not extend
-- The dual scoring paths (`methods/generation/scoring.py` and `methods/outfit_scorecard.py`) and the blend ratio in `methods/generation/core.py` are behind the generation feature gate and not in active use. Don't unify, tune, or extend them as side work.
+- The dual scoring paths (`methods/generation/scoring.py` and `methods/outfit_scorecard.py`) and the blend ratio in `methods/generation/core.py` are unrouted and not in active use (unrouted — see "Dormant files"; there is no gate holding them back). Don't unify, tune, or extend them as side work.
 - N-plan tracks targeting `livekit/` are obsolete — that stack has been retired.
 
 Subdirectory CLAUDE.md files provide detailed context for high-complexity areas. Claude Code reads these automatically when working in those directories.

@@ -150,16 +150,10 @@ _REGEX_INTENTS = {
                 r"\w[\w\s.\-]*?\s+look(?:s|ing)?(?:\s+like)?\s*[?.!]?\s*$",
                 re.I,
             ),
-            # Pass 26.3 — styling-pairing phrases ("what do I build around it?",
-            # "what goes with this?") were misclassifying as shop_for_item. These
-            # are styling questions, so intercept on the phrase (not anchored) and
-            # route to fashion_question, which sits BEFORE shop_for_item in dict
-            # order so this match wins and skips the LLM classifier.
-            re.compile(
-                r"\b(?:build\s+around|(?:pair|style)s?\s+(?:(?:it|them|this|these|that)\s+)?with|"
-                r"what\s+goes\s+with|what\s+matches|what\s+works\s+with)\b",
-                re.I,
-            ),
+            # Pass 26.3's styling-pairing regex MOVED to find_complementary (2026-09-02) — see
+            # the note on that entry. It lived here because the alternative at the time was
+            # shop_for_item; the intent it actually describes now has a handler that answers
+            # these correctly.
             # BUILD ME AN OUTFIT. Prod 2026-08-31: "Make me an outfit." and "Can you make me a
             # outfit for going on a trail run?" both classified `unclear`, because the prompt
             # above used to instruct exactly that. `unclear` then two-hopped to this same handler
@@ -214,6 +208,41 @@ _REGEX_INTENTS = {
         "patterns": [
             re.compile(r"^what (goes|pairs|looks good) with\b", re.I),
             re.compile(r"^(find|suggest|show).*(complement|match|pair|goes with)\b", re.I),
+            # PASS 26.3'S REGEX, MOVED HERE FROM fashion_question (2026-09-02).
+            #
+            # It was written to stop "what goes with this?" reaching shop_for_item, and parked on
+            # fashion_question because that was the safe destination AT THE TIME: this intent's
+            # handler then ran a full CV pipeline — segment the frame, FashionCLIP-embed it,
+            # pgvector-search a closet — which measured 117s on a real prod turn and answered with
+            # nothing. Routing a styling question into that was the worse of two bad options.
+            #
+            # That handler is gone. `_handle_complementary_search` now reads the photo once and
+            # delegates to `_handle_fashion_question`, so the ANSWER is produced by the very code
+            # this used to route to — same prompt, same narration. What changes is the four things
+            # keyed off the intent LABEL, and each is more right here than there: the knowledge
+            # selector scores `_SHOPPING_INTENTS` rather than style-exploration entries,
+            # `intent_to_state` maps to COACHING_CLOTHING, the handler gets its own 20s budget, and
+            # the turn stays a labelled commerce entry point instead of disappearing into the
+            # general fashion-question bucket.
+            #
+            # ANCHORING IS UNCHANGED — deliberately unanchored, and this entry still precedes
+            # shop_for_item in dict order, so 26.3's original guarantee ("find something that goes
+            # with X" does not become a product search) holds exactly as before.
+            #
+            # Found by a real voice run (2026-09-02): the canonical phrasing "what goes with this?"
+            # was reaching fashion_question while the slightly-off "what goes WELL with this?" fell
+            # through to the LLM and reached this intent. Two phrasings of one question, two
+            # different pipelines.
+            # `goes (well|best) with` — the adverb is the whole reason this was found. The real
+            # voice run asked "what goes WELL with this?", which matched neither this regex nor the
+            # anchored one above, fell through to the LLM, and only landed on this intent by luck.
+            # Kept to a two-word allowlist rather than `\w+`: "what goes wrong with this" is not a
+            # styling question.
+            re.compile(
+                r"\b(?:build\s+around|(?:pair|style)s?\s+(?:(?:it|them|this|these|that)\s+)?with|"
+                r"what\s+goes\s+(?:well\s+|best\s+)?with|what\s+matches|what\s+works\s+with)\b",
+                re.I,
+            ),
         ],
     },
     # === Research intents — short-circuit to handler, skip LLM classify ===

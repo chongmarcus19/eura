@@ -147,6 +147,25 @@ class TestRelevance:
         the noun."""
         assert _is_generic_rule("A blazer should end at the knuckle.", "blazer") is True
 
+    @pytest.mark.parametrize("phrase", ["dark joggers", "cargos", "clean white sneakers"])
+    def test_a_rule_introducing_a_recommendation_keeps_the_recommendation(self, phrase):
+        """Verbatim from a real voice run, 2026-09-02. All three garments were declined.
+
+        The modal belongs to "everything else", not to any garment — the pieces after the colon
+        ARE the recommendation the rule introduces, which is the most natural shape this advice
+        takes. Reading the sentence as rule-only dropped every illustration on the turn."""
+        line = (
+            "The jersey's the statement, so everything else should stay quiet: "
+            "dark joggers or cargos, clean white sneakers."
+        )
+        assert _is_generic_rule(line, phrase) is False
+
+    def test_the_modal_subject_is_what_decides_it(self):
+        """The distinction the fix rests on, stated in one pair: same modal, same shape, and the
+        only difference is whether the garment is what the rule is ABOUT."""
+        assert _is_generic_rule("A blazer should sit close.", "blazer") is True
+        assert _is_generic_rule("Everything should sit close: a blazer, slim trousers.", "blazer") is False
+
     def test_a_rule_and_a_recommendation_in_one_turn_keep_the_recommendation(self):
         """Scoped to the noun's own sentence, the same scoping `_is_recap` uses. A turn that
         teaches a rule and then names a piece must still card the piece."""
