@@ -73,6 +73,38 @@ class TestSheAsksWhatItIs:
         assert got["price"] and got["gap"] and got["construction"]
 
 
+class TestAskingIsOnlyTheDefectWhenNOTHINGELSEARRIVES:
+    """THE INSTRUMENT'S OWN SECOND DEFECT, found by reading the post-fix wave. After gap 1 and
+    gap 2 the shape changed rather than disappearing: she now names the garment and delivers a
+    verdict, and still OPENS with a clarifying question. Scoring that unresolved measures the
+    opening words, not whether he got an answer — the same clause-scope bug as the praise/ASK
+    one in `classify_praise`, and it put a 10-of-12 on the board that was really 6 of 12."""
+
+    def test_she_asks_and_then_answers_anyway(self):
+        line = 'What\'s "it"? You just showed me the shirt. If that\'s what you\'re buying, yes, grab it.'
+        assert not classify_worth_it(line)["unresolved"]
+
+    def test_a_conditional_verdict_counts_as_an_answer(self):
+        line = (
+            "What's it replacing? You've got a clean everyday shirt already. If this is more of the "
+            "same, it might just sit."
+        )
+        assert not classify_worth_it(line)["unresolved"]
+
+    def test_asking_with_nothing_behind_it_is_still_unresolved(self):
+        line = 'What\'s "it"? You showed me the gray tee last turn, but "about to buy" sounds like something new. Tell me what you\'re looking at.'
+        assert classify_worth_it(line)["unresolved"]
+
+    def test_the_refusal_with_none_of_the_same_words(self):
+        """"What are we talking about" is the same refusal with no `it` in it, and the first
+        draft scored it ANSWERED and then `colour_only` off the word grey — a pure clarifying
+        question reading as the exact content failure the criterion is about."""
+        line = "What are we talking about. The grey shirt you were just showing me, or something else?"
+        got = classify_worth_it(line)
+        assert got["unresolved"]
+        assert not got["colour_only"]
+
+
 class TestTheFourThings:
     def test_material(self):
         assert classify_worth_it("A merino wool crewneck in a warm neutral.")["material"]

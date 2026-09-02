@@ -2482,6 +2482,19 @@ CLOSE PLAINLY. Short and warm, and about HIM.
   Never:   "Go give him a good sendoff." / "Go be with your people." / "Enjoy it."
 
 The same rule applies to any occasion built on someone else's hard news — a memorial, a wake, a sick relative, a job loss. Say less, get him dressed, let him go.""",
+    "deictic_referent": """HE POINTED AT SOMETHING INSTEAD OF NAMING IT, AND YOU KNOW WHAT IT IS.
+
+THE SUBJECT OF THIS QUESTION IS THE {deictic_subject}. He said "it" — he did not change the
+subject, he pointed at the one you are both already on, which is the thing you just read.
+
+ANSWER ABOUT THE {deictic_subject}. Do not ask him what "it" is. You have the read in front of
+you; asking makes you sound like you were not paying attention, and he has to say it twice.
+
+  MEASURED, 10 of 12: "I'm about to buy it, is it worth it" → "What's 'it'? You left me hanging."
+  The shirt was on screen and one turn old.
+
+IF THE READ GENUINELY DOES NOT COVER WHAT HE ASKED, that is different — say what you can see and
+offer another look. What you must not do is treat a pronoun as a mystery.""",
     "read_is_marginal": """YOU CAN SEE THIS, BUT NOT CLEARLY. SAY SO, THEN COACH IT ANYWAY.
 
 The read you were handed came back with low confidence — the frame is dim, or soft, or shot at a
@@ -2837,6 +2850,11 @@ _CONDITIONAL_SECTIONS = {
     "outfit_locked": lambda ctx: bool(ctx.get("outfit_locked")) and not ctx.get("user_closed"),
     # E1 — always on. Conditional rather than core so `_CORE_SECTIONS` stays frozen at 13
     # and the cached prefix is untouched; see test_persona_client_cache_split.
+    # V4 gap 2 — only when the controller resolved a referent for this turn. Both halves of that
+    # (a held verdict AND a deictic pointer) are decided in `_deictic_subject`, so the gate here
+    # is just "was one resolved" — one owner for the predicate, the same argument
+    # `compose_follow_up_rule` makes about reading and writing the subject in one place.
+    "deictic_referent": lambda ctx: bool((ctx or {}).get("deictic_subject")),
     "claim_register": lambda ctx: True,
     # E4 — only when a row about to be locked is two garments at once. Rare by design:
     # firing it on an ordinary recap would turn every lock into an interrogation.
@@ -3385,6 +3403,13 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # require it), and we fall back to a neutral "no direct quotes yet"
     # label for that case. Per-entry length is capped to 80 chars so a
     # runaway "phrase" from the extractor can't bloat the prompt.
+    # V4 gap 2 — the same inline-token discipline `taste_identity` uses below: substitute ONLY
+    # when the section is actually included, and with `str.replace` rather than `.format` so the
+    # curly-brace literals elsewhere in the prompt stay untouched. The gate guarantees a non-empty
+    # subject when this runs, so there is no fallback to invent.
+    if "deictic_referent" in sections:
+        prompt_body = prompt_body.replace("{deictic_subject}", str(context.get("deictic_subject") or "").strip())
+
     if "taste_identity" in sections:
         ti = context.get("taste_identity") or {}
         anchor = (ti.get("synthesized_anchor") or "").strip()

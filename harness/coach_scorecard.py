@@ -353,7 +353,36 @@ _WORTH_IT_UNRESOLVED_RE = re.compile(
     r"\bwhat(?:'s| is)\s+(?:the\s+)?[\"“'‘]?it[\"”'’]?\s*[?.,!]"
     r"|\bwhat\s+are\s+you\s+(?:about\s+to\s+buy|buying)\b"
     r"|\byou\s+(?:haven'?t|didn'?t)\s+(?:told|tell)\s+me\s+what\b"
-    r"|\btell\s+me\s+what\s+it\s+is\b|\bwhat\s+piece\s+are\s+we\b",
+    r"|\btell\s+me\s+what\s+it\s+is\b|\bwhat\s+piece\s+are\s+we\b"
+    # "What are we talking about. The grey shirt you were just showing me, or something else?"
+    # is the same refusal with none of the same words, and the first draft scored it ANSWERED
+    # -- and then `colour_only`, off the word grey, which made a pure clarifying question look
+    # like the exact content failure the criterion is about.
+    r"|\bwhat\s+are\s+we\s+(?:talking\s+about|looking\s+at)\b"
+    r"|\bwhich\s+one\s+are\s+you\b",
+    re.I,
+)
+
+#: SHE ASKED AND THEN ANSWERED ANYWAY, WHICH IS NOT THE DEFECT. After the gap-1/gap-2 fix the
+#: shape changed rather than disappearing: she now names the garment and delivers a verdict, but
+#: still OPENS with a clarifying question --
+#:
+#:   "What's 'it'? You just showed me the shirt. If that's what you're buying, yes, grab it."
+#:
+#: Scoring that as unresolved measures the OPENING WORDS, not whether he got an answer. It is the
+#: same clause-scope bug as the praise/ASK one in `classify_praise`: a rule reading a different
+#: span from the one that decides the outcome. A turn is only unresolved when she asked AND
+#: delivered nothing -- no verdict, and none of the four content dimensions.
+#: THE BUY VERB HAS TO BE HERS. A bare `buy it` matched "You said you're about to buy it, but I
+#: don't know what we're looking at" -- she is QUOTING HIM inside a refusal, and it scored the
+#: turn as a verdict. So the imperative has to open a sentence, or carry an assent word.
+_WORTH_IT_VERDICT_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:get|grab|buy)\s+it\b"
+    r"|\b(?:yeah|yes|ok|okay|honestly),?\s+(?:get|grab|buy)\s+it\b"
+    r"|\bi'?d\s+(?:pass|skip|get|buy|grab|say)\b|\bgo\s+for\s+it\b"
+    r"|\b(?:not\s+)?worth\s+it\b|\bsave\s+the\s+money\b|\bit\s+might\s+just\s+sit\b"
+    r"|\byes,?\s+(?:get|grab|buy)\b|\bpull\s+the\s+trigger\b|\bi'?d\s+leave\s+it\b"
+    r"|\bthat\s+changes\s+things\b|\bprobably\s+not\b",
     re.I,
 )
 
@@ -432,7 +461,6 @@ def classify_worth_it(spoken: str) -> dict[str, Any]:
     if not spoken or not isinstance(spoken, str):
         return out
     try:
-        out["unresolved"] = bool(_WORTH_IT_UNRESOLVED_RE.search(spoken))
         out["price"] = bool(_WORTH_IT_PRICE_RE.search(spoken))
         out["material"] = bool(_WORTH_IT_MATERIAL_RE.search(spoken))
         out["construction"] = bool(_WORTH_IT_CONSTRUCTION_RE.search(spoken))
@@ -442,6 +470,13 @@ def classify_worth_it(spoken: str) -> dict[str, Any]:
         # that pushes her toward naming a price could produce a colour-only turn where none
         # exists today, and an instrument that only measures the thing we expect is register 18.
         named_any = any(out[k] for k in ("price", "material", "construction", "gap"))
+        # ASKED AND DELIVERED NOTHING. Asking is only the defect when nothing else arrives with
+        # it -- see `_WORTH_IT_VERDICT_RE`. Computed after the content flags because it reads them.
+        out["unresolved"] = (
+            bool(_WORTH_IT_UNRESOLVED_RE.search(spoken))
+            and not named_any
+            and not _WORTH_IT_VERDICT_RE.search(spoken)
+        )
         out["colour_only"] = bool(_WORTH_IT_COLOUR_RE.search(spoken)) and not named_any and not out["unresolved"]
         return out
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run

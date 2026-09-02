@@ -4031,6 +4031,25 @@ class MiraController(
             return "shop_for_item"
         return intent
 
+    def _deictic_subject(self, user_input: str = "") -> str | None:
+        """The garment a bare deictic points at, when she holds a read to point it at.
+
+        V4 gap 2. Returns None unless BOTH halves hold — see the `deictic_subject` key in
+        `_build_coaching_context` for why each is required. Never raises: a continuity hint
+        must never cost the turn.
+        """
+        try:
+            from controller.coaching_keywords import points_at_the_previous_subject
+
+            if not points_at_the_previous_subject(user_input or ""):
+                return None
+            if not getattr(self.state, "get_verdict", lambda: None)():
+                return None
+            subject = (getattr(self.state, "last_garment_subject", None) or "").strip()
+            return subject or None
+        except Exception:  # noqa: BLE001 — continuity must never cost the turn
+            return None
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -4179,6 +4198,26 @@ class MiraController(
             # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every
             # normal turn today (nothing populates it), so the fork route stays on the prod path and
             # coaching is byte-identical — the plumbing is inert until a verdict actually flows.
+            # V4 gap 2 — THE GARMENT A DEICTIC POINTS AT, ON A TURN THE FORK DOES NOT REACH.
+            #
+            # `TARGET_CONTINUITY_RULE` had exactly one injector, `compose_follow_up_rule`, whose
+            # only callers are the two follow-up injections in `selection_handlers` — both behind
+            # the reasoner fork. The measured turn is `shop_cam_worth_it` T2, and the run
+            # artifacts say `verdict_active: false` on it in BOTH the failing and the answering
+            # run while the verdict is still HELD (same frame hash, disposition yes). So the only
+            # thing that could carry the referent never ran on the only turn that needed it —
+            # family 21, the repair sitting upstream of the instrument it serves. T3 is
+            # `verdict_active: true` and answers about the shirt fluently, which is the control.
+            #
+            # NARROW ON PURPOSE, both halves required. A HELD VERDICT, because she should only
+            # assert what "it" is when she actually has a read to assert it from; and a DEICTIC
+            # POINTER, because carrying a garment into a turn that merely contains the word "it"
+            # is the failure `inherited_subject` calls worse than the one being fixed.
+            #
+            # `last_garment_subject` is already advanced for this turn — `advance_target_subject`
+            # runs at the top of `process_user_request`, long before this — so this reads the
+            # inherited value rather than recomputing it, and there is still one writer.
+            "deictic_subject": self._deictic_subject(user_input),
             "verdict": getattr(self.state, "get_verdict", lambda: None)(),
             # The photo that verdict was computed for (board #484 Q1). The narrator compares it to
             # the frame in hand and falls back to prod on a mismatch. getattr-guarded like the line

@@ -1558,19 +1558,64 @@ def asks_about_an_aspect(text: str) -> bool:
     return any(w in _ASPECT_WORDS for w in re.findall(r"[a-z]+", text.lower()))
 
 
+#: V4 — A BARE DEICTIC IS A POINTER, NOT A CHANGE OF TOPIC.
+#:
+#: `inherited_subject` had three cases and the third one was wrong for this shape. "I'm about to
+#: buy it, is it worth it" names no garment and no aspect, so it CLEARED the subject -- and the
+#: `it` is an explicit pointer at the thing she coached one turn earlier. Measured 10 of 12 on
+#: `shop_cam_worth_it` on HEAD, 7 of 7 pre-C2: she answers "What's it? You left me hanging."
+#:
+#: THE PRONOUN HAS TO BE THE OBJECT OF A VERB ABOUT THE THING, which is what keeps this narrow.
+#: `it` is the most overloaded word in English and most of its uses are not referential at all --
+#: "is it cold out", "how's it going", "what time is it", "it depends". Carrying a garment subject
+#: into those is exactly the failure `inherited_subject`'s docstring calls worse than the one
+#: being fixed, so the bare pronoun is never enough on its own: something has to be being DONE to
+#: it, or asked ABOUT it.
+#:
+#: Under-firing is the safe direction. A turn this misses keeps today's behaviour.
+_DEICTIC_OBJECT_RE = re.compile(
+    r"\b(?:buy|buying|get|getting|grab|cop|keep|keeping|return|wear|wearing|take|order|purchase)"
+    r"\s+(?:it|this|that|this\s+one|that\s+one)\b"
+    r"|\bis\s+(?:it|this|that)\s+(?:worth|any\s+good|good|ok|okay|right|too\b)"
+    r"|\b(?:worth|think\s+of|think\s+about|feel\s+about|like|rate)\s+(?:it|this|that|these)\b"
+    r"|\bhow\s+much\s+(?:is|are)\s+(?:it|this|that)\b"
+    # NO BARE `should i buy` BRANCH. It was here and it matched "what should I wear to a wedding",
+    # which is a new question and carried the previous garment into it -- the exact worse failure
+    # the docstring names. It was also redundant: "should I buy it" already matches on `buy it`.
+    # A verb with no deictic object is not a pointer.
+    r"|\b(?:this|that)\s+one\b",
+    re.I,
+)
+
+
+def points_at_the_previous_subject(text: str) -> bool:
+    """Is this turn's only referring expression a deictic pointing back at what they were on?
+
+    Used by `inherited_subject` as a third carry case beside the aspect one. Never raises.
+    """
+    if not text:
+        return False
+    try:
+        return bool(_DEICTIC_OBJECT_RE.search(text))
+    except Exception:  # noqa: BLE001 — continuity must never cost the turn
+        return False
+
+
 def inherited_subject(text: str, previous_subject: str = "") -> str:
     """The garment this turn is about, INCLUDING when it does not say so.
 
     Names a garment -> that garment, and the subject moves. Names an aspect and no garment ->
     the previous subject, because "and what about sleeve length" is a question about whatever
-    they were just discussing. Names neither -> "", and the subject is NOT carried: a genuine
-    change of topic must be able to clear it, or every later turn inherits a garment nobody is
-    talking about, which is a worse failure than the one being fixed.
+    they were just discussing. POINTS AT IT WITH A DEICTIC and names no garment -> the previous
+    subject too, because "is it worth it" is a question about whatever they were just discussing
+    and the pronoun says so. Names none of the three -> "", and the subject is NOT carried: a
+    genuine change of topic must be able to clear it, or every later turn inherits a garment
+    nobody is talking about, which is a worse failure than the one being fixed.
     """
     named = focal_target(text)
     if named:
         return named
-    if previous_subject and asks_about_an_aspect(text):
+    if previous_subject and (asks_about_an_aspect(text) or points_at_the_previous_subject(text)):
         return previous_subject
     return ""
 
