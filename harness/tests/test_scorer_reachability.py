@@ -132,6 +132,15 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "run with no doubt turns reports zero across the closed set, which is a measurement and "
         "not an absence.",
     ),
+    "infra_fallback_rate": (
+        (PHOTO, TEXT),
+        "R1 -- the canned-string rate. `infra_fallback_turns` has been in every archived "
+        "scorecard and the wave still reported 13% of runs shipping an error string as an "
+        "UNMEASURED finding, because a list of turn indices is not a number anyone aggregates "
+        "across 55 runs. Pure-harness, so null only ever means the writer stopped running; a run "
+        "with no canned turns reports zero over its spoken turns, which is a measurement and not "
+        "an absence. TEXT as well as PHOTO -- six of the eight emission sites need no frame.",
+    ),
     "accessory_registers": (
         (PHOTO, TEXT),
         "V1 (item 5) -- the three-way register split. Pure-harness like `addressing`, so it has "
@@ -180,6 +189,10 @@ NULL_ON_FIXTURES_BY_DESIGN = {
 #: Content assertions that a non-null check cannot make. A field that forwards its key and drops
 #: its content passes a null check and fails this.
 CONTENT: dict[str, tuple[str, str]] = {
+    # THE DENOMINATOR IS THE POINT OF THIS FIELD. A rate that forwards `turns: 0` with no
+    # `spoken_turns` reports a clean zero over a population it never measured, which is the exact
+    # shape this round has had to correct three times.
+    "infra_fallback_rate": (TEXT, "spoken_turns"),
     "addressing": (TEXT, "turns_measured"),
     # The DENOMINATOR, not the count. A field forwarding `count: 0` with no `one_look_turns`
     # passes a null check and reports a clean zero over a population it never measured -- which
@@ -441,6 +454,13 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
                 "out_of_scope": {"reinforcement": 1},
             },
             "formulaic praise",
+        ),
+        # R1 — the token is the RATE, because the rate is the thing the list could not give a
+        # reader. `infra_fallback_turns` was in every archived scorecard and the wave still
+        # reported its 13% as unmeasured.
+        "infra_fallback_rate": (
+            {"turns": 2, "spoken_turns": 8, "rate": 0.25, "detail": [1, 4]},
+            "0.25",
         ),
         "doubt_moves": (
             {

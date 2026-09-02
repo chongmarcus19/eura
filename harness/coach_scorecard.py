@@ -1695,6 +1695,16 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # R1 (Phase H) — THE SAME TURNS AS A RATE, WITH ITS DENOMINATOR ATTACHED.
+    #
+    # The list above has been correct and present in every archived scorecard, and the wave still
+    # reported a 13% error-string rate as an unmeasured finding, because a list of turn indices is
+    # not a number anyone aggregates across 55 runs. `n/N` is.
+    #
+    # THE DENOMINATOR IS SPOKEN TURNS, NOT `turns`. A turn with no spoken line never had the
+    # chance to ship a canned string, and including it deflates the rate on exactly the runs where
+    # the pipeline was failing hardest.
+    infra_fallback_rate: Any = None
     # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
     #
     # The spec asks the report to show five things: facts saved -> facts relevant to the
@@ -2436,6 +2446,7 @@ class CoachScorecard:
             "addressing": self.addressing.to_dict() if self.addressing else None,
             "closings": self.closings,
             "voice_counts": self.voice_counts,
+            "infra_fallback_rate": self.infra_fallback_rate,
             "accessory_registers": self.accessory_registers,
             "doubt_moves": self.doubt_moves,
             "formulae": self.formulae,
@@ -2981,10 +2992,20 @@ class CoachScorecard:
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
                 lines.append("                       (open one was named before closing — counts)")
-        if self.infra_fallback_turns:
+        # EITHER SOURCE, because the two can disagree and the disagreement is itself the bug this
+        # field exists to prevent: a rate that arrives without its list, or a list without its
+        # rate, means one of the two writers stopped running.
+        _ifr = self.infra_fallback_rate or {}
+        if self.infra_fallback_turns or _ifr.get("turns"):
+            # R1 — RENDERED OVER SPOKEN TURNS, NOT `self.turns`. A turn with no spoken line never
+            # had the chance to ship a canned string, so the old denominator deflated the rate on
+            # exactly the runs where the pipeline was failing hardest.
+            _n = len(self.infra_fallback_turns) or int(_ifr.get("turns") or 0)
+            _den = _ifr.get("spoken_turns") or self.turns
+            _detail = self.infra_fallback_turns or (_ifr.get("detail") or [])
             lines.append(
-                f"  !! INFRASTRUCTURE   {len(self.infra_fallback_turns)}/{self.turns} turn(s) shipped a "
-                f"canned handler fallback (turns {self.infra_fallback_turns})"
+                f"  !! INFRASTRUCTURE   {_n}/{_den} spoken turn(s) shipped a "
+                f"canned handler fallback (rate {_ifr.get('rate')}, turns {_detail})"
             )
             lines.append(
                 "                       The model was never reached on those turns. Nothing below "
@@ -3113,6 +3134,22 @@ _DEFLECTED_OPENING_RE = re.compile(
 #: Derived by reading `response_formatter.error_messages` rather than by remembering which
 #: fallbacks exist; a fragment is used rather than the whole sentence because the formatter
 #: appends a "Technical note:" tail when context carries a detail.
+#:
+#: THAT DERIVATION RULE IS ITSELF WHAT FAILED (R1, Phase H). Reading the formatter finds every
+#: canned string the FORMATTER owns and structurally cannot see the ones hardcoded elsewhere.
+#: Three of them return straight to the user and scored as clean generated replies for the life
+#: of this list:
+#:
+#:   hume.py:1425            "I had a hiccup. Can you say that again?"
+#:   hume.py:1418            "Sorry, I'm taking too long. Can you try again?"
+#:   mira_controller.py:2855 "Sorry, I'm having trouble right now — can you try that again?"
+#:
+#: The first two are the CLM's own except and timeout arms -- the outermost pair on the voice
+#: path, so they are the ones a user is most likely to actually hear. The wave's headline was a
+#: 13% error-string rate and this list could see one of the four families producing it.
+#:
+#: `test_infra_fallback_coverage.py` now enumerates the literals from the SOURCE of all four
+#: modules, so the next one added anywhere fails a test rather than quietly scoring clean.
 _INFRA_FALLBACKS: tuple[str, ...] = (
     "give me a bit more detail so i can be specific",  # chat_handlers fashion-question except
     "that's taking longer than expected",  # _execute_handler timeout
@@ -3122,6 +3159,13 @@ _INFRA_FALLBACKS: tuple[str, ...] = (
     "i'm having trouble accessing your closet",  # database_error
     "i'm having trouble seeing the clothing clearly",  # cv_error
     "i detected the items but had trouble saving",  # save_failed
+    # R1 — NOT IN THE FORMATTER, which is why they were missing. All three reach the user.
+    "i had a hiccup",  # hume.py CLM except arm
+    "i'm taking too long",  # hume.py 30s wait_for timeout
+    "i'm having trouble right now",  # mira_controller 90s outer guard
+    "i had trouble adding that to your closet",  # response_formatter, add failure
+    "i had trouble removing that from your closet",  # response_formatter, remove failure
+    "i couldn't pull options for",  # chat_handlers shop failure — template, matched on the stem
 )
 
 
@@ -3455,6 +3499,20 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"voice_counts unmeasured: {type(_e).__name__}: {_e}")
+
+    # R1 — the canned-string rate, with the denominator it is meaningless without. Assembled here
+    # rather than at the append site because the denominator is only known once every turn has
+    # been walked.
+    try:
+        _spoken_all = sum(1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "eura", "") or "").strip()))
+        card.infra_fallback_rate = {
+            "turns": len(card.infra_fallback_turns),
+            "spoken_turns": _spoken_all,
+            "rate": round(len(card.infra_fallback_turns) / _spoken_all, 4) if _spoken_all else None,
+            "detail": list(card.infra_fallback_turns),
+        }
+    except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
+        card.notes.append(f"infra_fallback_rate unmeasured: {type(_e).__name__}: {_e}")
 
     # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
     # field of its own: a new instrument that never joins that table is how the last two stayed
