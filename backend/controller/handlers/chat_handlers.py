@@ -776,6 +776,48 @@ def _referent_is_resolved(
     return bool(residue)
 
 
+#: A REACTION TO WHAT SHE SAID IS NOT A PRODUCT (board #157, wave run `correction_ownership`
+#: warm-aeaf2ad8). The user said "ok that's useful" and the shop path searched the literal string
+#: `that's useful`, returning five cards with buy links — Gramicci cargos, a BRUNT work pant, a
+#: $225 field coat and a tank three-pack — every one with an image, every one renderable.
+#:
+#: HER OWN SPEECH CAUGHT IT ON THE SAME TURN: 'Wait — "that\'s useful" isn\'t a product. Did you
+#: mean...'. So the judgment existed and ran AFTER the search. This puts it in front.
+#:
+#: A CLOSED CLASS, NOT A VOCABULARY, which is the distinction the function below is built on and
+#: the reason `has_garment_noun` was deleted: a garment list can only reject language it has not
+#: met yet. This rejects a small, enumerable set of things that are assessments OF HER — and it
+#: fires only when the WHOLE utterance is one, so "that's useful, find me a field coat" still
+#: searches.
+_POLITENESS = r"(?:ok(?:ay)?|yeah|yep|cool|nice|great|thanks|thank\s+you|ah|oh|well|so|and|but)"
+#: THE CORE IS OPTIONAL, so an utterance made ENTIRELY of politeness — "ok cool thanks" — is a
+#: reaction too. `_EMPTY_QUERY_TOKENS` filters "thanks" alone and lets "ok cool thanks" through,
+#: which is the same defect one word wider.
+_REACTION_ONLY_RE = re.compile(
+    rf"^(?:\W|{_POLITENESS}\b)*"
+    r"(?:that(?:'s| is| was)?\s+(?:really\s+|super\s+|very\s+)?(?:useful|helpful|great|good|perfect"
+    r"|nice|handy|smart|fair|right)"
+    r"|that\s+helps|that\s+makes\s+sense|makes\s+sense|good\s+to\s+know|noted"
+    r"|got\s+it|understood|fair\s+enough|i\s+see|good\s+call|good\s+shout)?"
+    rf"(?:\W|{_POLITENESS}\b)*$",
+    re.I,
+)
+
+
+def _is_a_reaction(text: str) -> bool:
+    """Is this utterance entirely a reaction to what she just said? Never raises.
+
+    Deliberately whole-utterance anchored. A reaction with a request attached is a request.
+    """
+    try:
+        s = (text or "").strip()
+        # An EMPTY utterance is not a reaction. With the core optional the pattern matches "", and
+        # answering True there would move an empty query out of the filler floor that owns it.
+        return bool(s) and bool(_REACTION_ONLY_RE.match(s))
+    except Exception:  # noqa: BLE001 — a veto must never cost a real search
+        return False
+
+
 def _is_searchable(query: str) -> bool:
     """Is there anything here worth sending to the engine?
 
@@ -793,6 +835,10 @@ def _is_searchable(query: str) -> bool:
     contentless asks are already filtered upstream — "find me some stuff" classifies as `unclear`
     and never reaches this handler at all.
     """
+    # THE REACTION VETO RUNS FIRST, because a reaction survives the filler floor: "useful" is a
+    # content word and the floor is a filler test, not a meaning test. See `_REACTION_ONLY_RE`.
+    if _is_a_reaction(query):
+        return False
     tokens = [t for t in re.findall(r"[a-z0-9][a-z0-9'\-]*", (query or "").lower())]
     return any(t not in _EMPTY_QUERY_TOKENS for t in tokens)
 

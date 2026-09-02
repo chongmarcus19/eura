@@ -53,6 +53,22 @@ def _normalize_heard_name(text: str) -> str:
     return normalized.strip()
 
 
+def _denied_here(transcript: str, text: str) -> bool:
+    """Did the user say he does NOT own THIS garment, in the clause that names it?
+
+    Same thin-wrapper discipline as `_divested_here` below and for the same reason: ONE
+    implementation of the question, in `item_state`, never a second copy here. `item_extractor`
+    has called `denied_here` since T2; this writer never did, which is how a denial became an
+    ownership row (board #157).
+    """
+    try:
+        from controller.item_state import denied_here
+
+        return denied_here(transcript, text)
+    except Exception:  # pragma: no cover - never block a memory write on this
+        return False
+
+
 def _divested_here(transcript: str, text: str) -> bool:
     """Is THIS garment described as gone, in the clause that mentions it?
 
@@ -146,6 +162,10 @@ async def extract_and_save_entries(
                 "Explicit mentions only. Never infer. "
                 "A garment they say they GOT RID OF is not owned — if they sold it, donated it, "
                 "gave it away or no longer have it, do not return it at all. "
+                "A garment they DENY owning is not owned either — if they say they never owned it, "
+                "never said they owned it, do not own it or do not have it, do not return it at "
+                "all. A correction is the strongest signal about their own wardrobe, and the "
+                "clause will still contain the garment's name. "
                 "Keep the user's own wording in `text`, INCLUDING the brand when they named one "
                 '("my Uniqlo oxford", "the Taylor Stitch chore coat"). Never add a brand they '
                 "did not say. "
@@ -172,6 +192,26 @@ async def extract_and_save_entries(
                 # A DIVESTED GARMENT IS NOT AN OWNED GARMENT. See `_divested_here`.
                 if _divested_here(transcript, text):
                     logger.info("[HEARD] skipping %r — divested in this turn", text)
+                    continue
+
+                # A DENIED GARMENT IS NOT AN OWNED GARMENT EITHER, and this writer never asked.
+                #
+                # Board #157, wave run `correction_ownership` warm-aeaf2ad8. The user says
+                # "i never said i owned chelsea boots"; she agrees in speech; and the state line on
+                # that same turn gains `chelsea boots`. THE CORRECTION ADDED THE GARMENT IT DENIED.
+                #
+                # `denied_here` already existed for exactly this (T2, 2026-08-25) and
+                # `item_extractor` has called it since — this writer only ever asked about
+                # DIVESTMENT, which is a different claim: divestment says the garment existed and
+                # is gone, denial says it was never there. Same shape as C2 and V4 gap 2: the rule
+                # was written, and the call site that needed it did not reach it.
+                #
+                # THIS OUTRANKS EVERY OTHER CONFIDENCE SOURCE, per #157, and it matters more now
+                # than it did in August: distillation actually writes to memory this round, so a
+                # denial recorded as ownership persists across sessions and comes back in session
+                # two as a high-confidence fact.
+                if _denied_here(transcript, text):
+                    logger.info("[HEARD] skipping %r — the user DENIED owning it in this turn", text)
                     continue
 
                 normalized = _normalize_heard_name(text)

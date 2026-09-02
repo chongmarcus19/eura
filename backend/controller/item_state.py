@@ -632,6 +632,20 @@ _NOT_OWN_CUE_RE = re.compile(
     r"|i\s+would\s+need\s+to\s+(?:buy|get)"
     r"|no\s+(?:longer|more)\s+(?:own|have)"
     r"|nothing\s+like\s+that"
+    # THE `never` FAMILY, AND IT IS THE ONE THAT CORRECTS HER (board #157, wave run
+    # `correction_ownership` warm-aeaf2ad8). The cue set covered "I don't own it" and had no
+    # form of "I never owned it" at all, so:
+    #
+    #     USER:  i never said i owned chelsea boots
+    #     EURA:  You're right, my bad.            <- adapts in speech
+    #     STATE: ... chore jacket, CHELSEA BOOTS  <- the denial ADDED the garment
+    #
+    # "I never said I owned X" is a correction of HER, which is the most direct thing a user
+    # can do about his own closet, and it read as an ownership mention because the clause
+    # literally contains the words `owned chelsea boots`.
+    r"|i\s+never\s+said\s+i\s+(?:owned|had|have|own)"
+    r"|never\s+said\s+i\s+(?:owned|had|have|own)"
+    r"|i\s+never\s+(?:owned|had)\b"
     # DIVESTMENT IS NOT-OWNING (CD live pass 1, P1-1). "i gave the grey trousers
     # away when i moved" left the row `owned` and the model read it as a REJECTION
     # — a stance, which is occasion-scoped and expires. Not-owning is permanent, and
