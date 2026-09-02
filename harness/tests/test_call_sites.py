@@ -25,6 +25,23 @@ from harness.tests._reachability import assert_reachable
 #: `where` is a module, function, or path; `token` is text that must still be in its source.
 CALL_SITES: list[tuple[str, str, str, str]] = [
     (
+        "harness-look-state-refused",
+        "backend/eura_mcp/server.py",
+        "refused=_reasoner_refused,",
+        "the harness stamp drops the one argument that produces NOT_CLOTHING, so every "
+        "garmentless frame reads as INVALID_MODEL_OUTPUT and 'I couldn't read it, one more?' "
+        "invites a second photo of the dog. This call site is a hand-rolled copy of the prod "
+        "stamp and it has already drifted once, by being called as a method.",
+    ),
+    (
+        "harness-read-outcome",
+        "backend/eura_mcp/server.py",
+        '"read_outcome"',
+        "the per-turn refused/broke/complied split stops being recorded, and a fire where the "
+        "stage refuses every time reads as a clean pass while never exercising the arm that "
+        "fabricates an outfit. 1b's exit is unreadable without it.",
+    ),
+    (
         "coverage-injection",
         "harness/coach_scorecard.py",
         "_coverage.measure(",

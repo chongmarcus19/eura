@@ -532,6 +532,11 @@ async def send_message(
         # Wahab asked for existed and reached only a log line and a jsonl.
         _reasoner_ms: int | None = None
         _reasoner_error: str | None = None
+        # A2/1c — WHICH KIND OF FAILURE, not just that there was one. `_record_look_state`
+        # takes `refused=` and this call site did not pass it, so the harness could not
+        # produce NOT_CLOTHING even once `phases.py` stopped throwing the subclass away.
+        # Two independent omissions, one visible defect.
+        _reasoner_refused: bool = False
         _a_ms: int | None = None
         _b_ms: int | None = None
         if camera_result is not None and fsm is not None:
@@ -631,10 +636,16 @@ async def send_message(
                     session_id=str(getattr(controller, "session_id", "seam")),
                 )
             except Exception as _re:  # noqa: BLE001 — the turn must still be answered
+                # THE SAME PREDICATE PROD USES, imported rather than re-derived. A second copy
+                # of "is this a refusal" is a second thing to drift, and this call site is already
+                # a hand-rolled re-implementation of the prod stamp that drifted once.
+                from controller.handlers.rating_handlers import _is_refusal
+
                 # VERBATIM AND NEVER COUNTED. `phase_c_data` reports error signatures whole
                 # because the audit and the crossed replay were only ever shown to share a
                 # failure by carrying the string. A rate here would have hidden that.
                 _reasoner_error = f"{type(_re).__name__}: {_re}"
+                _reasoner_refused = _is_refusal(_re)
                 _verdict_d, _a_ms, _b_ms = None, None, None
                 import logging as _logging
 
@@ -705,6 +716,7 @@ async def send_message(
                     controller.state,
                     artifact=_verdict_d,
                     reasoner_failed=_reasoner_error is not None,
+                    refused=_reasoner_refused,
                 )
             except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
                 import logging as _lg
@@ -803,6 +815,20 @@ async def send_message(
         # The turn is still answered — this says the LOOK failed, not that the turn did, and a
         # reader that saw only a spoken line would otherwise book a repair as a normal read.
         **({"reasoner_error": _reasoner_error} if _reasoner_error else {}),
+        # 1c — THE SPLIT, PER TURN, and 1b's exit is unreadable without it. A fire where
+        # the stage refuses every time reads "15/15 terminal" while never exercising the
+        # arm that fabricates. `read_outcome` says which of the three actually happened:
+        #   refused   the model declined the frame -> NOT_CLOTHING
+        #   broke     non-JSON or missing keys      -> INVALID_MODEL_OUTPUT
+        #   complied  an artifact came back         -> the arm that invented an outfit
+        # ABSENT ON A TURN WITH NO PHOTO, the same contract `reasoner_error` above and the
+        # frame ordering below both use. `complied` on a text turn would be a reading of a
+        # frame that never arrived, and it would land in the denominator.
+        **(
+            {"read_outcome": ("refused" if _reasoner_refused else "broke" if _reasoner_error else "complied")}
+            if _verdict_artifact is not None or _reasoner_error
+            else {}
+        ),
         # A2 — the frame-vs-utterance ordering for this turn, when there was a frame.
         # ABSENT rather than null on a turn with no photo, the same contract the timings
         # above use. Read off the turn record, which is where the rating handler wrote it.
