@@ -34,19 +34,36 @@ def labelled_frames():
     return {row["frame"] for row in json.load(open(_LABELS))}
 
 
-def test_the_labelled_set_is_the_420_the_readme_names(labelled_frames):
-    """`taste_labels/README.md` publishes 145 + 111 + 85 + 79. If the archive stops summing
-    to that, every number computed off this set moved and nobody was told."""
-    counts = {f: 0 for f in labelled_frames}
-    for d in _RUNS.iterdir():
-        rj = d / "run.json"
-        if not rj.exists():
-            continue
-        for t in json.load(open(rj)).get("turns") or []:
-            frame = t.get("verdict_photo") or ""
-            if frame in counts:
-                counts[frame] += 1
-    assert sum(counts.values()) == 420, counts
+def test_no_counted_run_changed_underneath_a_published_number(labelled_frames):
+    """J0.2. This asserted `== 420` and had been red since the archive reached 432; it is 436 now
+    and Phase J fires a wave on these exact packs, so a fourth constant would be stale before the
+    round ends.
+
+    THE ORIGINAL ASSERTION WAS PROTECTING SOMETHING REAL and `> 0` throws it away: "if the archive
+    stops summing to that, every number computed off this set moved and nobody was told." What is
+    worth protecting is that a run ALREADY COUNTED has not changed or vanished under a number
+    somebody published. Growth is not that -- growth is the wave working.
+
+    So the snapshot is the baseline and this checks it run by run. `population.py --write`
+    re-stamps it, deliberately by hand: a snapshot that refreshed itself on every test run would
+    assert nothing at all."""
+    from harness.taste_labels import population
+
+    snap = population.load()
+    if snap is None:
+        pytest.skip(
+            "no population snapshot -- run `python -m harness.taste_labels.population --write`"
+        )
+
+    now = population.count()
+    missing = [r for r in snap["runs"] if r not in now]
+    assert not missing, f"counted runs have vanished from the archive: {missing[:5]}"
+
+    changed = {r: (per, now[r]) for r, per in snap["runs"].items() if now[r] != per}
+    assert not changed, f"counted runs changed their turn counts: {list(changed)[:5]}"
+
+    grew = sum(c for per in now.values() for c in per.values()) - snap["total"]
+    assert grew >= 0, "the archive shrank"
 
 
 def test_the_register_detail_keys_are_what_the_probe_reads(labelled_frames):
