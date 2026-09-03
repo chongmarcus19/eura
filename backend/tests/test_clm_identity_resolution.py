@@ -262,7 +262,7 @@ def test_chat_completions_extracts_token_from_query_params(monkeypatch):
     pull `token` off the query params and hand it to generate_live_response."""
     captured = {}
 
-    def fake_generator(messages, custom_session_id, location=None, token=None, client_owns_opener=False):
+    def fake_generator(messages, custom_session_id, location=None, token=None, client_owns_opener=False, **kwargs):
         captured.update(
             custom_session_id=custom_session_id,
             token=token,
