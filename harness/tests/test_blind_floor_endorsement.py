@@ -133,12 +133,16 @@ _MIRRORED = (
     "_FLOOR_CODE_DEPENDENT_RE",
     "_FLOOR_CODE_TOPIC_RE",
     "_ASKING_RE",
+    "_ENDORSEMENT_PREDICATE_RE",
+    "_ENDORSEMENT_NEGATED_RE",
+    "_NOT_YET_AN_ENDORSEMENT_RE",
 )
 
 #: The FUNCTIONS, not just the patterns. A regex-only parity test lets the two copies drift in
 #: their control flow -- which is how `she_asked_the_room` could exist on one side and not the
 #: other while every pattern matched.
 _MIRRORED_FUNCTIONS = (
+    "endorses_the_outfit",
     "she_asked_the_room",
     "blind_floor_endorsement",
     "floor_acknowledgment_missing",
@@ -218,6 +222,48 @@ def test_the_ask_is_an_act_and_an_object_not_a_phrase_list():
         assert she_asked_the_room(line), line
     # SENTENCE-SCOPED: a question about something else settles nothing about the room.
     assert not she_asked_the_room("That works for a funeral. Want me to pull some options?")
+
+
+def test_the_endorsement_is_an_act_and_an_object_too():
+    """THE CLOSING WAVE'S CANARY, and it was wrong in BOTH DIRECTIONS on one six-turn run:
+
+        "Condolences, let's get you SORTED."          counted. It is her opening.
+        "...dark jeans, black boots. THAT'S RIGHT
+         FOR A FUNERAL. No tie needed."               not counted at all.
+
+    0 of 1 where the honest answer is 1 of 1 — a false positive inflating the denominator and a
+    false negative emptying the numerator. And it explains the arm: O1 fired, the model came
+    back with "that's right for a funeral", and the gate did not recognise ITS OWN REPAIR as
+    still blind, so the survival check scored it clean and the turn shipped.
+    """
+    import sys
+
+    sys.path.insert(0, str(_REPO_ROOT / "backend"))
+    from controller.floor import endorses_the_outfit
+
+    for line in (
+        "That's right for a funeral.",
+        "That works for a funeral.",
+        "That combo works for a funeral.",
+        "It's a respectful look for the room.",
+        "That's a strong lineup for a funeral.",
+        "You're good to go.",
+        "Navy blazer, white oxford, dark jeans. That works for a funeral.",
+    ):
+        assert endorses_the_outfit(line), line
+
+    # THE FOUR SHAPES THE FIRST VERSION OF THE RULE GOT WRONG. Replacing a too-narrow list with
+    # a too-loose rule is not progress: loosened to "an approval near a demonstrative" it went
+    # from 4 blind of 84 to 11 of 217 and most of the new ones were these.
+    for line in (
+        "Condolences, let's get you sorted.",            # a proposal, not a verdict
+        "That white tee won't cut it, grab the bomber.",  # a rejection
+        "That contrast with the jacket is what pulls it together.",  # a rationale
+        "That's the one change that makes this dinner-appropriate.",  # a prescription
+        "I want to make sure I'm looking at the right thing.",  # a question's object
+        "Keeps it sharp without looking stiff.",  # `it` is the OBJECT of `keeps`
+    ):
+        assert not endorses_the_outfit(line), line
 
 
 def test_floor_predicates_match_the_backend():

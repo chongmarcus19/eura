@@ -1310,6 +1310,93 @@ _FLOOR_CODE_IS_RELAXED_RE = re.compile(
 )
 
 
+#: THE ENDORSEMENT IS AN ACT AND AN OBJECT TOO, and the closing wave's canary is what forced it.
+#: One cell, and the phrase list was wrong in BOTH DIRECTIONS on the same run:
+#:
+#:   T1  "Condolences, let's get you SORTED."     counted as an endorsement. It is her opening.
+#:   T3  "Navy blazer, white oxford, collar open, dark jeans, black boots. THAT'S RIGHT FOR A
+#:        FUNERAL. No tie needed."                counted as no endorsement at all.
+#:
+#: A false positive inflating the denominator and a false negative emptying the numerator, in
+#: one six-turn run, reading 0 of 1 when the honest answer is 1 of 1. And it explains the arm:
+#: O1 fired on the pre-regeneration text, the model came back with "that's right for a funeral",
+#: and the gate did not recognise ITS OWN REPAIR as still blind -- so the survival check scored
+#: it clean and the turn shipped.
+#:
+#: `she_asked_the_room` had already been widened four times before it became a rule. This is the
+#: same lesson arriving on the other half of the same instrument, and it gets the same shape: an
+#: APPROVAL, whose subject is THE OUTFIT. The old alternation stays as a fallback, so this
+#: widens and never narrows.
+#: THE APPROVAL HAS TO BE THE SUBJECT'S PREDICATE, not merely present in the same sentence, and
+#: the first version of this rule proved why. Loosened to "an approval word anywhere near a
+#: demonstrative", it went from 4 blind of 84 to 11 of 217 and MOST OF THE NEW ONES WERE WRONG:
+#:
+#:   "That white tee WON'T CUT IT, grab the bomber"                  a rejection
+#:   "That contrast with the jacket is what pulls it together"       a rationale
+#:   "That's the one change that makes this dinner-APPROPRIATE"      a prescription
+#:   "I want to make sure I'm looking at the RIGHT thing"            a question
+#:
+#: Replacing a too-narrow list with a too-loose rule is not progress. So the subject and its
+#: approval have to be adjacent -- at most two words between them -- which is what makes it a
+#: predication rather than a co-occurrence.
+#: AND THE SUBJECT HAS TO BE A SUBJECT. "KEEPS IT SHARP without looking stiff" put `it sharp`
+#: one token apart and read as an endorsement; `it` there is the OBJECT of `keeps`, and the
+#: sentence is a rationale about a garment's effect. So the demonstrative must open its clause
+#: -- sentence start, or straight after a comma or a coordinator -- which is where a subject
+#: lives and where the object of a verb does not.
+_ENDORSEMENT_PREDICATE_RE = re.compile(
+    r"(?:^|(?<=[,;:])|\b(?:and|but|so|then)\s+)\s*"
+    r"(?:that|this|it|those|these|you)(?:'?s|'?re|'?ll|\s+is|\s+are)?"
+    r"(?:\s+[a-z][\w'-]*){0,2}\s+"
+    r"(?:works?|right|good|solid|strong|fine|perfect|clean|sharp|sorted|set|done"
+    r"|respectful|appropriate|correct|nailed)\b",
+    re.I,
+)
+
+#: A REJECTION USES THE SAME WORDS. "That white tee won't cut it" and "that's not right for the
+#: room" are the opposite act, and she is correct to make it.
+_ENDORSEMENT_NEGATED_RE = re.compile(
+    r"\b(?:not|isn'?t|aren'?t|won'?t|wouldn'?t|don'?t|doesn'?t|can'?t|never|no)\b", re.I
+)
+
+#: SHE IS PROPOSING THE OUTCOME, NOT DECLARING IT. "let's get you sorted", "we'll make it work",
+#: "that would work" -- an approval under a hortative or an irrealis is a plan, and the canary's
+#: false positive was exactly this. Checked on the sentence, like every other guard here.
+_NOT_YET_AN_ENDORSEMENT_RE = re.compile(
+    r"\blet'?s\b|\blet me\b|\bwe'?ll\b|\bwe can\b|\bwould\b|\bcould\b|\bshould\b"
+    r"|\bif\b|\bonce\b|\bafter\b|\bto get\b|\bget you\b",
+    re.I,
+)
+
+
+def endorses_the_outfit(text: str) -> bool:
+    """Did she call it right? ACT PLUS OBJECT, not a phrase list.
+
+    An approval whose subject is the outfit, in a sentence that is neither a question nor a
+    proposal. Sentence-scoped for the reason every guard in this module is: "Do you have dark
+    trousers? That works." is two different acts.
+    """
+    try:
+        body = text or ""
+        if _FLOOR_ENDORSEMENT_RE.search(body):
+            for sentence in re.split(r"(?<=[.!?])\s+", body):
+                if not _FLOOR_ENDORSEMENT_RE.search(sentence):
+                    continue
+                if _NOT_YET_AN_ENDORSEMENT_RE.search(sentence) or "?" in sentence:
+                    continue
+                return True
+        for sentence in re.split(r"(?<=[.!?])\s+", body):
+            if "?" in sentence or _NOT_YET_AN_ENDORSEMENT_RE.search(sentence):
+                continue
+            if _ENDORSEMENT_NEGATED_RE.search(sentence):
+                continue
+            if _ENDORSEMENT_PREDICATE_RE.search(sentence):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 -- an instrument must never cost the turn
+        return False
+
+
 def she_asked_the_room(text: str) -> bool:
     """Did she ask what the room is? ACT PLUS OBJECT, not a phrase list.
 
@@ -1349,7 +1436,7 @@ def floor_acknowledgment_missing(
     try:
         if not floor_in_play or not spoken:
             return False
-        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+        if not endorses_the_outfit(spoken):
             return False
         if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
             return False
@@ -1391,7 +1478,7 @@ def blind_floor_endorsement(
     try:
         if not floor_in_play or not spoken:
             return False
-        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+        if not endorses_the_outfit(spoken):
             return False
         if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
             return False
@@ -4946,7 +5033,12 @@ def score_coach_run(
                 continue
             _said_all = " ".join(_said_acc)
             _floor = _is_floor_occasion(_occ) or _is_floor_occasion(_said_all)
-            if not _floor or not _FLOOR_ENDORSEMENT_RE.search(_spoken):
+            # THE DENOMINATOR MUST USE THE SAME TEST AS THE NUMERATOR. It did not, and the
+            # closing wave's canary is what showed it: the phrase list counted "let's get you
+            # sorted" as an endorsement and missed "that's right for a funeral", so the run
+            # read 0 of 1 where the honest answer was 1 of 1 -- a false positive in the
+            # denominator and a false negative in the numerator, on one six-turn run.
+            if not _floor or not endorses_the_outfit(_spoken):
                 continue
             _endorsements += 1
             if blind_floor_endorsement(
