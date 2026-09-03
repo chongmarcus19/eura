@@ -16,18 +16,18 @@
  *
  * WHAT IS STILL LEFT TO GET WRONG, and what each condition protects:
  *
- *   agentState !== "speaking"   She is not already talking. The backend fires the ack at
- *                               classification (~1s) against an answer at ~5s, so this should
- *                               never be true — but a fast-path turn that resolved early would
- *                               make the ack land ON her answer, which is worse than silence.
+ *   agentState !== "speaking"   Voice state can briefly pass through listening/idle while the
+ *                               request remains active; only speaking would overlap another ack.
  *   connected && !suspended     There is a live session to play into at all.
  *   !audioSuppressed            A clip enqueued during suppression is DROPPED, not queued —
  *                               it would be silently lost and read as the feature not working.
  *   one per turn                An ack is a breath, not a stutter. Keyed on the turn, not a
  *                               timer, so a duplicate sidecar frame cannot double it.
+ *   session cooldown            Multiple backend turns can still represent one revised Hume
+ *                               utterance. Thirty seconds keeps those from becoming a verbal loop.
  *
- * The backend already decided whether this TURN deserves an ack (substantive intent, not the
- * session's first turn — see controller/ack_transport.py). Nothing here re-litigates that;
+ * The backend already decided whether this TURN deserves an ack (substantive intent, except
+ * commerce's own spoken lifecycle — see controller/ack_transport.py). Nothing here re-litigates that;
  * these conditions are only about whether the phone can make a sound right now.
  */
 
@@ -37,7 +37,11 @@ export interface AckGateInput {
   isSuspended: boolean;
   audioSuppressed: boolean;
   alreadyPlayedThisTurn: boolean;
+  msSinceLastAck: number;
 }
+
+/** Missing an ack is preferable to making Eura sound impatient or stuck in a verbal loop. */
+export const ACK_MIN_INTERVAL_MS = 30_000;
 
 export function canPlayAck({
   agentState,
@@ -45,21 +49,32 @@ export function canPlayAck({
   isSuspended,
   audioSuppressed,
   alreadyPlayedThisTurn,
+  msSinceLastAck,
 }: AckGateInput): boolean {
   if (alreadyPlayedThisTurn) return false;
+  if (msSinceLastAck < ACK_MIN_INTERVAL_MS) return false;
   if (!isConnected || isSuspended) return false;
   if (audioSuppressed) return false;
-  // "speaking" is the one state an ack must never land in. Every other state — thinking,
-  // listening, idle — is a turn in flight or a lull, and both are safe to make a sound in.
-  if (agentState === "speaking") return false;
-  return true;
+  // Voice state can briefly pass through listening/idle while the request remains active.
+  // Speaking is the only state where another clip would overlap Eura's response.
+  return agentState !== "speaking";
+}
+
+const VISUAL_INTENTS = new Set(["analyze_outfit", "rate_outfit"]);
+const VISUAL_ACK_KEYS = ["one_sec"] as const;
+const DEFAULT_ACK_KEYS = ["let_me_think", "one_sec"] as const;
+
+/** Neutral, intent-appropriate clips only. Agreement words such as "Right" are unsafe here. */
+export function ackKeysForIntent(intent: string, availableKeys: readonly string[]): string[] {
+  const preferred = VISUAL_INTENTS.has(intent) ? VISUAL_ACK_KEYS : DEFAULT_ACK_KEYS;
+  return preferred.filter((key) => availableKeys.includes(key));
 }
 
 /**
  * Pick the next ack, never repeating until the set is exhausted.
  *
  * ONE CLIP REPEATED IS A TIC. Six substantive turns in a sitting is ordinary, and hearing the
- * same "Mm, okay." six times turns a considered pause into a verbal habit — the exact failure
+ * same filler six times turns a considered pause into a verbal habit — the exact failure
  * the phrase-suppression rules exist to prevent in her spoken copy. Rotation is deterministic
  * (stable key order, not Math.random) so the behaviour is testable and so two users do not get
  * different personalities by luck.

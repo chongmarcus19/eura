@@ -11,7 +11,6 @@ import {
   Linking,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
 import {
   Layers3,
@@ -57,6 +56,11 @@ import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
 import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
+import {
+  CHAT_PROGRESS_STAGES,
+  VOICE_IMAGE_PROGRESS_STAGES,
+  useProgressText,
+} from "../components/chat/progressStages";
 import type { Message as ChatMessage } from "../services/api/types";
 import type { LiveScreenParams } from "../types/navigation";
 import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
@@ -72,15 +76,9 @@ import {
 import { getVoiceStatus } from "../components/live/voiceStatus";
 import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
 import * as Haptics from "expo-haptics";
-import { ACK_KEYS, EURA_AUDIO } from "../assets/euraAudio";
-import { canPlayAck, nextAckKey } from "../components/live/thinkingAck";
+import { ACK_KEYS, EURA_AUDIO, ackSubtitleForKey } from "../assets/euraAudio";
+import { ackKeysForIntent, canPlayAck, nextAckKey } from "../components/live/thinkingAck";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
-
-/**
- * The turn we inject when the user hands Eura a photo. Hume treats it as a user turn, so it shows
- * in the transcript as the user's line — which is honest, since they did just show her something.
- */
-const SHOW_EURA_PROMPT = "Here — take a look at this.";
 
 const IDLE_VOICE_PROMPTS = [
   "Tap Eura to talk",
@@ -96,6 +94,8 @@ const IDLE_VOICE_PROMPT_FADE_MS = 900;
 // pushing the artifact stage down the screen. Sentences are dropped from the FRONT to stay under
 // it, so this bounds the caption without ever cutting a word.
 const SUBTITLE_MAX_CHARS = 180;
+// Longest active ack is 1.35s. Let its exact caption linger briefly, matching regular subtitles.
+const ACK_SUBTITLE_DURATION_MS = 1_700;
 
 // Sentence boundaries, scanned rather than regexed, because the two things that must NOT split are
 // both things Eura says constantly:
@@ -229,7 +229,6 @@ export function LiveScreen() {
     isSessionActive,
     connect: connectVoice,
     disconnect: disconnectVoice,
-    sendUserInput,
     sendAssistantInput,
     restoreMicAfterInterruption,
     prepareBundledPcmWav,
@@ -367,6 +366,14 @@ export function LiveScreen() {
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
+  const [isPhotoReady, setIsPhotoReady] = useState(false);
+  // Hume labels the transcript `interim` until its answer is ready, so that flag cannot tell us
+  // when speech ended. The sidecar thinking ack is emitted only after the backend has accepted the
+  // turn; use it as the honest handoff from listening to processing.
+  const [activeThinkingAckId, setActiveThinkingAckId] = useState<string | null>(null);
+  const transcriptAtThinkingAckRef = useRef("");
+  const photoReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previousAgentStateRef = useRef(agentState);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>([]);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const artifactSequenceRef = useRef(0);
@@ -400,18 +407,14 @@ export function LiveScreen() {
     }
   }, [chatId, connectionStatus, connectSidecar]);
 
-  // Hand a photo to Eura and prompt her to react to it.
-  //
-  // The photo goes over the sidecar socket and the turn that makes her speak goes over the Hume
-  // socket — two sockets with no ordering between them. So we wait for the backend to ack that its
-  // camera read landed before prompting her; otherwise she'd answer about a photo she hasn't
-  // finished looking at. The ack self-resolves on a timeout, so a slow or broken read costs her the
-  // detail of the read, never her voice.
-  // Runs in the BACKGROUND — the camera sheet closes the moment the user taps "Show Eura", so this
-  // must never throw at a component that's already gone. It owns its own failure surfacing.
+  // Hand a photo to Eura, then return to the live conversation. The acknowledgement means the
+  // backend owns this exact frame; the user's next natural photo question joins its definitive read.
+  // This runs in the background after the camera sheet closes and owns its failure surfacing.
   const handleShowEuraPhoto = useCallback(
     async (photo: InvocationPhoto, cameraSheetWasOpen = false) => {
       setIsShowingEura(true);
+      setIsPhotoReady(false);
+      if (photoReadyTimerRef.current) clearTimeout(photoReadyTimerRef.current);
       photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
       try {
         const bytes = Uint8Array.from(atob(photo.base64), (c) => c.charCodeAt(0));
@@ -436,9 +439,8 @@ export function LiveScreen() {
           Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
           return;
         }
-        if (!sendUserInput(SHOW_EURA_PROMPT)) {
-          Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
-        }
+        setIsPhotoReady(true);
+        photoReadyTimerRef.current = setTimeout(() => setIsPhotoReady(false), 1800);
       } catch (err) {
         console.warn("[LiveScreen] Show Eura failed:", err);
         Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
@@ -446,14 +448,61 @@ export function LiveScreen() {
         setIsShowingEura(false);
       }
     },
-    [sendInvocationFrame, sendUserInput, settlePhotoContext],
+    [sendInvocationFrame, settlePhotoContext],
   );
+
+  useEffect(
+    () => () => {
+      if (photoReadyTimerRef.current) clearTimeout(photoReadyTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const startedSpeaking =
+      previousAgentStateRef.current !== "speaking" && agentState === "speaking";
+    previousAgentStateRef.current = agentState;
+
+    if (!isShowingEura) return;
+    if (startedSpeaking || connectionStatus !== "connected") {
+      setIsShowingEura(false);
+    }
+  }, [agentState, connectionStatus, isShowingEura]);
+
+  useEffect(() => {
+    if (!thinkingAck) return;
+    // A very fast answer can beat its sidecar frame to the phone. Never resurrect processing once
+    // her response has already started.
+    if (agentState === "speaking" || connectionStatus !== "connected") return;
+    transcriptAtThinkingAckRef.current = userTranscript;
+    setActiveThinkingAckId(thinkingAck.turnId);
+    // Deliberately keyed only by the ack. Returning to listening after playback must not reactivate
+    // the ack from the completed turn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thinkingAck]);
+
+  useEffect(() => {
+    // If the user resumes or revises their utterance after the backend ack, listening wins again.
+    // This preserves the original "don't cut me off on a pause" behavior during a real barge-in.
+    setActiveThinkingAckId((current) =>
+      current && userTranscript !== transcriptAtThinkingAckRef.current ? null : current,
+    );
+  }, [userTranscript]);
+
+  useEffect(() => {
+    if (agentState === "speaking" || connectionStatus !== "connected") {
+      setActiveThinkingAckId(null);
+    }
+  }, [agentState, connectionStatus]);
+
+  const hasConfirmedBackendThinking = activeThinkingAckId !== null;
 
   // Derived state
   const getOrbState = (): "idle" | "listening" | "thinking" | "speaking" => {
     // The connect costs 2-3s now that she no longer pre-connects. The orb carries it: "thinking"
     // is her waking up. An idle orb for three seconds after a tap just reads as a dropped tap.
     if (connectionStatus === "connecting") return "thinking";
+    if (hasConfirmedBackendThinking) return "thinking";
     switch (agentState) {
       case "listening":
         return "listening";
@@ -597,10 +646,15 @@ export function LiveScreen() {
   }, [isSessionActive]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
+  const [ackSubtitle, setAckSubtitle] = useState<string | null>(null);
+  const ackSubtitleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [idleVoicePromptIndex, setIdleVoicePromptIndex] = useState(0);
   const idleVoicePromptOpacity = useSharedValue(1);
   useEffect(() => {
     if (agentState === "speaking" && agentTranscript) {
+      if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+      ackSubtitleTimerRef.current = null;
+      setAckSubtitle(null);
       setVoiceSubtitle(agentTranscript);
       return;
     }
@@ -608,6 +662,13 @@ export function LiveScreen() {
     const timer = setTimeout(() => setVoiceSubtitle(null), 350);
     return () => clearTimeout(timer);
   }, [agentState, agentTranscript, voiceSubtitle]);
+
+  useEffect(
+    () => () => {
+      if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+    },
+    [],
+  );
 
   // Hume's assistant transcript grows for the entire turn. A subtitle should
   // follow the words being spoken, not quietly become a transcript card that
@@ -688,7 +749,8 @@ export function LiveScreen() {
   // Hume's `listening` state only describes its audio turn. Sidecar work can continue after Hume
   // has finished a bridge line and gone back to listening, so pending commerce/outfit work must
   // take precedence or the screen falsely tells the user Eura is waiting for more speech.
-  const { text: voiceStatusText, isProcessing: isVoiceProcessing } = getVoiceStatus({
+  const voiceImageProgressText = useProgressText(VOICE_IMAGE_PROGRESS_STAGES, isShowingEura);
+  const { text: baseVoiceStatusText, isProcessing: isVoiceProcessing } = getVoiceStatus({
     connectionStatus,
     agentState,
     isSessionActive,
@@ -697,8 +759,19 @@ export function LiveScreen() {
     isAudioEnabled,
     isOutfitLoading,
     hasShopPending: !!shopPending,
+    hasThinkingAck: hasConfirmedBackendThinking,
     idlePrompt: IDLE_VOICE_PROMPTS[idleVoicePromptIndex],
   });
+  const voiceThinkingProgressText = useProgressText(CHAT_PROGRESS_STAGES, isVoiceProcessing);
+  const voiceStatusText = isShowingEura
+    ? voiceImageProgressText
+    : isPhotoReady && agentState === "listening"
+      ? "Photo ready"
+      : (agentState === "thinking" || hasConfirmedBackendThinking) &&
+          !isOutfitLoading &&
+          !shopPending
+        ? voiceThinkingProgressText
+        : baseVoiceStatusText;
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -781,9 +854,10 @@ export function LiveScreen() {
   }, [userTranscript]);
 
   const spokenBeatForRef = useRef<number>(0);
-  //: Which turn's ack has already played. Keyed on the frame's `at` so a duplicate sidecar
-  //: frame cannot double the sound. An ack is a breath, not a stutter.
-  const ackPlayedForRef = useRef<number | null>(null);
+  //: Which ack frame has already played. Revised Hume transcripts can create distinct frames
+  //: for one logical utterance, so the session-level cooldown below is the second guard.
+  const ackPlayedForRef = useRef<string | null>(null);
+  const lastAckPlayedAtRef = useRef<number>(0);
   //: Clips used this session, so rotation never repeats until the set is exhausted. One clip
   //: heard six times turns a considered pause into a verbal tic.
   const ackUsedKeysRef = useRef<string[]>([]);
@@ -830,6 +904,7 @@ export function LiveScreen() {
   // it as a barge-in. That is the same path the session-ready cue uses.
   useEffect(() => {
     if (!thinkingAck) return;
+    if (!thinkingAck.audible) return;
     const ok = canPlayAck({
       agentState,
       isConnected: connectionStatus === "connected",
@@ -837,16 +912,28 @@ export function LiveScreen() {
       // Beats own the audio surface while they run; a clip enqueued during suppression is
       // dropped on the floor, not queued — same hazard the shop beat guards against.
       audioSuppressed: areBeatsActive,
-      alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.at,
+      alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.turnId,
+      msSinceLastAck:
+        lastAckPlayedAtRef.current === 0
+          ? Number.POSITIVE_INFINITY
+          : Date.now() - lastAckPlayedAtRef.current,
     });
     if (!ok) return;
-    const key = nextAckKey(ACK_KEYS, ackUsedKeysRef.current);
+    const eligibleKeys = ackKeysForIntent(thinkingAck.intent, ACK_KEYS);
+    const key = nextAckKey(eligibleKeys, ackUsedKeysRef.current);
     if (!key) return;
     const asset = EURA_AUDIO.acks.byKey(key);
     if (asset == null) return;
-    ackPlayedForRef.current = thinkingAck.at;
+    ackPlayedForRef.current = thinkingAck.turnId;
+    lastAckPlayedAtRef.current = Date.now();
     ackUsedKeysRef.current = [...ackUsedKeysRef.current, key];
     if (ackUsedKeysRef.current.length >= ACK_KEYS.length) ackUsedKeysRef.current = [];
+    setAckSubtitle(ackSubtitleForKey(key));
+    if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+    ackSubtitleTimerRef.current = setTimeout(() => {
+      ackSubtitleTimerRef.current = null;
+      setAckSubtitle(null);
+    }, ACK_SUBTITLE_DURATION_MS);
     void playBundledPcmWav(asset);
     // agentState is read at fire time and is deliberately not a dependency — the frame arrives
     // once and is acted on once; re-running as she moves through states would replay the clip.
@@ -1579,9 +1666,60 @@ export function LiveScreen() {
                   pointerEvents="none"
                   accessibilityLiveRegion={isIdleVoicePrompt ? "none" : "polite"}
                 >
-                  {(isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle) ? (
+                  {!isHandoffBeatActive &&
+                    !isIdleVoicePrompt &&
+                    !rollingVoiceSubtitle &&
+                    voiceStatusText &&
+                    (isVoiceProcessing || agentState === "listening") && (
+                      <Animated.View
+                        key={voiceStatusText}
+                        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
+                        exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 7,
+                          paddingHorizontal: 4,
+                          paddingVertical: 6,
+                        }}
+                        accessibilityLabel={voiceStatusText}
+                      >
+                        <View
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 3.5,
+                            // Green means the microphone is live. Processing uses the same quiet
+                            // plum shift as the orb, so the two states no longer look identical.
+                            backgroundColor: isVoiceProcessing ? colors.cosmicPlum : colors.primary,
+                            opacity: isVoiceProcessing ? 0.78 : 1,
+                          }}
+                        />
+                        <Text
+                          style={{
+                            color: colors.mutedForeground,
+                            fontSize: 14,
+                            lineHeight: 20,
+                            fontWeight: "500",
+                            textAlign: "center",
+                          }}
+                        >
+                          {voiceStatusText}
+                        </Text>
+                      </Animated.View>
+                    )}
+
+                  {(
+                    isHandoffBeatActive
+                      ? beats.subtitle
+                      : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)
+                  ) ? (
                     <Animated.View
-                      key={isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
+                      key={
+                        isHandoffBeatActive
+                          ? beats.subtitle
+                          : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)
+                      }
                       entering={FadeIn.duration(150)}
                       exiting={FadeOut.duration(120)}
                       style={{
@@ -1600,72 +1738,44 @@ export function LiveScreen() {
                           textAlign: "center",
                         }}
                       >
-                        {isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
+                        {isHandoffBeatActive
+                          ? beats.subtitle
+                          : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)}
                       </Text>
                     </Animated.View>
-                  ) : !isHandoffBeatActive ? (
-                    isIdleVoicePrompt ? (
-                      <View
-                        style={{
-                          width: 300,
-                          height: 20,
-                          justifyContent: "center",
-                          opacity: 0.8,
-                        }}
-                        accessibilityLabel={voiceStatusText}
-                      >
-                        <Animated.View
-                          style={[
-                            {
-                              position: "absolute",
-                              left: 0,
-                              right: 0,
-                              alignItems: "center",
-                            },
-                            idleVoicePromptStyle,
-                          ]}
-                        >
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              color: colors.mutedForeground,
-                              fontSize: 14,
-                              textAlign: "center",
-                            }}
-                          >
-                            {IDLE_VOICE_PROMPTS[idleVoicePromptIndex]}
-                          </Text>
-                        </Animated.View>
-                      </View>
-                    ) : (
+                  ) : !isHandoffBeatActive && isIdleVoicePrompt ? (
+                    <View
+                      style={{
+                        width: 300,
+                        height: 20,
+                        justifyContent: "center",
+                        opacity: 0.8,
+                      }}
+                      accessibilityLabel={voiceStatusText}
+                    >
                       <Animated.View
-                        key={voiceStatusText}
-                        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
-                        exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
-                        style={{ alignItems: "center", width: "100%" }}
+                        style={[
+                          {
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            alignItems: "center",
+                          },
+                          idleVoicePromptStyle,
+                        ]}
                       >
-                        {isVoiceProcessing && (
-                          <HangerLoader
-                            size={18}
-                            color={colors.primary}
-                            style={{ marginBottom: 8 }}
-                          />
-                        )}
                         <Text
                           numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.85}
                           style={{
                             color: colors.mutedForeground,
-                            opacity: 0.8,
                             fontSize: 14,
                             textAlign: "center",
                           }}
                         >
-                          {voiceStatusText}
+                          {IDLE_VOICE_PROMPTS[idleVoicePromptIndex]}
                         </Text>
                       </Animated.View>
-                    )
+                    </View>
                   ) : null}
                 </View>
 

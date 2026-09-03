@@ -3,13 +3,15 @@ const fs = require("fs");
 const path = require("path");
 
 const MIC_CRASH_PATCH = "hume-0.0.1-beta8-mic-crash.patch";
+const PLAYBACK_TAIL_PATCH = "hume-0.0.1-beta8-playback-tail.patch";
 
 /**
- * Config plugin that injects two post_install hooks into the Podfile.
+ * Config plugin that injects post_install hooks into the Podfile.
  *
  * 1. HUME_IOS — the Hume SDK gates all iOS types (AudioHub, SoundPlayer, SoundClip)
  *    behind `#if HUME_IOS`, so both the Hume and Audio pod targets need the flag.
  * 2. The mic-crash patch — see modules/audio/patches/ for the diagnosis.
+ * 3. The playback-tail patch, kept separately so partial patch states remain recoverable.
  *
  * Why a config plugin and not just an edit: BOTH `ios/` (expo prebuild owns it) and
  * `ios/Pods/` (CocoaPods owns it) are gitignored and regenerated. The only durable place
@@ -89,8 +91,41 @@ module.exports = (config) => {
     end
 `;
 
+      // Keep this independent from the mic patch. Existing installations can have the mic
+      // workaround already applied while Pods is regenerated; combining them would make `git
+      // apply` reject the whole file before it reached this playback-only correction.
+      const playbackTailHook = `
+    # [Audio] Hume marks a partially filled final playback buffer as silent even after copying
+    # speech into its prefix. Core Audio may discard it, clipping Eura's last phoneme.
+    hume_playback_patch = File.expand_path('../modules/audio/patches/${PLAYBACK_TAIL_PATCH}', __dir__)
+    hume_playback_root = File.join(installer.sandbox.root, 'Hume')
+
+    if File.directory?(hume_playback_root)
+      raise "[Audio] Hume playback-tail patch is missing: \#{hume_playback_patch}" unless File.exist?(hume_playback_patch)
+
+      Dir.chdir(hume_playback_root) do
+        null = { out: File::NULL, err: File::NULL }
+        if system('git', 'apply', '--reverse', '--check', hume_playback_patch, **null)
+          Pod::UI.puts '[Audio] Hume playback-tail patch already applied.'
+        elsif system('git', 'apply', hume_playback_patch, **null)
+          Pod::UI.puts '[Audio] Applied Hume playback-tail patch.'
+        else
+          raise '[Audio] Could not apply the Hume playback-tail patch. It was written against 0.0.1-beta8.'
+        end
+      end
+    end
+`;
+
       if (!podfile.includes(MIC_CRASH_PATCH)) {
         podfile = podfile.replace(/(\n[ \t]*post_install do \|installer\|\n)/, `$1${micCrashHook}`);
+        changed = true;
+      }
+
+      if (!podfile.includes(PLAYBACK_TAIL_PATCH)) {
+        podfile = podfile.replace(
+          /(\n[ \t]*post_install do \|installer\|\n)/,
+          `$1${playbackTailHook}`,
+        );
         changed = true;
       }
 

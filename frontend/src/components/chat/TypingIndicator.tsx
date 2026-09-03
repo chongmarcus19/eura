@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { useTheme } from "../../theme/ThemeContext";
 import { AppText as Text } from "../ui/AppText";
+import { CHAT_PROGRESS_STAGES, useProgressText } from "./progressStages";
 
 /**
  * Chat requests are currently one synchronous HTTP round-trip, so there is no server-side stage
@@ -14,28 +15,10 @@ import { AppText as Text } from "../ui/AppText";
  * taking a while. Keeping the final line stable avoids looping back to "thinking" during a long
  * request, which makes progress feel as though it restarted.
  */
-export const CHAT_PROGRESS_STAGES = [
-  { afterMs: 0, text: "Eura is thinking..." },
-  { afterMs: 3_500, text: "Working through the details..." },
-  { afterMs: 7_500, text: "Checking a few directions..." },
-  { afterMs: 12_000, text: "Pulling it together..." },
-  { afterMs: 18_000, text: "Taking a little longer — still on it..." },
-] as const;
-
 export function TypingIndicator() {
   const { colors } = useTheme();
   const reduceMotion = useReducedMotion();
-  const [stageIndex, setStageIndex] = useState(0);
-
-  useEffect(() => {
-    const timers = CHAT_PROGRESS_STAGES.slice(1).map((stage, index) =>
-      setTimeout(() => setStageIndex(index + 1), stage.afterMs),
-    );
-
-    return () => timers.forEach(clearTimeout);
-  }, []);
-
-  const status = CHAT_PROGRESS_STAGES[stageIndex].text;
+  const status = useProgressText(CHAT_PROGRESS_STAGES);
 
   return (
     <View
@@ -51,7 +34,7 @@ export function TypingIndicator() {
       }}
     >
       <Animated.View
-        key={stageIndex}
+        key={status}
         entering={reduceMotion ? undefined : FadeIn.duration(220)}
         style={{
           maxWidth: "85%",

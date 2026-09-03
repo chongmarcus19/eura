@@ -11,6 +11,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
+import { getVoiceTicket } from "../services/api/voice.service";
 import type { ShopProduct, ReferenceCard } from "../services/api/types";
 
 // Types shared with other components (previously exported from useLiveKit)
@@ -122,7 +123,7 @@ interface UseEuraSidecarReturn {
   /** A search is running and she has already said her bridge line. Null once it terminates. */
   shopPending: ShopPending | null;
   /** Set when the backend says this turn is substantive enough to cover the wait. */
-  thinkingAck: { intent: string; at: number } | null;
+  thinkingAck: { intent: string; turnId: string; at: number; audible: boolean } | null;
   /** One authored line to speak when the cards land, so the payoff is not silent. */
   shopDoneBeat: SpokenBeat | null;
   dismissShopProducts: () => void;
@@ -154,13 +155,17 @@ interface UseEuraSidecarReturn {
 }
 
 // Derive sidecar WebSocket URL from API base URL.
-// Includes JWT token as query param so the sidecar can resolve user_id
-// and MiraController loads the right closet/memory/profile.
+// Voice ticket is the preferred credential (F2); JWT kept as fallback during rollout.
 async function getSidecarUrl(sessionId: string): Promise<string> {
   const base = API_BASE_URL.replace(/^http/, "ws");
   const token = await ensureValidToken();
-  const url = `${base}/ws/${sessionId}`;
-  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+  let url = `${base}/ws/${sessionId}`;
+  const params: string[] = [];
+  const ticket = getVoiceTicket();
+  if (ticket) params.push(`voice_ticket=${encodeURIComponent(ticket)}`);
+  if (token) params.push(`token=${encodeURIComponent(token)}`);
+  if (params.length) url += `?${params.join("&")}`;
+  return url;
 }
 
 const BINARY_ADD_TO_CLOSET = 0x02;
@@ -222,7 +227,12 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   // The thinking-ack signal. `at` is what makes each turn's ack distinct — the
   // consumer keys 'already played this turn' off it, so a duplicate frame cannot
   // double the sound.
-  const [thinkingAck, setThinkingAck] = useState<{ intent: string; at: number } | null>(null);
+  const [thinkingAck, setThinkingAck] = useState<{
+    intent: string;
+    turnId: string;
+    at: number;
+    audible: boolean;
+  } | null>(null);
   const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
@@ -386,7 +396,21 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           // is sent through Hume, so there is no send to be refused and no turn to talk over.
           setThinkingAck({
             intent: typeof msg.intent === "string" ? msg.intent : "",
+            turnId: typeof msg.turn_id === "string" ? msg.turn_id : `legacy:${Date.now()}`,
             at: Date.now(),
+            audible: true,
+          });
+          break;
+        }
+
+        case "processing_started": {
+          // Commerce already owns its spoken bridge/progress lifecycle. This signal changes only
+          // the loading copy and orb, covering warm-search/slow-narration without stacking audio.
+          setThinkingAck({
+            intent: typeof msg.intent === "string" ? msg.intent : "",
+            turnId: typeof msg.turn_id === "string" ? msg.turn_id : `legacy:${Date.now()}`,
+            at: Date.now(),
+            audible: false,
           });
           break;
         }
@@ -557,6 +581,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         if (wsRef.current !== ws) return;
         setIsConnected(false);
         setIsAgentReady(false);
+        // A thinking ack belongs to the session that delivered it. Leaving it armed here means
+        // the next connection's `connected` transition can reuse a stale processing signal.
+        setThinkingAck(null);
         // Don't strand a caller awaiting an ack that can no longer arrive.
         settleInvocation("not_connected");
         staleAcksRef.current = 0; // nothing can arrive on a dead socket
@@ -580,6 +607,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     currentSessionIdRef.current = null;
     setIsConnected(false);
     setIsAgentReady(false);
+    setThinkingAck(null);
     settleInvocation("not_connected");
     staleAcksRef.current = 0;
     // Every visual belongs to the conversation that produced it. Without this,

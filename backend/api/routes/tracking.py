@@ -9,6 +9,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from psycopg2.extras import Json
 
 from api.auth import get_current_user
@@ -29,6 +30,28 @@ router = APIRouter(prefix="/tracking", tags=["AI Quality Tracking"])
 
 # Initialize database
 db = ClosetDatabase()
+
+
+class VoiceEventCreate(BaseModel):
+    event: str = Field(min_length=1, max_length=80)
+    occurred_at_ms: int
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/voice/event", status_code=status.HTTP_204_NO_CONTENT)
+async def log_voice_event(
+    voice_event: VoiceEventCreate, current_user: dict = Depends(get_current_user)
+) -> None:
+    """Write privacy-safe Hume lifecycle telemetry into the application log."""
+    # Bound arbitrary client metadata before it reaches centralized logging.
+    fields = dict(list(voice_event.fields.items())[:24])
+    logger.info(
+        "[VOICE_EVENT] user=%s event=%s occurred_at_ms=%s fields=%s",
+        current_user["user_id"],
+        voice_event.event,
+        voice_event.occurred_at_ms,
+        fields,
+    )
 
 
 # ============================================================================

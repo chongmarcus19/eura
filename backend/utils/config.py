@@ -880,22 +880,6 @@ EURA_COMPLEMENTARY_COACHING = os.getenv("EURA_COMPLEMENTARY_COACHING", "on").str
 
 
 # ---------------------------------------------------------------------------
-# Revised-transcript supersession (voice door)
-# ---------------------------------------------------------------------------
-# Hume re-sends one spoken utterance as several CLM POSTs while ASR finalises, and every one of
-# them is answered today. Prod 2026-08-31: "...so it's going to be like." was answered with a
-# weather reading, then the finished sentence ("...like 80 degrees") was answered AGAIN and still
-# carried the first answer's assumption; a repunctuated question got "Already gave you the rundown
-# last turn" — Eura scolding the user for a transport artifact.
-#
-# The detector (api/routes/hume._note_utterance) ships regardless and logs [SUPERSEDE] candidate=.
-# THIS flag gates only the behaviour, so the two can be enabled independently: read the detector's
-# rate in Railway first, then flip this. Default OFF — a false positive here costs a real utterance,
-# which is worse than the bug it fixes.
-EURA_TURN_SUPERSESSION = os.getenv("EURA_TURN_SUPERSESSION", "").strip().lower() in ("1", "true", "yes", "on")
-
-
-# ---------------------------------------------------------------------------
 # Shop-context continuity (2026-09-01)
 # ---------------------------------------------------------------------------
 # She loses the subject between turns. One 41-minute prod session, three repeats in eight minutes:
@@ -917,7 +901,7 @@ EURA_TURN_SUPERSESSION = os.getenv("EURA_TURN_SUPERSESSION", "").strip().lower()
 # aesthetic, and routing a correction of the picks back into search instead of into coaching.
 #
 # Detector-ships-always, behaviour-behind-the-flag, default OFF — the same discipline as
-# EURA_TURN_SUPERSESSION and EURA_SOCIAL_MODE above. The logging (`stage=reroute |
+# EURA_SOCIAL_MODE above. The logging (`stage=reroute |
 # reason=shop_correction`, `carrying aesthetic`, `deictic ... resolved`) runs regardless, so the
 # rate is observable in Railway before the behaviour changes for anyone.
 #

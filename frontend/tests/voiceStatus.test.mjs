@@ -12,12 +12,13 @@ const connected = {
   isAudioEnabled: true,
   isOutfitLoading: false,
   hasShopPending: false,
+  hasThinkingAck: false,
   idlePrompt: "Tap Eura to talk",
 };
 
 test("listening copy is reserved for live microphone capture", () => {
   assert.deepEqual(getVoiceStatus(connected), {
-    text: "I'm listening...",
+    text: "Listening...",
     isProcessing: false,
   });
 });
@@ -29,9 +30,16 @@ test("a background commerce search overrides Hume returning to listening", () =>
   });
 });
 
-test("ordinary non-commerce work has processing copy and a loader", () => {
+test("ordinary non-commerce work uses the text-mode thinking copy", () => {
   assert.deepEqual(getVoiceStatus({ ...connected, agentState: "thinking" }), {
-    text: "Working on that...",
+    text: "Eura is thinking...",
+    isProcessing: true,
+  });
+});
+
+test("a backend thinking ack overrides Hume's delayed interim transcript", () => {
+  assert.deepEqual(getVoiceStatus({ ...connected, hasThinkingAck: true }), {
+    text: "Eura is thinking...",
     isProcessing: true,
   });
 });

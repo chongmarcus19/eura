@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from api.auth import get_current_user
 from services.hume.access_token import HumeTokenError, get_access_token
+from services.voice.voice_ticket import mint_voice_ticket
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +65,17 @@ async def hume_token(force_refresh: bool = False, current_user: dict = Depends(g
             headers={"X-Error-Code": "HUME_TOKEN_UNAVAILABLE"},
         ) from e
 
+    user_id = current_user["user_id"]
+    voice_ticket, ticket_expires_in = mint_voice_ticket(user_id)
+
     return {
         "success": True,
-        "data": {"access_token": token, "expires_in": expires_in},
+        "data": {
+            "access_token": token,
+            "expires_in": expires_in,
+            "voice_ticket": voice_ticket,
+            "voice_ticket_expires_in": ticket_expires_in,
+        },
         "error": None,
     }
 

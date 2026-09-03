@@ -14,8 +14,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.handlers.chat_handlers import _clean_shop_query, _maybe_adjust_prior_query
-from controller.mira_controller import _SHOP_PROMOTE_ELIGIBLE, _is_shop_adjustment
+from controller.handlers.chat_handlers import (
+    _clean_shop_query,
+    _is_explicit_deictic_shop_request,
+    _maybe_adjust_prior_query,
+)
+from controller.mira_controller import (
+    _SHOP_PROMOTE_ELIGIBLE,
+    _is_shop_adjustment,
+    _should_promote_photo_shop,
+)
 from services.mart.aesthetic_vocab import apply_aesthetic_vocab, detect_aesthetic
 from services.mart.garment_vocab import has_garment_noun
 from services.mart.harness.brand_gate import _GRAPH_TAGS, _parse_taste
@@ -84,6 +92,21 @@ def test_p2_eligible_set_excludes_nonroutable_coaching_read():
     assert _SHOP_PROMOTE_ELIGIBLE == frozenset({"suggest_improvements", "fashion_question", "check_compatibility"})
     assert "coaching_read" not in _SHOP_PROMOTE_ELIGIBLE  # not in the handler dispatch map
     assert "shop_for_item" not in _SHOP_PROMOTE_ELIGIBLE  # already a shop turn, nothing to promote
+
+
+def test_explicit_photo_vibe_search_promotes_the_coaching_classification():
+    utterance = "I don't know, can you find me things that are this vibe, I guess?"
+    assert _is_explicit_deictic_shop_request(utterance)
+    assert _should_promote_photo_shop("suggest_improvements", utterance, "white ribbed dress")
+
+
+def test_photo_vibe_promotion_requires_both_search_language_and_a_grounded_read():
+    assert not _should_promote_photo_shop(
+        "suggest_improvements", "what do you think of this vibe?", "white ribbed dress"
+    )
+    assert not _should_promote_photo_shop(
+        "suggest_improvements", "find me things that are this vibe", ""
+    )
 
 
 def test_p2_material_branch_swaps_onto_prior():

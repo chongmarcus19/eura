@@ -17,7 +17,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.ack_transport import _SUBSTANTIVE_INTENTS, deliver_ack, fire_ack, should_ack
+from controller.ack_transport import (
+    _SUBSTANTIVE_INTENTS,
+    deliver_ack,
+    fire_ack,
+    should_ack,
+    voice_logical_turn_id,
+)
 
 # ---------------------------------------------------------------------------
 # should_ack — the taste gate
@@ -28,6 +34,14 @@ from controller.ack_transport import _SUBSTANTIVE_INTENTS, deliver_ack, fire_ack
 def test_a_substantive_turn_gets_an_ack(intent):
     """These are the turns measured at ~5s. They are what the feature exists for."""
     assert should_ack(intent) is True
+
+
+def test_a_shop_turn_gets_a_visual_only_processing_signal():
+    """Slow narration must move the phone out of listening without adding another spoken beat."""
+    sender, sent = _recorder()
+
+    assert asyncio.run(deliver_ack(sender, "shop_for_item")) is True
+    assert sent == [("processing_started", {"intent": "shop_for_item"})]
 
 
 @pytest.mark.parametrize("intent", ["general_chat", "small_talk", "unclear", "clarification_response"])
@@ -90,6 +104,18 @@ def test_deliver_sends_one_frame_of_the_expected_shape():
 
     assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
     assert sent == [("thinking_ack", {"intent": "fashion_question"})]
+
+
+def test_voice_turn_identity_is_forwarded_for_revision_deduplication():
+    sender, sent = _recorder()
+    token = voice_logical_turn_id.set("hume-chat:75")
+    try:
+        assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
+    finally:
+        voice_logical_turn_id.reset(token)
+    assert sent == [
+        ("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})
+    ]
 
 
 def test_deliver_sends_nothing_for_a_trivial_intent():

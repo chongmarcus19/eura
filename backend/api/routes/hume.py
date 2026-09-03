@@ -163,6 +163,10 @@ class Session:
     websocket: Optional[WebSocket] = None
     connected_at: float = field(default_factory=time.time)
     user_id: Optional[str] = None
+    # HOW `user_id` was established — one of the sources in `_resolve_turn_user_id_with_source`
+    # (`ticket` | `token` | `session`), or None while unstamped. All surviving sources are
+    # authoritative (the borrow and dev fallback were deleted in the F2 fix).
+    id_source: Optional[str] = None
 
     @property
     def is_connected(self) -> bool:
@@ -563,7 +567,7 @@ _controllers: dict = {}
 _session_end_tasks: set = set()
 
 # ---------------------------------------------------------------------------
-# Revised-transcript detection (detect-only)
+# Revised-transcript detection and suppression
 # ---------------------------------------------------------------------------
 #
 # Hume re-sends one spoken utterance as several CLM POSTs while ASR finalises, and today every
@@ -577,14 +581,10 @@ _session_end_tasks: set = set()
 # per-session key would not cover the two POSTs that share one. Hume also mints a fresh chatId on
 # every reconnect, so a session key would forget across exactly the reconnect this exists for.
 #
-# THIS SHIPS DARK. Nothing below acts on the verdict; it only records what it WOULD have done, so
-# the window and the similarity floor get set from counted false positives instead of my judgement.
-# `EURA_TURN_SUPERSESSION` gates the behaviour, in a later commit.
 _last_utterance: dict = {}
 
-# How long a prior utterance stays eligible to be revised. Generous on purpose for the detect-only
-# pass — the observed pairs land 3-7s apart, and a wide window here surfaces near-misses in the log
-# rather than hiding them. Narrow it from the data, not from taste.
+# How long a prior utterance stays eligible to be revised. Observed pairs land 3-7s apart; the
+# message-count structural gate keeps the wider window from swallowing genuine new turns.
 _REVISION_WINDOW_SEC = 20.0
 
 # One lock per user, NOT per session — `_controllers` is keyed by user_id, so the controller two
@@ -599,12 +599,84 @@ _REVISION_WINDOW_SEC = 20.0
 # the in-flight turn and THEN superseding costs latency on a rare path and has no torn state.
 _user_locks: dict = {}
 
+# A Hume "final" transcript can still be replaced by a longer transcript with the same message
+# count. Keep a handle for every response that is ready to speak so the replacement request can
+# silence it before its text reaches TTS. This is deliberately a short POST-generation window:
+# the controller's normal 3-7s work already absorbs most revisions, while a fixed multi-second
+# pre-response debounce would make every healthy turn feel broken.
+_utterance_events: dict[tuple[str, str], asyncio.Event] = {}
+# Subset of superseded utterances whose replacement was an explicit user cancellation. The old
+# controller call is allowed to finish safely, but its unspoken history row must be removed too.
+_cancelled_utterances: set[tuple[str, str]] = set()
+_RESPONSE_SETTLE_SEC = 0.4
+
+# A deliberately narrow fast lane. These are complete control commands, not words we hunt for
+# inside an ordinary request ("stop showing me skinny jeans" is styling feedback, not a cancel).
+_EXPLICIT_CANCEL_RE = re.compile(
+    r"^\s*(?:"
+    r"stop(?:\s+(?:talking|speaking|that|it|now|please))?"
+    r"|cancel(?:\s+(?:that|it|please))?"
+    r"|never\s*mind"
+    r"|forget\s+it"
+    r"|(?:do\s+not|don't)\s+bother"
+    r")[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_explicit_cancel(text: str) -> bool:
+    """Whether the whole utterance is a request to stop the current voice turn."""
+    return bool(_EXPLICIT_CANCEL_RE.fullmatch(text or ""))
+
+
+def _signal_inflight_cancel(user_id: str, id_source: str) -> str | None:
+    """Silence this authoritative user's latest CLM answer without cancelling controller work.
+
+    Returns the cancelled utterance text when a live response window existed. Unknown/borrowed
+    identity is fail-closed: it may receive the polite acknowledgement, but it cannot discard work
+    belonging to another person in a shared fallback bucket.
+    """
+    if id_source not in AUTHORITATIVE_ID_SOURCES:
+        return None
+    previous = _last_utterance.get(user_id)
+    previous_text = previous.get("text") if isinstance(previous, dict) else None
+    if not previous_text:
+        return None
+    key = (user_id, previous_text)
+    event = _utterance_events.get(key)
+    if event is None:
+        return None
+    _cancelled_utterances.add(key)
+    event.set()
+    return previous_text
+
 
 def _lock_for(user_id: str):
     lock = _user_locks.get(user_id)
     if lock is None:
         lock = _user_locks[user_id] = asyncio.Lock()
     return lock
+
+
+def _utterance_event(user_id: str, text: str) -> asyncio.Event:
+    key = (user_id, text)
+    event = _utterance_events.get(key)
+    if event is None:
+        event = _utterance_events[key] = asyncio.Event()
+    return event
+
+
+async def _was_superseded_before_speech(user_id: str, text: str) -> bool:
+    """Give a just-finished answer one brief chance to be replaced before it reaches Hume TTS."""
+    key = (user_id, text)
+    event = _utterance_event(user_id, text)
+    try:
+        await asyncio.wait_for(event.wait(), timeout=_RESPONSE_SETTLE_SEC)
+        return True
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        _utterance_events.pop(key, None)
 
 
 def _note_utterance(
@@ -662,6 +734,12 @@ def _note_utterance(
             f"| messages={previous['messages']}->{message_count} | session={session_id} "
             f"| prev={previous['text'][:60]!r} | curr={user_text[:60]!r}"
         )
+        # An exact resend is the same request, so it must not cancel the answer already in
+        # flight. Prefix/similar revisions replace the request and still silence stale speech.
+        if same_count and kind != "exact":
+            stale = _utterance_events.get((user_id, previous["text"]))
+            if stale is not None:
+                stale.set()
         return (kind, previous["text"]) if same_count else ("", "")
     except Exception:  # noqa: BLE001 — a detector must never cost the turn
         logger.debug("[SUPERSEDE] detector skipped", exc_info=True)
@@ -746,6 +824,10 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         # harmless in practice, but the dict growth is not).
         _last_utterance.pop(user_id, None)
         _user_locks.pop(user_id, None)
+        for key in [key for key in _utterance_events if key[0] == user_id]:
+            _utterance_events.pop(key, None)
+        for key in [key for key in _cancelled_utterances if key[0] == user_id]:
+            _cancelled_utterances.discard(key)
 
 
 def _get_mira_controller_class():
@@ -966,6 +1048,21 @@ def _strip_greeting_instruction(text: str) -> str:
     return out.strip()
 
 
+# The phone injects this synthetic user turn when a photo reaches the sidecar. Hume can later
+# prepend that already-consumed turn to the person's real follow-up, exactly as it does with its
+# greeting instruction. If it survives, the classifier sees "take a look" again and starts a
+# second outfit analysis (and a second thinking ack) instead of hearing the follow-up.
+_PHOTO_HANDOFF_PREFIX_RE = re.compile(
+    r"^\s*here\s*(?:—|-)?\s*take\s+a\s+look\s+at\s+this\s*[.!?]+\s+(?=\S)",
+    re.IGNORECASE,
+)
+
+
+def _strip_consumed_photo_handoff(text: str) -> str:
+    """Remove a glued synthetic photo handoff, but preserve the standalone invocation turn."""
+    return _PHOTO_HANDOFF_PREFIX_RE.sub("", text, count=1).strip()
+
+
 def _log_turn_latency(
     *,
     session_id: str | None,
@@ -1011,48 +1108,51 @@ def _log_turn_latency(
         record.note(path=path, words=words, timings=timings)
 
 
-def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> str:
-    """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order.
-
-    Thin wrapper, kept because every existing caller wants only the id. Anything that must know
-    HOW the id was reached — supersession, which may not act on a guessed identity — calls the
-    two-value form instead.
-    """
-    return _resolve_turn_user_id_with_source(token, custom_session_id)[0]
+def _resolve_turn_user_id(
+    token: str | None, custom_session_id: str | None, voice_ticket: str | None = None
+) -> str:
+    """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order."""
+    return _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)[0]
 
 
-# Resolution sources, in descending trust. Only `token` and `session` identify a specific human;
-# `borrow` is an educated guess and `fallback` is a shared bucket that several unresolved users
-# can land in at once.
-AUTHORITATIVE_ID_SOURCES = frozenset({"token", "session"})
+# Every surviving resolution source is authoritative — the borrow and dev fallback have been
+# deleted (F2). The cascade now raises 401 rather than guessing.
+AUTHORITATIVE_ID_SOURCES = frozenset({"ticket", "token", "session"})
 
 
-def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str | None) -> tuple[str, str]:
-    """Which user does this CLM turn belong to, and how sure are we? (audit SEC-1)
+def _resolve_turn_user_id_with_source(
+    token: str | None,
+    custom_session_id: str | None,
+    voice_ticket: str | None = None,
+) -> tuple[str, str]:
+    """Which user does this CLM turn belong to, and how sure are we? (audit F2)
 
-    Returns ``(user_id, source)`` where source is ``token`` | ``session`` | ``borrow`` |
-    ``fallback``. The source is the load-bearing half for anything that CANCELS work: the borrow
-    is a guess, and the dev fallback is a bucket — with two unresolved users live, both land on
-    the same `test-user` and a supersession keyed on that id would let one person's utterance
-    cancel another's. Today that collision is a memory-contamination bug; acting on it would make
-    it a dropped-speech bug. Callers that mutate or discard a turn must require
-    `source in AUTHORITATIVE_ID_SOURCES`.
+    Returns ``(user_id, source)`` where source is ``ticket`` | ``token`` | ``session``.
+    Every source is authoritative — guessing paths (borrow, dev fallback) have been
+    deleted as of the F2 fix.
 
     The answer is load-bearing far beyond the reply: heard-item extraction and
     session distillation run on every turn and WRITE under this user_id, so a
     wrong resolution is silent cross-user data corruption, not just a wrong
     answer. Resolution order:
 
-      1. JWT on the CLM query params — authoritative. Same validation as the
-         sidecar door below (decode_token: signature + expiry), same claim
-         order (sub, then user_id). An invalid/expired/claimless token falls
-         through to the session match rather than failing the turn — voice
-         degrades gracefully, and the shipping app sends no token yet.
-      2. The sidecar session matching Hume's custom_session_id.
-      3. Borrow — ONLY when exactly one distinct user has a live sidecar
-         (see the comment at the borrow). Ambiguity never guesses.
-      4. Dev fallback.
+      1. Voice ticket — a short-lived opaque token minted by /voice/hume-token,
+         resolved against the voice_tickets DB table. Purpose-built for this
+         path: no JWT in Hume's logs, no borrow guessing.
+      2. JWT on the CLM query params — authoritative. Same validation as the
+         sidecar door (decode_token: signature + expiry), same claim order
+         (sub, then user_id).
+      3. The sidecar session matching Hume's custom_session_id.
+      4. Unresolved — refuse the turn rather than guess.
     """
+    from services.voice.voice_ticket import resolve_voice_ticket
+
+    if voice_ticket:
+        ticket_user = resolve_voice_ticket(voice_ticket)
+        if ticket_user:
+            return ticket_user, "ticket"
+        logger.warning("[SEC1] voice_ticket present but invalid/expired — falling through")
+
     if token:
         try:
             from api.auth import decode_token
@@ -1063,7 +1163,6 @@ def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str 
                 return token_user, "token"
             logger.warning("[SEC1] CLM token valid but carries no user claim — falling through to session match")
         except Exception as e:
-            # Never log the token itself. HTTPException from decode_token lands here too.
             logger.warning(f"[SEC1] CLM token rejected ({type(e).__name__}) — falling through to session match")
 
     if custom_session_id:
@@ -1071,33 +1170,16 @@ def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str 
         if matching and matching.user_id:
             return matching.user_id, "session"
 
-    # Borrow, guarded. Hume mints a fresh chatId on reconnect before the sidecar
-    # re-registers, so an unresolved turn mid-session is routine — with ONE user
-    # live, attributing it to them is the reconnect healing the token-less
-    # shipping app depends on. Guarded on distinct USERS, not session count: a
-    # reconnect overlap is briefly two sessions for the same user, and that is
-    # exactly the moment this path exists for. With 2+ distinct users there is
-    # no safe guess — the old any-session borrow here was audit SEC-1: user A's
-    # turn processed (and WROTE memory/wardrobe) as user B. Refuse instead.
-    # DELETE this whole borrow once the app ships the token on the CLM URL.
-    live_users = {s.user_id for s in sessions._sessions.values() if s.is_connected and s.user_id}
-    if len(live_users) == 1:
-        borrowed = next(iter(live_users))
-        logger.warning(
-            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) — "
-            f"borrowing the only live sidecar user {borrowed}"
-        )
-        return borrowed, "borrow"
-    if len(live_users) > 1:
-        logger.error(
-            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) and "
-            f"{len(live_users)} distinct users have live sidecars — refusing to borrow, "
-            f"falling to dev fallback"
-        )
-
-    fallback = os.getenv("DEV_USER_ID") or "test-user"
-    logger.warning(f"No authenticated user_id — using fallback '{fallback}'")
-    return fallback, "fallback"
+    logger.error(
+        "[SEC1] CLM turn completely unresolved (session=%s) — no ticket, no token, no session match. "
+        "Refusing the turn.",
+        custom_session_id,
+    )
+    raise HTTPException(
+        status_code=401,
+        detail="Voice identity could not be resolved",
+        headers={"X-Error-Code": "VOICE_IDENTITY_UNRESOLVED"},
+    )
 
 
 async def generate_live_response(
@@ -1105,6 +1187,7 @@ async def generate_live_response(
     custom_session_id: str | None,
     location: str | None = None,
     token: str | None = None,
+    voice_ticket: str | None = None,
     client_owns_opener: bool = False,
     clm_session_id_source: str = "unknown",
 ):
@@ -1207,9 +1290,44 @@ async def generate_live_response(
         )
         user_text = _deglued
 
-    # Resolve user_id first — token, then sidecar session match, then borrow.
-    # See _resolve_turn_user_id for the order and why it matters (SEC-1).
-    user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id)
+    _without_photo_handoff = _strip_consumed_photo_handoff(user_text)
+    if _without_photo_handoff != user_text:
+        logger.info(
+            f"[PHOTO_HANDOFF_PREFIX] stripped consumed invocation | session={custom_session_id} | "
+            f"kept={_without_photo_handoff[:60]!r}"
+        )
+        user_text = _without_photo_handoff
+
+    user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
+
+    # STOP/CANCEL IS TRANSPORT CONTROL, NOT A COACHING QUESTION. Do this before the controller
+    # acquisition and its per-user lock: the safe compromise is to let stateful work finish in the
+    # background, mark its answer unspoken, and acknowledge immediately. We intentionally do not
+    # cancel `process_user_request` — worker threads and partial FSM/history writes are not
+    # transaction-safe. Arbitrary task replacement remains serialized; this lane is only for a
+    # small set of unmistakable cancellation commands.
+    if _is_explicit_cancel(user_text):
+        cancelled_text = _signal_inflight_cancel(user_id, _id_source)
+        logger.info(
+            "[VOICE_CANCEL] action=acknowledge signalled=%s id_source=%s session=%s",
+            bool(cancelled_text),
+            _id_source,
+            custom_session_id,
+        )
+        _t_first_chunk = time.monotonic()
+        response_text = "Okay."
+        yield make_chunk(response_text)
+        yield make_chunk("", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        _log_turn_latency(
+            session_id=custom_session_id,
+            path="explicit_cancel",
+            t_start=_t_start,
+            t_controller=None,
+            t_first_chunk=_t_first_chunk,
+            words=1,
+        )
+        return
 
     # REVISED-TRANSCRIPT DETECTION.
     #
@@ -1217,6 +1335,8 @@ async def generate_live_response(
     # identity resolution so the key is the same user_id `_controllers` uses. The detector runs
     # unconditionally and logs; only the ACTION below is flag-gated. See `_last_utterance`.
     _revision, _superseded_text = _note_utterance(user_id, _id_source, user_text, len(messages), custom_session_id)
+    if _id_source in AUTHORITATIVE_ID_SOURCES:
+        _utterance_event(user_id, user_text)
 
     # The voice path was the ONLY route family with no limiter — auth, bridge_tts,
     # color_analysis, conversation and onboarding all have one. Every turn here is a
@@ -1262,6 +1382,9 @@ async def generate_live_response(
     session = sessions.get_or_create(session_id)
     if not session.user_id:
         session.user_id = user_id
+        # Record HOW we got it. A `borrow` or `fallback` stamp is a guess, and the sidecar door
+        # needs to know that to let the real phone reclaim its own session (see websocket_endpoint).
+        session.id_source = _id_source
 
     # Per-turn record opens HERE — the first line at which both ids are known, and
     # still ahead of the controller, so every producer downstream (intent
@@ -1306,10 +1429,11 @@ async def generate_live_response(
     # a reimport — the same discipline `_shop_enabled()` uses in the coaching prompt.
     import utils.config as _cfg
 
-    if _revision and getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+    if _revision:
         _history = getattr(controller.state, "conversation_history", None) or []
         if _revision == "exact":
             logger.info(f"[SUPERSEDE] action=silence kind=exact | session={session_id}")
+            _utterance_events.pop((user_id, user_text), None)
             _t_first_chunk = time.monotonic()
             yield make_chunk("", finish_reason="stop")
             yield "data: [DONE]\n\n"
@@ -1403,17 +1527,31 @@ async def generate_live_response(
         # NO YIELD INSIDE THE LOCK. An async generator that yields while holding a lock leaks it
         # when the consumer walks away; everything between acquire and release here is awaits, and
         # `wait_for` bounds the hold at 30s regardless.
-        if getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+        from controller.ack_transport import voice_logical_turn_id
+
+        _logical_turn_token = voice_logical_turn_id.set(
+            f"{custom_session_id or session_id}:{len(messages)}"
+        )
+        try:
             async with _lock_for(user_id):
+                # A revision can arrive while the stale request is still inside the controller.
+                # The early cleanup above cannot pop history that has not been appended yet, so
+                # retry after acquiring the same lock. At this point the prior request has fully
+                # settled and its exchange, if any, is visible.
+                if _revision in ("prefix", "similar"):
+                    _history = getattr(controller.state, "conversation_history", None) or []
+                    if _history and _history[-1].get("user") == _superseded_text:
+                        _history.pop()
+                        logger.info(
+                            f"[SUPERSEDE] action=dropped_stale_exchange_after_wait "
+                            f"kind={_revision} | session={session_id}"
+                        )
                 result = await asyncio.wait_for(
                     controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
                     timeout=30.0,
                 )
-        else:
-            result = await asyncio.wait_for(
-                controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
-                timeout=30.0,
-            )
+        finally:
+            voice_logical_turn_id.reset(_logical_turn_token)
     except asyncio.TimeoutError:
         result = "Sorry, I'm taking too long. Can you try again?"
         # A turn the user experienced as a 30s wait and a non-answer is the single
@@ -1434,6 +1572,39 @@ async def generate_live_response(
     else:
         response_text = result or ""
         result_data = None
+
+    # The controller has finished, but Hume may still replace this "final" transcript. If that
+    # happened while we were working (or happens in the next 400ms), do not hand stale words to
+    # TTS. The replacement request owns the response and removes this exchange from history above.
+    if _id_source in AUTHORITATIVE_ID_SOURCES and await _was_superseded_before_speech(
+        user_id, user_text
+    ):
+        cancel_key = (user_id, user_text)
+        explicitly_cancelled = cancel_key in _cancelled_utterances
+        _cancelled_utterances.discard(cancel_key)
+        if explicitly_cancelled:
+            history = getattr(controller.state, "conversation_history", None) or []
+            if history and history[-1].get("user") == user_text:
+                history.pop()
+        logger.info(f"[SUPERSEDE] action=silence_inflight | session={session_id}")
+        turn_record.note(
+            superseded="explicit_cancel" if explicitly_cancelled else "inflight",
+            response_text=response_text,
+        )
+        _t_first_chunk = time.monotonic()
+        yield make_chunk("", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        _log_turn_latency(
+            session_id=session_id,
+            path="superseded_inflight",
+            t_start=_t_start,
+            t_controller=_t_controller,
+            t_first_chunk=_t_first_chunk,
+            words=0,
+            record=_record,
+        )
+        persist_in_background(_record)
+        return
 
     # What she actually said, plus the metrics the controller kept for itself.
     # `_pipeline_metrics` is a dict the controller resets at the top of every turn
@@ -1642,6 +1813,7 @@ async def chat_completions(request: Request):
     # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
     # app today, so every downstream consumer must tolerate None. Never logged.
     token = request.query_params.get("token")
+    voice_ticket = request.query_params.get("voice_ticket")
     # The onboarding beats own the audio channel until their overlay unmounts, and the
     # last thing they play is session_opener.mp3 — a real opener, in Eura's voice, with
     # words of its own. Hume still fires its greeting instruction on that connect
@@ -1682,6 +1854,7 @@ async def chat_completions(request: Request):
             custom_session_id,
             location=location,
             token=token,
+            voice_ticket=voice_ticket,
             client_owns_opener=client_owns_opener,
             clm_session_id_source=session_id_source,
         )
@@ -1695,34 +1868,79 @@ async def chat_completions(request: Request):
 
 @router.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
-    await websocket.accept()
-    session = sessions.get_or_create(session_id)
-    session.websocket = websocket
+    """The phone's data channel for a live coaching session. Requires a valid JWT.
 
-    # Resolve user_id from JWT token query param. A valid token OVERRIDES any
-    # user_id already on the session: an unresolved CLM turn can race ahead of
-    # this handshake and pre-stamp the chatId session with a guessed/fallback
-    # identity (see _resolve_turn_user_id) — the token is proof of who this
-    # socket belongs to, the stamp is not. Without the override, a pre-stamped
-    # session would pin every later session-matched turn to the wrong user.
+    AUTHENTICATION HAPPENS BEFORE `accept()`, and that ordering is the fix.
+
+    This door used to accept first and authenticate never. The token was optional, a decode
+    failure was swallowed with "keep whatever identity the session already has", and there was
+    no branch that refused a socket carrying no token at all. Anyone who knew a session_id — it
+    is Hume's chatId — could open `/ws/<id>` anonymously and:
+
+      - inherit the victim's `user_id`, still sitting on the Session object;
+      - REPLACE `session.websocket`, taking the victim's push channel, so every reference card,
+        shop card and camera invoke Eura sent that phone arrived at the attacker instead;
+      - drive `handle_inbound` / `handle_binary` as the victim, which writes attacker-supplied
+        images into the victim's closet via `spawn_closet_ingest`;
+      - force-end the victim's session on disconnect (`_finalize_session_end`).
+
+    Reproduced end-to-end during the 2026-09-02 audit; see docs/security/AUDIT_auth_and_tenancy.md
+    finding F1. Closing before `accept()` rejects the HTTP handshake outright, so an
+    unauthenticated caller never holds a socket at any point.
+    """
+    # Resolve identity: voice_ticket (preferred) or JWT (fallback).
+    # The voice ticket is purpose-built for this path (F2); the JWT is kept for
+    # backwards compatibility during the rollout window.
+    from services.voice.voice_ticket import resolve_voice_ticket
+
+    ws_voice_ticket = websocket.query_params.get("voice_ticket")
     token = websocket.query_params.get("token")
-    if token:
+    token_user = None
+    id_source_label = "token"
+
+    if ws_voice_ticket:
+        ticket_user = resolve_voice_ticket(ws_voice_ticket)
+        if ticket_user:
+            token_user = ticket_user
+            id_source_label = "ticket"
+
+    if not token_user and token:
         try:
             from api.auth import decode_token
 
             payload = decode_token(token)
             token_user = payload.get("sub") or payload.get("user_id")
-            if token_user:
-                if session.user_id and session.user_id != token_user:
-                    logger.warning(
-                        f"[SEC1] [{session_id}] sidecar token overrides pre-stamped user "
-                        f"{session.user_id} -> {token_user}"
-                    )
-                session.user_id = token_user
-            logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
         except Exception as e:
-            # Invalid/expired token: keep whatever identity the session already has.
-            logger.warning(f"[{session_id}] Token decode failed: {type(e).__name__}: {e}")
+            logger.warning(f"[{session_id}] Sidecar token rejected ({type(e).__name__})")
+
+    if not token_user:
+        logger.warning(f"[{session_id}] Sidecar refused: no valid credential")
+        await websocket.close(code=1008)
+        return
+
+    # A proven identity may RECLAIM a session that a CLM turn stamped with a guess: an unresolved
+    # turn races ahead of this handshake and pre-stamps the chatId via the borrow or the dev
+    # fallback, and the real phone must still be able to connect to its own session. It may never
+    # take over a session whose identity another user PROVED — that is the hijack.
+    existing = sessions.get(session_id)
+    if existing and existing.user_id and existing.user_id != token_user:
+        if existing.id_source in AUTHORITATIVE_ID_SOURCES:
+            logger.error(
+                f"[SEC1] [{session_id}] sidecar refused: user {token_user} tried to join a session "
+                f"owned by {existing.user_id} (source={existing.id_source})"
+            )
+            await websocket.close(code=1008)
+            return
+        logger.warning(
+            f"[SEC1] [{session_id}] sidecar token reclaims pre-stamped user "
+            f"{existing.user_id} (source={existing.id_source}) -> {token_user}"
+        )
+
+    await websocket.accept()
+    session = sessions.get_or_create(session_id)
+    session.websocket = websocket
+    session.user_id = token_user
+    session.id_source = id_source_label
 
     logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
     await session.send({"type": "agent_ready"})

@@ -13,11 +13,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from api.auth import get_current_user_optional
 from api.errors import format_validation_message
 
 # Load environment variables
@@ -318,6 +319,7 @@ async def lifespan(app: FastAPI):
                 # Daily Mart release lifecycle: one queued candidate, revision-guarded
                 # promotion, and edition-level analytics attribution.
                 "067_daily_mart_refresh.sql",
+                "068_voice_tickets.sql",
             ]
 
             with db.get_connection() as conn:
@@ -594,12 +596,6 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-# Include EC2 ML proxy middleware (only active when EC2_ML_HOST is set, i.e. on Railway)
-from api.routes.ec2_proxy import EC2ProxyMiddleware, is_proxy_enabled
-
-if is_proxy_enabled():
-    app.add_middleware(EC2ProxyMiddleware)
-    logger.info(f"EC2 ML proxy enabled -> {os.getenv('EC2_ML_HOST')}")
 
 # Include routers
 app.include_router(auth_router)
@@ -622,7 +618,7 @@ app.include_router(waitlist_router)
 
 # Health check endpoint
 @app.get("/health", tags=["Health"])
-async def health_check():
+async def health_check(current_user: dict | None = Depends(get_current_user_optional)):
     """
     Health check endpoint.
     Returns server status and basic information including database connectivity.
@@ -683,10 +679,20 @@ async def health_check():
         "version": "1.0.0",
         "service": "mira-backend",
         "database": "connected" if db_ok else "unreachable",
-        "commit": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA") or "unknown")[:8],
-        "reasoner_models": reasoner,
-        "retrieval": retrieval,
     }
+
+    # THE DIAGNOSTIC HALF IS FOR US, NOT FOR THE INTERNET. Everything below answers "what is
+    # actually deployed" — the git SHA, the reasoner's model ids, and the eleven retrieval flags
+    # that change routing. All of it is why this block exists (board #553, and the 2026-08-27
+    # brand-provenance audit that measured an 8-point swing from one flag), and none of it should
+    # be readable by an anonymous caller: the commit alone tells someone exactly which known bugs
+    # are live. Any signed-in account still sees the full picture, so the diagnostic keeps working
+    # for the two of us without a new secret to rotate — Railway's unauthenticated poller reads
+    # `status`/`database` above and is unaffected. Audit finding F6.
+    if current_user is not None:
+        payload["commit"] = (os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA") or "unknown")[:8]
+        payload["reasoner_models"] = reasoner
+        payload["retrieval"] = retrieval
     if not db_ok:
         return JSONResponse(status_code=503, content=payload)
     return payload

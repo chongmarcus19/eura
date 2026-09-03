@@ -127,3 +127,14 @@ def test_newly_registered_migrations_are_idempotent():
         assert not creates, f"{name} has a CREATE without IF NOT EXISTS: {creates}"
         adds = re.findall(r"ADD\s+COLUMN\s+(?!IF\s+NOT\s+EXISTS)", body, re.IGNORECASE)
         assert not adds, f"{name} has an ADD COLUMN without IF NOT EXISTS"
+
+
+def test_user_foreign_keys_reference_the_real_primary_key():
+    """A migration must target users.user_id, not a conventional-but-absent users.id."""
+    invalid: list[str] = []
+    for migration in MIGRATIONS_DIR.glob("*.sql"):
+        body = migration.read_text(encoding="utf-8")
+        if re.search(r"REFERENCES\s+users\s*\(\s*id\s*\)", body, re.IGNORECASE):
+            invalid.append(migration.name)
+
+    assert not invalid, f"user foreign keys must reference users(user_id), not users(id): {sorted(invalid)}"

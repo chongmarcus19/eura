@@ -10,6 +10,7 @@ interface VoiceStatusInput {
   isAudioEnabled: boolean;
   isOutfitLoading: boolean;
   hasShopPending: boolean;
+  hasThinkingAck: boolean;
   idlePrompt: string;
 }
 
@@ -34,12 +35,14 @@ export function getVoiceStatus({
   isAudioEnabled,
   isOutfitLoading,
   hasShopPending,
+  hasThinkingAck,
   idlePrompt,
 }: VoiceStatusInput): VoiceStatus {
   const isProcessing =
     connectionStatus === "connecting" ||
     isShowingEura ||
     agentState === "thinking" ||
+    hasThinkingAck ||
     isOutfitLoading ||
     hasShopPending;
 
@@ -58,8 +61,9 @@ export function getVoiceStatus({
   }
   if (isOutfitLoading) return { text: "Putting your outfit together...", isProcessing };
   if (hasShopPending) return { text: "Finding a few options...", isProcessing };
-  if (agentState === "thinking") return { text: "Working on that...", isProcessing };
-  if (agentState === "listening") return { text: "I'm listening...", isProcessing };
-  if (agentState === "speaking") return { text: "Speaking...", isProcessing };
+  if (hasThinkingAck) return { text: "Eura is thinking...", isProcessing };
+  if (agentState === "thinking") return { text: "Eura is thinking...", isProcessing };
+  if (agentState === "listening") return { text: "Listening...", isProcessing };
+  if (agentState === "speaking") return { text: "", isProcessing };
   return { text: "Tap the orb to end", isProcessing };
 }

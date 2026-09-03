@@ -862,9 +862,21 @@ _ADJ_VIBE_RE = ADJ_VIBE_RE
 # "something similar". Only consulted once the held read has had its turn — see the call site.
 _DEICTIC_RE = re.compile(
     r"\b(?:like\s+(?:this|that|these|those|it)|similar(?:\s+to\s+(?:this|that|these))?"
-    r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)|along\s+those\s+lines)\b",
+    r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)"
+    r"|(?:this|that|the\s+same)\s+(?:vibe|look|style|aesthetic)|along\s+those\s+lines)\b",
     re.IGNORECASE,
 )
+
+_EXPLICIT_DEICTIC_SHOP_RE = re.compile(
+    r"\b(?:find\s+me|look\s+for|search\s+for|shop\s+for|pull\s+up)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_explicit_deictic_shop_request(user_input: str) -> bool:
+    """True when the user explicitly asks to shop using the current visual as the referent."""
+    text = user_input or ""
+    return bool(_EXPLICIT_DEICTIC_SHOP_RE.search(text) and _DEICTIC_RE.search(text))
 
 
 # IS THIS QUESTION ABOUT HIM? The second half of the closet-context conjunction. First and second
@@ -3114,7 +3126,22 @@ Top colors: {color_summary}.
         self.state.shop_pending_item = None
         self.state.shop_pending_offered = False
         segments = split_shop_requests(user_input)
-        if len(segments) >= 2:
+        held_read_query = (
+            self._query_from_held_read()
+            if _DEICTIC_RE.search(user_input or "") and hasattr(self, "_query_from_held_read")
+            else ""
+        )
+        if held_read_query:
+            # "Find me things that are this vibe" names its target through the live photo, not
+            # through a garment noun. Prefer the grounded read even when conversational preamble
+            # makes the raw utterance look superficially searchable.
+            query = _cap_query_words(reinject_modifiers(held_read_query, user_input))
+            logger.info(
+                "shop_for_item: deictic %r resolved from held read -> %r",
+                user_input[:60],
+                query,
+            )
+        elif len(segments) >= 2:
             query = _clean_shop_query(segments[0])
             self.state.shop_pending_item = segments[1]  # e.g. "some slim chinos"
         else:
@@ -3348,9 +3375,15 @@ Top colors: {color_summary}.
                 over_cap=shop_over_cap,
                 gender=gender,
             )
-            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC
+            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC, EURA_SHOP_SEARCH_TIMEOUT
 
-            products = await self.peek_pending_shop(EURA_SHOP_INFLIGHT_AWAIT_SEC)  # non-consuming
+            # Voice has a second delivery channel: after a short peek it can speak a bridge and
+            # push the finished narration/cards over the sidecar. Text has only this HTTP response,
+            # so returning that bridge would terminate the request with no way for the result to
+            # replace it. Wait through the search's existing hard ceiling on text; TypingIndicator
+            # covers the longer request in the app.
+            _peek_timeout = EURA_SHOP_SEARCH_TIMEOUT + 0.5 if self.modality == "text" else EURA_SHOP_INFLIGHT_AWAIT_SEC
+            products = await self.peek_pending_shop(_peek_timeout)  # non-consuming
             # The report is filled in place by the background task, so by the time the peek
             # returns products it is populated. Read from the SLOT, not from session state — the
             # background task cannot know which turn it will land on.
@@ -3404,6 +3437,21 @@ Top colors: {color_summary}.
                     # Narration threw: fall through to the bridge WITHOUT dropping the slot, so the
                     # completed background result is narrated on the next turn via _narrate_pending_shop.
                     logger.warning(f"shop_for_item: inline narration failed, bridging (results kept): {e}")
+            if self.modality == "text":
+                # Text cannot bridge: there is no sidecar to deliver a second response after this
+                # request closes. Preserve any products if only their narration failed; otherwise
+                # the background task has reached its hard timeout or returned no usable products.
+                self._drop_pending_shop()
+                if products:
+                    return {
+                        "response": f"I found a few options for {query}.",
+                        "data": {"products": products, "query": query, "budget_max": budget_max},
+                    }
+                self.state.shop_search_empty = True
+                return {
+                    "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
+                    "data": {"query": query},
+                }
             # Cold query (or inline-narration failure): bridge now; the background task +
             # next-turn _narrate_pending_shop stand.
             #

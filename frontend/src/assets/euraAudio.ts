@@ -155,17 +155,26 @@ const CUE_SINGLES: Record<string, EuraAudioAsset> = {
 // Copy is PROVISIONAL until signed off — assets/audio/eura/acks/COPY.md. Rendered by
 // backend/scripts/pre_render_ack_audio.py; keys must match its LINES dict.
 // ---------------------------------------------------------------------------
-const ACK_SINGLES: Record<string, EuraAudioAsset> = {
-  mm_okay: require("../../assets/audio/eura/acks/mm_okay.wav"),
-  right: require("../../assets/audio/eura/acks/right.wav"),
+const ACK_SINGLES = {
   let_me_think: require("../../assets/audio/eura/acks/let_me_think.wav"),
   one_sec: require("../../assets/audio/eura/acks/one_sec.wav"),
-  hmm: require("../../assets/audio/eura/acks/hmm.wav"),
-  okay_so: require("../../assets/audio/eura/acks/okay_so.wav"),
+} satisfies Record<string, EuraAudioAsset>;
+type AckKey = keyof typeof ACK_SINGLES;
+
+// Exact captions for the bundled clips. Local PCM playback never enters Hume's assistant
+// transcript, so without this companion copy these were the only spoken Eura lines with no
+// subtitle or accessibility text. Keep the punctuation aligned with the recorded scripts.
+export const ACK_SUBTITLES: Readonly<Record<AckKey, string>> = {
+  let_me_think: "Let me think.",
+  one_sec: "One sec.",
 };
 
+export function ackSubtitleForKey(key: string): string | null {
+  return ACK_SUBTITLES[key as AckKey] ?? null;
+}
+
 /** Stable order, so rotation is deterministic and testable rather than random per launch. */
-export const ACK_KEYS: readonly string[] = Object.keys(ACK_SINGLES);
+export const ACK_KEYS: readonly AckKey[] = Object.keys(ACK_SINGLES) as AckKey[];
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -190,7 +199,7 @@ export const EURA_AUDIO = {
     // Null for an unknown key rather than throwing — the same contract the onboarding
     // resolver documents. A missing clip costs a pause, which is the silence we already
     // have; a throw would cost the turn.
-    byKey: (key: string): EuraAudioAsset | null => ACK_SINGLES[key] ?? null,
+    byKey: (key: string): EuraAudioAsset | null => ACK_SINGLES[key as AckKey] ?? null,
   },
   cues: {
     // Plays the moment the Hume socket reports connected — which is also the moment

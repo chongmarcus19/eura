@@ -601,8 +601,8 @@ def test_upsert_builds_color_merge_sql():
         db, "user-1", {"color_preferences": {"gravitates_toward": ["bright colors"]}}
     )
 
-    # Two SQL calls: SELECT (read existing) + INSERT/UPDATE (write merged)
-    assert mock_cursor.execute.call_count == 2
+    # Three SQL calls: SELECT (read existing) + INSERT/UPDATE (write merged) + UPDATE users mart_input_revision
+    assert mock_cursor.execute.call_count == 3
     sql = mock_cursor.execute.call_args_list[1][0][0]
 
     # SQL must use ON CONFLICT for upsert
@@ -645,8 +645,8 @@ def test_upsert_deep_merges_list_fields():
     # New extraction: user also likes neutrals
     ClosetDatabase.upsert_taste_extraction(db, "user-1", {"color_preferences": {"gravitates_toward": ["neutrals"]}})
 
-    # SELECT + INSERT/UPDATE
-    assert mock_cursor.execute.call_count == 2
+    # SELECT + INSERT/UPDATE + UPDATE users mart_input_revision
+    assert mock_cursor.execute.call_count == 3
 
     # Extract Json.adapted values from the upsert call
     upsert_call_params = mock_cursor.execute.call_args_list[1][0][1]

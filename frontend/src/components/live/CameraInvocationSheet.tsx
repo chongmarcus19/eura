@@ -4,7 +4,8 @@ import { AppText as Text } from "../ui/AppText";
  *
  * Voice mode is blind by design. This sheet is the whole of the camera's existence — it opens on
  * an explicit invocation (the user taps the camera, or Eura asks to see something), the user takes
- * a photo, and "Send to Eura" hands that photo over. Closing it puts her back in the dark.
+ * a photo, and "Show Eura" gives her that context for the next spoken turn. Closing it puts her
+ * back in the dark.
  *
  * Voice stays live the entire time so Eura can talk the user through the shot. The mic control is
  * the only voice chrome this focused camera surface needs.
@@ -25,7 +26,7 @@ import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
 
 interface CameraInvocationSheetProps {
-  /** Accept the captured photo. Voice sends it; text mode only attaches it to the draft. */
+  /** Accept the captured photo. Voice shows it to Eura; text mode attaches it to the draft. */
   onConfirm: (photo: InvocationPhoto) => Promise<void> | void;
   onClose: () => void;
   purpose?: "voice" | "attachment";
@@ -97,6 +98,7 @@ export function CameraInvocationSheet({
           ref={cameraRef}
           style={StyleSheet.absoluteFill}
           facing={isFrontCamera ? "front" : "back"}
+          mirror={isFrontCamera}
         />
       )}
 
@@ -220,41 +222,45 @@ export function CameraInvocationSheet({
                 <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "600" }}>Retake</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={handleConfirm}
-                disabled={isSending}
-                style={{
-                  flex: purpose === "voice" ? 1 : undefined,
-                  width: purpose === "attachment" ? 56 : undefined,
-                  height: purpose === "attachment" ? 56 : undefined,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  paddingVertical: 16,
-                  borderRadius: 28,
-                  backgroundColor: colors.primary,
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  purpose === "attachment" ? "Use this photo" : "Send this photo to Eura"
-                }
-                accessibilityHint={
-                  purpose === "attachment"
-                    ? "Adds the photo to your message without sending it"
-                    : "Sends the photo to Eura so she can react"
-                }
+              <View
+                style={{ flex: purpose === "voice" ? 1 : undefined, alignItems: "center", gap: 4 }}
               >
-                {purpose === "attachment" ? (
-                  <Check color={colors.primaryForeground} size={25} strokeWidth={2.5} />
-                ) : (
-                  <Text
-                    style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
-                  >
-                    Send to Eura
-                  </Text>
-                )}
-              </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleConfirm}
+                  disabled={isSending}
+                  style={{
+                    alignSelf: "stretch",
+                    width: purpose === "attachment" ? 56 : undefined,
+                    height: purpose === "attachment" ? 56 : undefined,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                    paddingVertical: 16,
+                    borderRadius: 28,
+                    backgroundColor: colors.primary,
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    purpose === "attachment" ? "Use this photo" : "Show this photo to Eura"
+                  }
+                  accessibilityHint={
+                    purpose === "attachment"
+                      ? "Adds the photo to your message without sending it"
+                      : "Shares the photo so Eura can respond when you speak next"
+                  }
+                >
+                  {purpose === "attachment" ? (
+                    <Check color={colors.primaryForeground} size={25} strokeWidth={2.5} />
+                  ) : (
+                    <Text
+                      style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
+                    >
+                      Show Eura
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
           ) : (
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
