@@ -28,6 +28,7 @@ from typing import Any
 from .config import (
     AESTHETIC_VOCAB,
     EURA_ELEVATION_ALWAYS,
+    EURA_J05_MINOR_RUNG,
     EURA_READ_OCCASION_BLIND,
     EURA_RECOGNITION_ALWAYS,
     EURA_REMEDY_LADDER,
@@ -72,7 +73,34 @@ PERCEPTION_RULES = (
     "white sneaker, and a white sock with a black stripe and a green graphic is not a green sock. "
     "List every colour present, say how they are arranged in `colorway`, and describe the print "
     "itself in `pattern`. Downstream stages can only be as precise as you were.\n"
-    "6. ONE PERSON'S CLOTHES. If more than one person in the frame is wearing an outfit, pick the "
+    # J0.5 — THE FIT SWEEP, flagged, and it is rule 4's shape on purpose. Documenting the
+    # `fit_descriptors` field moved the archived "pleated" to "high-waisted, straight" -- closer,
+    # still a cut name, still no break. Rule 4 is the thing in this prompt that demonstrably works
+    # on a dropped observation ("these are dropped far more often than garments are... say it
+    # because you looked, not because you forgot"), and it works because it names a CHECKLIST and
+    # makes the empty answer an assertion. A passive field comment does neither.
+    #
+    # Stays inside rule 1: this sweeps for what is VISIBLE, never for whether it is right. "The hem
+    # folds once over the shoe" is an observation; "the trousers are too long" is a grade and
+    # belongs to THE READ.
+    + (
+        "4b. SWEEP FOR HOW THE GARMENTS SIT, the same way and for the same reason. Before you "
+        "finish, look deliberately at: where each hem falls against the shoe (clear of it, "
+        "touching, breaking once, stacking or pooling); where the waistband sits and whether it is "
+        "gathered tight or standing away from the body; where sleeves end against the wrist or "
+        "hand; where shoulder seams land. Put what you see in that garment's `fit_descriptors`, "
+        "AND EMIT EVERY ITEM THAT APPLIES TO THAT GARMENT rather than the first one you notice -- a "
+        "trouser carries BOTH a hem observation AND a waistband one, and reporting only the hem is "
+        "the same omission rule 4 exists to stop. "
+        'THIS IS STILL RULE 1: report the position, never the verdict -- "the hem folds once over '
+        'the shoe" is an observation, "the trousers are too long" is a grade and is not yours to '
+        'make. A cut name is not an answer here: "pleated", "straight" and "long-sleeve" '
+        "describe the garment and belong in `description`. If a region is genuinely too occluded "
+        "to tell, leave it out and list it in `occluded` -- but leave it out because you looked.\n"
+        if EURA_J05_MINOR_RUNG
+        else ""
+    )
+    + "6. ONE PERSON'S CLOTHES. If more than one person in the frame is wearing an outfit, pick the "
     "one the photo is ABOUT — most prominent, most centred, most fully shown — put the count and "
     "your choice in `subjects`, and describe ONLY that person. A garment list blended from two "
     "people describes an outfit that does not exist, and every stage after you will reason about it "
@@ -245,7 +273,33 @@ _OBSERVATION_FIELDS = (
     "        // EMPTY IS A REAL ANSWER, not a failure: [] means nobody in the frame is wearing\n"
     "        //   clothes. See rule 7. Pair it with read_confidence 'high' and a subjects.reading\n"
     "        //   naming what the frame actually is.\n"
-    '  "palette": [str],\n'
+    # J0.5 — `fit_descriptors` IS THE ONLY GARMENT FIELD WITH NO COMMENT, and the archive shows
+    # what an undocumented field name gets filled with: cut names. Across 2,175 archived garment
+    # rows the top values are "fitted", "loose", "chunky", "long-sleeve", "pleated", "collared",
+    # "leather" -- the NAME OF THE CUT, not how it sits on this body. 37% are empty outright.
+    #
+    # THAT IS THE UPSTREAM HALF OF THE INERT BREAKS CHANNEL, and it was measured rather than
+    # argued. On the labelled frame whose founder label reads "get pants that fit better length
+    # wise", the archived observation says fit_descriptors ["pleated"] -- so THE READ grades `fit`
+    # against a handrail that never looked at the fit. Adding a real fit observation to that same
+    # perception moves breaks 0/3 -> 2/3, but ONLY with the minor rung also on: either lock alone
+    # holds the channel shut at 0/3. Both halves ship together or neither does.
+    #
+    # Same failure the `garments: []` comment above records: an undocumented case in a schema that
+    # shows one populated example reads as "fill this in with something".
+    + (
+        "        // fit_descriptors: HOW THIS GARMENT SITS ON THIS BODY -- not what cut it is.\n"
+        '        //   "pleated", "long-sleeve", "leather" and "collared" describe the GARMENT and\n'
+        "        //   belong in `description`. This field is for what you can see about the way it\n"
+        "        //   is being worn: where the hem falls against the shoe, whether it stacks or\n"
+        "        //   pools, where the waist sits and whether it is gathered or standing away,\n"
+        "        //   where the sleeve ends against the wrist, where the shoulder seam lands.\n"
+        "        //   Report what you SEE, never whether it is right -- grading is a later stage's\n"
+        "        //   job and rule 1 still holds. [] when the garment is too occluded to tell.\n"
+        if EURA_J05_MINOR_RUNG
+        else ""
+    )
+    + '  "palette": [str],\n'
     '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
     '"full_body_visible": bool}'
 )
@@ -438,7 +492,30 @@ def build_verdict_prompt(
         'grading it "working" — absent and correct are not the same answer.\n'
         '  "minor"   - something is off enough that you would name it, but the garments are still '
         "doing their job as garments.\n"
-        '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
+        # J0.5 — THE MINOR RUNG, flagged. `broken` carries eight lines of physical descriptors and
+        # five of "never broken by themselves"; `minor` carried one vague clause, and the model
+        # answered `working` 589 times out of 589 archive-wide with `breaks` empty on every one.
+        # The asymmetry is the defect: the cheap rung was the only one without a test. This gives
+        # `minor` a CLOSED list in the same physical register, and makes `working` an assertion
+        # rather than a default. It does NOT widen `broken`, and Marcus's kango_fit ruling is
+        # restated inside it so the fix cannot re-open the over-calling risk #654 closed.
+        + (
+            "    ONLY these count as `minor`, and CHECK EACH ONE BEFORE YOU ANSWER `working`:\n"
+            "      - trouser hem stacking, pooling or breaking heavily over the shoe; or ending "
+            "above the ankle bone when the cut is not cropped\n"
+            "      - waist cinched hard enough to gather the fabric, or standing away from the body\n"
+            "      - sleeve ending past the base of the thumb, or above the wrist bone on a long "
+            "sleeve\n"
+            "      - a shoulder seam inboard of the shoulder point on a garment otherwise cut close\n"
+            "      - one colour or texture taking the eye first when it is not the focal point\n"
+            "    ANSWERING `working` IS A CLAIM THAT YOU CHECKED THIS LIST AND FOUND NONE OF IT. "
+            "The same guard as `broken` applies and is not relaxed here: a DELIBERATE wide leg, a "
+            "cropped cut, an oversized shoulder and fabric that merely reaches the floor are the "
+            "aesthetic, not a defect. Judge where the fabric SITS, never whether you like it.\n"
+            if EURA_J05_MINOR_RUNG
+            else ""
+        )
+        + '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
         "not a question of whether it was deliberate. ONLY these count:\n"
         "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
         "or visibly soiled, worn or frayed from contact with the ground\n"
