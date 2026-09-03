@@ -75,6 +75,29 @@ def persona_owns(persona_id: str, cache: dict) -> list[str]:
     return owns
 
 
+def persona_taste(persona_id: str, cache: dict) -> list[str]:
+    """The persona's STATED palette (`gravitates_toward`), or [].
+
+    Same two-line reader as `persona_owns` and for the same reason. Arm C needs it because a
+    colour he says he reaches for is direct evidence about his palette -- and `evidence_union`
+    correctly refuses to carry profile state, so nothing else in the scorer holds it.
+    """
+    key = f"taste:{persona_id}"
+    if key in cache:
+        return cache[key]
+    path = _REPO / "harness" / "personas" / f"{persona_id}.yaml"
+    out: list[str] = []
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("gravitates_toward:"):
+                inner = stripped.split(":", 1)[1].strip().strip("[]")
+                out = [x.strip() for x in inner.split(",") if x.strip()]
+                break
+    cache[key] = out
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default=str(_REPO / "harness" / "runs"))
@@ -109,7 +132,11 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:  # noqa: BLE001
                 old = {}
         try:
-            card = score_coach_run(rebuild(raw), owns=persona_owns(pid, cache))
+            card = score_coach_run(
+                rebuild(raw),
+                owns=persona_owns(pid, cache),
+                taste=persona_taste(pid, cache),
+            )
             new = json.loads(json.dumps(card.to_dict(), default=str))
         except Exception as e:  # noqa: BLE001 — report the run, keep scoring the rest
             failures.append({"run": d.name, "stage": "score", "error": repr(e)})

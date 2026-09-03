@@ -280,6 +280,33 @@ MATERIAL_MODIFIERS: frozenset[str] = frozenset(
 # carded a TROPICAL wool trouser (tropical wool is the lightweight one), which argues against the
 # advice it was supposed to illustrate.
 #
+# A MATERIAL THAT IS ALSO SPOKEN AS A GARMENT, and it is a SEPARATE set rather than an addition
+# to GARMENT_NOUNS because both facts about these words are true and the two surfaces need
+# different ones.
+#
+# GARMENT_NOUNS excludes them on purpose (board R4 P1, recorded above the bomber block): they are
+# material words, and putting them in would cross-contaminate the modifier-reinjection surface in
+# `_handle_shop_for_item`. That decision stands and this does not touch it.
+#
+# But nobody says "a flannel shirt" out loud. Phase H's `polysemy` instance was "what you actually
+# wear -- FLANNELS, carpenter pants, rust and olive" and Phase I's wave reproduced it three times
+# with "burgundy pants, FLANNEL, chore jackets". `flannel` was invisible to G1's arm A, to
+# grounding's attribution and to item extraction on every one of them, for the same reason
+# `jumper` and `rollneck` were: the word was not in the vocabulary the instrument was handed.
+#
+# So: the GROUNDING surfaces union this in and the shop surface does not. Two callers, one source
+# of truth each, and `test_grounding` pins the harness mirror of it the way it pins the other five.
+BARE_MATERIAL_HEADS: frozenset[str] = frozenset(
+    {
+        "flannel",
+        "chambray",
+        "corduroy",
+        "denim",
+        "fleece",
+    }
+)
+
+
 # Deliberately NOT here: `chunky`, `oversized`, `boxy`, `relaxed`, `fitted`, `wide-leg`. Those name
 # a SILHOUETTE, and reference_card measured that requiring them drops real recommendations
 # entirely — no product title contains the word "chunky".

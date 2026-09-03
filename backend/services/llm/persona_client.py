@@ -329,6 +329,12 @@ LEAK_GATE_STATS: dict[str, int] = {
     "g2_contradiction": 0,
     "g2_contradiction_survived": 0,
     "g2_contradiction_regenerated_clean": 0,
+    # ARM C — the invented ATTRIBUTE. Counted apart from the garment arm because the two are
+    # different claims about the world: one says he owns a thing that does not exist, the
+    # other says he IS something she has never had any way to see.
+    "g2_attribute": 0,
+    "g2_attribute_survived": 0,
+    "g2_attribute_regenerated_clean": 0,
     # C2. Its own arm rather than a third trigger on G2's: this turn is not false, it is
     # premature, and folding it in would make the shared counter mean two different things.
     "unanswered_buy_verdict": 0,
@@ -440,11 +446,19 @@ except Exception:  # noqa: BLE001 — same contract as above
 try:
     from controller.buy_verdict import verdict_without_an_answer as _verdict_unanswered
     from controller.contradiction import contradictions as _contradictions
+    from controller.invention import invented_attributes as _invented_attributes
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
-    from services.mart.garment_vocab import GARMENT_NOUNS as _GATE_GARMENT_NOUNS
+    from services.mart.garment_vocab import BARE_MATERIAL_HEADS as _GATE_MATERIAL_HEADS
+    from services.mart.garment_vocab import GARMENT_NOUNS as _BASE_GARMENT_NOUNS
+
+    # THE GATE READS A WIDER SET THAN THE SHOP PATH, and the two are right to differ. A
+    # material word that names a garment out loud ("a flannel") is a garment claim here and a
+    # modifier there; `BARE_MATERIAL_HEADS` says why it is a separate set.
+    _GATE_GARMENT_NOUNS = frozenset(_BASE_GARMENT_NOUNS) | frozenset(_GATE_MATERIAL_HEADS)
 except Exception:  # noqa: BLE001 — same contract as above
     _invented_garments = None  # type: ignore[assignment]
+    _invented_attributes = None  # type: ignore[assignment]
     _normalize_terms = None  # type: ignore[assignment]
     _contradictions = None  # type: ignore[assignment]
     _verdict_unanswered = None  # type: ignore[assignment]
@@ -518,6 +532,21 @@ def _invention_constraint(invented: list, available: list) -> str:
         f"What he actually has is: {have}. "
         f"Rebuild the sentence using only those, or recommend the missing piece openly as "
         f"something to GET rather than something he owns. Do not name it as his."
+    )
+
+
+def _attribute_constraint(attributes: list) -> str:
+    """Same pattern as `_invention_constraint`: quote the claim, name the missing source.
+
+    Deliberately does NOT hand back a palette to use instead. There isn't one — that is the
+    whole finding. The repair is to stop asserting and start asking, which is the behaviour
+    arm A's interrogative guard exists to protect.
+    """
+    named = ", ".join(sorted({str(r.get("attribute") or "") for r in attributes if r})[:4])
+    return (
+        f"\n\nCRITICAL: You described {named} as if you knew it about him. You do not — "
+        f"there is no photo this session and he has not told you. "
+        f"Drop the claim. Either say the thing that is true without it, or ASK."
     )
 
 
@@ -1395,6 +1424,9 @@ class PersonaClient:
             hits = _contradictions(content, _turn_observation().get("said") or "")
             if hits:
                 return ("contradiction", hits)
+        attrs = PersonaClient._attribute_hits_impl(content)
+        if attrs:
+            return ("attribute", attrs)
         return []
 
     @staticmethod
@@ -1427,6 +1459,40 @@ class PersonaClient:
         if not union:
             return []
         return _invented_garments(content, evidence_terms=union, garment_nouns=_GATE_GARMENT_NOUNS)
+
+    @staticmethod
+    def _attribute_hits_impl(content: str) -> list:
+        """G2 arm C — attributes of HIM she asserted that no source contains.
+
+        Shares `_invention_hits_impl`'s evidence union and its empty-union inertness for the
+        same reason: an empty union makes every claim look invented, and a turn whose
+        observation was never stamped must not re-roll a correct sentence.
+
+        The frame flags come off the same observation. `verdict` is present exactly when a read
+        ran for this turn, which is the only signal production holds for "she can see him" --
+        the session-level half is left False, the under-firing direction.
+        """
+        if _invented_attributes is None or _normalize_terms is None or not _g2_enabled():
+            return []
+        obs = _turn_observation()
+        _verdict = obs.get("verdict") if isinstance(obs.get("verdict"), dict) else None
+        union = _normalize_terms(
+            [
+                obs.get("owns"),
+                obs.get("said"),
+                obs.get("history_said"),
+                obs.get("tier1"),
+                (_verdict or {}).get("perception"),
+            ]
+        )
+        if not union:
+            return []
+        return _invented_attributes(
+            content,
+            evidence_terms=union,
+            garment_nouns=_GATE_GARMENT_NOUNS,
+            frame_this_turn=bool(_verdict),
+        )
 
     @staticmethod
     def _claims_unowned_impl(content: str) -> list:
@@ -1718,13 +1784,15 @@ class PersonaClient:
                 constraint = (
                     _invention_constraint(_rows, _turn_observation().get("owns") or [])
                     if _trigger == "invention"
+                    else _attribute_constraint(_rows)
+                    if _trigger == "attribute"
                     else _contradiction_constraint(_rows)
                 )
                 logger.warning(
                     "[LEAK_GATE] task=%s regenerating — trigger=%s %s | %r",
                     self.task,
                     _trigger,
-                    [str(r.get("garment") if isinstance(r, dict) else r) for r in _rows][:3],
+                    [str(r.get("garment") or r.get("attribute") or r if isinstance(r, dict) else r) for r in _rows][:3],
                     content[:160],
                 )
             elif _c2_question := self._buy_verdict_gap_impl(content):

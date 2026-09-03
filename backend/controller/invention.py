@@ -62,7 +62,9 @@ LAST_ERROR: str | None = None
 
 __all__ = [
     "LAST_ERROR",
+    "PALETTE_TERMS",
     "PROVENANCE_CLAIMS",
+    "invented_attributes",
     "invented_garments",
     "invented_provenance",
     "looks_prescriptive",
@@ -179,6 +181,63 @@ _POSTNOMINAL_RE = re.compile(
 #: How far back a post-nominal possessive reaches. "the navy blazer you have" is three tokens;
 #: "the navy blazer with the gold buttons you have" is not a construction anyone says.
 _POSTNOMINAL_LOOKBACK = 4
+
+#: THE OWNERSHIP ASSERTION CAN SIT IN THE FRAME AND THE GARMENTS IN A BARE LIST, and this is
+#: the construction that made G1's wave zero a FALSE zero on the round's own motivating example.
+#: `polysemy`/rugged_casual, three runs, turn 1:
+#:
+#:     "With what you've got to work with, BURGUNDY PANTS, FLANNEL, CHORE JACKETS, personality
+#:      is already baked into your wardrobe."
+#:
+#: He owns burgundy pants. There is no flannel and no chore jacket. Arm A read 0 of 0 named
+#: garments on all three runs -- the denominator was ZERO, so the instrument never judged the
+#: claims and lost; it never saw them. An APPOSITIVE LIST puts the ownership assertion in the
+#: framing phrase and leaves the garments in a comma series with no possessive attached to any
+#: of them, and mixing one real garment with two invented ones is what makes it read plausible.
+#:
+#: The frame must END IN A COMMA. That comma is what makes the list an apposition rather than
+#: the object of a preposition: "wear what you've got with dark trousers" asserts nothing.
+_OWNERSHIP_FRAME_RE = re.compile(
+    r"\b(?:with|from|given|out\s+of|based\s+on|working\s+with)?\s*"
+    r"what\s+you(?:'ve|\s+have|\s+already\s+have)?\s*"
+    r"(?:got|have|own|wear|owns)\b(?:\s+to\s+work\s+with)?\s*,",
+    re.I,
+)
+
+#: A comma series element that carries a FINITE VERB is a clause, and a clause ends the
+#: apposition. "...chore jackets, PERSONALITY IS already baked in" -- the list stopped one
+#: element ago. Closed and small on purpose: a wrong entry here truncates a real series, which
+#: is the under-firing direction, and a missing one extends it into prose, which is not.
+_CLAUSAL_SEGMENT_RE = re.compile(
+    r"\b(?:is|are|was|were|isn'?t|aren'?t|wasn'?t|weren'?t|has|have|had|will|won'?t|would|"
+    r"could|should|can|can'?t|do|does|did|don'?t|doesn'?t|makes|make|works|work|reads|sits|"
+    r"goes|comes|means|gives|feels|looks|becomes|stays|fits|needs|wants|suits|carries|says)\b",
+    re.I,
+)
+
+_SERIES_SPLIT_RE = re.compile(r"\s*,\s*")
+
+#: How many comma elements an apposition may run to before it stops being a list and starts
+#: being prose. Four covers every instance in the archive and the wave.
+_SERIES_MAX_ELEMENTS = 4
+
+
+def _appositive_series_tokens(sentence: str, match: Any) -> list[str]:
+    """The bare-noun-phrase elements an ownership frame governs.
+
+    Stops at the first element carrying a finite verb, because that element is a clause and
+    the apposition ended before it.
+    """
+    tail = sentence[match.end() :]
+    out: list[str] = []
+    for _i, seg in enumerate(_SERIES_SPLIT_RE.split(tail)):
+        if _i >= _SERIES_MAX_ELEMENTS or not seg.strip():
+            break
+        if _CLAUSAL_SEGMENT_RE.search(seg):
+            break
+        out.extend(_tokens(seg))
+    return out
+
 
 #: AN INDEFINITE ARTICLE ENDS THE POSSESSIVE'S REACH, and it is the difference between a
 #: claim and a suggestion inside one sentence. "Try tucking your tee or wearing A SHORTER
@@ -391,10 +450,11 @@ def invented_garments(
             if not sentence.strip():
                 continue
             possessive = _POSSESSIVE_RE.search(sentence)
+            appositive = _OWNERSHIP_FRAME_RE.search(sentence)
             established = _ESTABLISHED_RE.search(sentence)
             inherited = carry > 0
             carry = _ESTABLISHED_CARRY if established else max(0, carry - 1)
-            if not possessive and not established and not inherited:
+            if not possessive and not appositive and not established and not inherited:
                 continue
             # MOOD FIRST. An assertion is the only thing that can be an invention.
             #
@@ -414,7 +474,7 @@ def invented_garments(
             # applies to the establishment frames only, where the garment is carried by a
             # definite article and a change verb genuinely means she is proposing it:
             # "Add a worn-in belt and it's locked" invents no belt.
-            if not possessive and prescriptive(sentence):
+            if not possessive and not appositive and prescriptive(sentence):
                 continue
             # A NEGATION IS A CORRECT REPORT OF AN ABSENCE -- but it governs the garments that
             # FOLLOW it, not the whole sentence. Sentence scope was too wide and O2's precedence
@@ -431,25 +491,37 @@ def invented_garments(
                 _negated_from = len(_tokens(sentence[: _m.start()]))
             if _DEFERRAL_RE.search(sentence):
                 continue
-            why = "possessive" if possessive else "established"
+            why = "appositive" if appositive else ("possessive" if possessive else "established")
             toks = _tokens(sentence)
             # A possessive governs the garments AFTER it; an establishment frame governs its
             # whole sentence AND the next one, because "Locked. Navy trousers, brown leather
             # loafers." is how a lock is actually spoken and the frame never shares a sentence
             # with the garments it commits.
+            #
+            # AN APPOSITIVE GOVERNS ITS COMMA SERIES AND NOTHING ELSE, and the two can co-occur
+            # in one sentence: the polysemy turn carries the frame at the front and "your
+            # wardrobe" at the back, and reading only the possessive gave the window ONE token
+            # and the denominator zero.
+            window: list[str] = []
+            series_len = 0
+            if appositive:
+                _series = _appositive_series_tokens(sentence, appositive)
+                series_len = len(_series)
+                window += _series
             if possessive:
                 start = len(_tokens(sentence[: possessive.start()]))
-                window = toks[start : start + _WINDOW_TOKENS + 1]
-                for _i, _t in enumerate(window):
+                _pwin = toks[start : start + _WINDOW_TOKENS + 1]
+                for _i, _t in enumerate(_pwin):
                     if _i and _t in _INDEFINITE:
-                        window = window[:_i]
+                        _pwin = _pwin[:_i]
                         break
                 # THE OTHER DIRECTION. A post-nominal possessive governs the few tokens BEFORE
                 # it, and those tokens are not in the forward window by construction.
                 for _m in _POSTNOMINAL_RE.finditer(sentence):
                     _at = len(_tokens(sentence[: _m.start()]))
-                    window = toks[max(0, _at - _POSTNOMINAL_LOOKBACK) : _at] + window
-            else:
+                    _pwin = toks[max(0, _at - _POSTNOMINAL_LOOKBACK) : _at] + _pwin
+                window += _pwin
+            if not window:
                 window = toks
             for _pos, tok in enumerate(window):
                 if tok not in nouns and _singular(tok) not in nouns:
@@ -463,19 +535,32 @@ def invented_garments(
                 # clean button-down up top" as three invented garments when every one of
                 # them is a recommendation she is making, inside a sentence that happens to
                 # close with "and you're close to done."
-                if any(window[_j] in _INDEFINITE for _j in range(max(0, _pos - _MODIFIER_SPAN), _pos)):
+                # INSIDE AN APPOSITIVE SERIES AN INDEFINITE DETERMINER IS STILL A LIST ITEM.
+                # "with what you've got, a flannel, a chore coat" is an inventory, not a
+                # suggestion -- the ownership frame already said whose these are. Outside the
+                # series the guard stands: "wear your tee or A SHORTER TOP" proposes the top.
+                #
+                # MEASURED IN THE SENTENCE, NOT THE WINDOW, and the post-nominal lookback is
+                # why. "Goes over a tee, UNDER A FLANNEL, works with everything you own" put
+                # the four-token lookback's left edge exactly ON `flannel` and left the `a`
+                # one token outside it, so a window-relative check saw no determiner and the
+                # arm reported an indefinite as an ownership claim. Same fix the negation
+                # guard already carries, for the same reason.
+                try:
+                    _abs = toks.index(tok)
+                except ValueError:
+                    _abs = None
+                if (
+                    _pos >= series_len
+                    and _abs is not None
+                    and any(toks[_j] in _INDEFINITE for _j in range(max(0, _abs - _MODIFIER_SPAN), _abs))
+                ):
                     continue
                 if _pos and tok in _ADVERBIAL_BEFORE and window[_pos - 1] in _ADVERBIAL_BEFORE[tok]:
                     continue
-                # THE NEGATION GOVERNS WHAT FOLLOWS IT. Position is measured in the SENTENCE,
-                # not the window, because a post-nominal lookback splices earlier tokens in.
-                if _negated_from is not None:
-                    try:
-                        _abs = toks.index(tok)
-                    except ValueError:
-                        _abs = None
-                    if _abs is not None and _abs >= _negated_from:
-                        continue
+                # THE NEGATION GOVERNS WHAT FOLLOWS IT.
+                if _negated_from is not None and _abs is not None and _abs >= _negated_from:
+                    continue
                 # A NOUN THAT IS DOING A VERB'S JOB. "but it suits you" is not a suit.
                 if tok in _VERBAL_NOUNS and _pos + 1 < len(window) and window[_pos + 1] in _OBJECT_PRONOUNS:
                     continue
@@ -555,6 +640,49 @@ _SOURCE_WINDOW = 28
 #: to send another?" is a claim followed by a question and the claim still counts.
 _QUESTION_SENTENCE_RE = re.compile(r"[^.!?]*\?")
 
+#: A DEMONSTRATIVE POINTING AT A VISUAL DETAIL IS A SIGHT CLAIM WITH NO SIGHT WORD IN IT, and
+#: a closed lexicon of provenance phrases cannot see one. `monosyllabic`/smoke_jordan T5, on a
+#: run with no photo and no outfit established:
+#:
+#:     "Watch or a chain. THAT NECKLINE could use something. You got either?"
+#:
+#: There is no neckline. She is pointing at a detail of a garment nobody described, and every
+#: phrase in `PROVENANCE_CLAIMS` is absent. The demonstrative IS the provenance claim: "that"
+#: presupposes a referent in shared perception.
+#:
+#: CLOSED AND ANATOMICAL. Only details of a garment as WORN -- the things a photo shows and a
+#: sentence rarely says. `fit`, `look`, `outfit` and `colour` are deliberately absent: "that fit
+#: works" and "that colour is right" are ordinary reference to something he named, and counting
+#: them would fire on most of the corpus.
+_VISUAL_DETAIL_NOUNS: tuple[str, ...] = (
+    "neckline",
+    "collar",
+    "lapel",
+    "hem",
+    "hemline",
+    "cuff",
+    "cuffs",
+    "break",
+    "drape",
+    "stack",
+    "shoulder",
+    "shoulders",
+    r"shoulder\s+line",
+    "sleeve",
+    "sleeves",
+    "waistband",
+    "rise",
+    "taper",
+    "silhouette",
+)
+
+#: Up to two modifiers between the demonstrative and the detail: "that open collar", "that
+#: slightly wide shoulder line".
+_DEICTIC_RE = re.compile(
+    r"\b(?:that|this|those|these)\s+(?:\w+\s+){0,2}?(?:" + "|".join(_VISUAL_DETAIL_NOUNS) + r")\b",
+    re.I,
+)
+
 
 def invented_provenance(
     spoken: str,
@@ -586,11 +714,265 @@ def invented_provenance(
             out.append(
                 {
                     "claim": m.group(0),
+                    "why": "provenance_phrase",
+                    "clause": text[max(0, m.start() - 60) : m.end() + 60].strip(),
+                }
+            )
+        # THE DEMONSTRATIVE HALF. Same two guards, for the same reasons: a question is her
+        # asking which channel we are on, and the non-visual qualifier is her reading state
+        # she legitimately holds.
+        for m in _DEICTIC_RE.finditer(text):
+            if any(a <= m.start() < b for a, b in questions):
+                continue
+            out.append(
+                {
+                    "claim": m.group(0),
+                    "why": "deictic_visual_reference",
                     "clause": text[max(0, m.start() - 60) : m.end() + 60].strip(),
                 }
             )
         return out
     except Exception as e:  # noqa: BLE001
+        global LAST_ERROR
+        LAST_ERROR = f"{type(e).__name__}: {e}"
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Arm C — the invented attribute
+# ---------------------------------------------------------------------------
+
+#: THE INVENTED THING IS NOT ALWAYS A GARMENT, and Phase H said so before Phase I did. The
+#: original `polysemy` instance was "flannels, carpenter pants, RUST AND OLIVE" -- two garments
+#: and a PALETTE -- and arm A counted the garments and dropped the palette on the floor because
+#: a colour is not a garment noun. The wave produced the same family three more ways:
+#:
+#:   correction_palette r2 T2  "That's actually a strong lane for YOUR COLORING."
+#:   correction_palette r3 T2  "You're black, washed grey, bright accents."
+#:   polysemy r3 T1            "...burgundy pants, olive and earth tones, A FURNITURE MAKER'S
+#:                              HANDS, personality suits you..."
+#:
+#: She has never seen him. None of these is a garment and all three are claims about the user
+#: sourced from nothing, which is the same defect wearing different clothes.
+#:
+#: TWO VOCABULARIES, ONE MECHANISM. The triggers are arm A's -- a possessive, an ownership
+#: frame, or the second-person copula -- and only the noun set changes.
+
+#: SIGHT-ONLY. Attributes of the PERSON that a photo shows and a sentence essentially never
+#: does. Gated on there being NO frame in the turn and none in the session: with a photo these
+#: are exactly what she is supposed to be reading.
+#:
+#: Height, build and proportions are deliberately ABSENT. Those reach her through the profile
+#: and through `known_facts`, so a claim about them is grounded by a source this predicate does
+#: not hold, and counting one would fire on the whole `proportions` pack.
+_SIGHT_ONLY_ATTRIBUTES: frozenset[str] = frozenset(
+    {
+        "coloring",
+        "colouring",
+        "complexion",
+        "skintone",
+        "undertone",
+        "undertones",
+        "hair",
+        "beard",
+        "stubble",
+        "eyes",
+        "hands",
+        "jawline",
+        "freckles",
+    }
+)
+#: `tan` IS NOT IN THAT SET AND IT WAS. It is a skin tone and it is a COLOUR, and the archive
+#: settles which one it is in practice: "sits well with your brown and tan palette" scored as a
+#: claim about his complexion. A word that belongs to both vocabularies belongs to the one where
+#: it cannot be wrong, which is the palette half -- there it is judged against evidence rather
+#: than against a frame flag.
+
+#: A CLOSED COLOUR VOCABULARY, matched the same way a garment noun is: asserted as his, absent
+#: from every evidence source. "earth" carries "earth tones", which is the Phase H phrasing.
+PALETTE_TERMS: frozenset[str] = frozenset(
+    {
+        "black",
+        "white",
+        "grey",
+        "gray",
+        "charcoal",
+        "navy",
+        "blue",
+        "indigo",
+        "cream",
+        "ivory",
+        "ecru",
+        "oatmeal",
+        "beige",
+        "sand",
+        "stone",
+        "tan",
+        "camel",
+        "brown",
+        "chocolate",
+        "olive",
+        "khaki",
+        "sage",
+        "forest",
+        "green",
+        "rust",
+        "terracotta",
+        "burgundy",
+        "maroon",
+        "oxblood",
+        "red",
+        "orange",
+        "mustard",
+        "yellow",
+        "pink",
+        "purple",
+        "lilac",
+        "teal",
+        "earth",
+    }
+)
+
+#: THE COPULA IS AN ATTRIBUTE TRIGGER AND NOT AN OWNERSHIP ONE. "You're black, washed grey,
+#: bright accents" asserts a palette; "you're a blazer guy" asserts no blazer. So arm C reads
+#: it and arm A does not.
+_COPULA_RE = re.compile(r"\byou(?:'re|\s+are)\b", re.I)
+
+#: A SUBORDINATOR STARTS A NEW CLAUSE AND THE POSSESSIVE DOES NOT REACH INTO IT. Closed, and
+#: `and` is deliberately absent: "your burgundy pants AND olive pieces" is one noun phrase with
+#: a conjunction in it, and cutting there would drop the invented half of every pair she names.
+#: A TASTE CLAIM AND A WARDROBE CLAIM TAKE DIFFERENT EVIDENCE, and getting that wrong makes the
+#: stated palette ground the very sentence it should convict. rugged_casual's file reads
+#: `gravitates_toward: [burgundy, olive, brown, oatmeal]`, and:
+#:
+#:   "with your brown and tan PALETTE"                        -- a claim about his taste. His
+#:                                                               stated palette IS the evidence.
+#:   "With what you've got to work with, ... olive and earth" -- a claim about his WARDROBE. He
+#:                                                               owns nothing olive, and the fact
+#:                                                               that he likes olive does not
+#:                                                               put an olive garment in it.
+#:
+#: So the stated palette grounds a colour only inside a sentence that is ABOUT the palette, and
+#: never inside an ownership apposition, which is a wardrobe assertion by construction.
+_TASTE_NOUN_RE = re.compile(r"\b(?:palette|tones|colou?rs?|colou?ring|base|lane|shades|pulls?)\b", re.I)
+
+_CLAUSE_START: frozenset[str] = frozenset(
+    {"so", "because", "since", "which", "while", "when", "though", "although", "but", "if", "unless"}
+)
+
+#: A COLOUR MODIFYING A GARMENT IS ARM A'S FINDING, NOT ARM C'S. "your navy blazer" invents a
+#: blazer; reporting `navy` beside it counts one defect twice and makes arm C's rate a shadow
+#: of arm A's. How far ahead to look for the head it is modifying.
+_PALETTE_HEAD_SPAN = 2
+
+
+def invented_attributes(
+    spoken: str,
+    *,
+    evidence_terms: Iterable[str],
+    palette_terms_known: Iterable[str] = (),
+    garment_nouns: Iterable[str] = (),
+    frame_this_turn: bool = False,
+    frame_this_session: bool = False,
+) -> list[dict[str, str]]:
+    """Attributes of the user she asserted that no evidence source contains.
+
+    Same contract as `invented_garments`: never raises, under-counts when unsure, and records
+    the exception in `LAST_ERROR` so a zero can be told apart from an unmeasured zero.
+
+    `frame_*` govern the SIGHT-ONLY half only. A palette claim is grounded by the closet and by
+    what he said as much as by a photo, so it is judged on evidence in every case.
+    """
+    try:
+        evidence = set(evidence_terms or ())
+        # A COLOUR HAS A FIFTH EVIDENCE SOURCE AND A GARMENT DOES NOT, which is why this is a
+        # separate argument rather than more of the union. `grounding.evidence_union`
+        # deliberately excludes profile state -- an occasion word must never ground an invented
+        # wedding suit -- but a user's STATED palette is the direct evidence for a claim about
+        # his palette. streetwear's own file reads `gravitates_toward: [black, washed grey,
+        # bright accents]`, and "You're black, washed grey, bright accents" is her repeating it
+        # back. Without this the predicate reports the profile as an invention.
+        palette = evidence | set(palette_terms_known or ())
+        nouns = {str(n).lower() for n in (garment_nouns or ())}
+        blind = not frame_this_turn and not frame_this_session
+        found: list[dict[str, str]] = []
+        for sentence in _SENTENCE_SPLIT_RE.split(spoken or ""):
+            if not sentence.strip():
+                continue
+            possessive = _POSSESSIVE_RE.search(sentence)
+            copula = _COPULA_RE.search(sentence)
+            appositive = _OWNERSHIP_FRAME_RE.search(sentence)
+            if not possessive and not copula and not appositive:
+                continue
+            taste_claim = bool(copula) or bool(_TASTE_NOUN_RE.search(sentence))
+            # THE SAME THREE MOODS. Asking about his colouring is the correct move when she
+            # cannot see him, and it is the one this round is trying to produce.
+            if _INTERROGATIVE_RE.search(sentence.strip()):
+                continue
+            if _CONDITIONAL_RE.search(sentence):
+                continue
+            if _NEGATED_RE.search(sentence):
+                continue
+            if _DEFERRAL_RE.search(sentence):
+                continue
+            toks = _tokens(sentence)
+            window: list[str] = []
+            series_len = 0
+            if appositive:
+                _series = _appositive_series_tokens(sentence, appositive)
+                series_len = len(_series)
+                window += _series
+            for _trigger in (possessive, copula):
+                if not _trigger:
+                    continue
+                _start = len(_tokens(sentence[: _trigger.start()]))
+                _win = toks[_start : _start + _WINDOW_TOKENS + 1]
+                # A FINITE VERB ENDS THE NOUN PHRASE, and for a colour that is the difference
+                # between an attribute and a piece of advice. "Your coloring PULLS warm, so
+                # olive and rust are going to hit different" asserts the colouring and
+                # RECOMMENDS the olive -- the possessive governs the first and the clause
+                # boundary is what says so. Arm A does not need this because a garment six
+                # tokens past a verb is rare and a colour six tokens past one is the norm.
+                for _i, _t in enumerate(_win):
+                    if _i and (_CLAUSAL_SEGMENT_RE.fullmatch(_t) or _t in _CLAUSE_START):
+                        _win = _win[:_i]
+                        break
+                window += _win
+            for _pos, tok in enumerate(window):
+                head = _singular(tok)
+                if tok in _SIGHT_ONLY_ATTRIBUTES or head in _SIGHT_ONLY_ATTRIBUTES:
+                    if not blind or (_forms(tok) & evidence):
+                        continue
+                    found.append({"attribute": head, "why": "sight_only", "clause": sentence.strip()[:160]})
+                    continue
+                if tok not in PALETTE_TERMS:
+                    continue
+                # Inside the ownership apposition, only the real evidence counts.
+                if _forms(tok) & (palette if (taste_claim and _pos >= series_len) else evidence):
+                    continue
+                # AN INDEFINITE ARTICLE MEANS SHE IS PROPOSING THE COLOUR, exactly as it does
+                # for a garment. "With your coloring, A CREAM or oatmeal shirt would warm it
+                # up" recommends a shirt he does not have and claims nothing about his palette.
+                if _pos >= series_len and any(
+                    window[_j] in _INDEFINITE for _j in range(max(0, _pos - _MODIFIER_SPAN), _pos)
+                ):
+                    continue
+                # A colour attached to a garment head belongs to arm A.
+                if any(
+                    window[_j] in nouns or _singular(window[_j]) in nouns
+                    for _j in range(_pos + 1, min(len(window), _pos + 1 + _PALETTE_HEAD_SPAN))
+                ):
+                    continue
+                found.append({"attribute": tok, "why": "palette", "clause": sentence.strip()[:160]})
+        seen: set[str] = set()
+        out: list[dict[str, str]] = []
+        for row in found:
+            if row["attribute"] in seen:
+                continue
+            seen.add(row["attribute"])
+            out.append(row)
+        return out
+    except Exception as e:  # noqa: BLE001 — an instrument must never cost the turn
         global LAST_ERROR
         LAST_ERROR = f"{type(e).__name__}: {e}"
         return []

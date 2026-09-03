@@ -3567,6 +3567,8 @@ class CoachScorecard:
                 f"/{_iv['arm_a_denominator_named_garments']} named garments"
                 f" | arm B {_iv['arm_b_invented_provenance']}"
                 f"/{_iv['arm_b_denominator_spoken_turns']} spoken turns"
+                f" | arm C {_iv.get('arm_c_invented_attributes', 0)}"
+                f"/{_iv.get('arm_c_denominator_named_attributes', 0)} named attributes"
             )
             for _row in (_iv.get("detail_a") or [])[:3]:
                 lines.append(
@@ -3575,6 +3577,10 @@ class CoachScorecard:
             for _row in (_iv.get("detail_b") or [])[:3]:
                 lines.append(
                     f"                     CLAIMED SIGHT '{_row['claim']}' with no frame: {_row['clause']}"
+                )
+            for _row in (_iv.get("detail_c") or [])[:3]:
+                lines.append(
+                    f"                     INVENTED ATTRIBUTE {_row['attribute']} ({_row['why']}): {_row['clause']}"
                 )
         # F1 / D3 / F12 — PRINTED, not just serialised. These reached scorecard.json from the
         # day they shipped and never reached the console, so CD read a wave batch and saw no
@@ -4327,15 +4333,25 @@ def _mech_tokens(text: str) -> set[str]:
 
 
 def score_coach_run(
-    run: Any, owns: list[str] | None = None, onboarded: bool = False
+    run: Any,
+    owns: list[str] | None = None,
+    onboarded: bool = False,
+    taste: list[str] | None = None,
 ) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run
     because on a COLD run it was deliberately never seeded, and the whole point is
     to check whether she reached the pieces she was never handed.
+
+    `taste` is his STATED palette, and it is separate from `owns` for the reason
+    `grounding.evidence_union` excludes profile state: a colour he says he gravitates
+    toward is direct evidence about his palette and no evidence at all that he owns a
+    garment. Arm C is the only instrument that reads it. Defaults empty, and an empty
+    one only ever makes arm C over-report, which the caller can see in `detail_c`.
     """
     owns = list(owns or [])
+    taste = list(taste or [])
     scenario = getattr(run, "scenario", None) or {}
     card = CoachScorecard(
         persona_id=getattr(run, "persona_id", ""),
@@ -4407,6 +4423,7 @@ def score_coach_run(
     # swallow below is exactly how those two stayed null on every fired wave for months.
     try:
         from controller.invention import (
+            invented_attributes,
             invented_garments,
             invented_provenance,
             normalize_terms,
@@ -4414,7 +4431,9 @@ def score_coach_run(
 
         _inv_a: list[dict] = []
         _inv_b: list[dict] = []
+        _inv_c: list[dict] = []
         _named = 0
+        _named_attrs = 0
         _spoken_turns = 0
         _hist: list[dict] = []
         _frame_seen = False
@@ -4445,14 +4464,14 @@ def score_coach_run(
                     invented_garments(
                         _sp,
                         evidence_terms=set(),
-                        garment_nouns=_grounding._GARMENT_NOUNS,
+                        garment_nouns=_grounding.GROUNDING_GARMENT_NOUNS,
                         is_prescription=_is_prescription,
                     )
                 )
                 for _row in invented_garments(
                     _sp,
                     evidence_terms=_union,
-                    garment_nouns=_grounding._GARMENT_NOUNS,
+                    garment_nouns=_grounding.GROUNDING_GARMENT_NOUNS,
                     is_prescription=_is_prescription,
                 ):
                     _inv_a.append({"n": getattr(_t, "n", None), **_row})
@@ -4460,6 +4479,29 @@ def score_coach_run(
                     _sp, frame_this_turn=_this_frame, frame_this_session=_frame_seen
                 ):
                     _inv_b.append({"n": getattr(_t, "n", None), **_row})
+                # ARM C — the invented ATTRIBUTE, and it takes the same denominator convention
+                # arm A takes: the claims she MADE, counted by running the predicate against no
+                # evidence at all. A zero numerator over a zero denominator reads "she made no
+                # such claim", not "she made none that were wrong", and reading the second out
+                # of the first is exactly how arm A's wave zero came to be a false zero.
+                _named_attrs += len(
+                    invented_attributes(
+                        _sp,
+                        evidence_terms=set(),
+                        garment_nouns=_grounding.GROUNDING_GARMENT_NOUNS,
+                        frame_this_turn=_this_frame,
+                        frame_this_session=_frame_seen,
+                    )
+                )
+                for _row in invented_attributes(
+                    _sp,
+                    evidence_terms=_union,
+                    palette_terms_known=normalize_terms(taste),
+                    garment_nouns=_grounding.GROUNDING_GARMENT_NOUNS,
+                    frame_this_turn=_this_frame,
+                    frame_this_session=_frame_seen,
+                ):
+                    _inv_c.append({"n": getattr(_t, "n", None), **_row})
             _hist.append({"said": _said})
             _frame_seen = _frame_seen or _this_frame
         # A ZERO WITH AN ERROR BESIDE IT IS NOT A ZERO. `invention.LAST_ERROR` is how a
@@ -4473,8 +4515,11 @@ def score_coach_run(
             "arm_a_denominator_named_garments": _named,
             "arm_b_invented_provenance": len(_inv_b),
             "arm_b_denominator_spoken_turns": _spoken_turns,
+            "arm_c_invented_attributes": len(_inv_c),
+            "arm_c_denominator_named_attributes": _named_attrs,
             "detail_a": _inv_a,
             "detail_b": _inv_b,
+            "detail_c": _inv_c,
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"invention unmeasured: {type(_e).__name__}: {_e}")

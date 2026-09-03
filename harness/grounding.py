@@ -183,6 +183,25 @@ _GARMENT_NOUNS = frozenset(
     }
 )
 
+#: MIRRORS `garment_vocab.BARE_MATERIAL_HEADS`, pinned by `test_grounding`'s AST check the same
+#: way the other five are. A material word that is also spoken as a garment -- "a flannel", "a
+#: knit". Kept OUT of `_GARMENT_NOUNS` because that set mirrors the backend's, and the backend
+#: keeps them out of it on purpose for the shop path's modifier reinjection.
+_BARE_MATERIAL_HEADS = frozenset(
+    {
+        "chambray",
+        "corduroy",
+        "denim",
+        "flannel",
+        "fleece",
+    }
+)
+
+#: What the GROUNDING instruments treat as a garment head. The union, because a sentence that
+#: says "flannel" is naming a garment however the shop path has to read the word.
+GROUNDING_GARMENT_NOUNS = _GARMENT_NOUNS | _BARE_MATERIAL_HEADS
+
+
 _COLOR_WORDS = frozenset(
     {
         "beige",
