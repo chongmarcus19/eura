@@ -43,6 +43,13 @@ def _clean():
 @pytest.fixture
 def o1_on(monkeypatch):
     monkeypatch.setenv("EURA_O1_FLOOR_GATE", "1")
+    # G2 OFF, and this isolates the arm under test rather than saying anything about the flag.
+    # G2 defaults ON since the close-out and `WAVE_TURN` names jeans old_money does not own, so
+    # the invention arm legitimately wins the branch and O1 never arms. That ordering is correct
+    # -- a turn that is WRONG outranks a turn that is unfounded -- and it is what
+    # `TestTheChainIsRecheckedAfterARegeneration` exercises on purpose. Here it would just mean
+    # these three tests silently stopped testing O1.
+    monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "off")
 
 
 def _observe(said=HE_SAID, hers=(), history=()):

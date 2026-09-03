@@ -303,7 +303,7 @@ def _grounded(name: str) -> bool:
 #: module -- the import-time version made every test in the file see whichever value the
 #: first import happened to catch.
 def _w2_enabled() -> bool:
-    return os.getenv("EURA_W2_CORRECTION_PREDICATES", "").lower() in ("1", "true", "yes", "on")
+    return os.getenv("EURA_W2_CORRECTION_PREDICATES", "on").lower() not in ("0", "false", "no", "off")
 
 
 #: W2 — HE IS REDIRECTING YOU, NOT DECLINING A GARMENT. "no forget the boots, what about

@@ -87,7 +87,8 @@ class TestPriceParsing:
 
 class TestTheFlag:
     def test_off_by_default(self, monkeypatch):
-        monkeypatch.delenv("EURA_C1_BASKET_BUDGET", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_C1_BASKET_BUDGET", "off")
         assert _basket_budget_enabled() is False
 
     def test_on_when_set(self, monkeypatch):

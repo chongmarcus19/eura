@@ -49,8 +49,13 @@ def _summary(rows, utterance, turn=1):
 
 
 class TestTheFlagIsAFlag:
-    def test_off_sends_the_prompt_that_shipped(self):
-        """A flag whose off path is not byte-identical is not a flag."""
+    def test_off_sends_the_prompt_that_shipped(self, monkeypatch):
+        """A flag whose off path is not byte-identical is not a flag.
+
+        DEFAULT ON since the close-out, so the off path has to be asked for. The assertion is
+        unchanged and it is the one that matters: turning the flag off still returns the prompt
+        that shipped before this round, byte for byte."""
+        monkeypatch.setenv("EURA_W2_CORRECTION_PREDICATES", "off")
         assert extraction_system_prompt() == EXTRACTION_SYSTEM
 
     def test_on_appends_all_three_rules(self, w2_on):
@@ -60,7 +65,8 @@ class TestTheFlagIsAFlag:
             assert marker in p
 
     def test_off_drops_the_family_carve_out(self, monkeypatch):
-        monkeypatch.delenv("EURA_W2_CORRECTION_PREDICATES", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_W2_CORRECTION_PREDICATES", "off")
         out, _ = _summary([{"name": "olive", "general_dislike": True}], "i don't wear olive")
         assert out == [], "the carve-out must not exist when the flag is off"
 

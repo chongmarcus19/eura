@@ -86,7 +86,8 @@ class TestTheSharedArm:
     def test_the_flag_is_separate_from_g2s(self, monkeypatch):
         """They share one arm and one re-roll — that is a MECHANISM decision. #162 still
         requires each flag to gate its trigger independently, so either can ship alone."""
-        monkeypatch.delenv("EURA_O2_CONTRADICTION_REROLL", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_O2_CONTRADICTION_REROLL", "off")
         monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
         pc.set_turn_observation(said="do dark jeans work for a funeral", owns=["black cargos"])
         pc.set_turn_memory()

@@ -89,7 +89,8 @@ class TestTheArmFires:
 
 class TestTheFlagIsAFlag:
     def test_off_is_inert(self, monkeypatch):
-        monkeypatch.delenv("EURA_G2_INVENTION_REROLL", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "off")
         _observe(owns=["burgundy pants"], said="hi")
         assert pc.PersonaClient._invention_hits_impl("Swap the sneakers for your boots.") == []
 

@@ -511,11 +511,11 @@ _O2_FLAG = "EURA_O2_CONTRADICTION_REROLL"
 
 
 def _g2_enabled() -> bool:
-    return os.getenv(_G2_FLAG, "").lower() in ("1", "true", "yes", "on")
+    return os.getenv(_G2_FLAG, "on").lower() not in ("0", "false", "no", "off")
 
 
 def _o2_enabled() -> bool:
-    return os.getenv(_O2_FLAG, "").lower() in ("1", "true", "yes", "on")
+    return os.getenv(_O2_FLAG, "on").lower() not in ("0", "false", "no", "off")
 
 
 #: C2's flag. Its own, per #162: independent of G2's and O2's.
@@ -541,11 +541,11 @@ _CHAIN_RECHECK_FLAG = "EURA_G2_CHAIN_RECHECK"
 
 
 def _c2_enabled() -> bool:
-    return os.getenv(_C2_FLAG, "").lower() in ("1", "true", "yes", "on")
+    return os.getenv(_C2_FLAG, "on").lower() not in ("0", "false", "no", "off")
 
 
 def _c1_enabled() -> bool:
-    return os.getenv(_C1_FLAG, "").lower() in ("1", "true", "yes", "on")
+    return os.getenv(_C1_FLAG, "on").lower() not in ("0", "false", "no", "off")
 
 
 def _o1_enabled() -> bool:

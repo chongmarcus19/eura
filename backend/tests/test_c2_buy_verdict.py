@@ -101,7 +101,8 @@ class TestTheArm:
         assert pc.PersonaClient._buy_verdict_gap_impl(VERDICT) == QUESTION
 
     def test_the_flag_is_its_own(self, monkeypatch):
-        monkeypatch.delenv("EURA_C2_BUY_VERDICT_GATE", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_C2_BUY_VERDICT_GATE", "off")
         monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
         monkeypatch.setenv("EURA_O2_CONTRADICTION_REROLL", "1")
         self._observe("it's 180", [QUESTION])

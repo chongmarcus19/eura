@@ -247,7 +247,8 @@ class TestTheArmIsReachable:
         assert hits and hits[0]["sum"] == 467.0
 
     def test_the_flag_is_a_flag(self, monkeypatch):
-        monkeypatch.delenv("EURA_C1_BASKET_BUDGET", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_C1_BASKET_BUDGET", "off")
         self._observe()
         assert pc.PersonaClient._basket_overspend_impl(self.THIS_TURN) == []
 

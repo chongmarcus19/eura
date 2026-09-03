@@ -547,7 +547,7 @@ _VISION_WEIGHT: float = 0.35
 
 def _s1_enabled() -> bool:
     """Read at call time, not import time, so a test can flip it without a reload."""
-    return os.getenv(_S1_FLAG, "").lower() in ("1", "true", "yes", "on")
+    return os.getenv(_S1_FLAG, "on").lower() not in ("0", "false", "no", "off")
 
 
 def _vision_terms(context: dict[str, Any]) -> set[str]:

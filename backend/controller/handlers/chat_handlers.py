@@ -1625,7 +1625,7 @@ def _compact_shop_products(products: list) -> list[dict]:
 def _basket_budget_enabled() -> bool:
     import os
 
-    return os.getenv("EURA_C1_BASKET_BUDGET", "").lower() in ("1", "true", "yes", "on")
+    return os.getenv("EURA_C1_BASKET_BUDGET", "on").lower() not in ("0", "false", "no", "off")
 
 
 def _purchase_fallback_line(products: list | None) -> str:

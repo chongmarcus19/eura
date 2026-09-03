@@ -307,7 +307,8 @@ class TestArmCIsReachableInTheGate:
         assert attrs(trigger[1]) == ["coloring"]
 
     def test_the_flag_is_a_flag(self, monkeypatch):
-        monkeypatch.delenv("EURA_G2_INVENTION_REROLL", raising=False)
+        # DEFAULT ON since the close-out, so the off-path needs saying explicitly.
+        monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "off")
         self._observe()
         assert pc.PersonaClient._attribute_hits_impl("A strong lane for your coloring.") == []
 
