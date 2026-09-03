@@ -128,3 +128,54 @@ def test_the_phase_never_raises_on_an_unparseable_response(monkeypatch):
     parsed, run = asyncio.run(phases.run_fit_read(b"x"))
     assert parsed == {}
     assert run.phase == "fit_read"
+
+
+# ------------------------------------------------- failure tolerance, found by default-ON
+
+
+def test_the_phase_never_raises_on_a_transport_failure(monkeypatch):
+    """THE HALF THAT WAS MISSING, and it was latent until the flag defaulted on. The first version
+    wrapped only the JSON parse, so a 400, a timeout or a rate limit on this call would take down
+    the whole turn -- an additive channel failing the thing it was added beside. Thirteen existing
+    reasoner tests caught it by feeding run_ab a fake image and getting a real 400 back."""
+    import asyncio
+
+    from services.reasoner import phases
+
+    async def _boom(system, user, image, model):
+        raise RuntimeError("429 rate limited")
+
+    monkeypatch.setattr(phases, "_verdict_via_openai", _boom)
+    parsed, run = asyncio.run(phases.run_fit_read(b"\xff\xd8\xff" + b"0" * 200))
+    assert parsed == {}
+    assert run.phase == "fit_read"
+
+
+def test_a_non_image_is_not_sent_at_all():
+    """The provider rejects it either way; this only decides whether the round trip is paid for."""
+    import asyncio
+
+    from services.reasoner import phases
+
+    parsed, run = asyncio.run(phases.run_fit_read(b"fake"))
+    assert parsed == {}
+    assert run.latency_ms == 0, "a non-image cost a network round trip"
+
+
+@pytest.mark.parametrize(
+    "blob,expected",
+    [
+        (b"\xff\xd8\xff" + b"0" * 100, True),
+        (b"\x89PNG\r\n\x1a\n" + b"0" * 100, True),
+        (b"RIFF" + b"0000" + b"WEBP" + b"0" * 100, True),
+        (b"fake", False),
+        (b"", False),
+        (b"\xff\xd8\xff", False),  # right magic, too short to be a photo
+    ],
+)
+def test_the_image_guard_is_not_media_type(blob, expected):
+    """_media_type DEFAULTS to jpeg for anything unrecognised, which is right for a caller that
+    already knows it holds an image and wrong for one deciding whether to send it."""
+    from services.reasoner.phases import _looks_like_an_image
+
+    assert _looks_like_an_image(blob) is expected

@@ -99,6 +99,21 @@ def _parse_json(text: str) -> dict[str, Any]:
     return json.loads(cleaned)
 
 
+def _looks_like_an_image(image_bytes: bytes) -> bool:
+    """Does this actually start like a JPEG, PNG or WEBP.
+
+    `_media_type` DEFAULTS to image/jpeg for anything it does not recognise, which is right for a
+    caller that already knows it holds an image and wrong for one deciding whether to send it.
+    """
+    if not image_bytes or len(image_bytes) < 64:
+        return False
+    return (
+        image_bytes[:3] == b"\xff\xd8\xff"
+        or image_bytes[:4] == b"\x89PNG"
+        or (image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP")
+    )
+
+
 def _media_type(image_bytes: bytes) -> str:
     """Sniff the image media type from magic bytes (JPEG default)."""
     if image_bytes[:8].startswith(b"\x89PNG"):
@@ -417,17 +432,37 @@ async def run_fit_read(image_bytes: bytes, model: str | None = None) -> tuple[di
 
     t0 = time.time()
     system, user = FIT_READ_SYSTEM, build_fit_read_prompt()
-    raw, prompt_tok, completion_tok, _rt, _rc = await _verdict_via_openai(
-        system, user, image_bytes, model or FIT_READ_MODEL
-    )
+    prompt_tok = completion_tok = 0
+    parsed: dict[str, Any] = {}
+    # DON'T SPEND A VISION CALL ON SOMETHING THAT IS NOT AN IMAGE. The provider rejects it with a
+    # 400 either way, so this only decides whether the round trip is paid for first. It matters
+    # because this call is DEFAULT ON and additive: it is the one stage whose failure is expected
+    # to be routine rather than exceptional.
+    if not _looks_like_an_image(image_bytes):
+        logger.info("[FIT_READ] no usable image, skipping the call")
+        return {}, PhaseRun(
+            phase="fit_read",
+            model=model or FIT_READ_MODEL,
+            prompt_version=FIT_READ_PROMPT_VERSION,
+            latency_ms=0,
+            tokens_in=0,
+            tokens_out=0,
+        )
+    # NEVER RAISES, AND THE TRANSPORT HALF OF THAT WAS MISSING UNTIL THE TESTS FOUND IT. The first
+    # version wrapped only the JSON parse, so a 400, a timeout or a rate limit on THIS call would
+    # take down the whole turn -- an additive channel failing the thing it was added beside. That
+    # was latent while the flag was off and became a production risk the moment it defaulted on.
+    # Thirteen existing reasoner tests caught it, which is what they are for.
     try:
+        raw, prompt_tok, completion_tok, _rt, _rc = await _verdict_via_openai(
+            system, user, image_bytes, model or FIT_READ_MODEL
+        )
         start, end = raw.index("{"), raw.rindex("}") + 1
         parsed = json.loads(raw[start:end])
     except (ValueError, json.JSONDecodeError):
-        # NEVER RAISES. This is an additive channel: a failure here must degrade the read back to
-        # what it was before this phase existed, not fail the turn.
         logger.warning("[FIT_READ] unparseable response, degrading to no fit data")
-        parsed = {}
+    except Exception as e:  # noqa: BLE001 - transport, auth, rate limit, anything
+        logger.warning("[FIT_READ] call failed (%s), degrading to no fit data: %s", type(e).__name__, e)
     return parsed, PhaseRun(
         phase="fit_read",
         model=model or FIT_READ_MODEL,
