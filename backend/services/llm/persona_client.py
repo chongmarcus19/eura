@@ -319,6 +319,12 @@ LEAK_GATE_STATS: dict[str, int] = {
     # ship the defect the arm exists to kill. Split out because a reverted defect and a shipped
     # one are not the same finding and a single numerator hides which happened.
     "reroll_crossed_truth_arms": 0,
+    # G2 — the invention arm. Named apart from `false_ownership` because they are different
+    # predicates over different evidence, and folding them into one counter would make it
+    # impossible to say which one is doing the work.
+    "invention": 0,
+    "invention_still_inventing": 0,
+    "invention_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -406,6 +412,59 @@ except Exception:  # noqa: BLE001 — same contract as above
     _asks_for_the_look = None  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] observation_use unavailable — A2 gate is OFF")
 
+# ---------------------------------------------------------------------------
+# G2 (Phase I) — SHE NAMED A GARMENT THAT EXISTS NOWHERE.
+#
+# The SAME predicate the harness scores G1 with, imported rather than reimplemented.
+# `controller/invention.py` takes stdlib only precisely so both sides can call it: writing it
+# twice is the `garment_vocab` drift the harness's own AST test exists to prevent.
+#
+# WHY THIS ARM AND NOT THE OWNERSHIP ARM. `false_ownership` asks whether a named garment is IN
+# the closet; this asks whether it exists AT ALL, against four sources -- closet, this turn's
+# read, what he said earlier this session, and garments established in prior distilled
+# sessions. All four of the wave's invention instances pass the ownership check clean.
+#
+# SOURCE 4 IS WHY THIS IS NOT JUST A WIDER OWNERSHIP CHECK. A garment established in session 1
+# and referenced in session 3 is legitimate memory use and the ownership arm would flag it. The
+# two-session falsifier (`probes/g1_source4_falsifier.py`) is the proof, and it is why this arm
+# does not ship without `set_turn_memory` populated.
+try:
+    from controller.invention import invented_garments as _invented_garments
+    from controller.invention import normalize_terms as _normalize_terms
+    from services.mart.garment_vocab import GARMENT_NOUNS as _GATE_GARMENT_NOUNS
+except Exception:  # noqa: BLE001 — same contract as above
+    _invented_garments = None  # type: ignore[assignment]
+    _normalize_terms = None  # type: ignore[assignment]
+    _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
+    logger.warning("[LEAK_GATE] invention unavailable — G2 gate is OFF")
+
+#: G2's flag. Default OFF, and independent of every other flag in the round: it gates this arm
+#: and nothing else. Read at call time so a test can flip it without a reload.
+_G2_FLAG = "EURA_G2_INVENTION_REROLL"
+
+
+def _g2_enabled() -> bool:
+    return os.getenv(_G2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _invention_constraint(invented: list, available: list) -> str:
+    """Hand the model the garments it MAY name, not the category it may not.
+
+    The pattern that has worked six times on this gate: quote something concrete from the
+    artifact rather than naming an abstraction. "Do not invent garments" is a category, and this
+    gate has watched a category-shaped constraint lose three times.
+    """
+    named = ", ".join(sorted({str(r.get("garment") or "") for r in invented if r})[:4])
+    have = ", ".join(str(x) for x in list(available)[:12]) or "nothing on record"
+    return (
+        f"\n\nCRITICAL: You referred to {named} as something he has. There is no record of that — "
+        f"not in his closet, not in the photo, and not in anything he has told you. "
+        f"What he actually has is: {have}. "
+        f"Rebuild the sentence using only those, or recommend the missing piece openly as "
+        f"something to GET rather than something he owns. Do not name it as his."
+    )
+
+
 _OBSERVATION_CONSTRAINT = (
     "\n\nCRITICAL: You can already SEE what he is asking about — it is described in the "
     "observation above. Do not ask him to tell you, show you, or name what is in the photo. "
@@ -448,8 +507,31 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             # claims the whole outfit is his; nothing checked the SENTENCE, so the false claim
             # shipped and condition 5 reported zero off the card measure.
             "owns": list(owns or []),
+            # G2's sources 3 and 4, populated by `set_turn_memory` at
+            # `_build_coaching_context`. Empty here means the arm is inert, which is the safe
+            # direction: an empty evidence union makes EVERY named garment look invented.
+            "history_said": [],
+            "tier1": None,
         }
     )
+
+
+def set_turn_memory(history_said: Any = None, tier1: Any = None) -> None:
+    """Sources 3 and 4 for G2 — what he said EARLIER this session, and what prior distilled
+    sessions established.
+
+    Separate from `set_turn_owns` for that function's own reason: the closet is known at
+    `_build_coaching_context` and not before, and so is Tier 1. Called from the same place, so
+    the gate sees what the coaching prompt sees.
+
+    WITHOUT SOURCE 4 THIS GATE SUPPRESSES THE MEMORY FEATURE. A garment established in session 1
+    and referenced in session 3 reads as an invention to any predicate that only knows the
+    closet, and G2 would re-roll exactly the behaviour distillation was built to enable. The
+    two-session falsifier is the proof and it fails with this unset.
+    """
+    obs = _TURN_OBSERVATION.get()
+    if isinstance(obs, dict):
+        _TURN_OBSERVATION.set({**obs, "history_said": list(history_said or []), "tier1": tier1})
 
 
 def set_turn_owns(owns: Any) -> None:
@@ -480,7 +562,14 @@ def clear_turn_observation() -> None:
 
 def _turn_observation() -> dict[str, Any]:
     """This context's read, or an empty one. Never raises."""
-    return _TURN_OBSERVATION.get() or {"verdict": None, "said": "", "probes": 0, "owns": []}
+    return _TURN_OBSERVATION.get() or {
+        "verdict": None,
+        "said": "",
+        "probes": 0,
+        "owns": [],
+        "history_said": [],
+        "tier1": None,
+    }
 
 
 # Marker that separates the stable system-prompt prefix from the per-turn
@@ -1202,6 +1291,37 @@ class PersonaClient:
             return False
 
     @staticmethod
+    def _invention_hits_impl(content: str) -> list:
+        """G2 — garments she named as his that exist in NONE of the four sources.
+
+        THE EVIDENCE UNION IS ASSEMBLED HERE because the four sources arrive in four shapes and
+        only this context has all of them: `owns` from the closet, `verdict.perception` from
+        this turn's read, `said` plus `history_said` from him, and `tier1` from prior distilled
+        sessions.
+
+        INERT WHEN THE UNION IS EMPTY, and that is load-bearing rather than defensive. An empty
+        union makes every garment she names look invented, so a turn where the observation was
+        never stamped would re-roll a correct sentence. The gate's own history says which way to
+        fail: `set_turn_owns` exists because the ownership arm read an empty closet and reported
+        nothing, and reporting nothing was the right failure.
+        """
+        if _invented_garments is None or _normalize_terms is None or not _g2_enabled():
+            return []
+        obs = _turn_observation()
+        union = _normalize_terms(
+            [
+                obs.get("owns"),
+                obs.get("said"),
+                obs.get("history_said"),
+                obs.get("tier1"),
+                ((obs.get("verdict") or {}) if isinstance(obs.get("verdict"), dict) else {}).get("perception"),
+            ]
+        )
+        if not union:
+            return []
+        return _invented_garments(content, evidence_terms=union, garment_nouns=_GATE_GARMENT_NOUNS)
+
+    @staticmethod
     def _claims_unowned_impl(content: str) -> list:
         """B1 — she asserted the whole outfit is already his, over garments he does not have.
 
@@ -1341,6 +1461,7 @@ class PersonaClient:
             probe_arm = False
             budget_arm = 0
             ownership_arm = False
+            invention_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1465,6 +1586,27 @@ class PersonaClient:
                 logger.warning(
                     "[LEAK_GATE] task=%s regenerating — reassured him before asking what was wrong | %r",
                     self.task,
+                    content[:160],
+                )
+            elif _invented := self._invention_hits_impl(content):
+                # G2 -- ORDERED IMMEDIATELY ABOVE THE OWNERSHIP ARM, which it strictly dominates
+                # on the overlap. `false_ownership` asks whether a named garment is in the
+                # CLOSET; this asks whether it exists at all, against four sources. On a turn
+                # where both fire, this constraint quotes the real wardrobe back AND covers the
+                # garment the closet check would have missed -- a garment he named himself this
+                # session is not in `owns`, and the ownership arm would re-roll a correct
+                # sentence for it.
+                #
+                # Below the sensory and affirmation arms on their own argument: a turn that is
+                # wrong about the FRAME is wrong about what she is looking at right now, and
+                # that is more urgent than being wrong about his wardrobe.
+                LEAK_GATE_STATS["invention"] += 1
+                invention_arm = True
+                constraint = _invention_constraint(_invented, _turn_observation().get("owns") or [])
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — invented %s | %r",
+                    self.task,
+                    [r.get("garment") for r in _invented][:3],
                     content[:160],
                 )
             elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
@@ -1626,6 +1768,15 @@ class PersonaClient:
                 # `regenerated_clean` here and ships an untruth. Checked AFTER the arm's own
                 # counters so the two findings stay separable in the wave report.
                 self._note_cross_arm_untruth(fresh, "false_affirmation")
+                return fresh
+            if invention_arm:
+                if self._invention_hits_impl(fresh):
+                    LEAK_GATE_STATS["invention_still_inventing"] += 1
+                    logger.error("[LEAK_GATE] INVENTION SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["invention_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] invention regenerated clean")
+                self._note_cross_arm_untruth(fresh, "invention")
                 return fresh
             if ownership_arm:
                 if self._claims_unowned_impl(fresh):

@@ -4299,6 +4299,34 @@ class MiraController(
         except Exception:  # noqa: BLE001 — a gate must never cost the turn
             logger.debug("B1: closet unavailable for the ownership arm", exc_info=True)
 
+        # G2 — SOURCES 3 AND 4, stamped here for exactly B1's reason: this is the first point in
+        # the turn where Tier 1 is guaranteed loaded. Source 3 is what he said EARLIER this
+        # session (the current turn is already on the observation as `said`); source 4 is the
+        # distilled sessions Tier 1 carries.
+        #
+        # WITHOUT SOURCE 4 THE ARM SUPPRESSES THE MEMORY FEATURE. A garment established in
+        # session 1 and referenced in session 3 reads as an invention to anything that only
+        # knows the closet, and G2 would re-roll the behaviour distillation was built to enable.
+        # `probes/g1_source4_falsifier.py` is the proof, and it fails with this line removed.
+        try:
+            from services.llm.persona_client import set_turn_memory
+
+            _hist = [
+                (m.get("content") or "")
+                for m in (getattr(self.state, "conversation_history", []) or [])
+                if isinstance(m, dict) and m.get("role") == "user"
+            ]
+            set_turn_memory(
+                history_said=_hist,
+                tier1={
+                    "recent_sessions": (self._tier1_memory or {}).get("recent_sessions", []),
+                    "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
+                    "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
+                },
+            )
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("G2: session memory unavailable for the invention arm", exc_info=True)
+
         _kf = profile.get("known_facts") if isinstance(profile.get("known_facts"), dict) else {}
         self._has_body_facts = bool(
             _kf.get("body_notes")
