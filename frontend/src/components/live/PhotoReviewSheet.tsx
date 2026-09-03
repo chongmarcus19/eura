@@ -13,7 +13,6 @@ import type { InvocationPhoto } from "./invocationPhoto";
 interface PhotoReviewSheetProps {
   photo: InvocationPhoto;
   onShowEura: (photo: InvocationPhoto) => Promise<void>;
-  onAskEuraNow: (photo: InvocationPhoto) => Promise<void>;
   onChooseAnother: () => void;
   onClose: () => void;
 }
@@ -22,22 +21,18 @@ interface PhotoReviewSheetProps {
 export function PhotoReviewSheet({
   photo,
   onShowEura,
-  onAskEuraNow,
   onChooseAnother,
   onClose,
 }: PhotoReviewSheetProps) {
   const { colors } = useTheme();
   const [isSending, setIsSending] = useState(false);
 
-  const handleShow = useCallback(
-    (askNow = false) => {
-      if (isSending) return;
-      setIsSending(true);
-      void (askNow ? onAskEuraNow(photo) : onShowEura(photo));
-      onClose();
-    },
-    [isSending, onAskEuraNow, onClose, onShowEura, photo],
-  );
+  const handleShow = useCallback(() => {
+    if (isSending) return;
+    setIsSending(true);
+    void onShowEura(photo);
+    onClose();
+  }, [isSending, onClose, onShowEura, photo]);
 
   return (
     <Animated.View
@@ -90,7 +85,7 @@ export function PhotoReviewSheet({
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => handleShow(false)}
+              onPress={handleShow}
               disabled={isSending}
               style={{
                 flex: 1,
@@ -101,31 +96,14 @@ export function PhotoReviewSheet({
                 backgroundColor: colors.primary,
               }}
               accessibilityRole="button"
-              accessibilityLabel="Add this photo to Eura's context"
-              accessibilityHint="Lets Eura use this photo when you speak next"
+              accessibilityLabel="Show this photo to Eura"
+              accessibilityHint="Shares the photo so Eura can respond when you speak next"
             >
               <Text style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}>
-                Add to context
+                Show Eura
               </Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            onPress={() => handleShow(true)}
-            disabled={isSending}
-            style={{
-              alignSelf: "center",
-              marginTop: 10,
-              paddingHorizontal: 12,
-              paddingVertical: 6,
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Ask Eura about this photo now"
-            accessibilityHint="Sends the photo and starts an immediate response"
-          >
-            <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-              Ask Eura now
-            </Text>
-          </TouchableOpacity>
         </View>
       </SafeAreaView>
       <PhotoDisclosure />

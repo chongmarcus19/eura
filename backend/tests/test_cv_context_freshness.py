@@ -47,6 +47,17 @@ def test_new_frame_resets_the_freshness_clock():
     assert s.get_fresh_cv_context() == fresh
 
 
+def test_new_frame_invalidates_the_previous_photos_context_immediately():
+    s = _state()
+    s.set_cv_context(_READ)
+
+    s.update_frame(b"second-photo", provenance="library")
+
+    assert s.latest_cv_context is None
+    assert s.cv_context_timestamp is None
+    assert s.get_fresh_cv_context() is None
+
+
 def test_clear_temporary_state_wipes_cv_context():
     s = _state()
     s.set_cv_context(_READ)

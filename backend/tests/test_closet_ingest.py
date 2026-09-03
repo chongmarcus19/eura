@@ -511,6 +511,8 @@ def test_invocation_cv_read_reports_what_it_saw(monkeypatch):
     session = _RecordingSession()
 
     class _State:
+        current_frame = b"jpegbytes"
+
         def set_cv_context(self, cv):
             self.cv = cv
 
@@ -521,6 +523,32 @@ def test_invocation_cv_read_reports_what_it_saw(monkeypatch):
 
     # NOT invocation_frame_ready — nothing is holding Eura's turn on the slow read.
     assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 2}]
+
+
+def test_superseded_invocation_cv_cannot_overwrite_the_new_photo(monkeypatch):
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+    monkeypatch.setattr(
+        ingest_mod,
+        "ingest_frame",
+        lambda frame, user_id, **deps: {"cv_context": {"items": ["old white blouse"]}},
+    )
+    session = _RecordingSession()
+
+    class _State:
+        current_frame = b"new-photo"
+        cv = None
+
+        def set_cv_context(self, cv):
+            self.cv = cv
+
+    class _Ctrl:
+        state = _State()
+
+    ctrl = _Ctrl()
+    asyncio.run(_run_invocation_cv(session, "u1", ctrl, b"old-photo"))
+
+    assert ctrl.state.cv is None
+    assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 1}]
 
 
 def test_cv_read_still_reports_when_it_blows_up(monkeypatch):

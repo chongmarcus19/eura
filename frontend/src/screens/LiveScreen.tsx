@@ -80,12 +80,6 @@ import { ACK_KEYS, EURA_AUDIO, ackSubtitleForKey } from "../assets/euraAudio";
 import { ackKeysForIntent, canPlayAck, nextAckKey } from "../components/live/thinkingAck";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
 
-/**
- * The optional turn used only when someone explicitly asks Eura to react immediately. Ordinary
- * photo sharing is quiet context for the next thing the person says.
- */
-const SHOW_EURA_PROMPT = "Here — take a look at this.";
-
 const IDLE_VOICE_PROMPTS = [
   "Tap Eura to talk",
   "Shop with Eura",
@@ -235,7 +229,6 @@ export function LiveScreen() {
     isSessionActive,
     connect: connectVoice,
     disconnect: disconnectVoice,
-    sendUserInput,
     sendAssistantInput,
     restoreMicAfterInterruption,
     prepareBundledPcmWav,
@@ -373,6 +366,8 @@ export function LiveScreen() {
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
+  const [isPhotoReady, setIsPhotoReady] = useState(false);
+  const photoReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousAgentStateRef = useRef(agentState);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>([]);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
@@ -407,18 +402,15 @@ export function LiveScreen() {
     }
   }, [chatId, connectionStatus, connectSidecar]);
 
-  // Hand a photo to Eura as context, with an optional explicit immediate reaction.
-  //
-  // The photo goes over the sidecar socket and an optional immediate turn goes over the Hume socket
-  // — two sockets with no ordering between them. Wait for the backend acknowledgement before that
-  // optional turn, otherwise she'd answer about a photo she has not finished looking at. The ack
-  // self-resolves on a timeout, so a slow or broken read costs detail, never the voice session.
+  // Hand a photo to Eura, then return to the live conversation. The acknowledgement means the
+  // backend owns this exact frame; the user's next natural photo question joins its definitive read.
   // This runs in the background after the camera sheet closes and owns its failure surfacing.
   const handleShowEuraPhoto = useCallback(
-    async (photo: InvocationPhoto, cameraSheetWasOpen = false, askNow = false) => {
+    async (photo: InvocationPhoto, cameraSheetWasOpen = false) => {
       setIsShowingEura(true);
+      setIsPhotoReady(false);
+      if (photoReadyTimerRef.current) clearTimeout(photoReadyTimerRef.current);
       photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
-      let responseQueued = false;
       try {
         const bytes = Uint8Array.from(atob(photo.base64), (c) => c.charCodeAt(0));
 
@@ -442,21 +434,23 @@ export function LiveScreen() {
           Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
           return;
         }
-        if (askNow && !sendUserInput(SHOW_EURA_PROMPT)) {
-          Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
-        } else if (askNow) {
-          // Keep the progress copy alive through the expensive coaching turn. It is cleared when
-          // Eura starts speaking, not when the much earlier frame acknowledgement arrives.
-          responseQueued = true;
-        }
+        setIsPhotoReady(true);
+        photoReadyTimerRef.current = setTimeout(() => setIsPhotoReady(false), 1800);
       } catch (err) {
         console.warn("[LiveScreen] Show Eura failed:", err);
         Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
       } finally {
-        if (!responseQueued) setIsShowingEura(false);
+        setIsShowingEura(false);
       }
     },
-    [sendInvocationFrame, sendUserInput, settlePhotoContext],
+    [sendInvocationFrame, settlePhotoContext],
+  );
+
+  useEffect(
+    () => () => {
+      if (photoReadyTimerRef.current) clearTimeout(photoReadyTimerRef.current);
+    },
+    [],
   );
 
   useEffect(() => {
@@ -736,9 +730,11 @@ export function LiveScreen() {
   const voiceThinkingProgressText = useProgressText(CHAT_PROGRESS_STAGES, isVoiceProcessing);
   const voiceStatusText = isShowingEura
     ? voiceImageProgressText
-    : agentState === "thinking" && !isOutfitLoading && !shopPending
-      ? voiceThinkingProgressText
-      : baseVoiceStatusText;
+    : isPhotoReady && agentState === "listening"
+      ? "Photo ready"
+      : agentState === "thinking" && !isOutfitLoading && !shopPending
+        ? voiceThinkingProgressText
+        : baseVoiceStatusText;
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -1655,7 +1651,10 @@ export function LiveScreen() {
                             width: 7,
                             height: 7,
                             borderRadius: 3.5,
-                            backgroundColor: colors.primary,
+                            // Green means the microphone is live. Processing uses the same quiet
+                            // plum shift as the orb, so the two states no longer look identical.
+                            backgroundColor: isVoiceProcessing ? colors.cosmicPlum : colors.primary,
+                            opacity: isVoiceProcessing ? 0.78 : 1,
                           }}
                         />
                         <Text
@@ -1874,7 +1873,7 @@ export function LiveScreen() {
                   disabled={
                     connectionStatus !== "connected" || !isSidecarConnected || isShowingEura
                   }
-                  onReshare={(photo) => void handleShowEuraPhoto(photo, false, false)}
+                  onReshare={(photo) => void handleShowEuraPhoto(photo, false)}
                 />
                 <View
                   style={{
@@ -2042,8 +2041,7 @@ export function LiveScreen() {
         {/* The camera — the only time it exists. On screen means on. */}
         {interactionMode === "voice" && isCameraOpen && (
           <CameraInvocationSheet
-            onConfirm={(photo) => handleShowEuraPhoto(photo, true, false)}
-            onAskEuraNow={(photo) => handleShowEuraPhoto(photo, true, true)}
+            onConfirm={(photo) => handleShowEuraPhoto(photo, true)}
             onClose={handleCloseCamera}
             invitedByEura={invitedByEura}
             isAudioEnabled={isAudioEnabled}
@@ -2060,8 +2058,7 @@ export function LiveScreen() {
         {interactionMode === "voice" && libraryPhoto && (
           <PhotoReviewSheet
             photo={libraryPhoto}
-            onShowEura={(photo) => handleShowEuraPhoto(photo, false, false)}
-            onAskEuraNow={(photo) => handleShowEuraPhoto(photo, false, true)}
+            onShowEura={(photo) => handleShowEuraPhoto(photo, false)}
             onChooseAnother={() => void handleOpenVoiceLibrary()}
             onClose={() => setLibraryPhoto(null)}
           />

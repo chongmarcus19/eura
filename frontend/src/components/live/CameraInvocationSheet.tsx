@@ -4,8 +4,8 @@ import { AppText as Text } from "../ui/AppText";
  *
  * Voice mode is blind by design. This sheet is the whole of the camera's existence — it opens on
  * an explicit invocation (the user taps the camera, or Eura asks to see something), the user takes
- * a photo, and "Add to context" gives Eura that context for the next spoken turn. Closing it puts
- * her back in the dark; "Ask Eura now" remains an explicit immediate-response option.
+ * a photo, and "Show Eura" gives her that context for the next spoken turn. Closing it puts her
+ * back in the dark.
  *
  * Voice stays live the entire time so Eura can talk the user through the shot. The mic control is
  * the only voice chrome this focused camera surface needs.
@@ -26,10 +26,8 @@ import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
 
 interface CameraInvocationSheetProps {
-  /** Accept the captured photo. Voice adds quiet context; text mode attaches it to the draft. */
+  /** Accept the captured photo. Voice shows it to Eura; text mode attaches it to the draft. */
   onConfirm: (photo: InvocationPhoto) => Promise<void> | void;
-  /** Explicitly ask for an immediate voice response instead of quiet context. */
-  onAskEuraNow?: (photo: InvocationPhoto) => Promise<void> | void;
   onClose: () => void;
   purpose?: "voice" | "attachment";
   /** Eura asked to see something, rather than the user opening the camera themselves. */
@@ -40,7 +38,6 @@ interface CameraInvocationSheetProps {
 
 export function CameraInvocationSheet({
   onConfirm,
-  onAskEuraNow,
   onClose,
   purpose = "voice",
   invitedByEura = false,
@@ -74,17 +71,14 @@ export function CameraInvocationSheet({
     }
   }, [isCapturing]);
 
-  const handleConfirm = useCallback(
-    (askNow = false) => {
-      if (!photo || isSending) return;
-      setIsSending(true);
-      // Confirm and get out of the way immediately. Voice continues its send in the background;
-      // text mode synchronously places the capture in the draft. Neither path needs a spinner here.
-      void (askNow && onAskEuraNow ? onAskEuraNow(photo) : onConfirm(photo));
-      onClose();
-    },
-    [photo, isSending, onConfirm, onAskEuraNow, onClose],
-  );
+  const handleConfirm = useCallback(() => {
+    if (!photo || isSending) return;
+    setIsSending(true);
+    // Confirm and get out of the way immediately. Voice continues its send in the background;
+    // text mode synchronously places the capture in the draft. Neither path needs a spinner here.
+    void onConfirm(photo);
+    onClose();
+  }, [photo, isSending, onConfirm, onClose]);
 
   const handleRetake = useCallback(() => {
     setPhoto(null);
@@ -232,7 +226,7 @@ export function CameraInvocationSheet({
                 style={{ flex: purpose === "voice" ? 1 : undefined, alignItems: "center", gap: 4 }}
               >
                 <TouchableOpacity
-                  onPress={() => handleConfirm(false)}
+                  onPress={handleConfirm}
                   disabled={isSending}
                   style={{
                     alignSelf: "stretch",
@@ -248,12 +242,12 @@ export function CameraInvocationSheet({
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={
-                    purpose === "attachment" ? "Use this photo" : "Add photo to Eura's context"
+                    purpose === "attachment" ? "Use this photo" : "Show this photo to Eura"
                   }
                   accessibilityHint={
                     purpose === "attachment"
                       ? "Adds the photo to your message without sending it"
-                      : "Lets Eura use the photo when you speak next"
+                      : "Shares the photo so Eura can respond when you speak next"
                   }
                 >
                   {purpose === "attachment" ? (
@@ -262,28 +256,10 @@ export function CameraInvocationSheet({
                     <Text
                       style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
                     >
-                      Add to context
+                      Show Eura
                     </Text>
                   )}
                 </TouchableOpacity>
-                {purpose === "voice" && onAskEuraNow ? (
-                  <TouchableOpacity
-                    onPress={() => handleConfirm(true)}
-                    disabled={isSending}
-                    style={{
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      opacity: isSending ? 0.4 : 1,
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Ask Eura about this photo now"
-                    accessibilityHint="Sends the photo and starts an immediate response"
-                  >
-                    <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "600" }}>
-                      Ask Eura now
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
               </View>
             </View>
           ) : (

@@ -135,28 +135,10 @@ class TestTheBridgeIsReachedWithoutCameraActive:
 
 
 class TestExplicitPhotoHandoffIsSingleTurn:
-    """Selecting a photo is the whole user turn, like attaching one in text mode."""
-
-    @pytest.mark.parametrize(
-        "utterance",
-        (
-            "Here — take a look at this.",
-            "Here - take a look at this.",
-            "Here take a look at this!",
-        ),
-    )
-    def test_private_phone_prompt_is_recognized(self, utterance):
-        from controller.mira_controller import _is_explicit_photo_handoff
-
-        assert _is_explicit_photo_handoff(utterance) is True
-
-    def test_generic_human_look_request_keeps_the_live_camera_contract(self):
-        from controller.mira_controller import _is_explicit_photo_handoff
-
-        assert _is_explicit_photo_handoff("Can you take a look at this jacket?") is False
+    """A natural read-dependent question after a fresh photo is answered in one turn."""
 
     def test_explicit_handoff_joins_the_text_read_before_the_bridge(self):
-        """The private photo turn must wait for the definitive read, not append another condition
+        """The fresh photo turn must wait for the definitive read, not append another condition
         to the holding-line predicate and accidentally remain a two-beat interaction."""
         import inspect
 
@@ -167,6 +149,8 @@ class TestExplicitPhotoHandoffIsSingleTurn:
         bridge_at = src.index("_pending_read = (", wait_at)
         assert wait_at < bridge_at
         assert "if not _photo_read_ready:" in src[wait_at:bridge_at]
+        assert "self.state.frame_seen_this_turn" in src[wait_at - 700:wait_at]
+        assert "_is_explicit_photo_handoff" not in src
 
 
 class TestTheBridgeDoesNotInventAnOccasion:

@@ -30,6 +30,7 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
+import { shouldRearmAfterFirstPlayback } from "./voiceMicHealth";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -266,6 +267,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const lastMicInputAtRef = useRef<number | null>(null);
   const micRecoveryInFlightRef = useRef(false);
   const lastMicRecoveryAtRef = useRef(0);
+  const firstPlaybackRearmDoneRef = useRef(false);
 
   // The mic is off for either of two independent reasons: the user muted it, or Eura isn't on
   // screen. So it is always DERIVED from both and never set directly — set it directly and the
@@ -308,6 +310,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const turnSequenceRef = useRef(0);
   const chatIdRef = useRef<string | null>(null);
   const dropInterruptedAudioRef = useRef(false);
+  const assistantAudioChunksSinceEndRef = useRef(0);
   const connectionRef = useRef<{
     startedAt: number;
     firstAppSession: boolean;
@@ -320,6 +323,28 @@ export function useHumeEVI(): UseHumeEVIReturn {
       NativeAudio.mute();
     }
   }, []);
+
+  const restoreMicAfterInterruption = useCallback(async (): Promise<boolean> => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    if (micRecoveryInFlightRef.current) return false;
+    micRecoveryInFlightRef.current = true;
+    // Throttle failures too: a broken route must not start a new audio engine every heartbeat.
+    lastMicRecoveryAtRef.current = Date.now();
+    try {
+      await NativeAudio.restartRecording();
+      lastMicInputAtRef.current = Date.now();
+      // restartRecording opens the input path. Reapply both independent policy switches so a
+      // system interruption never silently unmutes someone who muted themselves or left Live.
+      applyMicState();
+      console.log("[HumeEVI] Microphone recording path rebuilt");
+      return true;
+    } catch (err) {
+      console.error("[HumeEVI] Failed to restore microphone after system interruption:", err);
+      return false;
+    } finally {
+      micRecoveryInFlightRef.current = false;
+    }
+  }, [applyMicState]);
 
   const handleIncomingMessage = useCallback(
     async (data: string) => {
@@ -404,6 +429,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
             break;
           }
           if (message.data) {
+            assistantAudioChunksSinceEndRef.current += 1;
             if (turnRef.current) {
               turnRef.current.audioChunks += 1;
               turnRef.current.audioBytes += Math.floor((message.data.length * 3) / 4);
@@ -523,12 +549,43 @@ export function useHumeEVI(): UseHumeEVIReturn {
           {
             const delay = Math.max(0, envelopeCursorRef.current - Date.now());
             const completedTurnId = turnRef.current?.id;
+            // Count this assistant response independently from turnRef. turnRef intentionally
+            // survives reconnects for logical turn numbering, while Hume emits a silent
+            // assistant_end sentinel at the start of every new socket.
+            const completedAudioChunks = assistantAudioChunksSinceEndRef.current;
+            assistantAudioChunksSinceEndRef.current = 0;
             const timer = setTimeout(() => {
               envelopeTimersRef.current.delete(timer);
               agentAudioLevel.value = withTiming(0, { duration: 80 });
-              if (!dropInterruptedAudioRef.current && turnRef.current?.id === completedTurnId) {
+              if (dropInterruptedAudioRef.current || turnRef.current?.id !== completedTurnId)
+                return;
+
+              const shouldRearm = shouldRearmAfterFirstPlayback({
+                alreadyRearmed: firstPlaybackRearmDoneRef.current,
+                audioChunks: completedAudioChunks,
+                socketOpen: wsRef.current?.readyState === WebSocket.OPEN,
+                micLive: isAudioEnabledRef.current && !micPausedRef.current,
+              });
+              if (!shouldRearm) {
                 setAgentState("listening");
+                return;
               }
+
+              // Do not announce "Listening" until capture has been rebuilt. On a fresh iOS audio
+              // graph, the first playback can leave input callbacks flowing but carrying silence;
+              // the heartbeat sees callbacks and cannot diagnose that failure.
+              firstPlaybackRearmDoneRef.current = true;
+              void restoreMicAfterInterruption().then((recovered) => {
+                logVoiceFunnel(
+                  recovered
+                    ? "microphone_rearmed_after_first_playback"
+                    : "microphone_rearm_after_first_playback_failed",
+                  { chatId: chatIdRef.current, turnId: completedTurnId },
+                );
+                if (!dropInterruptedAudioRef.current && turnRef.current?.id === completedTurnId) {
+                  setAgentState("listening");
+                }
+              });
             }, delay);
             envelopeTimersRef.current.add(timer);
           }
@@ -543,7 +600,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
           break;
       }
     },
-    [agentAudioLevel, clearOutputEnvelope, scheduleOutputEnvelope, userAudioLevel],
+    [
+      agentAudioLevel,
+      clearOutputEnvelope,
+      restoreMicAfterInterruption,
+      scheduleOutputEnvelope,
+      userAudioLevel,
+    ],
   );
 
   const connect = useCallback(async () => {
@@ -555,6 +618,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setIsSuspended(false);
     setConnectionStatus("connecting");
     setError(null);
+    firstPlaybackRearmDoneRef.current = false;
+    assistantAudioChunksSinceEndRef.current = 0;
     connectionRef.current = {
       startedAt: Date.now(),
       firstAppSession: !hasConnectedThisAppProcess,
@@ -869,28 +934,6 @@ export function useHumeEVI(): UseHumeEVIReturn {
     ws.send(JSON.stringify({ type: "assistant_input", text }));
     return true;
   }, []);
-
-  const restoreMicAfterInterruption = useCallback(async (): Promise<boolean> => {
-    if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
-    if (micRecoveryInFlightRef.current) return false;
-    micRecoveryInFlightRef.current = true;
-    // Throttle failures too: a broken route must not start a new audio engine every heartbeat.
-    lastMicRecoveryAtRef.current = Date.now();
-    try {
-      await NativeAudio.restartRecording();
-      lastMicInputAtRef.current = Date.now();
-      // restartRecording opens the input path. Reapply both independent policy switches so a
-      // system interruption never silently unmutes someone who muted themselves or left Live.
-      applyMicState();
-      console.log("[HumeEVI] Microphone recording path rebuilt");
-      return true;
-    } catch (err) {
-      console.error("[HumeEVI] Failed to restore microphone after system interruption:", err);
-      return false;
-    } finally {
-      micRecoveryInFlightRef.current = false;
-    }
-  }, [applyMicState]);
 
   const prepareBundledPcmWav = useCallback(async (assetModule: number): Promise<boolean> => {
     if (bundledPcmCache.has(assetModule)) return true;

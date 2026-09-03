@@ -42,6 +42,18 @@ test("the voice hook rebuilds a connected mic when callbacks stop", () => {
   assert.match(humeHook, /onAudioSessionEvent/);
 });
 
+test("the first audible response rearms capture before returning to listening", () => {
+  assert.match(humeHook, /shouldRearmAfterFirstPlayback/);
+  assert.match(humeHook, /assistantAudioChunksSinceEndRef\.current = 0/);
+  const assistantEnd = humeHook.slice(
+    humeHook.indexOf('case "assistant_end"'),
+    humeHook.indexOf('case "error"'),
+  );
+  assert.match(assistantEnd, /firstPlaybackRearmDoneRef\.current = true/);
+  assert.match(assistantEnd, /restoreMicAfterInterruption\(\)\.then/);
+  assert.match(assistantEnd, /microphone_rearmed_after_first_playback/);
+});
+
 test("the Hume playback patch preserves non-empty final partial buffers", () => {
   assert.match(humePlaybackPatch, /RawAudioPlayer\.swift/);
   assert.match(humePlaybackPatch, /isSilence\.pointee = ObjCBool\(bytesProvided == 0\)/);
@@ -50,12 +62,14 @@ test("the Hume playback patch preserves non-empty final partial buffers", () => 
   assert.match(audioPlugin, /hume_playback_patch/);
 });
 
-test("voice photos become quiet context unless the user explicitly asks now", () => {
+test("voice photos return to listening with one clear handoff", () => {
   const handler = liveScreen.slice(
     liveScreen.indexOf("const handleShowEuraPhoto"),
     liveScreen.indexOf("useEffect(() =>", liveScreen.indexOf("const handleShowEuraPhoto")),
   );
-  assert.match(handler, /askNow = false/);
-  assert.match(handler, /askNow && !sendUserInput\(SHOW_EURA_PROMPT\)/);
-  assert.match(liveScreen, /onAskEuraNow/);
+  assert.doesNotMatch(handler, /sendUserInput/);
+  assert.doesNotMatch(liveScreen, /onAskEuraNow/);
+  assert.doesNotMatch(liveScreen, /SHOW_EURA_PROMPT/);
+  assert.match(handler, /setIsPhotoReady\(true\)/);
+  assert.match(liveScreen, /"Photo ready"/);
 });
