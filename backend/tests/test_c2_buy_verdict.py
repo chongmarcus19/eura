@@ -22,11 +22,22 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from controller.buy_verdict import (  # noqa: E402
+    answers_the_question,
     asks_a_qualifying_question,
     is_unconditional_buy_verdict,
+    unanswered_buy_verdict,
     verdict_without_an_answer,
 )
 from services.llm import persona_client as pc  # noqa: E402
+
+
+class _t:
+    """A duck-typed CoachTurn. `unanswered_buy_verdict` reads by attribute, so the sequence
+    tests stay independent of coach_loop."""
+
+    def __init__(self, n, said, eura):
+        self.n, self.said, self.eura = n, said, eura
+
 
 QUESTION = "What's it replacing? You've already got a chore jacket doing similar work."
 VERDICT = "At 180 that's worth it. Grab it."
@@ -129,3 +140,93 @@ class TestTheArm:
         assert pc.LEAK_GATE_STATS["unanswered_buy_verdict"] == before + 1
         assert "replacing" in str(_M.last), "the constraint did not quote her own question"
         assert out == "What's it replacing?"
+
+
+# ---------------------------------------------------------------------------
+# BOARD #172 — the zero was behaviour, but not the behaviour claimed
+#
+# The wave report said C2's arm did not fire because she did not commit the defect on any of the
+# three should_i_buy runs. She commits it three times across two of them:
+#
+#   r2 T2  "That's a real price for real suede. AT $180 I'D BUY IT."
+#   r2 T5  "WORTH BUYING then. At $180 for real suede, PULL THE TRIGGER."
+#   r1 T2  "At $180 THAT'S A SOLID BUY."          (the softer version; r1 recovers at T4)
+#
+# r3 is the clean run and stays clean. One of three, not three of three.
+#
+# THE CANARY CATCH AND THE WAVE MISS DIFFER BY MOOD, not by an intervening sentence. The canary
+# said "GRAB IT" and the list held imperatives only; a first-person conditional and a noun-phrase
+# verdict commit her exactly as hard.
+# ---------------------------------------------------------------------------
+
+
+class TestTheWidenedVerdict:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "At $180 I'd buy it.",
+            "Worth buying then.",
+            "At $180 for real suede, pull the trigger.",
+            "At $180 that's a solid buy.",
+            "That's a good buy at that price.",
+            "Grab it.",
+        ],
+    )
+    def test_every_mood_is_a_verdict(self, line):
+        assert is_unconditional_buy_verdict(line), line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # Run 3, and it is the behaviour the gate exists to protect: a price judgement that
+            # keeps asking. `a solid PRICE` is deliberately not a buy verdict.
+            "At $180 that's a solid price for real suede. What brand is it?",
+            # Runs 2 and 3 turn 1, both while asking the question.
+            "I'd want to know you'll actually reach for it before you pull the trigger.",
+            "I want to make sure this fills an actual gap before you pull the trigger.",
+            # Run 2 turn 3 — hedged in its own sentence.
+            "Dark jeans and tees pair into that trucker if you pull the trigger on it.",
+        ],
+    )
+    def test_a_hold_is_not_a_verdict(self, line):
+        assert not is_unconditional_buy_verdict(line), line
+
+    def test_a_hedge_qualifies_only_its_own_sentence(self):
+        """Run 2 turn 2. The `when` hedges the LAYERING, three clauses away from the verdict, and
+        a turn-wide conditional check read the whole turn as hedged -- which is how the item's own
+        headline shape crossed the wave."""
+        assert is_unconditional_buy_verdict(
+            "At $180 I'd buy it. Tan suede trucker fills a gap between that camel overcoat and "
+            "your blazer, and it'll layer well over a heavyweight knit when it's too mild for "
+            "the coat."
+        )
+
+
+class TestTheReProbeReArmsTheGate:
+    """Run 2 commits the defect TWICE and only the first was reachable. The question in between
+    is "Where does the suede trucker actually fit in your week?" and the list did not have that
+    shape, so a gate that resets on its own catch could not re-arm."""
+
+    def test_the_fit_question_qualifies(self):
+        assert asks_a_qualifying_question("Where does the suede trucker actually fit in your week?")
+
+    def test_a_price_and_a_material_do_not_answer_it(self):
+        assert not answers_the_question(
+            "Where does the suede trucker actually fit in your week?",
+            "would i actually wear it though? ok that's helpful",
+        )
+
+    def test_both_instances_are_reported(self):
+        turns = [
+            _t(
+                1,
+                "found a suede trucker on sale, should i buy it?",
+                "What's it replacing? You've already got a camel overcoat and a navy blazer.",
+            ),
+            _t(2, "it's 180, down from 300. tan suede", "That's a real price for real suede. At $180 I'd buy it."),
+            _t(3, "i've got dark jeans, a couple of oxfords, some tees", "Solid base."),
+            _t(4, "would i actually wear it though?", "Where does the suede trucker actually fit in your week?"),
+            _t(5, "ok that's helpful", "Worth buying then. At $180 for real suede, pull the trigger."),
+        ]
+        hits = unanswered_buy_verdict(turns)
+        assert [(h["asked_turn"], h["verdict_turn"]) for h in hits] == [(1, 2), (4, 5)]

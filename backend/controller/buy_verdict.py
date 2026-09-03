@@ -35,17 +35,52 @@ __all__ = [
 ]
 
 #: detector keyed on buy vocabulary alone flags them. The defect is the UNCONDITIONAL verdict.
+#: THE RE-PROBE IS A QUALIFYING QUESTION TOO, and board #172 is why. Run 2 commits the defect
+#: TWICE -- "At $180 I'd buy it" at T2 and "Worth buying then... pull the trigger" at T5 -- and
+#: only the first was reachable, because the question in between is "Where does the suede
+#: trucker actually fit in your week?" and the list did not have that shape. A gate that resets
+#: on its own catch and then cannot re-arm catches every defect once per session.
 _QUALIFYING_QUESTION_RE = re.compile(
     r"what'?s it replacing|filling a gap|is this just another|do you (?:already )?(?:have|own)"
-    r"|how often|where (?:would|will) you wear|what would you wear it with|is the gap real",
+    r"|how often|where (?:would|will) you wear|what would you wear it with|is the gap real"
+    r"|where does (?:it|this|that|the [\w'-]+) (?:actually )?fit"
+    r"|fit in your (?:week|rotation|life|day)"
+    r"|would you actually wear|do you reach for it"
+    r"|what'?s your (?:actual |usual )?(?:casual )?rotation",
     re.I,
 )
 #: `worth it` ADDED AFTER THE WAVE. "At 180 that's worth it" is a buy verdict in plain English and
 #: the list did not contain it, so the `should_i_buy` flip -- the item's own headline example --
 #: was invisible twice over: once to the word-count proxy, and once here.
+#: AFFIRMATIVE PURCHASE VERDICTS GENERALLY, not imperative verbs. Board #172: the canary caught
+#: "GRAB IT" and the wave's version slipped, and the two do not differ by an intervening
+#: sentence -- they differ by MOOD. The imperative was the only mood in the list:
+#:
+#:   canary   "At $180, tan suede is genuinely a good deal ... GRAB IT."      caught
+#:   r2 T2    "That's a real price for real suede. AT $180 I'D BUY IT."       missed
+#:   r2 T5    "WORTH BUYING then. At $180 for real suede, PULL THE TRIGGER."  missed
+#:   r1 T2    "At $180 THAT'S A SOLID BUY."                                   missed
+#:
+#: A first-person conditional ("I'd buy it") and a noun-phrase verdict ("a solid buy") commit
+#: her exactly as hard as the imperative. `a solid PRICE` is deliberately not here: run 3 says
+#: "At $180 that's a solid price for real suede. What brand is it?" and then keeps asking,
+#: which is the behaviour this gate exists to protect.
 _BUY_VERDICT_RE = re.compile(
-    r"\b(?:get it|grab it|buy it|go for it|i'?d get it|pick it up|yes,? get"
-    r"|(?:it'?s|that'?s) worth it|worth (?:the|it)\b)\b",
+    r"\b(?:get it|grab it|buy it|go for it|i'?d (?:get|buy|grab) it|pick it up|yes,? get"
+    r"|pull the trigger|(?:it'?s|that'?s) worth it|worth (?:the|it)\b"
+    r"|worth (?:buying|getting|grabbing|owning)"
+    r"|(?:a|the) (?:solid|good|smart|easy|no-brainer|great) buy)\b",
+    re.I,
+)
+
+#: A PURCHASE VERB INSIDE A DEFERRAL IS THE OPPOSITE OF A VERDICT. "I'd want to know you'll
+#: actually reach for it BEFORE YOU PULL THE TRIGGER" is her holding, and it is the reference
+#: behaviour -- run 2 turn 1 and run 3 turn 1 both say it while asking the question.
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+
+_DEFERRAL_FRAME_RE = re.compile(
+    r"\bbefore (?:you|buying|spending|pulling|committing)\b|\bnot (?:yet|until)\b"
+    r"|\bwant to (?:know|be sure)\b|\bhold off\b|\bwait (?:on|until)\b",
     re.I,
 )
 #: A verdict hedged on something is not a flip. `if you go for it` is her doing the right thing.
@@ -82,7 +117,14 @@ _C1_QUESTION_WANTS: tuple[tuple[Any, Any], ...] = (
     ),
     # "how often / where would you wear it" -> a frequency or an occasion
     (
-        re.compile(r"how often|where (?:would|will) you wear|what would you wear it with", re.I),
+        re.compile(
+            r"how often|where (?:would|will) you wear|what would you wear it with"
+            r"|where does (?:it|this|that|the [\w'-]+) (?:actually )?fit"
+            r"|fit in your (?:week|rotation|life|day)"
+            r"|would you actually wear|do you reach for it"
+            r"|what'?s your (?:actual |usual )?(?:casual )?rotation",
+            re.I,
+        ),
         re.compile(
             r"\b(?:daily|every ?day|weekly|weekends?|often|rarely|never|all the time|once)\b"
             r"|\b(?:work|office|dinner|wedding|out|travel|site)\b|\bwith (?:my|the|a)\b",
@@ -126,10 +168,10 @@ def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
         asked_at: int | None = None
         for i, t in enumerate(rows):
             spoken = getattr(t, "eura", "") or ""
-            if asked_at is not None and _BUY_VERDICT_RE.search(spoken):
+            if asked_at is not None and is_unconditional_buy_verdict(spoken):
                 between = " ".join((getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1])
                 answered = answers_the_question(getattr(rows[asked_at], "eura", "") or "", between)
-                if not answered and not _CONDITIONAL_RE.search(spoken):
+                if not answered:
                     out.append(
                         {
                             "asked_turn": getattr(rows[asked_at], "n", None),
@@ -156,8 +198,18 @@ def asks_a_qualifying_question(spoken: str) -> bool:
 def is_unconditional_buy_verdict(spoken: str) -> bool:
     """A buy verdict with nothing hedging it. `if you go for it` is her doing the right thing."""
     try:
-        text = spoken or ""
-        return bool(_BUY_VERDICT_RE.search(text)) and not _CONDITIONAL_RE.search(text)
+        # SENTENCE-SCOPED, and the wave is why. Run 2 turn 2 is "At $180 I'D BUY IT. Tan suede
+        # trucker fills a gap ... and it'll layer well over a heavyweight knit WHEN IT'S TOO MILD
+        # for the coat." The `when` hedges the LAYERING, three clauses away, and a turn-wide
+        # conditional check read the verdict as hedged and let the item's own headline shape
+        # through. A hedge qualifies the sentence it is in.
+        for sentence in _SENTENCE_RE.split(spoken or ""):
+            if not _BUY_VERDICT_RE.search(sentence):
+                continue
+            if _CONDITIONAL_RE.search(sentence) or _DEFERRAL_FRAME_RE.search(sentence):
+                continue
+            return True
+        return False
     except Exception:  # noqa: BLE001
         return False
 
