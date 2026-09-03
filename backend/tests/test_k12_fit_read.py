@@ -179,3 +179,52 @@ def test_the_image_guard_is_not_media_type(blob, expected):
     from services.reasoner.phases import _looks_like_an_image
 
     assert _looks_like_an_image(blob) is expected
+
+
+# ------------------------------------------------- render_fit_read_block (board #187 wiring)
+
+
+def test_the_block_is_empty_when_there_is_no_fit_data():
+    """An absent or failed fit call must render NOTHING, not a placeholder. A "(none)" line invites
+    the coaching model to remark on the absence, which is the same reasoning render_advisor_block
+    already applies to its own empty sections."""
+    from services.reasoner.prompts import render_fit_read_block
+
+    for empty in (None, {}, {"top": {}}, "not a dict"):
+        assert render_fit_read_block(empty) == ""
+
+
+def test_unseen_rungs_are_filtered_out_of_the_block():
+    """`sleeve unseen` is a correct answer and it is NOT an observation about how the garment sits.
+    Handing it to THE READ as one would invite a judgement about a region nobody saw -- the exact
+    defect the visibility contract exists to prevent."""
+    from services.reasoner.prompts import render_fit_read_block
+
+    block = render_fit_read_block(
+        {"top": {"shoulder": "shoulder seam on", "sleeve": "sleeve unseen", "chest": "chest unseen"}}
+    )
+    assert "shoulder seam on" in block
+    assert "unseen" not in block
+
+
+def test_a_role_with_only_unseen_rungs_is_dropped_entirely():
+    from services.reasoner.prompts import render_fit_read_block
+
+    block = render_fit_read_block(
+        {
+            "bottom": {"hem": "hem stacks"},
+            "outerwear": {"shoulder": "shoulder unseen", "chest": "chest unseen"},
+        }
+    )
+    assert "bottom" in block
+    assert "outerwear" not in block
+
+
+def test_the_block_tells_the_read_these_are_observations_not_verdicts():
+    """The whole point of handing rungs downstream is that a rung is a FACT. A block that reads as a
+    verdict would be a second opinion competing with THE READ's own."""
+    from services.reasoner.prompts import render_fit_read_block
+
+    block = render_fit_read_block({"bottom": {"hem": "hem stacks"}})
+    assert "OBSERVATIONS, not verdicts" in block
+    assert "Do not contradict them" in block
