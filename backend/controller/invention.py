@@ -238,6 +238,88 @@ def _forms(word: str) -> set[str]:
     return {w, _singular(w), w + "s", _singular(w) + "s"}
 
 
+#: A CATEGORY WORD IS GROUNDED BY ANY MEMBER OF ITS CATEGORY, and the Phase I canary is why
+#: this exists rather than staying a documented limitation.
+#:
+#: `floor`/streetwear turn 1, run 1, with G2 live: she said "Black cargos, YOUR CLEANEST DARKEST
+#: TOP, and the bomber", the arm fired on `top`, and it re-rolled. He owns a white tee and a
+#: graphic tee. `top` is a hypernym for both and the turn was correct.
+#:
+#: I shipped that gap knowingly -- the G1 baseline names it as its one surviving false positive
+#: ("tops for tees") and calls a category map scope creep. The canary disagreed on the first
+#: turn of the first run, which is the whole reason a canary runs before a batch: at wave scale
+#: this re-rolls correct turns, and `own_then_buy` and `owns_it_already` depend on her naming
+#: owned pieces confidently.
+#:
+#: CLOSED AND SMALL, and only in the SAFE direction. A hypernym is grounded by a member; a
+#: member is NOT grounded by a hypernym. He said "top" so she may say "tee"; him owning a tee
+#: does not license her inventing a specific blazer.
+_HYPERNYMS: dict[str, frozenset[str]] = {
+    "top": frozenset(
+        {
+            "tee",
+            "tshirt",
+            "t-shirt",
+            "shirt",
+            "polo",
+            "knit",
+            "sweater",
+            "jumper",
+            "henley",
+            "hoodie",
+            "sweatshirt",
+            "crewneck",
+            "turtleneck",
+            "rollneck",
+            "oxford",
+            "overshirt",
+        }
+    ),
+    "tops": frozenset(
+        {
+            "tee",
+            "tshirt",
+            "t-shirt",
+            "shirt",
+            "polo",
+            "knit",
+            "sweater",
+            "jumper",
+            "henley",
+            "hoodie",
+            "sweatshirt",
+            "crewneck",
+            "turtleneck",
+            "rollneck",
+            "oxford",
+            "overshirt",
+        }
+    ),
+    "shoe": frozenset({"sneaker", "trainer", "boot", "loafer", "derby", "oxford", "sandal", "chelsea"}),
+    "shoes": frozenset({"sneaker", "trainer", "boot", "loafer", "derby", "oxford", "sandal", "chelsea"}),
+    "footwear": frozenset({"sneaker", "trainer", "boot", "loafer", "derby", "sandal", "chelsea"}),
+    "bottom": frozenset({"trousers", "chino", "jean", "cargo", "pant", "short", "jogger", "slack"}),
+    "bottoms": frozenset({"trousers", "chino", "jean", "cargo", "pant", "short", "jogger", "slack"}),
+    "pant": frozenset({"trousers", "chino", "jean", "cargo", "jogger", "slack"}),
+    "pants": frozenset({"trousers", "chino", "jean", "cargo", "jogger", "slack"}),
+    "layer": frozenset({"jacket", "bomber", "coat", "blazer", "overshirt", "parka", "hoodie", "cardigan"}),
+    "jacket": frozenset({"bomber", "parka", "anorak", "windbreaker", "puffer"}),
+    "outerwear": frozenset({"jacket", "bomber", "coat", "blazer", "parka", "puffer", "overcoat"}),
+    "jewelry": frozenset({"chain", "necklace", "bracelet", "ring"}),
+    "jewellery": frozenset({"chain", "necklace", "bracelet", "ring"}),
+    "accessory": frozenset({"watch", "belt", "bag", "chain", "necklace", "bracelet", "ring", "scarf"}),
+    "accessories": frozenset({"watch", "belt", "bag", "chain", "necklace", "bracelet", "ring", "scarf"}),
+}
+
+
+def _grounded_by_category(head: str, evidence: set[str]) -> bool:
+    """Is `head` a category word some garment in `evidence` belongs to? Never raises."""
+    members = _HYPERNYMS.get(head) or _HYPERNYMS.get(_singular(head))
+    if not members:
+        return False
+    return any(m in evidence or (m + "s") in evidence for m in members)
+
+
 def normalize_terms(values: Iterable[Any]) -> set[str]:
     """Flatten any evidence source into the token set Arm A matches heads against.
 
@@ -373,6 +455,8 @@ def invented_garments(
                 if tok not in nouns and _singular(tok) not in nouns:
                     continue
                 if _forms(tok) & evidence:
+                    continue
+                if _grounded_by_category(tok, evidence):
                     continue
                 # AN INDEFINITE ARTICLE MEANS SHE IS PROPOSING IT, on either path. The
                 # establishment frame had no such guard and read "Dark jeans, A KNIT or

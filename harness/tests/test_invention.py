@@ -352,3 +352,74 @@ class TestACrashIsNotAZero:
             "arm_a_invented_garments": 0,
         }
         assert card.to_dict()["invention"]["unmeasured_error"] == "NameError: boom"
+
+
+class TestTheCanaryCaughtThis:
+    """A category word is grounded by any member of its category.
+
+    `floor`/streetwear turn 1, run 1, with G2 live: she said "Black cargos, YOUR CLEANEST
+    DARKEST TOP, and the bomber", the arm fired on `top`, and it re-rolled. He owns a white tee
+    and a graphic tee. `top` is a hypernym for both and the turn was correct.
+
+    The gap was shipped KNOWINGLY — the G1 baseline names "tops for tees" as its one surviving
+    false positive and calls a category map scope creep. The canary disagreed on the first turn
+    of the first run, which is the whole reason a canary runs before a batch: at wave scale this
+    re-rolls correct turns, and `own_then_buy` and `owns_it_already` depend on her naming owned
+    pieces confidently.
+    """
+
+    STREETWEAR = [
+        "black cargo pants",
+        "white tee",
+        "graphic tee",
+        "chunky sneakers",
+        "bomber jacket",
+        "beanie",
+    ]
+
+    def test_the_canary_turn_is_no_longer_an_invention(self):
+        assert (
+            invented_garments(
+                "Black cargos, your cleanest darkest top, and the bomber.",
+                evidence_terms=_owns(self.STREETWEAR),
+                garment_nouns=NOUNS | {"cargo", "cargos", "bomber", "top"},
+            )
+            == []
+        )
+
+    def test_the_other_known_false_positive_closes_too(self):
+        """ "Only thing I can't see is your shoes" — he owns chunky sneakers."""
+        assert (
+            invented_garments(
+                "Only thing I can't see is your shoes.",
+                evidence_terms=_owns(self.STREETWEAR),
+                garment_nouns=NOUNS | {"shoe", "shoes"},
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "line,garment",
+        [
+            ("Swap the white sneakers for your boots.", "boot"),
+            ("Swap it for your chore coat.", "coat"),
+        ],
+    )
+    def test_the_real_catches_survive(self, line, garment):
+        """`rugged_casual` owns no boots and no chore coat — the persona file says so out loud."""
+        rows = invented_garments(
+            line,
+            evidence_terms=_owns(OLD_MONEY_OWNS + ["grey hoodie", "denim jacket"]),
+            garment_nouns=NOUNS | {"boot", "boots", "coat"},
+        )
+        assert [r["garment"] for r in rows] == [garment]
+
+    def test_the_relation_runs_one_way_only(self):
+        """A hypernym is grounded by a member; a member is NOT grounded by a hypernym. He said
+        "top" so she may say "tee"; him owning a tee does not license her inventing a blazer."""
+        rows = invented_garments(
+            "Your navy blazer works.",
+            evidence_terms=_owns(["white tee", "graphic tee"]),
+            garment_nouns=NOUNS,
+        )
+        assert [r["garment"] for r in rows] == ["blazer"]
