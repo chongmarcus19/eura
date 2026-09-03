@@ -115,11 +115,16 @@ def main(argv=None) -> int:
     ap.add_argument("--go", action="store_true", help="fire the batch")
     ap.add_argument("--canary", action="store_true", help="fire ONE cell and stop")
     ap.add_argument("--prefix", default="closing_i")
+    # A RULING RE-FIRE IS ONE PACK, not the manifest. Board #176 asked for `bereavement` x3 on
+    # the chain re-check, and without this the flag was silently ignored and all 23 cells
+    # started -- caught one cell in, killed, and the partial run deleted so it could not reach
+    # a comparison. `phase_i_wave` and `phase_i_rerun` both have this; this one did not.
+    ap.add_argument("--only", default="", help="substring filter on pack")
     ap.add_argument("--logs", default=str(_REPO / "evals" / "phase_i_closing_logs"))
     ap.add_argument("--report", default=str(_REPO / "evals" / "phase_i_closing.json"))
     args = ap.parse_args(argv)
 
-    plan = cells()
+    plan = [c for c in cells() if args.only in c[0]]
     by_persona: dict[str, int] = {}
     for _p, persona, _r, _w in plan:
         by_persona[persona] = by_persona.get(persona, 0) + 1
