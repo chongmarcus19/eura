@@ -323,3 +323,141 @@ class TestArmCIsReachableInTheGate:
         invented, and a turn whose observation was never stamped must not re-roll."""
         pc.clear_turn_observation()
         assert pc.PersonaClient._attribute_hits_impl("A strong lane for your coloring.") == []
+
+
+# ---------------------------------------------------------------------------
+# THE RE-RUN'S OWN FINDING, AND IT IS THE BIGGEST ONE IN THE ROUND'S SECOND HALF.
+#
+# `bereavement` r2 shipped the Phase H W1 defect VERBATIM -- "Your navy trousers and white
+# oxford are a strong base" to a man who owns no trousers -- with G2 on, and no arm fired.
+#
+# The model's text was ONE sentence:
+#
+#     "Your navy trousers and white oxford are a strong base — swap the white for something
+#      darker up top IF YOU HAVE IT, but the oxford works IF you keep it understated."
+#
+# One `if` anywhere in it makes the whole thing conditional, so the mood guard correctly
+# declined. Then `reduce_em_dash_density` turned the dash into a full stop AFTER the gate had
+# run, and the shipped turn carries an ungated ownership claim in a sentence of its own.
+#
+# G2's falsifier missed it because that test compares GARMENT SETS across the chain and the
+# garment set never changed. The chain introduced no garment; it re-cut the SENTENCE, and every
+# mood guard in this module is sentence-scoped. That is the family-23 placement decision's
+# counter-example, and the fix is to make the predicate read both texts the same way.
+# ---------------------------------------------------------------------------
+
+PRE_CHAIN = (
+    "Dark and quiet is the brief. Your navy trousers and white oxford are a strong base — swap "
+    "the white for something darker up top if you have it, but the oxford works if you keep it "
+    "understated. Do you have a dark jacket or blazer to pull it together?"
+)
+POST_CHAIN = PRE_CHAIN.replace(" — swap", ". Swap")
+
+OLD_MONEY = {
+    "cream",
+    "chino",
+    "chinos",
+    "white",
+    "oxford",
+    "navy",
+    "polo",
+    "brown",
+    "loafer",
+    "loafers",
+    "sneaker",
+    "sneakers",
+    "overshirt",
+}
+
+
+class TestTheChainCannotChangeTheVerdict:
+    def test_both_sides_of_the_rewrite_read_the_same(self):
+        pre = heads(invented_garments(PRE_CHAIN, evidence_terms=OLD_MONEY, garment_nouns=NOUNS))
+        post = heads(invented_garments(POST_CHAIN, evidence_terms=OLD_MONEY, garment_nouns=NOUNS))
+        assert pre == post == ["trouser"], (
+            "the gate runs BEFORE reduce_em_dash_density; if the two disagree, the turn ships "
+            "an invention the gate was never given a chance to see"
+        )
+
+    def test_the_conditional_still_governs_its_own_clause(self):
+        """The widening must not throw the guard away. `if you have it` still hedges the clause
+        it is in — it just no longer hedges the assertion three clauses upstream."""
+        assert (
+            invented_garments(
+                "Wear a chore coat over it if you have one.",
+                evidence_terms=OLD_MONEY,
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+
+class TestTheFrameTakesATail:
+    def test_a_prepositional_tail_before_the_comma(self):
+        """The re-run's first cell put arm A straight back to 0 of 0: "With what you've got IN
+        YOUR WARDROBE, the burgundy pants, the flannels, the denim jacket"."""
+        rows = invented_garments(
+            "With what you've got in your wardrobe, the burgundy pants, the flannels, the "
+            "denim jacket, personality is already where you live.",
+            evidence_terms=RUGGED,
+            garment_nouns=NOUNS,
+        )
+        assert heads(rows) == ["flannel"]
+
+    def test_the_tail_cannot_run_into_a_clause(self):
+        assert (
+            invented_garments(
+                "Wear what you've got and it works with dark trousers, honestly.",
+                evidence_terms=RUGGED,
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+
+class TestThePaletteCategory:
+    def test_a_colour_family_is_grounded_by_a_member(self):
+        """rugged_casual gravitates to olive and brown, which ARE earth tones. "warm earth tones
+        you gravitate toward" is a paraphrase of his own file."""
+        rows = invented_attributes(
+            "From what you've got, burgundy pants, the denim jacket, warm earth tones you "
+            "gravitate toward, personality is already your natural register.",
+            evidence_terms=RUGGED,
+            palette_terms_known=RUGGED_TASTE,
+            garment_nouns=NOUNS,
+        )
+        assert attrs(rows) == []
+
+    def test_a_member_is_not_grounded_by_the_family(self):
+        """One direction only, the same discipline the garment hypernyms carry. He likes earth
+        tones; that does not license `rust`."""
+        rows = invented_attributes(
+            "From what you've got, rust and olive tones you gravitate toward, personality is your register.",
+            evidence_terms=RUGGED,
+            palette_terms_known=RUGGED_TASTE,
+            garment_nouns=NOUNS,
+        )
+        assert attrs(rows) == ["rust"]
+
+    def test_an_element_can_tag_itself_as_taste_inside_an_ownership_list(self):
+        """Two owned garments and one taste attribution in one list. Judging the whole
+        apposition against the wardrobe convicts the third for not being in a closet it was
+        never claimed to be in."""
+        rows = invented_attributes(
+            "From what you've got, burgundy pants, olive you gravitate toward, personality.",
+            evidence_terms=RUGGED,
+            palette_terms_known=RUGGED_TASTE,
+            garment_nouns=NOUNS,
+        )
+        assert attrs(rows) == []
+
+
+class TestArmBOutfitEstablished:
+    LINE = "Watch or a simple chain. That neckline is a bit bare without a tie."
+
+    def test_a_described_outfit_makes_the_demonstrative_ordinary(self):
+        assert invented_provenance(self.LINE, frame_this_turn=False, outfit_established=True) == []
+
+    def test_with_nothing_established_it_is_still_a_sight_claim(self):
+        rows = invented_provenance(self.LINE, frame_this_turn=False, outfit_established=False)
+        assert [r["why"] for r in rows] == ["deictic_visual_reference"]

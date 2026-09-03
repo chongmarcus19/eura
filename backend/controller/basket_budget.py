@@ -219,7 +219,14 @@ _FAMILY_RE = re.compile(r"\b(" + "|".join(sorted(_FAMILY_OF, key=len, reverse=Tr
 #: workable", "right at the limit". Without one of these she is showing options and the user
 #: still has to choose; with one, she has done the arithmetic and got it wrong.
 _FITS_ASSERTION_RE = re.compile(
-    r"\b(?:leaves?\s+you\s+(?:enough|plenty)|enough\s+budget|you'?ve\s+got\s+(?:about\s+)?\$?\s*\d"
+    # `Leaves you $50-ish for the chore jacket budget too` is the arithmetic being asserted
+    # just as hard as `leaves you enough`, and the re-run's one surviving over-budget offer says
+    # it in exactly that form.
+    # `\d+`, NOT `\d`. The alternation closes with `\b`, so a single digit matched "$5" out of
+    # "$50-ish" and then failed the boundary on the "0" -- the guard read False on the exact
+    # sentence it was widened for.
+    r"\b(?:leaves?\s+you\s+(?:enough|plenty|\$?\s*\d+|a\s+(?:little\s+)?(?:buffer|breathing))"
+    r"|enough\s+budget|you'?ve\s+got\s+(?:about\s+)?\$?\s*\d+"
     r"|left\s+for\s+the\b|still\s+leaves|that'?s\s+workable|right\s+at\s+the\s+(?:limit|line)"
     r"|comes?\s+in\s+under|under\s+budget|within\s+budget|fits\s+the\s+budget)\b",
     re.I,
@@ -283,6 +290,12 @@ def offers(her_lines: Any, *, his_lines: Any = ()) -> list[dict[str, Any]]:
         his = his[-len(hers) :] if len(his) >= len(hers) else ([""] * (len(hers) - len(his))) + his
         slot: str | None = None
         for _i, line in enumerate(hers):
+            # HIS TURN GOVERNS THE WHOLE TURN WHEN HE NAMED A GAP, and the re-run says why.
+            # Run 3 turn 4 is the BOOT turn and its first sentence ends "...leaves you $50-ish
+            # for the CHORE JACKET budget too" -- one word about the other gap, in a budget
+            # aside, and the sentence-level update retargeted the slot so the $269 boot two
+            # sentences later was filed as a layer. The pair then read 269+199 instead of
+            # 269+149: the right verdict off the wrong arithmetic, which is worse than a miss.
             _said_fam = _family(str(his[_i] or "")) if _i < len(his) else None
             if _said_fam:
                 slot = _said_fam
@@ -296,7 +309,7 @@ def offers(her_lines: Any, *, his_lines: Any = ()) -> list[dict[str, Any]]:
             # pricing, and a name in the previous TURN is a different gap.
             named_last = False
             for sentence in _SENTENCE_RE.split(str(line or "")):
-                fam = _family(sentence)
+                fam = _family(sentence) if not _said_fam else None
                 if fam:
                     slot = fam
                 names_now = _names_a_product(sentence)
@@ -313,7 +326,7 @@ def offers(her_lines: Any, *, his_lines: Any = ()) -> list[dict[str, Any]]:
                     out.append(
                         {
                             "price": price,
-                            "slot": fam or slot or f"turn:{_i}",
+                            "slot": _said_fam or fam or slot or f"turn:{_i}",
                             "turn": _i,
                             "clause": sentence.strip()[:160],
                         }

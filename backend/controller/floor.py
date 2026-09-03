@@ -79,6 +79,14 @@ _FLOOR_SHE_ASKED_RE = re.compile(
     r"|is (?:it|this) (?:a |an )?(?:formal|casual|black tie|indoor|outdoor|traditional"
     r"|church|graveside|religious|small|big)"
     r"|formal or|casual or|or something more (?:formal|casual|relaxed)"
+    # THIRD WIDENING, ON THE RE-RUN'S OWN REPAIR. The gate fired, she asked -- "The only
+    # question is the SERVICE TYPE. Traditional church or graveside" -- and the guard did not
+    # recognise it, so the instrument scored the repaired turn as blind for the second time.
+    # A question does not have to be shaped like one: she names the open variable and its two
+    # values, which is the same act.
+    r"|the (?:only|one|open) question is|(?:that|it) depends on (?:the|whether)"
+    r"|\b(?:church|graveside|chapel|crematorium) or\b|or (?:graveside|informal|relaxed)\b"
+    r"|\bservice type\b|what kind of service"
     r"|what'?s the \w+ like|what(?:'s| is) the occasion",
     re.I,
 )

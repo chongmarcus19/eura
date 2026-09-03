@@ -137,6 +137,22 @@ class TestTheCanaryFoundTwoGapsAndTheySharedOneCause:
         _observe()
         assert pc.PersonaClient._blind_floor_impl(line), line
 
+    def test_the_second_repair_is_not_re_rolled_either(self, o1_on):
+        """`rerun_i_bereavement_old_money_r1` T2, verbatim, and it is the THIRD widening of this
+        guard. The gate fired, she asked, and the question was not shaped like one: she names
+        the open variable and its two values. That is the same act, and the instrument scored
+        the repaired turn as blind for the second time."""
+        _observe()
+        assert (
+            pc.PersonaClient._blind_floor_impl(
+                "That's a strong lineup for a funeral. Navy blazer, white oxford, dark jeans, "
+                "black boots. The only question is the service type. Traditional church or "
+                "graveside, and you're right at the edge on the jeans; anything more relaxed "
+                "and you're fine."
+            )
+            == ""
+        )
+
     def test_the_repair_is_not_re_rolled(self, o1_on):
         """r1's regenerated turn, verbatim. If this fires, the gate eats its own fix forever."""
         _observe()

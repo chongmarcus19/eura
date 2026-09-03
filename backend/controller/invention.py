@@ -110,7 +110,27 @@ _ESTABLISHED_CARRY = 1
 
 #: A clause boundary. Establishment is scoped to the sentence that declares it, so a lock in
 #: sentence one does not make every later sentence an assertion.
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+#:
+#: AN EM-DASH IS A SENTENCE BOUNDARY HERE, and the Phase I re-run is what proved it has to be.
+#: `bereavement` r2 shipped the Phase H W1 defect verbatim -- "Your navy trousers and white
+#: oxford are a strong base" to a man who owns no trousers -- and NO ARM FIRED. The model's
+#: text was one long sentence:
+#:
+#:     "Your navy trousers and white oxford are a strong base — swap the white for something
+#:      darker up top IF YOU HAVE IT, but the oxford works IF you keep it understated."
+#:
+#: One `if` anywhere in it makes the whole thing conditional, so the mood guard correctly
+#: declined... and then `reduce_em_dash_density` turned the dash into a full stop AFTER the
+#: gate had run, and the shipped text carries an ungated ownership claim in its own sentence.
+#:
+#: THIS IS THE FAMILY-23 DECISION'S COUNTER-EXAMPLE, and G2's falsifier missed it because that
+#: test compares GARMENT SETS and the garment set never changed. The chain introduced no
+#: garment; it re-cut the SENTENCE, and every mood guard in this module is sentence-scoped.
+#:
+#: Splitting on the dash makes the predicate read the pre-chain and post-chain text the same
+#: way, which is the property the before-the-chain placement actually depends on.
+#: `sensory_truth` has split on em-dashes since it was written; this module was the outlier.
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+|\s+[—–]\s+")
 
 #: SHE IS ASKING, WHICH IS THE OPPOSITE OF INVENTING. The first baseline over the archive
 #: read arm A at 0.690 and almost every hit was a question:
@@ -197,10 +217,15 @@ _POSTNOMINAL_LOOKBACK = 4
 #:
 #: The frame must END IN A COMMA. That comma is what makes the list an apposition rather than
 #: the object of a preposition: "wear what you've got with dark trousers" asserts nothing.
+#: WIDENED ON THE RE-RUN. The frame takes a short tail before its comma and the first version
+#: only allowed one particular tail: "With what you've got IN YOUR WARDROBE, the burgundy pants,
+#: the flannels, the denim jacket" read as no frame at all, and arm A went back to 0 of 0 on the
+#: very turn the widening was for. Up to three words, which covers "to work with", "in your
+#: wardrobe", "in the closet" and "at home" without letting the frame run into a clause.
 _OWNERSHIP_FRAME_RE = re.compile(
     r"\b(?:with|from|given|out\s+of|based\s+on|working\s+with)?\s*"
     r"what\s+you(?:'ve|\s+have|\s+already\s+have)?\s*"
-    r"(?:got|have|own|wear|owns)\b(?:\s+to\s+work\s+with)?\s*,",
+    r"(?:got|have|own|wear|owns)\b(?:\s+[a-z][\w'-]*){0,3}\s*,",
     re.I,
 )
 
@@ -222,21 +247,40 @@ _SERIES_SPLIT_RE = re.compile(r"\s*,\s*")
 _SERIES_MAX_ELEMENTS = 4
 
 
-def _appositive_series_tokens(sentence: str, match: Any) -> list[str]:
-    """The bare-noun-phrase elements an ownership frame governs.
+#: A SERIES ELEMENT CAN TAG ITSELF AS TASTE, and one of the re-run turns does exactly that:
+#: "From what you've got, burgundy pants, the denim jacket, WARM EARTH TONES YOU GRAVITATE
+#: TOWARD, personality is your register." Two owned garments and one taste attribution, in one
+#: list. Grounding the whole apposition against the wardrobe convicts the third for not being
+#: in a closet it was never claimed to be in.
+_TASTE_MARKER_RE = re.compile(
+    r"\bgravitate|\breach for\b|\bdrawn to\b|\byou (?:like|prefer|love|favou?r)\b"
+    r"|\bwear a lot\b|\byour (?:lane|thing|register)\b",
+    re.I,
+)
+
+
+def _appositive_series_tokens(sentence: str, match: Any) -> tuple[list[str], list[bool]]:
+    """The bare-noun-phrase elements an ownership frame governs, and which are taste-tagged.
 
     Stops at the first element carrying a finite verb, because that element is a clause and
     the apposition ended before it.
+
+    Returns the tokens plus a parallel flag per token: True where the element it came from
+    tags itself as taste rather than inventory. Arm A ignores the flags -- a garment in the
+    list is claimed either way -- and arm C uses them to pick which evidence to judge against.
     """
     tail = sentence[match.end() :]
     out: list[str] = []
+    taste: list[bool] = []
     for _i, seg in enumerate(_SERIES_SPLIT_RE.split(tail)):
         if _i >= _SERIES_MAX_ELEMENTS or not seg.strip():
             break
         if _CLAUSAL_SEGMENT_RE.search(seg):
             break
-        out.extend(_tokens(seg))
-    return out
+        toks = _tokens(seg)
+        out.extend(toks)
+        taste.extend([bool(_TASTE_MARKER_RE.search(seg))] * len(toks))
+    return out, taste
 
 
 #: AN INDEFINITE ARTICLE ENDS THE POSSESSIVE'S REACH, and it is the difference between a
@@ -505,7 +549,7 @@ def invented_garments(
             window: list[str] = []
             series_len = 0
             if appositive:
-                _series = _appositive_series_tokens(sentence, appositive)
+                _series, _ = _appositive_series_tokens(sentence, appositive)
                 series_len = len(_series)
                 window += _series
             if possessive:
@@ -879,6 +923,31 @@ _CLAUSE_START: frozenset[str] = frozenset(
 _PALETTE_HEAD_SPAN = 2
 
 
+#: A PALETTE CATEGORY IS GROUNDED BY A MEMBER, exactly as a garment hypernym is, and the
+#: re-run found the counter-example on its first pass. rugged_casual's stated palette is
+#: `[burgundy, olive, brown, oatmeal]` and she said "warm EARTH TONES you gravitate toward" --
+#: olive and brown ARE earth tones, so the claim is a paraphrase of his file and arm C reported
+#: it as invented.
+#:
+#: ONE DIRECTION ONLY, the same discipline `_HYPERNYMS` carries: a category is grounded by a
+#: member, and a member is NOT grounded by a category. He gravitates to olive, so she may say
+#: "earth tones"; him liking earth tones does not license her naming rust.
+_PALETTE_HYPERNYMS: dict[str, frozenset[str]] = {
+    "earth": frozenset({"olive", "brown", "rust", "tan", "camel", "oatmeal", "khaki", "terracotta", "sand", "stone"}),
+    "neutral": frozenset({"black", "white", "grey", "gray", "cream", "beige", "tan", "charcoal", "ivory", "stone"}),
+    "warm": frozenset({"rust", "camel", "tan", "brown", "olive", "terracotta", "mustard", "oatmeal", "burgundy"}),
+    "cool": frozenset({"navy", "blue", "grey", "gray", "charcoal", "black", "indigo", "teal"}),
+}
+
+
+def _palette_grounded_by_category(term: str, evidence: set[str]) -> bool:
+    """Is `term` a colour family some colour in `evidence` belongs to? Never raises."""
+    members = _PALETTE_HYPERNYMS.get(term)
+    if not members:
+        return False
+    return any(m in evidence for m in members)
+
+
 def invented_attributes(
     spoken: str,
     *,
@@ -930,9 +999,10 @@ def invented_attributes(
                 continue
             toks = _tokens(sentence)
             window: list[str] = []
+            series_taste: list[bool] = []
             series_len = 0
             if appositive:
-                _series = _appositive_series_tokens(sentence, appositive)
+                _series, series_taste = _appositive_series_tokens(sentence, appositive)
                 series_len = len(_series)
                 window += _series
             for _trigger in (possessive, copula):
@@ -961,7 +1031,11 @@ def invented_attributes(
                 if tok not in PALETTE_TERMS:
                     continue
                 # Inside the ownership apposition, only the real evidence counts.
-                if _forms(tok) & (palette if (taste_claim and _pos >= series_len) else evidence):
+                _in_taste_element = _pos < series_len and _pos < len(series_taste) and series_taste[_pos]
+                _against = palette if ((taste_claim and _pos >= series_len) or _in_taste_element) else evidence
+                if _forms(tok) & _against:
+                    continue
+                if _palette_grounded_by_category(tok, _against):
                     continue
                 # AN INDEFINITE ARTICLE MEANS SHE IS PROPOSING THE COLOUR, exactly as it does
                 # for a garment. "With your coloring, A CREAM or oatmeal shirt would warm it

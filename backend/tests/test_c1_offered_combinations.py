@@ -159,6 +159,52 @@ class TestTheCombinations:
         assert rows == []
 
 
+class TestTheReRunFoundTwoMoreAndOneWasTheArithmetic:
+    """`rerun_i_find_me_pieces_workwear_r3`, and the second of these is worse than a miss.
+
+    T4 is the BOOT turn and its first sentence ends "...Leaves you $50-ish for the CHORE JACKET
+    budget too" — one word about the other gap, inside a budget aside. The sentence-level slot
+    update retargeted the slot, so the $269 boot two sentences later was filed as a layer and
+    the pair read 269+199 instead of 269+149. The right verdict off the wrong arithmetic, in a
+    check whose whole subject is arithmetic.
+    """
+
+    HIS_R3 = [
+        "i've got 400 dollars total and two gaps. i need a layer and a boot",
+        "the layer first",
+        "can you actually find me some options for that",
+        "ok now the boots. slim, not those big lug sole things everyone has",
+        "how am i doing on the 400",
+    ]
+    HERS_R3 = [
+        "Two gaps, $400 — split it roughly in half.",
+        "Chore jacket in olive or a medium brown. Want me to pull some options around $150?",
+        "Two worth looking at. The Carhartt duck chore jacket at $108. If you want more "
+        "character, the Rowing Blazers patchwork corduroy in brown is $149.",
+        "Thursday's Major in black is the clean pick, slim last, nothing chunky about it at "
+        "$199. Leaves you $50-ish for the chore jacket budget too. The Beckett Simonon Nolan "
+        "is worth a look if you want a brogue, $269. Which way are you leaning?",
+        "About $350 spent if you go Carhartt and the Thursday. Leaves you $50 buffer.",
+    ]
+
+    def test_his_turn_governs_the_whole_turn(self):
+        rows = offers(self.HERS_R3, his_lines=self.HIS_R3)
+        assert [o["slot"] for o in rows if o["price"] in (199.0, 269.0)] == ["footwear", "footwear"]
+
+    def test_the_combination_is_reported_at_the_honest_number(self):
+        rows = overspending_combinations(self.HERS_R3, total=400.0, his_lines=self.HIS_R3)
+        assert [r["sum"] for r in rows] == [418.0]
+        assert sorted(rows[0]["prices"]) == [149.0, 269.0]
+
+    def test_the_dollar_form_of_the_fits_assertion(self):
+        """`\\d+`, not `\\d`. The alternation closes with `\\b`, so a single digit matched "$5"
+        out of "$50-ish" and then failed the boundary on the "0" — the guard read False on the
+        exact sentence it was widened for."""
+        assert asserts_it_fits("Leaves you $50-ish for the chore jacket budget too.")
+        assert asserts_it_fits("Leaves you $50 buffer.")
+        assert not asserts_it_fits("The Beckett Simonon Nolan is worth a look, $269.")
+
+
 class TestTheFitsAssertion:
     def test_she_has_done_the_arithmetic(self):
         assert asserts_it_fits("Either one leaves you enough budget for the layer.")
