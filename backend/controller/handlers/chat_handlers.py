@@ -862,9 +862,21 @@ _ADJ_VIBE_RE = ADJ_VIBE_RE
 # "something similar". Only consulted once the held read has had its turn — see the call site.
 _DEICTIC_RE = re.compile(
     r"\b(?:like\s+(?:this|that|these|those|it)|similar(?:\s+to\s+(?:this|that|these))?"
-    r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)|along\s+those\s+lines)\b",
+    r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)"
+    r"|(?:this|that|the\s+same)\s+(?:vibe|look|style|aesthetic)|along\s+those\s+lines)\b",
     re.IGNORECASE,
 )
+
+_EXPLICIT_DEICTIC_SHOP_RE = re.compile(
+    r"\b(?:find\s+me|look\s+for|search\s+for|shop\s+for|pull\s+up)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_explicit_deictic_shop_request(user_input: str) -> bool:
+    """True when the user explicitly asks to shop using the current visual as the referent."""
+    text = user_input or ""
+    return bool(_EXPLICIT_DEICTIC_SHOP_RE.search(text) and _DEICTIC_RE.search(text))
 
 
 # IS THIS QUESTION ABOUT HIM? The second half of the closet-context conjunction. First and second
@@ -3078,7 +3090,22 @@ Top colors: {color_summary}.
         self.state.shop_pending_item = None
         self.state.shop_pending_offered = False
         segments = split_shop_requests(user_input)
-        if len(segments) >= 2:
+        held_read_query = (
+            self._query_from_held_read()
+            if _DEICTIC_RE.search(user_input or "") and hasattr(self, "_query_from_held_read")
+            else ""
+        )
+        if held_read_query:
+            # "Find me things that are this vibe" names its target through the live photo, not
+            # through a garment noun. Prefer the grounded read even when conversational preamble
+            # makes the raw utterance look superficially searchable.
+            query = _cap_query_words(reinject_modifiers(held_read_query, user_input))
+            logger.info(
+                "shop_for_item: deictic %r resolved from held read -> %r",
+                user_input[:60],
+                query,
+            )
+        elif len(segments) >= 2:
             query = _clean_shop_query(segments[0])
             self.state.shop_pending_item = segments[1]  # e.g. "some slim chinos"
         else:

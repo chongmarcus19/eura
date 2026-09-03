@@ -508,6 +508,37 @@ async def test_handler_happy_path(monkeypatch):
     assert captured["kw"]["budget_max"] == 300.0
 
 
+async def test_handler_uses_held_photo_read_for_deictic_vibe_search(monkeypatch):
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [
+            {
+                "title": "Ribbed Midi Dress",
+                "brand": "Example",
+                "price": "$80",
+                "source": "example.com",
+                "image_url": "i",
+                "product_url": "u",
+            }
+        ]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me._query_from_held_read = lambda: "white ribbed dress"
+
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        me,
+        {},
+        "I don't know, can you find me things that are this vibe, I guess?",
+        {},
+    )
+
+    assert captured["query"] == "white ribbed dress"
+    assert out["data"]["query"] == "white ribbed dress"
+
+
 async def test_handler_stashes_last_shop_query(monkeypatch):
     """Board R3 P2: a successful narrated search stashes the cleaned query on session state so
     the next turn can resolve an adjustment against it."""

@@ -567,6 +567,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         if (wsRef.current !== ws) return;
         setIsConnected(false);
         setIsAgentReady(false);
+        // A thinking ack belongs to the session that delivered it. Leaving it armed here means
+        // the next connection's `connected` transition can reuse a stale processing signal.
+        setThinkingAck(null);
         // Don't strand a caller awaiting an ack that can no longer arrive.
         settleInvocation("not_connected");
         staleAcksRef.current = 0; // nothing can arrive on a dead socket
@@ -590,6 +593,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     currentSessionIdRef.current = null;
     setIsConnected(false);
     setIsAgentReady(false);
+    setThinkingAck(null);
     settleInvocation("not_connected");
     staleAcksRef.current = 0;
     // Every visual belongs to the conversation that produced it. Without this,

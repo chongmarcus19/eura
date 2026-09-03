@@ -367,6 +367,11 @@ export function LiveScreen() {
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
   const [isPhotoReady, setIsPhotoReady] = useState(false);
+  // Hume labels the transcript `interim` until its answer is ready, so that flag cannot tell us
+  // when speech ended. The sidecar thinking ack is emitted only after the backend has accepted the
+  // turn; use it as the honest handoff from listening to processing.
+  const [activeThinkingAckId, setActiveThinkingAckId] = useState<string | null>(null);
+  const transcriptAtThinkingAckRef = useRef("");
   const photoReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousAgentStateRef = useRef(agentState);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>([]);
@@ -464,11 +469,40 @@ export function LiveScreen() {
     }
   }, [agentState, connectionStatus, isShowingEura]);
 
+  useEffect(() => {
+    if (!thinkingAck) return;
+    // A very fast answer can beat its sidecar frame to the phone. Never resurrect processing once
+    // her response has already started.
+    if (agentState === "speaking" || connectionStatus !== "connected") return;
+    transcriptAtThinkingAckRef.current = userTranscript;
+    setActiveThinkingAckId(thinkingAck.turnId);
+    // Deliberately keyed only by the ack. Returning to listening after playback must not reactivate
+    // the ack from the completed turn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thinkingAck]);
+
+  useEffect(() => {
+    // If the user resumes or revises their utterance after the backend ack, listening wins again.
+    // This preserves the original "don't cut me off on a pause" behavior during a real barge-in.
+    setActiveThinkingAckId((current) =>
+      current && userTranscript !== transcriptAtThinkingAckRef.current ? null : current,
+    );
+  }, [userTranscript]);
+
+  useEffect(() => {
+    if (agentState === "speaking" || connectionStatus !== "connected") {
+      setActiveThinkingAckId(null);
+    }
+  }, [agentState, connectionStatus]);
+
+  const hasConfirmedBackendThinking = activeThinkingAckId !== null;
+
   // Derived state
   const getOrbState = (): "idle" | "listening" | "thinking" | "speaking" => {
     // The connect costs 2-3s now that she no longer pre-connects. The orb carries it: "thinking"
     // is her waking up. An idle orb for three seconds after a tap just reads as a dropped tap.
     if (connectionStatus === "connecting") return "thinking";
+    if (hasConfirmedBackendThinking) return "thinking";
     switch (agentState) {
       case "listening":
         return "listening";
@@ -725,6 +759,7 @@ export function LiveScreen() {
     isAudioEnabled,
     isOutfitLoading,
     hasShopPending: !!shopPending,
+    hasThinkingAck: hasConfirmedBackendThinking,
     idlePrompt: IDLE_VOICE_PROMPTS[idleVoicePromptIndex],
   });
   const voiceThinkingProgressText = useProgressText(CHAT_PROGRESS_STAGES, isVoiceProcessing);
@@ -732,7 +767,9 @@ export function LiveScreen() {
     ? voiceImageProgressText
     : isPhotoReady && agentState === "listening"
       ? "Photo ready"
-      : agentState === "thinking" && !isOutfitLoading && !shopPending
+      : (agentState === "thinking" || hasConfirmedBackendThinking) &&
+          !isOutfitLoading &&
+          !shopPending
         ? voiceThinkingProgressText
         : baseVoiceStatusText;
 

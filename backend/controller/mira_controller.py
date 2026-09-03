@@ -23,7 +23,12 @@ sys.path.insert(0, str(backend_path))
 # Import memory model
 from api.models import UserMemoryModel
 from controller.clarification import ClarificationMixin
-from controller.handlers.chat_handlers import _ADJ_VIBE_RE, ChatHandlersMixin, _parse_shop_budget
+from controller.handlers.chat_handlers import (
+    _ADJ_VIBE_RE,
+    ChatHandlersMixin,
+    _is_explicit_deictic_shop_request,
+    _parse_shop_budget,
+)
 from controller.handlers.closet_handlers import ClosetHandlersMixin
 from controller.handlers.generation_handlers import GenerationHandlersMixin
 from controller.handlers.rating_handlers import FORK_READ_FAILED_LINE, RatingHandlersMixin
@@ -385,6 +390,18 @@ def _should_keep_in_coaching(intent: str, fsm_state, user_input: str) -> bool:
 # to shop_for_item. `coaching_read` is deliberately excluded — it is a persona-client label, not
 # in the handler dispatch map, so it never routes as a primary intent.
 _SHOP_PROMOTE_ELIGIBLE = frozenset({"suggest_improvements", "fashion_question", "check_compatibility"})
+_PHOTO_SHOP_PROMOTE_ELIGIBLE = frozenset(
+    {"suggest_improvements", "find_complementary", "fashion_question"}
+)
+
+
+def _should_promote_photo_shop(primary_intent: str, user_input: str, held_read: str) -> bool:
+    """Promote an explicit visual-reference shopping ask only when the photo has a grounded read."""
+    return (
+        primary_intent in _PHOTO_SHOP_PROMOTE_ELIGIBLE
+        and bool(held_read)
+        and _is_explicit_deictic_shop_request(user_input)
+    )
 
 # The swap attribute (material/color) must appear inside an ADJUSTMENT FRAME so an opinion turn
 # ("is leather worth it?") or a facts turn ("do they have good reviews?") does NOT promote — the
@@ -1849,6 +1866,22 @@ class MiraController(
                     logger.info(
                         f"[PIPELINE] stage=adjustment_promote | session={self.state.session_id} | "
                         f"from={intents[0]['intent']} | to=shop_for_item | prior={self.state.last_shop_query!r}"
+                    )
+                    intents[0]["intent"] = "shop_for_item"
+
+                # A photo-based shopping request can legitimately classify as two intents:
+                # `suggest_improvements` (because it references the user's outfit) and
+                # `find_complementary` (because it asks for related pieces). Explicit search
+                # language is the deciding action. Promote only when the current photo has a
+                # matching held read, so an ungrounded "find this vibe" still asks for context.
+                if intents and _should_promote_photo_shop(
+                    intents[0]["intent"],
+                    user_input,
+                    self._query_from_held_read(),
+                ):
+                    logger.info(
+                        f"[PIPELINE] stage=photo_shop_promote | session={self.state.session_id} | "
+                        f"from={intents[0]['intent']} | to=shop_for_item"
                     )
                     intents[0]["intent"] = "shop_for_item"
 
