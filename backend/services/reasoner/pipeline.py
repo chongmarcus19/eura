@@ -23,6 +23,7 @@ from . import phases
 from .config import (
     AESTHETIC_VOCAB,
     EURA_READ_OCCASION_BLIND,
+    EURA_K12_FIT_READ,
     EURA_K3_UNSEEN_FIX_GUARD,
     EURA_VISIBILITY_CONTRACT,
     SITUATION_MODEL,
@@ -1064,6 +1065,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         merged = PhaseRun("situation", run.model, run.prompt_version, 0, 0, 0, merged_into="observation+room")
         return perception_d, run, situation_d, merged, floor, floor_checks
 
+    _fit_read_task = asyncio.ensure_future(phases.run_fit_read(image_bytes)) if EURA_K12_FIT_READ else None
     (
         (verdict_d, verdict_run),
         (perception_d, perception_run, situation_d, situation_run, floor, floor_checks),
@@ -1071,6 +1073,12 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
         _thread_b(),
     )
+    # K12 — the focused fit call, a THIRD arm of the same gather when the flag is on. It is issued
+    # here rather than inside the gather tuple above so the unpacking shape stays fixed whether the
+    # flag is on or off; the await below costs nothing extra because it was started with the others.
+    fit_read_d, fit_read_run = ({}, None)
+    if EURA_K12_FIT_READ:
+        fit_read_d, fit_read_run = await _fit_read_task
     verdict_d, verdict_run = await _reread_for_subject(
         image_bytes, subject, perception_d, verdict_d, verdict_run, b_know.prompt_text, verdict_model
     )

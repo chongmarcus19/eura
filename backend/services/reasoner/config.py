@@ -334,6 +334,22 @@ K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
 # established here and needs the founder labels to say.
 EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. Default OFF.
+#
+# THE TOPOLOGY, because board #183 assumed one that is not what the code does. THE READ already runs
+# with perception=None -- run_ab gathers run_verdict and thread B side by side, so THE READ has
+# never seen OBSERVATION's output on the shipping path; it works from the image alone. So this call
+# cannot feed THE READ without SERIALISING the two, which would put its latency on the critical
+# path. It is wired as a third arm of the same gather instead, and its output reaches THE TASTE and
+# the advisor block. Critical-path cost is whatever it adds beyond max(READ, thread B), and at a
+# p50 of 2.1s against thread B's 6-7s that is zero.
+#
+# ADDITIVE AND FAILURE-TOLERANT. run_fit_read never raises; an unparseable response degrades to no
+# fit data and the read is exactly what it was before this phase existed.
+EURA_K12_FIT_READ = os.getenv("EURA_K12_FIT_READ", "0") == "1"
+FIT_READ_PROMPT_VERSION = "fitread-1"
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (

@@ -1285,3 +1285,88 @@ def render_taste_identity(taste_identity: Any) -> str:
         return json.dumps(taste_identity, ensure_ascii=False, indent=2)
     except (TypeError, ValueError):
         return str(taste_identity)
+
+
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL's prompt. The rubric is imported from the probe that measured it, so
+# the shipped question and the validated question cannot drift into two different things.
+# ---------------------------------------------------------------------------
+FIT_READ_SYSTEM = (
+    "You report how clothing physically sits on a body. You are not judging whether it looks good, "
+    "whether it suits the occasion, or what the style is. You report only what is visible about the "
+    "way each garment is being worn. If you cannot see something, say so with the UNSEEN rung -- "
+    "that is a correct answer and guessing is not."
+)
+
+#: dimension -> its closed rungs. `hem` is carried verbatim from the K1 probe that measured 0.90 on
+#: it standalone; the rest are built in its shape -- physical, mutually exclusive, and stated as
+#: what you would SEE rather than as a verdict. Every list ends in an UNSEEN rung, because K1 showed
+#: the model takes an explicit not-visible option when offered one and guesses when it is not.
+FIT_READ_DIMENSIONS: dict[str, list[tuple[str, str]]] = {
+    "hem": [
+        ("hem clear", "stops above the shoe, no contact, a visible gap"),
+        ("hem touches", "just reaches the top of the shoe, no fold"),
+        ("hem breaks", "rests on the shoe and forms ONE horizontal fold"),
+        ("hem stacks", "rests on the shoe and forms TWO OR MORE folds"),
+        ("hem unseen", "the hem is not visible in this frame"),
+    ],
+    "waist": [
+        ("waist at natural", "the waistband sits at the narrowest part of the torso"),
+        ("waist below natural", "the waistband sits on the hips, below the natural waist"),
+        ("waist above natural", "the waistband sits above the natural waist"),
+        ("waist gaping", "the waistband stands away from the body with a visible gap"),
+        ("waist straining", "the waistband digs in, with pulling or bunching at the closure"),
+        ("waist unseen", "the waistband is not visible in this frame"),
+    ],
+    "shoulder": [
+        ("shoulder seam on", "the shoulder seam sits on the outer edge of the shoulder"),
+        ("shoulder seam past", "the seam hangs past the shoulder, onto the upper arm"),
+        ("shoulder seam inside", "the seam sits inboard of the shoulder edge, pulling"),
+        ("shoulder dropped by design", "an intentionally dropped shoulder, seam well down the arm"),
+        ("shoulder unseen", "the shoulder seam is not visible in this frame"),
+    ],
+    "sleeve": [
+        ("sleeve at wrist", "the cuff ends at the wrist bone"),
+        ("sleeve above wrist", "the cuff ends short of the wrist, showing forearm"),
+        ("sleeve past wrist", "the cuff covers part of the hand"),
+        ("sleeve rolled", "the sleeve is rolled or pushed up"),
+        ("sleeve unseen", "the sleeve end is not visible in this frame"),
+    ],
+    "chest": [
+        ("chest clean", "the fabric lies flat across the chest"),
+        ("chest pulling", "visible strain, gaping between buttons or pulling at a closure"),
+        ("chest loose", "noticeably more fabric than the body, hanging away"),
+        ("chest unseen", "the chest is not visible in this frame"),
+    ],
+    "length": [
+        ("length at hip", "the hem of the garment ends around the hip bone"),
+        ("length above hip", "it ends above the hip"),
+        ("length below hip", "it ends below the hip, onto the thigh"),
+        ("length tucked", "it is tucked in, so its own length cannot be judged"),
+        ("length unseen", "the garment hem is not visible in this frame"),
+    ],
+}
+
+#: role -> the dimensions that apply. FOOTWEAR IS DELIBERATELY ABSENT: fit is not assessable on a
+#: shoe from a full-body frame, and inventing a rung for it would be the guess this design removes.
+FIT_READ_ROLES: dict[str, list[str]] = {
+    "bottom": ["waist", "hem"],
+    "top": ["shoulder", "chest", "sleeve", "length"],
+    "outerwear": ["shoulder", "chest", "sleeve", "length"],
+}
+
+
+def build_fit_read_prompt() -> str:
+    """The focused fit question. No occasion, no taste, no perception -- by design."""
+    blocks = []
+    for role, dims in FIT_READ_ROLES.items():
+        rows = "\n".join(f"  {d}:\n" + "\n".join(f'      "{n}" - {g}' for n, g in FIT_READ_DIMENSIONS[d]) for d in dims)
+        blocks.append(f"{role}:\n{rows}")
+    shape = json.dumps({r: {d: "<one rung>" for d in ds} for r, ds in FIT_READ_ROLES.items()})
+    return (
+        "For each garment listed below, report how it physically sits on the person in this photo.\n"
+        "Every answer must be EXACTLY one of the rungs given for that dimension, spelled that way.\n"
+        "If the garment is not present in the photo, use the UNSEEN rung for all of its dimensions.\n\n"
+        + "\n".join(blocks)
+        + f"\n\nReply with JSON in exactly this shape:\n{shape}"
+    )

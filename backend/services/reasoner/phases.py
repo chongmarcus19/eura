@@ -37,6 +37,7 @@ from .config import (
     SITUATION_PROMPT_VERSION,
     VERDICT_MODEL,
     VERDICT_PROMPT_VERSION,
+    FIT_READ_PROMPT_VERSION,
     VERDICT_SEES_IMAGE,
 )
 from .prompts import (
@@ -381,6 +382,60 @@ async def call_verdict_llm(
         reasoning_tokens=reasoning,
     )
     return verdict_block, run
+
+
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL. One vision question, asked on its own.
+#
+# WHY IT EXISTS. K1 established that the physical fit claim is the only layer of the read that is
+# not reproducible -- 0 of 12 cells, modal agreement 0.49 -- while every categorical field sits at
+# 0.93 to 1.00. Resolution and sampling were both tested and neither is the cause, and the model is
+# demonstrably capable: asked the SAME question on the SAME photo as a standalone closed question it
+# agrees 0.90. Putting that same closed list into the shipping emit contract recovered none of it.
+# The variable is how much else the call is being asked at the same time.
+#
+# MEASURED, n=10 on six photos, against the bundle's 0.80 on the hem:
+#     gpt-4o      one field      0.98   p50 1.5s
+#     gpt-4o      ten fields     0.96   p50 3.7s   p90 11.2s
+#     gpt-4o-mini ten fields     0.97   p50 2.1s   p90  3.8s   <- shipped
+#     sonnet-4.6  ten fields     0.91   p50 2.9s   and twice the cost
+#
+# SO FOCUS IS ABOUT TOPIC, NOT FIELD COUNT -- ten fields hold what one field holds, and that was the
+# open question worth answering before building this. And the cost surprise is worth recording:
+# gpt-4o-mini bills 30,429 prompt tokens against gpt-4o's 2,028 for the same image, an image-token
+# multiplier that almost exactly cancels its lower per-token price. It is 24% cheaper, not free.
+FIT_READ_MODEL = "gpt-4o-mini"
+
+
+async def run_fit_read(image_bytes: bytes, model: str | None = None) -> tuple[dict[str, Any], PhaseRun]:
+    """Phase A2 — how each garment physically sits, and nothing else.
+
+    Sees the image and NOTHING ELSE: no perception, no occasion, no taste. That is the whole design
+    -- every extra thing in the call is what took the same question from 0.96 to 0.80.
+    """
+    from .prompts import FIT_READ_SYSTEM, build_fit_read_prompt
+
+    t0 = time.time()
+    system, user = FIT_READ_SYSTEM, build_fit_read_prompt()
+    raw, prompt_tok, completion_tok, _rt, _rc = await _verdict_via_openai(
+        system, user, image_bytes, model or FIT_READ_MODEL
+    )
+    try:
+        start, end = raw.index("{"), raw.rindex("}") + 1
+        parsed = json.loads(raw[start:end])
+    except (ValueError, json.JSONDecodeError):
+        # NEVER RAISES. This is an additive channel: a failure here must degrade the read back to
+        # what it was before this phase existed, not fail the turn.
+        logger.warning("[FIT_READ] unparseable response, degrading to no fit data")
+        parsed = {}
+    return parsed, PhaseRun(
+        phase="fit_read",
+        model=model or FIT_READ_MODEL,
+        prompt_version=FIT_READ_PROMPT_VERSION,
+        latency_ms=int((time.time() - t0) * 1000),
+        tokens_in=prompt_tok,
+        tokens_out=completion_tok,
+    )
 
 
 async def run_verdict(
