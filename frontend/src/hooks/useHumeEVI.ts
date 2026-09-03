@@ -441,7 +441,6 @@ export function useHumeEVI(): UseHumeEVIReturn {
           break;
 
         case "user_message": {
-          setAgentState("thinking");
           const previousTurn = turnRef.current;
           const audioStillPlaying = envelopeCursorRef.current > Date.now();
           if (audioStillPlaying && !dropInterruptedAudioRef.current) {
@@ -469,7 +468,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
           });
           // Verbose transcriptions arrive as the user is still talking. They can stop stale
           // playback, but they are not a turn and must not reset latency or logical-turn state.
-          if (message.interim === true) break;
+          if (message.interim === true) {
+            setAgentState("listening");
+            break;
+          }
+          setAgentState("thinking");
           // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
           // which is what we want: an unfinished turn (interrupted, errored) should be dropped
           // rather than have its stale start time contaminate the next one's number.
