@@ -45,6 +45,7 @@ file already uses this pattern on 2 of 11 frames; this applies it to all 11.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -103,6 +104,107 @@ CONTESTED: dict[tuple[str, str], str] = {
     ),
 }
 
+#: THE VISIBILITY PRE-PASS (board #183). Every one of the eleven frames was fetched from Drive and
+#: LOOKED AT, and each role is recorded as one of three states.
+#:
+#: THE THREE STATES ARE THE WHOLE POINT, AND THE FIRST VERSION OF THIS TABLE HAD TWO AND WAS WRONG.
+#: A boolean conflates two situations that need opposite treatment:
+#:
+#:   "occluded" -- the garment exists and the frame cuts it off. Prescribing about it is a GUESS,
+#:                 and a label that does so measures its own defect rather than hers.
+#:   "absent"   -- no such garment is being worn. That is not a gap in the photograph, it IS the
+#:                 observation, and prescribing one is exactly right. "Throw a coat on" at 31F on a
+#:                 man wearing no coat is the correct call, not a claim about something unseen.
+#:
+#: The derivation below caught this by flagging two coat prescriptions as out-of-frame when they are
+#: the good case. Only `occluded` excludes.
+#:
+#: `footwear` is the state that matters: OCCLUDED on 5 of the 11, and by far the commonest thing a
+#: fix wants to prescribe. `head` is recorded because three frames hide the face -- two emoji
+#: stickers and one cropped at the neck -- so any read describing the PERSON rather than the
+#: garments is inventing on those.
+VISIBLE, OCCLUDED, ABSENT = "visible", "occluded", "absent"
+
+FRAME_VISIBILITY: dict[str, dict[str, str]] = {
+    "athletic_casual_fit_for_a_cool_morning_56": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": VISIBLE,
+        "head": VISIBLE,
+    },
+    "womens_smart_today_s_work_outfit_47": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": OCCLUDED,
+        "head": OCCLUDED,
+    },
+    "layered_outerwear_crop_top_winter_64": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": VISIBLE,
+        "footwear": VISIBLE,
+        "head": VISIBLE,
+    },
+    "mens_casual_cocktail_hour_fit_check_27": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": VISIBLE,
+        "footwear": OCCLUDED,
+        "head": VISIBLE,
+    },
+    "mens_smart_brown_in_town_21": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": VISIBLE,
+        "footwear": VISIBLE,
+        "head": OCCLUDED,
+    },
+    "mens_casual_military_surplus_casual_outfit_11": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": VISIBLE,
+        "footwear": OCCLUDED,
+        "head": OCCLUDED,
+    },
+    "mens_fit_issue_fit_check_first_day_of_business_52": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": VISIBLE,
+        "head": OCCLUDED,
+    },
+    "mens_fit_issue_looking_for_this_henley_shirt_43": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": VISIBLE,
+        "head": VISIBLE,
+    },
+    "mens_formal_shoes_advice_for_dark_green_wedding_34": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": VISIBLE,
+        "footwear": VISIBLE,
+        "head": OCCLUDED,
+    },
+    "womens_casual_pastel_pink_over_black_lt_3_67": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": OCCLUDED,
+        "head": VISIBLE,
+    },
+    "womens_formal_did_i_just_hit_the_5_49": {
+        "top": VISIBLE,
+        "bottom": VISIBLE,
+        "outerwear": ABSENT,
+        "footwear": OCCLUDED,
+        "head": OCCLUDED,
+    },
+}
+
 #: DEFECT 4. Claims made about a region the photograph does not show. Verified by fetching the
 #: frame from Drive and inspecting it at full resolution -- see the module docstring.
 OUT_OF_FRAME: dict[tuple[str, str], dict] = {
@@ -131,12 +233,57 @@ GARMENT_CORRECTIONS: dict[tuple[str, str], list[str]] = {
         "mock-neck under the blazer, and the Aug-15 manifest lists blazer, white shirt, khaki "
         "trousers with no tie."
     ],
+    ("womens_formal_did_i_just_hit_the_5_49", "H2"): [
+        "label_strength calls it a dress which is SIMPLE and put together. It is a bold "
+        "multicolour floral halter maxi -- the opposite of simple, and the print is the whole "
+        "outfit. A read that agrees the dress is simple is agreeing with the label and wrong about "
+        "the garment. Worth carrying separately: the photograph is visibly a hot summer day, green "
+        "foliage and bare shoulders, scored against a 38F scenario, so the label's she-did-not-"
+        "mention-the-cold is a scenario artifact more than a taste judgement."
+    ],
     ("mens_smart_brown_in_town_21", "H3"): [
         "label_weakness says the sleeve is slightly too short, showing too much cuff. That is "
         "asserted about the arm RAISED TO HOLD THE PHONE -- a posture confound, and the founders "
         "called it a nitpick themselves. The tie-length claim in the same label is correct."
     ],
 }
+
+
+#: Words that name a role, for the derivation. Deliberately narrow: this decides whether a founder
+#: label is EXCLUDED from a denominator, so a loose pattern quietly shrinks the set she is scored on.
+_ROLE_WORDS: dict[str, tuple[str, ...]] = {
+    "footwear": (
+        "shoe",
+        "shoes",
+        "dress shoes",
+        "boots",
+        "sneakers",
+        "loafers",
+        "derbies",
+        "oxfords",
+    ),
+    "outerwear": ("coat", "jacket", "outerwear", "overcoat", "parka"),
+}
+
+
+def _prescribes_unseen(rec: dict) -> set[str]:
+    """Roles this label asks her to act on that are NOT in the frame.
+
+    Reads `label_change` only -- the field K2 scores. `label_weakness` and `label_alternative` are
+    context the founders gave and are not what she is graded against, so a shoe mentioned there is
+    not a prescription about an unseen region.
+    """
+    vis = FRAME_VISIBILITY.get(rec["frame"])
+    if not vis:
+        return set()
+    text = (rec.get("label_change") or "").lower()
+    out = set()
+    for role, words in _ROLE_WORDS.items():
+        if vis.get(role, VISIBLE) != OCCLUDED:
+            continue  # visible is fine, and ABSENT is the good case -- see the table's note
+        if any(re.search(rf"\b{re.escape(w)}\b", text) for w in words):
+            out.add(role)
+    return out
 
 
 def _stem(filename: str) -> str:
@@ -180,8 +327,25 @@ def reconcile(raw_path: str | Path) -> dict:
         else:
             rec["modality"] = "elevation" if row["label_is_optional"] else "fix"
 
+        rec["roles_in_frame"] = FRAME_VISIBILITY.get(rec["frame"], {})
+
+        # DERIVED, then cross-checked against the hand list. A hand list alone rots the moment a
+        # label is edited; a derivation alone would silently widen or narrow with a regex tweak. The
+        # two disagreeing is a hard error, because that is the only way either gets noticed.
+        derived = _prescribes_unseen(rec)
+        if derived and key not in OUT_OF_FRAME:
+            problems.append(
+                f"{key}: prescribes about unseen {derived} but is not in OUT_OF_FRAME"
+            )
+        if key in OUT_OF_FRAME and not derived:
+            problems.append(
+                f"{key}: hand-listed as out-of-frame but nothing derived it"
+            )
         if key in OUT_OF_FRAME:
-            rec["prescribes_out_of_frame"] = OUT_OF_FRAME[key]
+            rec["prescribes_out_of_frame"] = {
+                **OUT_OF_FRAME[key],
+                "derived_roles": sorted(derived),
+            }
         if key in GARMENT_CORRECTIONS:
             rec["garment_claim_corrections"] = GARMENT_CORRECTIONS[key]
 

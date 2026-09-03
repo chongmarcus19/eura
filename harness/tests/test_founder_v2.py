@@ -218,3 +218,98 @@ def test_pixel_dimensions_ride_on_every_row(data):
     for r in data["labels"]:
         assert isinstance(r["width"], int) and r["width"] > 0
         assert isinstance(r["height"], int) and r["height"] > 0
+
+
+# ---------------------------------------------------------------- visibility pre-pass (board #183)
+
+
+def test_every_frame_has_a_visibility_row():
+    """K2 filters against this table, so a frame missing from it would score unfiltered."""
+    from harness.taste_labels.founder_v2 import FRAME_VISIBILITY
+
+    data = json.loads(BUILT.read_text())
+    for r in data["labels"]:
+        assert r["frame"] in FRAME_VISIBILITY, r["frame"]
+        assert r["roles_in_frame"], r["frame"]
+
+
+def test_occluded_and_absent_are_not_the_same_thing():
+    """THE MODELLING ERROR THIS TABLE HAD, and the derivation is what caught it. A boolean says
+    'no coat in the picture' for both a coat cropped out of frame and a man wearing no coat, and
+    those need opposite treatment: prescribing about the first is a guess, prescribing about the
+    second is the correct call at 31F."""
+    from harness.taste_labels.founder_v2 import ABSENT, FRAME_VISIBILITY, OCCLUDED
+
+    # cut off at the trouser hem -- the shoes exist and cannot be seen
+    assert (
+        FRAME_VISIBILITY["mens_casual_cocktail_hour_fit_check_27"]["footwear"]
+        == OCCLUDED
+    )
+    # no outerwear is being worn -- that IS the observation
+    assert (
+        FRAME_VISIBILITY["mens_fit_issue_fit_check_first_day_of_business_52"][
+            "outerwear"
+        ]
+        == ABSENT
+    )
+
+
+def test_a_coat_prescription_on_a_coatless_frame_is_not_flagged():
+    """The good case. 'Throw a coat on' at 31F must stay in K2's denominator."""
+    from harness.taste_labels.founder_v2 import _prescribes_unseen
+
+    row = {
+        "frame": "mens_fit_issue_fit_check_first_day_of_business_52",
+        "label_change": "Throw a coat on. Everything else is secondary to the fact that it's 31 degrees.",
+    }
+    assert _prescribes_unseen(row) == set()
+
+
+def test_a_shoe_prescription_on_a_cropped_frame_is_flagged():
+    from harness.taste_labels.founder_v2 import _prescribes_unseen
+
+    row = {
+        "frame": "mens_casual_cocktail_hour_fit_check_27",
+        "label_change": "Add dress shoes. That's the one missing piece for a leadership room.",
+    }
+    assert _prescribes_unseen(row) == {"footwear"}
+
+
+def test_the_derivation_and_the_hand_list_must_agree():
+    """Neither alone survives contact: a hand list rots when a label is edited, and a derivation
+    quietly widens when a regex is tweaked. reconcile() raises if they disagree, so this asserts the
+    build succeeded rather than re-deriving it."""
+    from harness.taste_labels.founder_v2 import OUT_OF_FRAME
+
+    data = json.loads(BUILT.read_text())
+    flagged = {
+        (r["frame"], r["occasion_code"])
+        for r in data["labels"]
+        if "prescribes_out_of_frame" in r
+    }
+    assert flagged == set(OUT_OF_FRAME)
+    for r in data["labels"]:
+        if "prescribes_out_of_frame" in r:
+            assert r["prescribes_out_of_frame"]["derived_roles"], r["frame"]
+
+
+def test_footwear_is_occluded_on_five_of_the_eleven():
+    """The number that makes the pre-pass worth having: footwear is the commonest thing a fix wants
+    to prescribe and it is missing from nearly half the set."""
+    from harness.taste_labels.founder_v2 import FRAME_VISIBILITY, OCCLUDED
+
+    n = sum(1 for v in FRAME_VISIBILITY.values() if v["footwear"] == OCCLUDED)
+    assert n == 5
+
+
+def test_the_third_wrong_garment_claim_is_recorded():
+    """A bold multicolour floral maxi described by the label as a dress which is simple."""
+    data = json.loads(BUILT.read_text())
+    row = [
+        r
+        for r in data["labels"]
+        if r["frame"] == "womens_formal_did_i_just_hit_the_5_49"
+        and r["occasion_code"] == "H2"
+    ][0]
+    assert "garment_claim_corrections" in row
+    assert "simple" in row["label_strength"].lower()

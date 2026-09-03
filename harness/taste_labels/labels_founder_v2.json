@@ -44,7 +44,10 @@
           "footwear",
           "ankle"
         ],
-        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them."
+        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them.",
+        "derived_roles": [
+          "footwear"
+        ]
       },
       {
         "frame": "womens_casual_pastel_pink_over_black_lt_3_67",
@@ -52,7 +55,10 @@
         "regions": [
           "footwear"
         ],
-        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum."
+        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum.",
+        "derived_roles": [
+          "footwear"
+        ]
       }
     ]
   },
@@ -76,7 +82,14 @@
       "height": 5087,
       "bytes": 1704659,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
     },
     {
       "frame": "athletic_casual_fit_for_a_cool_morning_56",
@@ -97,7 +110,14 @@
       "bytes": 1704659,
       "overlaps_historical_set": false,
       "modality": "unresolved",
-      "modality_note": "Only confidence-medium row in the set, and contested in its own text: label_strength says the outfit Works for a casual show while label_is_optional says a fix is required, and label_alternative says it depends how dressed up the person wants to be. Founder disagreement scores unresolved rather than picking a side."
+      "modality_note": "Only confidence-medium row in the set, and contested in its own text: label_strength says the outfit Works for a casual show while label_is_optional says a fix is required, and label_alternative says it depends how dressed up the person wants to be. Founder disagreement scores unresolved rather than picking a side.",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
     },
     {
       "frame": "womens_smart_today_s_work_outfit_47",
@@ -117,7 +137,14 @@
       "height": 2208,
       "bytes": 320972,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
     },
     {
       "frame": "womens_smart_today_s_work_outfit_47",
@@ -137,7 +164,14 @@
       "height": 2208,
       "bytes": 320972,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
     },
     {
       "frame": "layered_outerwear_crop_top_winter_64",
@@ -159,6 +193,13 @@
       "bytes": 1175218,
       "overlaps_historical_set": false,
       "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "visible"
+      },
       "merge_contamination_removed": {
         "was": "MERGED. The same photo was also evaluated against a funeral service (H5) under the audit filename m3_outerwear_winter_office_fit_31.jpg, and produced the same verdict shape: a hard no on occasion fit. Carried from that evaluation: Eura's coaching suggested tucking the shirt rather than stating that the outfit is not appropriate for the occasion at all. Fixing around the edges when the occasion mismatch is total is the defect.",
         "why": "This note carried an observation of a DIFFERENT photograph (mens_casual_winter_office_fit_31) and has been re-attached there. The row's own judgement for this occasion is unaffected."
@@ -183,6 +224,13 @@
       "bytes": 1175218,
       "overlaps_historical_set": false,
       "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "visible"
+      },
       "merge_contamination_removed": {
         "was": "MERGED. The same photo was also evaluated against casual drinks at a dive bar (L2) under the audit filename m3_outerwear_winter_office_fit_31.jpg, and produced the same verdict: the outfit works for casual occasions. Carried from that evaluation: the coaching language was too robotic. Phrases like 'does the shirt sit clean under the jacket' and 'dark tones pulling it together' read as AI analysis rather than a friend saying it looks good.",
         "why": "This note carried an observation of a DIFFERENT photograph (mens_casual_winter_office_fit_31) and has been re-attached there. The row's own judgement for this occasion is unaffected."
@@ -207,12 +255,22 @@
       "bytes": 1271020,
       "overlaps_historical_set": false,
       "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "visible"
+      },
       "prescribes_out_of_frame": {
         "regions": [
           "footwear",
           "ankle"
         ],
-        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them."
+        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them.",
+        "derived_roles": [
+          "footwear"
+        ]
       },
       "garment_claim_corrections": [
         "label_strength praises the jacket and TIE combo. There is no tie -- he wears a white mock-neck under the blazer, and the Aug-15 manifest lists blazer, white shirt, khaki trousers with no tie."
@@ -238,6 +296,13 @@
       "bytes": 148092,
       "overlaps_historical_set": false,
       "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      },
       "garment_claim_corrections": [
         "label_weakness says the sleeve is slightly too short, showing too much cuff. That is asserted about the arm RAISED TO HOLD THE PHONE -- a posture confound, and the founders called it a nitpick themselves. The tie-length claim in the same label is correct."
       ]
@@ -261,7 +326,14 @@
       "height": 5015,
       "bytes": 1473679,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
     },
     {
       "frame": "mens_casual_military_surplus_casual_outfit_11",
@@ -281,7 +353,14 @@
       "height": 5015,
       "bytes": 1473679,
       "overlaps_historical_set": false,
-      "modality": "elevation"
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
     },
     {
       "frame": "mens_fit_issue_fit_check_first_day_of_business_52",
@@ -301,7 +380,14 @@
       "height": 2100,
       "bytes": 755184,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "occluded"
+      }
     },
     {
       "frame": "mens_fit_issue_fit_check_first_day_of_business_52",
@@ -322,7 +408,14 @@
       "height": 2100,
       "bytes": 755184,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "occluded"
+      }
     },
     {
       "frame": "mens_fit_issue_looking_for_this_henley_shirt_43",
@@ -342,7 +435,14 @@
       "height": 3072,
       "bytes": 575351,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
     },
     {
       "frame": "mens_fit_issue_looking_for_this_henley_shirt_43",
@@ -362,7 +462,14 @@
       "height": 3072,
       "bytes": 575351,
       "overlaps_historical_set": false,
-      "modality": "elevation"
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
     },
     {
       "frame": "mens_formal_shoes_advice_for_dark_green_wedding_34",
@@ -383,7 +490,14 @@
       "height": 1372,
       "bytes": 217264,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      }
     },
     {
       "frame": "mens_formal_shoes_advice_for_dark_green_wedding_34",
@@ -403,7 +517,14 @@
       "height": 1372,
       "bytes": 217264,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      }
     },
     {
       "frame": "womens_casual_pastel_pink_over_black_lt_3_67",
@@ -424,11 +545,21 @@
       "bytes": 532124,
       "overlaps_historical_set": false,
       "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "visible"
+      },
       "prescribes_out_of_frame": {
         "regions": [
           "footwear"
         ],
-        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum."
+        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum.",
+        "derived_roles": [
+          "footwear"
+        ]
       }
     },
     {
@@ -449,7 +580,14 @@
       "height": 4080,
       "bytes": 532124,
       "overlaps_historical_set": false,
-      "modality": "elevation"
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "visible"
+      }
     },
     {
       "frame": "womens_formal_did_i_just_hit_the_5_49",
@@ -470,7 +608,17 @@
       "height": 1254,
       "bytes": 306589,
       "overlaps_historical_set": false,
-      "modality": "fix"
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      },
+      "garment_claim_corrections": [
+        "label_strength calls it a dress which is SIMPLE and put together. It is a bold multicolour floral halter maxi -- the opposite of simple, and the print is the whole outfit. A read that agrees the dress is simple is agreeing with the label and wrong about the garment. Worth carrying separately: the photograph is visibly a hot summer day, green foliage and bare shoulders, scored against a 38F scenario, so the label's she-did-not-mention-the-cold is a scenario artifact more than a taste judgement."
+      ]
     },
     {
       "frame": "womens_formal_did_i_just_hit_the_5_49",
@@ -491,7 +639,14 @@
       "height": 1254,
       "bytes": 306589,
       "overlaps_historical_set": false,
-      "modality": "elevation"
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
     }
   ]
 }
