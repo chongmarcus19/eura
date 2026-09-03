@@ -1160,6 +1160,50 @@ def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False, r
         return None
 
 
+#: J7 — THE PRODUCTION-SIDE FORK-RACE COUNTER, and it ships BEFORE the fix.
+#:
+#: Board #163 diagnosed the race from ONE Railway session: FORK_READY is evaluated ~2s into an 8s
+#: job and the not-ready branch is terminal, so the turn falls to the legacy methods.rating path
+#: and runs a SECOND vision call on the same frame -- while the handler blocks the full 8s anyway.
+#: A stale pending_clarification then hijacks the next turn at classify_ms=0.
+#:
+#: THE HARNESS CANNOT SEE ANY OF IT, and that is why a 629-run archive never reported it: the
+#: harness PREWARMS, production races. EURA_PHASE_I_BOARD163_CHECK.md ran the check and found the
+#: fork taken and the verdict fresh on 15 of 15 photo turns. So there is no offline number to fix
+#: against, and "instrument before optimizing" is not a style preference here -- it is the only
+#: way this fix can be known to have worked.
+#:
+#: Counts, never samples: a rate needs its denominator, and `evaluated` is it.
+FORK_RACE_STATS: dict[str, int] = {
+    "evaluated": 0,
+    # The four decline reasons `_has_fresh_fork_read` already distinguishes. `not_ready` is the
+    # board-#163 race; the others are separate defects that happen to share this branch, and
+    # collapsing them would hide which one a later fix moved.
+    "not_ready": 0,
+    "malformed": 0,
+    "frame_mismatch": 0,
+    "occasion_mismatch": 0,
+    "ready": 0,
+    #: DEFECT 2's fingerprint, counted where it happens rather than inferred from a log grep.
+    #: intent_classifier short-circuits on a pending_clarification before any model call, so the
+    #: intent leg reads 0ms -- that is the signature, and mira_controller then severs the turn
+    #: into _handle_unclear_request unconditionally.
+    "clarification_hijack": 0,
+    #: DEFECT 3. A ready, current, unrefused verdict refused because turn 1 never voiced it.
+    "read_never_voiced_skip": 0,
+}
+
+
+def note_fork_race(key: str, n: int = 1) -> None:
+    """Move a J7 counter. Never raises, and never creates a key: a typo must read as a flat zero
+    on a counter that exists rather than as a new one nobody is watching."""
+    try:
+        if key in FORK_RACE_STATS:
+            FORK_RACE_STATS[key] += int(n)
+    except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+        pass
+
+
 class RatingHandlersMixin:
     """Mixin providing rating/analysis handler methods for MiraController."""
 
@@ -1463,6 +1507,12 @@ class RatingHandlersMixin:
         metrics = getattr(self, "_pipeline_metrics", None)
         if isinstance(metrics, dict):
             metrics["fork_ready"] = reason
+        # J7 — the session-level counter, beside the per-turn metric. The per-turn field answers
+        # "which path did THIS row take"; the counter answers "how often does the race fire", and
+        # only the second one can say whether a fix worked.
+        if reason != "fork_off":
+            note_fork_race("evaluated")
+            note_fork_race("ready" if ready else reason)
         return ready
 
     def _has_fresh_fork_read(self, occasion: str, occasion_known: bool) -> bool:

@@ -289,6 +289,27 @@ _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_impr
 #: read-in-flight route missed its own target: `photo_flat_garment` T1 -- "does this go with the
 #: jeans I wore yesterday" -- classifies as `check_compatibility` and never reaches the rating
 #: handler the route was written into.
+def _note_clarification_hijack() -> None:
+    """J7 defect 2 — count the unconditional clarification sever, before it is changed.
+
+    intent_classifier short-circuits on a pending_clarification BEFORE any model call, so the
+    intent leg reads classify_ms=0 -- that is the fingerprint board #163 identified. This sever
+    then throws the answer into `_handle_unclear_request` unconditionally. It was written for the
+    Phase-0 generation bridge but it also catches `rating_venue` and `rating_occasion`, which is
+    what makes clarification.py's rating branches unreachable.
+
+    Board #163's fix 2 is to scope the sever to the generation fields. Not done yet, deliberately:
+    the harness prewarms and cannot reproduce this, so the counter is the only way the fix could
+    be shown to have worked. Never raises.
+    """
+    try:
+        from controller.handlers.rating_handlers import note_fork_race
+
+        note_fork_race("clarification_hijack")
+    except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+        pass
+
+
 def history_said_from(conversation_history: list) -> list[str]:
     """SOURCE 3 — what HE said earlier this session. The reader half of a two-module contract.
 
@@ -2075,6 +2096,7 @@ class MiraController(
                         "Phase 0: clarification_response severed — falling through to unclear "
                         "(stale pending_clarification on session)"
                     )
+                    _note_clarification_hijack()  # J7 defect 2 — see its docstring
                     self.state.pending_clarification = None
                     self._drop_enrichment_task()  # never awaited on this early-return path
                     response = await self._handle_unclear_request({}, user_input, {})

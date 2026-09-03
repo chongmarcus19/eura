@@ -1736,6 +1736,16 @@ class ChatHandlersMixin:
                 voiced_turn = self.fsm.in_session_state.get("read_voiced_turn")
             if not voiced_frame or voiced_frame != frame_hash:
                 logger.info("[REASONER_FOLLOWUP] skipped | reason=read_was_never_voiced_for_this_frame")
+                # J7 defect 3 — a READY, current, unrefused verdict refused because turn 1 never
+                # voiced it. Board #163: "a ready unvoiced read is the best thing to speak, not
+                # the thing to suppress." Counted before the gate is changed from voiced to
+                # superseded-or-refused, so the change has a before number.
+                try:
+                    from controller.handlers.rating_handlers import note_fork_race
+
+                    note_fork_race("read_never_voiced_skip")
+                except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+                    pass
                 return ""
 
             # (2) THIS TURN CONTINUES FROM IT. Before this, the only question asked was "does a
