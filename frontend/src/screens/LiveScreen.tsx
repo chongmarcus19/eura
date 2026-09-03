@@ -78,8 +78,8 @@ import { ackKeysForIntent, canPlayAck, nextAckKey } from "../components/live/thi
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
 
 /**
- * The turn we inject when the user hands Eura a photo. Hume treats it as a user turn, so it shows
- * in the transcript as the user's line — which is honest, since they did just show her something.
+ * The optional turn used only when someone explicitly asks Eura to react immediately. Ordinary
+ * photo sharing is quiet context for the next thing the person says.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
 
@@ -404,17 +404,15 @@ export function LiveScreen() {
     }
   }, [chatId, connectionStatus, connectSidecar]);
 
-  // Hand a photo to Eura and prompt her to react to it.
+  // Hand a photo to Eura as context, with an optional explicit immediate reaction.
   //
-  // The photo goes over the sidecar socket and the turn that makes her speak goes over the Hume
-  // socket — two sockets with no ordering between them. So we wait for the backend to ack that its
-  // camera read landed before prompting her; otherwise she'd answer about a photo she hasn't
-  // finished looking at. The ack self-resolves on a timeout, so a slow or broken read costs her the
-  // detail of the read, never her voice.
-  // Runs in the BACKGROUND — the camera sheet closes the moment the user taps "Show Eura", so this
-  // must never throw at a component that's already gone. It owns its own failure surfacing.
+  // The photo goes over the sidecar socket and an optional immediate turn goes over the Hume socket
+  // — two sockets with no ordering between them. Wait for the backend acknowledgement before that
+  // optional turn, otherwise she'd answer about a photo she has not finished looking at. The ack
+  // self-resolves on a timeout, so a slow or broken read costs detail, never the voice session.
+  // This runs in the background after the camera sheet closes and owns its failure surfacing.
   const handleShowEuraPhoto = useCallback(
-    async (photo: InvocationPhoto, cameraSheetWasOpen = false) => {
+    async (photo: InvocationPhoto, cameraSheetWasOpen = false, askNow = false) => {
       setIsShowingEura(true);
       photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
       let responseQueued = false;
@@ -441,9 +439,9 @@ export function LiveScreen() {
           Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
           return;
         }
-        if (!sendUserInput(SHOW_EURA_PROMPT)) {
+        if (askNow && !sendUserInput(SHOW_EURA_PROMPT)) {
           Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
-        } else {
+        } else if (askNow) {
           // Keep the progress copy alive through the expensive coaching turn. It is cleared when
           // Eura starts speaking, not when the much earlier frame acknowledgement arrives.
           responseQueued = true;
@@ -1850,7 +1848,7 @@ export function LiveScreen() {
                   disabled={
                     connectionStatus !== "connected" || !isSidecarConnected || isShowingEura
                   }
-                  onReshare={(photo) => void handleShowEuraPhoto(photo, false)}
+                  onReshare={(photo) => void handleShowEuraPhoto(photo, false, false)}
                 />
                 <View
                   style={{
@@ -2018,7 +2016,8 @@ export function LiveScreen() {
         {/* The camera — the only time it exists. On screen means on. */}
         {interactionMode === "voice" && isCameraOpen && (
           <CameraInvocationSheet
-            onConfirm={(photo) => handleShowEuraPhoto(photo, true)}
+            onConfirm={(photo) => handleShowEuraPhoto(photo, true, false)}
+            onAskEuraNow={(photo) => handleShowEuraPhoto(photo, true, true)}
             onClose={handleCloseCamera}
             invitedByEura={invitedByEura}
             isAudioEnabled={isAudioEnabled}
@@ -2035,7 +2034,8 @@ export function LiveScreen() {
         {interactionMode === "voice" && libraryPhoto && (
           <PhotoReviewSheet
             photo={libraryPhoto}
-            onShowEura={(photo) => handleShowEuraPhoto(photo, false)}
+            onShowEura={(photo) => handleShowEuraPhoto(photo, false, false)}
+            onAskEuraNow={(photo) => handleShowEuraPhoto(photo, false, true)}
             onChooseAnother={() => void handleOpenVoiceLibrary()}
             onClose={() => setLibraryPhoto(null)}
           />

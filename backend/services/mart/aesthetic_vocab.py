@@ -42,7 +42,10 @@ from services.mart.garment_vocab import COLOR_MODIFIERS, first_garment_noun
 #   taste_tags    - brand-graph taste_direction tags (controlled vocab) for brand steering.
 AESTHETIC_VOCAB: dict[str, dict] = {
     "gorpcore": {
-        "aliases": ("gorpcore", "gorp core", "gorp-core"),
+        # Voice transcription commonly turns "gorpcore" into the phonetically plausible
+        # "gorp corps". Keep these exact, observed forms narrowly scoped here rather than
+        # applying a fuzzy replacement to every shopping query.
+        "aliases": ("gorpcore", "gorp core", "gorp-core", "gorp corps", "gorp corpse"),
         "product_terms": ["technical shell", "gore-tex", "waterproof performance"],
         "by_garment": {
             "jacket": "technical shell jacket",

@@ -18,6 +18,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import NativeAudio, {
   type AudioEventPayload,
   type AudioOutputLevelPayload,
+  type AudioSessionEventPayload,
 } from "../../modules/audio";
 import { readCachedLocation } from "./useEuraLocation";
 import {
@@ -49,6 +50,8 @@ const HUME_EVI_WS_URL = "wss://api.hume.ai/v0/evi/chat";
  * controller — and with it the whole conversation — alive across the gap. See suspend().
  */
 const MIC_IDLE_SUSPEND_MS = 45_000;
+const MIC_HEARTBEAT_TIMEOUT_MS = 2_500;
+const MIC_RECOVERY_COOLDOWN_MS = 5_000;
 
 const bundledPcmCache = new Map<number, string>();
 let hasConnectedThisAppProcess = false;
@@ -258,7 +261,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const audioListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const errorListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const outputLevelListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
+  const audioSessionListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const hasNativeOutputMeterRef = useRef(false);
+  const lastMicInputAtRef = useRef<number | null>(null);
+  const micRecoveryInFlightRef = useRef(false);
+  const lastMicRecoveryAtRef = useRef(0);
 
   // The mic is off for either of two independent reasons: the user muted it, or Eura isn't on
   // screen. So it is always DERIVED from both and never set directly — set it directly and the
@@ -536,6 +543,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           });
         }
         await NativeAudio.startRecording();
+        lastMicInputAtRef.current = Date.now();
         // startRecording opens the mic wide. Re-derive from the user's mute and the on-screen
         // pause so a session never comes up hot against either of them.
         applyMicState();
@@ -632,6 +640,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
       audioListenerRef.current = NativeAudio.addListener(
         "onAudioInput",
         ({ base64EncodedAudio }: AudioEventPayload) => {
+          lastMicInputAtRef.current = Date.now();
           const level = measurePcm16Level(base64EncodedAudio);
           const smoothing = level > userAudioLevel.value ? 0.52 : 0.18;
           userAudioLevel.value += (level - userAudioLevel.value) * smoothing;
@@ -766,16 +775,23 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
   const restoreMicAfterInterruption = useCallback(async (): Promise<boolean> => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    if (micRecoveryInFlightRef.current) return false;
+    micRecoveryInFlightRef.current = true;
+    // Throttle failures too: a broken route must not start a new audio engine every heartbeat.
+    lastMicRecoveryAtRef.current = Date.now();
     try {
       await NativeAudio.restartRecording();
+      lastMicInputAtRef.current = Date.now();
       // restartRecording opens the input path. Reapply both independent policy switches so a
       // system interruption never silently unmutes someone who muted themselves or left Live.
       applyMicState();
-      console.log("[HumeEVI] Microphone restored after system interruption");
+      console.log("[HumeEVI] Microphone recording path rebuilt");
       return true;
     } catch (err) {
       console.error("[HumeEVI] Failed to restore microphone after system interruption:", err);
       return false;
+    } finally {
+      micRecoveryInFlightRef.current = false;
     }
   }, [applyMicState]);
 
@@ -847,6 +863,55 @@ export function useHumeEVI(): UseHumeEVIReturn {
   // Is the mic actually carrying the user's voice right now? Both switches must say yes.
   const isMicLive = isAudioEnabled && !isMicPaused;
 
+  // Hume's iOS SDK does not restore capture after every audio-session interruption or route
+  // change. Listen for those native events and rebuild the input path only when the call is
+  // genuinely live. The heartbeat below remains the backstop for interruptions iOS never reports.
+  useEffect(() => {
+    const subscription = NativeAudio.addListener(
+      "onAudioSessionEvent",
+      (event: AudioSessionEventPayload) => {
+        logVoiceFunnel("native_audio_session", event);
+        if (
+          !isSessionActive ||
+          connectionStatus !== "connected" ||
+          !isMicLive ||
+          (event.kind === "interruption" && event.phase === "began")
+        ) {
+          return;
+        }
+        if (Date.now() - lastMicRecoveryAtRef.current < MIC_RECOVERY_COOLDOWN_MS) return;
+        void restoreMicAfterInterruption();
+      },
+    );
+    audioSessionListenerRef.current = subscription;
+    return () => {
+      subscription.remove();
+      if (audioSessionListenerRef.current === subscription) {
+        audioSessionListenerRef.current = null;
+      }
+    };
+  }, [connectionStatus, isMicLive, isSessionActive, restoreMicAfterInterruption]);
+
+  // A connected WebSocket is not proof that iOS is still capturing. PCM callbacks arrive even
+  // during silence, so their absence is a reliable, privacy-preserving dead-mic signal.
+  useEffect(() => {
+    if (!isSessionActive || connectionStatus !== "connected" || !isMicLive) return;
+    const timer = setInterval(() => {
+      const lastInputAt = lastMicInputAtRef.current;
+      const age = lastInputAt === null ? Number.POSITIVE_INFINITY : Date.now() - lastInputAt;
+      if (
+        age < MIC_HEARTBEAT_TIMEOUT_MS ||
+        micRecoveryInFlightRef.current ||
+        Date.now() - lastMicRecoveryAtRef.current < MIC_RECOVERY_COOLDOWN_MS
+      ) {
+        return;
+      }
+      logVoiceFunnel("microphone_heartbeat_missed", { ageMs: age });
+      void restoreMicAfterInterruption();
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [connectionStatus, isMicLive, isSessionActive, restoreMicAfterInterruption]);
+
   // The meter. It runs only while the user is in a call with the mic off — that is the exact state
   // where an open socket bills for nothing. Any return to a live mic cancels it.
   useEffect(() => {
@@ -910,6 +975,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
       audioListenerRef.current?.remove();
       errorListenerRef.current?.remove();
       outputLevelListenerRef.current?.remove();
+      audioSessionListenerRef.current?.remove();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;

@@ -1,0 +1,19 @@
+--- a/Sources/Hume/Widget/Audio/Nodes/RawAudioPlayer.swift
++++ b/Sources/Hume/Widget/Audio/Nodes/RawAudioPlayer.swift
+@@ -144,10 +144,12 @@
+         if bytesProvided < bytesRequested {
+           Logger.debug("Partial Silence: queue starved mid-callback.")
+-          wasSilenceLastTime = true
+-        } else {
+-          wasSilenceLastTime = false
+         }
+-        isSilence.pointee = (wasSilenceLastTime == true) ? true : false
++
++        // A short final render buffer still contains real speech. Marking the whole
++        // callback silent makes Core Audio free to discard those final samples.
++        // The zero-filled remainder above is silence; the provided prefix is not.
++        wasSilenceLastTime = bytesProvided == 0
++        isSilence.pointee = bytesProvided == 0
+         return noErr
+       }
+     }
