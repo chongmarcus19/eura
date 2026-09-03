@@ -301,6 +301,15 @@ LEAK_GATE_STATS: dict[str, int] = {
     #: J6b — construction claims made about a product whose retrieved row cannot support them.
     #: Counted on every turn; the re-roll is a separate, default-off decision (`_j6b_rerolls`).
     "unsupported_product_claim_seen": 0,
+    #: THE ARM'S OWN COUNTERS, declared rather than created on first write -- and the reason that
+    #: convention exists is this commit. `unsupported_product_claim` was incremented without being
+    #: declared, so the first `+= 1` raised KeyError INSIDE the gate's own try, the generic handler
+    #: logged "LEAK SHIPPED, REGENERATION FAILED: 'unsupported_product_claim'", and the original
+    #: text shipped. Two canaries read as "the constraint does not work" when no regeneration had
+    #: run at all.
+    "unsupported_product_claim": 0,
+    "unsupported_product_claim_still_claiming": 0,
+    "unsupported_product_claim_regenerated_clean": 0,
     # HOW MANY OF THOSE HAD A READ IN HAND. Without this, `false_sensory 0` and
     # `false_affirmation 0` are unreadable: they mean "she said nothing false about the photo"
     # and "there was no photo to be false about" equally well, and the wave cannot tell them
@@ -558,27 +567,33 @@ def _j6b_enabled() -> bool:
 
 
 def _j6b_rerolls() -> bool:
-    """Whether the arm also REGENERATES. Off even when the arm is on, and that is a measured
-    ruling rather than caution.
+    """Whether the arm also REGENERATES. Off even when the arm is on, and the number behind that
+    is n=6 rather than an argument.
 
-    THE CONSTRAINT DOES NOT CLEAR THIS DEFECT AND IT WAS TRIED TWICE LIVE. The first canary
-    regenerated "Slim profile, leather sole, nothing chunky about it" into itself. The constraint
-    was then rewritten to name the exact words to delete, to forbid synonyms, and to give the
-    replacement shape -- and the second canary produced "slim last, leather sole, nothing chunky
-    about it". Two live fires, two failures, and the gate correctly shipped both loudly.
+    THE FIRST RULING WAS MADE ON FALSE EVIDENCE AND IS CORRECTED HERE. Two canaries logged
+    "LEAK SHIPPED, REGENERATION FAILED: 'unsupported_product_claim'" and I read that as the model
+    resisting the constraint. It was a KeyError: the counter was incremented without being
+    declared in LEAK_GATE_STATS, so the first `+= 1` raised inside the gate's own try, the generic
+    handler caught it, and the original text shipped. NO REGENERATION EVER RAN. The pre-PR review
+    found it; the tests are in test_j6b_product_claims.py so it cannot happen silently again.
 
-    WHY NO CONSTRAINT CAN WIN HERE, and this is the finding rather than the workaround. The
-    retrieved row for the boot in both canaries is, in full: title, brand, price, category, an
-    image URL, a product URL, a seller domain. There is no description, no material, no last, no
-    sole. The narrator is not discarding construction data -- retrieval never fetched any. She is
-    being asked for a rationale about a physical object she has a name and a price for, and the
-    honest rewrite of "slim last, leather sole" is a sentence with no reason in it, which is the
-    thing the whole product is for.
+    RE-MEASURED WITH THE ARM ACTUALLY WORKING, three reps of `find_me_pieces`:
 
-    So a regeneration here buys a second Sonnet call on every shop turn, does not clear the
-    defect, and the fix is upstream: enrich the row at retrieval, or accept that she may speak
-    only brand, name, price, colour and why it suits HIM. Until one of those lands, this stays a
-    counter. Set the flag to "reroll" to turn the arm back on for an experiment.
+      gate fires        4        regenerated clean 1        survived regeneration 3
+      shipped unsupported-claim turns   reroll 3/6     flag-off 3/6
+
+    So the constraint DOES clear the defect -- one time in four -- and the shipped rate does not
+    move at this n. That is a weaker claim than "no constraint can win" and it lands in the same
+    place for a better reason: a second Sonnet call on every shop turn buys a one-in-four chance
+    of clearing a defect whose real cause is upstream.
+
+    THE UPSTREAM CAUSE, unchanged and still the point. The retrieved row for the boot in every one
+    of these runs is title, brand, price, category, an image URL, a product URL, a seller domain.
+    No description, no material, no last, no sole. Retrieval never fetched anything that could
+    support a construction claim, so the honest rewrite is a sentence with no reason in it.
+
+    Detection is the half that works -- 37 of 98 archived product turns -- and a counter in
+    production is the deliverable. Set the flag to "reroll" to turn the arm back on.
     """
     return os.getenv(_J6B_FLAG, "").strip().lower() == "reroll"
 
@@ -1961,7 +1976,8 @@ class PersonaClient:
             # J6b — COUNTED ON EVERY TURN, whether or not the arm re-rolls. The detection is the
             # half that works (21 of 72 archived product turns) and the counter is the deliverable;
             # the regeneration is off by measurement, see `_j6b_rerolls`.
-            if _observed_claims := self._product_claim_impl(content):
+            _observed_claims = self._product_claim_impl(content)
+            if _observed_claims:
                 LEAK_GATE_STATS["unsupported_product_claim_seen"] += len(_observed_claims)
                 logger.warning(
                     "[CLAIM_GATE] %s asserted about %r with only a title and a price",
@@ -2172,7 +2188,7 @@ class PersonaClient:
                     _basket[0].get("total"),
                     content[:160],
                 )
-            elif (_claims := self._product_claim_impl(content)) and _j6b_rerolls():
+            elif _observed_claims and _j6b_rerolls():
                 # J6b -- SHE DESCRIBED A PRODUCT'S CONSTRUCTION FROM ITS TITLE. Ordered directly
                 # below the basket arm because it is the same family: a commerce assertion with no
                 # source behind it. Below the truth arms for the reason C1 and C2 are -- this turn
@@ -2186,12 +2202,12 @@ class PersonaClient:
                 # profile, no lug" about a boot that is a moc-toe wedge.
                 LEAK_GATE_STATS["unsupported_product_claim"] += 1
                 product_claim_arm = True
-                constraint = _product_claim_constraint(_claims)
+                constraint = _product_claim_constraint(_observed_claims)
                 logger.warning(
                     "[LEAK_GATE] task=%s regenerating — %s claimed about %r with only a title | %r",
                     self.task,
-                    sorted({str(c.get("term")) for c in _claims})[:3],
-                    str(_claims[0].get("product"))[:60],
+                    sorted({str(c.get("term")) for c in _observed_claims})[:3],
+                    str(_observed_claims[0].get("product"))[:60],
                     content[:160],
                 )
             elif _c2_question := self._buy_verdict_gap_impl(content):
@@ -2454,6 +2470,19 @@ class PersonaClient:
                     LEAK_GATE_STATS["false_ownership_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] false ownership regenerated clean")
                 self._note_cross_arm_untruth(fresh, "false_ownership")
+                return fresh
+            if product_claim_arm:
+                # J6b's SURVIVAL CHECK. Its absence is half of why this arm was unreadable: the
+                # flag was set and never read, so even with the counter key declared the re-roll's
+                # outcome went unmeasured. Every other arm in this chain has one, and the round's
+                # own rule is that a gate whose survival check shares the numerator's blind spot
+                # reports every escape as a success.
+                if self._product_claim_impl(fresh):
+                    LEAK_GATE_STATS["unsupported_product_claim_still_claiming"] += 1
+                    logger.error("[LEAK_GATE] CONSTRUCTION CLAIM SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["unsupported_product_claim_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] unsupported product claim regenerated clean")
                 return fresh
             if budget_arm:
                 if _sentence_count is not None and _sentence_count(fresh) > budget_arm:

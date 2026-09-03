@@ -29,7 +29,7 @@ made of.
 | **J6c** `history_said` empty on every live turn | **fixed** | — |
 | **J5** repeated send-off rotation | shipped | `EURA_J5_CLOSURE_ROTATION` (off) |
 | **J6a** C3 validated at width | validated | `EURA_C3_SILHOUETTE_FILTER` (off) |
-| **J6b** unsupported product claims | counter shipped, re-roll ruled off | `EURA_J6_CLAIM_ABSTENTION` (off) |
+| **J6b** unsupported product claims | counter shipped; re-roll measured at 1-clean-in-4, left off | `EURA_J6_CLAIM_ABSTENTION` (off) |
 | **J7** fork-race counter | shipped, no behaviour changed | — |
 | **J1, J2** the observation scaffold and exemplars | **do not proceed** — §3 | — |
 | **J3, J4** | downstream of J1; not started | — |
@@ -95,12 +95,26 @@ not source 3. Right number, unchecked reason.
 
 ## 5. Two rulings I made, both against my own first design
 
-**J6b's constraint cannot win, so the arm counts and does not re-roll.** Two live canaries, two
-regenerations, both returning the identical claim. The retrieved row is title, brand, price,
-category and two URLs — no description, no material, no sole. Retrieval never fetched anything
-that could support the claim, so the honest rewrite is a sentence with no reason in it. A
-regeneration buys a second Sonnet call on every shop turn and clears nothing. The detection works
-(21 of 72 archived product turns) and ships as a counter.
+**J6b's re-roll is off, and the first version of this ruling was wrong.** I originally recorded
+that two live canaries regenerated into the identical claim and concluded no constraint could
+win. That was a **KeyError**: `unsupported_product_claim` was incremented without being declared
+in `LEAK_GATE_STATS`, so the first `+= 1` raised inside the gate's own try, the generic handler
+logged *"REGENERATION FAILED: 'unsupported_product_claim'"*, and the original text shipped. **No
+regeneration ever ran.** The pre-PR review caught it, and the arm had no post-retry survival
+check either — it set a flag nothing read.
+
+Re-measured with the arm working, three reps of `find_me_pieces`: the gate fires **4** times,
+**regenerates clean 1**, survives 3, and the shipped rate is **3/6 on the re-roll arm and 3/6
+flag-off** — unchanged. The constraint clears the defect one time in four, and buys a second
+Sonnet call on every shop turn to do it. **The ruling stands; its reason is now measured rather
+than assumed.**
+
+**The upstream cause is unchanged and is still the point.** The retrieved row is title, brand,
+price, category and two URLs — no description, no material, no sole. Retrieval never fetched
+anything that could support a construction claim. Detection is the half that works — **37 of 98**
+archived product turns, after the review also closed a false negative where a bare possessive
+("that's *your slim* work boot") exempted a real claim — and it ships as a counter.
+
 
 **J7 ships a counter and no fix.** The harness prewarms; production races; a 629-run archive
 contains no instance. There is no before number, so a behaviour change could not be shown to have

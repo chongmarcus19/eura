@@ -9,6 +9,8 @@ against, and a behaviour change shipped now could not be shown to have worked.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from controller.handlers import rating_handlers as rh
@@ -37,7 +39,7 @@ class TestTheCounter:
         the accessory register for three rounds."""
         before = dict(rh.FORK_RACE_STATS)
         rh.note_fork_race("nto_ready")
-        assert rh.FORK_RACE_STATS == before
+        assert before == rh.FORK_RACE_STATS
 
     def test_it_never_raises(self):
         for bad in (None, 123, object(), ""):
@@ -54,14 +56,14 @@ class TestItIsWiredWhereTheDefectHappens:
 
     def test_fork_ready_moves_the_counter(self):
         src = rh.__file__ or ""
-        text = open(src).read()
+        text = Path(src).read_text()
         assert 'note_fork_race("evaluated")' in text
         assert 'note_fork_race("ready" if ready else reason)' in text
 
     def test_fork_off_is_not_counted(self):
         """`fork_off` is the steady state when the fork is off, not an event -- the same reason
         `_fork_ready` does not log it. Counting it would put the denominator on every turn."""
-        text = open(rh.__file__).read()
+        text = Path(rh.__file__).read_text()
         i = text.index("def _fork_ready(")
         body = text[i : i + 2200]
         assert 'if reason != "fork_off":' in body
@@ -69,14 +71,14 @@ class TestItIsWiredWhereTheDefectHappens:
     def test_the_clarification_hijack_is_counted_at_its_site(self):
         from controller import mira_controller
 
-        text = open(mira_controller.__file__).read()
+        text = Path(mira_controller.__file__).read_text()
         assert 'note_fork_race("clarification_hijack")' in text
         assert "clarification_response severed" in text
 
     def test_the_unvoiced_read_skip_is_counted_at_its_site(self):
         from controller.handlers import chat_handlers
 
-        text = open(chat_handlers.__file__).read()
+        text = Path(chat_handlers.__file__).read_text()
         assert 'note_fork_race("read_never_voiced_skip")' in text
         assert "read_was_never_voiced_for_this_frame" in text
 
@@ -86,7 +88,7 @@ class TestNoBehaviourChanged:
     is a before number to compare them to."""
 
     def test_the_terminal_not_ready_branch_is_still_terminal(self):
-        text = open(rh.__file__).read()
+        text = Path(rh.__file__).read_text()
         i = text.index("def _has_fresh_fork_read(")
         body = text[i : i + 3000]
         assert "not_ready" in body
@@ -100,7 +102,7 @@ class TestNoBehaviourChanged:
         would fail on my own explanation of the defect."""
         from controller import mira_controller
 
-        text = open(mira_controller.__file__).read()
+        text = Path(mira_controller.__file__).read_text()
         i = text.index("clarification_response severed")
         region = text[i : i + 1200]
         code = "\n".join(ln for ln in region.splitlines() if not ln.strip().startswith("#"))

@@ -94,9 +94,14 @@ _CLAUSE_RE = re.compile(r"[.!?;]|\s+(?:but|and|though|while)\s+|,\s+")
 #: construction word and a product name in the same clause, and the word describes HIS LANE. Four
 #: archived instances, all the same shape. A claim bound to his taste, his wardrobe or his
 #: direction is not an assertion about the row that came back from retrieval.
+#: A BARE POSSESSIVE IS NOT AN EXEMPTION, AND THE LIVE CANARY IS WHY. The first cut matched a
+#: bare `your`, which exempted "That's YOUR SLIM work boot without the platform" -- a construction
+#: claim with a possessive in front of it, not a claim about his lane. The guard exists for "it
+#: fits the RELAXED DIRECTION you're going" (four archived instances) and every one of those
+#: carries a lane word or a second-person verb. Requiring one keeps the guard and closes the hole.
 _ABOUT_HIM_RE = re.compile(
-    r"\b(?:your|you'?re|you\s+(?:wear|like|go|own|have)|his)\b"
-    r"|\b(?:direction|lane|palette|rotation|aesthetic|taste|wardrobe|closet|vibe|style)\b",
+    r"\b(?:direction|lane|palette|rotation|aesthetic|taste|wardrobe|closet|vibe|style)\b"
+    r"|\b(?:you'?re|you)\s+(?:going|wear|wearing|like|reach|own|have|do)\b",
     re.I,
 )
 

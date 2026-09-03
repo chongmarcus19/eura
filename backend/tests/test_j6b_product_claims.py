@@ -9,6 +9,8 @@ with 11 passing cases, and nothing called it for a whole round.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 import services.llm.persona_client as pc
@@ -47,11 +49,21 @@ class TestThePredicate:
         Talking about what a kind of piece is like names no row and must not fire."""
         assert unsupported_claims("A chore coat is generally structured and holds its shape.", [DIPLOMAT]) == []
 
+    def test_a_bare_possessive_is_not_an_exemption(self):
+        """FOUND BY THE LIVE CANARY after the KeyError was fixed. The first guard matched a bare
+        `your`, so "That's YOUR SLIM work boot" -- a construction claim with a possessive in front
+        of it -- scored clean. The guard now needs a lane word or a second-person verb, which
+        every one of the four archived false positives carries."""
+        prods = [{"brand": "Thursday Boot Co", "title": "Major | Black"}]
+        hits = unsupported_claims("Thursday's Major. That's your slim work boot.", prods)
+        assert [h["term"] for h in hits] == ["slim"], hits
+
     def test_a_claim_about_HIM_is_not_a_claim_about_the_row(self):
         """Found by hand-checking the archive rather than anticipated: four instances of
         "it fits the RELAXED direction you're going" about a named hoodie."""
         prods = [{"brand": "Motif", "title": "MOTIF PRINT HOODIE"}]
         assert unsupported_claims("The Motif hoodie fits the relaxed direction you're going.", prods) == []
+        assert unsupported_claims("The Motif hoodie suits the loose stuff you wear.", prods) == []
 
     def test_the_referent_carries_across_clauses(self):
         """THE FIRST DRAFT FAILED ITS OWN MOTIVATING CASE for this. Requiring the name and the
@@ -142,10 +154,76 @@ class TestTheRerollIsOffByMeasurement:
         MEASURED-AND-ZERO rather than as a key that happens to be absent."""
         assert "unsupported_product_claim_seen" in pc.LEAK_GATE_STATS
 
-    def test_the_docstring_carries_the_reason_the_constraint_cannot_win(self):
-        """The retrieved row is title, brand, price, category and two URLs. No description, no
-        material, no sole. If someone later deletes this reasoning and turns the re-roll on, the
-        second Sonnet call is paid on every shop turn for nothing."""
+    def test_the_docstring_carries_the_measurement_and_the_correction(self):
+        """Two things must survive here. The UPSTREAM CAUSE -- the retrieved row is title, brand,
+        price, category and two URLs, so nothing could support a construction claim. And the
+        CORRECTION -- the first ruling was made on a KeyError that stopped the regeneration from
+        running at all, and the re-measured number is 1 clean in 4 fires with the shipped rate
+        unchanged at 3/6. A later reader who deletes either will re-run this experiment."""
         doc = pc._j6b_rerolls.__doc__ or ""
-        assert "retrieval never fetched any" in doc
-        assert "Two live fires, two failures" in doc
+        assert "Retrieval never fetched anything" in doc
+        assert "NO REGENERATION EVER RAN" in doc
+        assert "3/6" in doc
+
+
+class TestTheCountersAreDeclared:
+    """THE TEST THAT WOULD HAVE CAUGHT IT, and it is written because it did not exist.
+
+    `unsupported_product_claim` was incremented without being declared. The first `+= 1` raised
+    KeyError INSIDE `_reroll_if_leaked`'s own try, the generic handler logged
+    "LEAK SHIPPED, REGENERATION FAILED: 'unsupported_product_claim'", and the original text
+    shipped. Two live canaries were then read as "the constraint does not clear the defect" when
+    NO REGENERATION HAD RUN AT ALL.
+
+    My reroll tests passed throughout because they asserted on `_j6b_rerolls()` and never drove
+    the branch -- the same shape as every C1/C2/G2 test hand-stamping the observation, which is
+    the failure this suite already exists to record.
+    """
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "unsupported_product_claim",
+            "unsupported_product_claim_seen",
+            "unsupported_product_claim_still_claiming",
+            "unsupported_product_claim_regenerated_clean",
+        ],
+    )
+    def test_every_counter_this_arm_writes_is_declared(self, key):
+        assert key in pc.LEAK_GATE_STATS, (
+            f"{key} is written but not declared -- the += raises KeyError inside the gate's try "
+            "and the whole re-roll silently no-ops"
+        )
+
+    def test_no_arm_writes_a_key_it_did_not_declare(self):
+        """Generalised, because this is the second instrument in the codebase to go dark this
+        way. Every LEAK_GATE_STATS[...] += in the module must name a declared key."""
+        import re
+
+        src = Path(pc.__file__).read_text()
+        written = set(re.findall(r'LEAK_GATE_STATS\[\s*"([a-z0-9_]+)"\s*\]\s*\+=', src))
+        undeclared = sorted(written - set(pc.LEAK_GATE_STATS))
+        assert not undeclared, f"written but never declared: {undeclared}"
+
+
+class TestTheArmSurvivesItsOwnRegeneration:
+    """The flag was set and never read. Every other arm in the chain has a post-retry survival
+    check, and the round's own rule is that a gate whose survival check shares the numerator's
+    blind spot reports every escape as a success."""
+
+    def test_the_survival_check_exists_and_reads_the_flag(self):
+        src = Path(pc.__file__).read_text()
+        assert "if product_claim_arm:" in src, "the arm sets a flag nothing reads"
+        i = src.index("if product_claim_arm:")
+        body = src[i : i + 900]
+        assert "unsupported_product_claim_still_claiming" in body
+        assert "unsupported_product_claim_regenerated_clean" in body
+
+    def test_the_predicate_is_evaluated_once_per_turn(self):
+        """It was called twice -- once for the counter, once in the elif -- on every turn."""
+        src = Path(pc.__file__).read_text()
+        i = src.index('LEAK_GATE_STATS["checked"] += 1')
+        chain = src[i : src.index("_leaks = _leaks_in(content)", i) + 4000]
+        assert chain.count("self._product_claim_impl(content)") == 1, (
+            "the predicate runs more than once on the same content in the arm chain"
+        )
