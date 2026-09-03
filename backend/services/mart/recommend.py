@@ -493,6 +493,50 @@ def _steerable_cells() -> set[str]:
 
 
 # --- Fix D (board #25): drop products that hit a user's stated dislikes ----------
+def _cfg_c3() -> Any:
+    """Read the C3 flag at CALL TIME, not at import.
+
+    Every other flag in this module is read through the module-level `_cfg` import, and that is
+    fine for flags whose default is `on`. This one defaults OFF and a test has to be able to
+    flip it, which an import-time binding does not allow.
+    """
+    import utils.config as _c
+
+    return _c
+
+
+def _drop_contradicting_silhouettes(products: list[Any], query: str) -> list[Any]:
+    """C3 — drop products whose own TITLE argues against the silhouette he asked for.
+
+    A NAMED FUNCTION rather than three lines inline, so a test can call the thing production
+    calls. An inline filter is testable only by a test that re-implements it, and a test that
+    re-implements the code it is checking is the green-predicate-over-an-unreachable-branch
+    shape this round has now paid for three times.
+
+    GUARDED SO IT NEVER EMPTIES, the same convention `_drop_age` carries: an empty result is a
+    dead end and a slightly-wrong pick is a conversation. If every product contradicts him, the
+    honest move is to show them and let her say so.
+
+    Inert with the flag off, and inert on an utterance with no silhouette language -- which is
+    most of them, so retrieval is unchanged unless he actually asked for a shape.
+    """
+    if not _cfg_c3().EURA_C3_SILHOUETTE_FILTER:
+        return products
+    try:
+        from services.mart.garment_vocab import contradicts_silhouette
+
+        kept = [p for p in products if not contradicts_silhouette(getattr(p, "title", "") or "", query)]
+        if not kept:
+            if products:
+                logger.info("[C3] silhouette_drop would empty the result — kept all %d", len(products))
+            return products
+        if len(kept) < len(products):
+            logger.info("[C3] silhouette_drop kept=%d of %d query=%r", len(kept), len(products), query)
+        return kept
+    except Exception:  # noqa: BLE001 -- a filter must never cost the search
+        return products
+
+
 def _matches_dislike(title: str, dislikes: list[str]) -> bool:
     """True if any disliked attribute/item appears as a whole token-run in the title.
     Normalizes _/-/space like the taste extractor (anchor.py); whole-token matching
@@ -1464,6 +1508,15 @@ async def recommend_products(
     # off-graph brands. All BEFORE the top_n slice so we slice the cleaned, ranked list.
     if dislikes:
         products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
+    # C3 (board #171/#172): drop products whose own TITLE argues against the silhouette he asked
+    # for. `find_me_pieces` reproduced 3 of 3 with "slim profile, leather sole, NOTHING CHUNKY
+    # about it", and two runs failed the output gate on `contradicted_rationale` for exactly it.
+    # The predicate was built, tested and never wired; this is the wire.
+    #
+    # GUARDED SO IT NEVER EMPTIES, the same convention `_drop_age` carries: an empty result is a
+    # dead end and a slightly-wrong pick is a conversation. If every product contradicts him, the
+    # honest move is to show them and let her say so, which is what the rationale gate is for.
+    products = _drop_contradicting_silhouettes(products, query)
     if budget_max:
         products = [p for p in products if _within_budget(p, budget_max)]
     # Problem 8 R2, FIX 1: age/kids hard-drop (the only NEW set-size step). Gender is already
