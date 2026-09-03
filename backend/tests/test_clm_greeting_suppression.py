@@ -47,7 +47,7 @@ def _spoken(raw: str) -> str:
 @pytest.fixture(autouse=True)
 def stub_identity(monkeypatch):
     # The two-value form is what `generate_live_response` calls — see test_clm_hardening.
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: ("user-under-test", "token"))
+    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid, voice_ticket=None: ("user-under-test", "token"))
 
 
 @pytest.mark.asyncio
@@ -90,11 +90,10 @@ async def test_without_the_hint_the_greeting_is_also_silent():
 
 @pytest.mark.asyncio
 async def test_first_session_opener_marker_voices_exact_copy_without_controller(monkeypatch):
-    monkeypatch.setattr(
-        hume,
-        "_get_or_create_controller",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("opener must bypass controller")),
-    )
+    async def _no_controller(*a, **k):
+        raise AssertionError("opener must bypass controller")
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _no_controller)
 
     raw = await _drain(
         hume.generate_live_response(
@@ -119,11 +118,11 @@ async def test_greeting_prefix_does_not_swallow_real_user_speech(monkeypatch, co
     """A prepended chat-start instruction must not erase later device speech."""
     monkeypatch.setattr(hume, "_controllers", {})
     built = []
-    monkeypatch.setattr(
-        hume,
-        "_get_or_create_controller",
-        lambda *a, **k: built.append(a) or (_ for _ in ()).throw(RuntimeError("controller reached")),
-    )
+    async def _explode_on_acquire(*a, **k):
+        built.append(a)
+        raise RuntimeError("controller reached")
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _explode_on_acquire)
 
     with pytest.raises(RuntimeError, match="controller reached"):
         await _drain(hume.generate_live_response([{"role": "user", "content": content}], "sess-device"))
@@ -138,12 +137,13 @@ async def test_suppression_is_scoped_to_the_greeting_turn(monkeypatch):
     45 seconds setting up."""
     monkeypatch.setattr(hume, "_controllers", {})
     built = []
-    assert hasattr(hume, "_get_or_create_controller")
-    monkeypatch.setattr(
-        hume,
-        "_get_or_create_controller",
-        lambda *a, **k: built.append(a) or (_ for _ in ()).throw(RuntimeError("stop here")),
-    )
+    assert hasattr(hume, "_acquire_live_controller")
+
+    async def _explode_on_acquire(*a, **k):
+        built.append(a)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _explode_on_acquire)
 
     with pytest.raises(RuntimeError):
         await _drain(
@@ -230,10 +230,10 @@ async def test_only_the_user_half_reaches_the_controller(monkeypatch):
     class _Boom(RuntimeError):
         pass
 
-    def _explode(*a, **k):
+    async def _explode(*a, **k):
         raise _Boom("controller reached")
 
-    monkeypatch.setattr(hume, "_get_or_create_controller", _explode)
+    monkeypatch.setattr(hume, "_acquire_live_controller", _explode)
     monkeypatch.setattr(
         hume.turn_record,
         "note",

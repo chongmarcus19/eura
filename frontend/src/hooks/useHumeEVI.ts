@@ -23,6 +23,7 @@ import NativeAudio, {
 import { readCachedLocation } from "./useEuraLocation";
 import {
   getHumeAccessToken,
+  getVoiceTicket,
   invalidateHumeAccessToken,
   logVoiceFunnel,
   markVoiceSessionUsed,
@@ -674,6 +675,10 @@ export function useHumeEVI(): UseHumeEVIReturn {
       const loc = await readCachedLocation();
       if (loc) {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
+      }
+      const voiceTicket = getVoiceTicket();
+      if (voiceTicket) {
+        wsUrl += `&voice_ticket=${encodeURIComponent(voiceTicket)}`;
       }
       // Same channel as lat/lon: Hume forwards socket query params to the CLM.
       // BEATS_PENDING covers legacy/in-progress onboarding. FIRST_SESSION_PENDING

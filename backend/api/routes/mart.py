@@ -1039,6 +1039,17 @@ async def image_proxy(
                 url,
                 timeout=8,
                 stream=True,
+                # DO NOT FOLLOW REDIRECTS. `_is_safe_url` above vets the host the CALLER named —
+                # it resolves DNS and rejects private, loopback, link-local and reserved space.
+                # `requests` defaults to allow_redirects=True, and the redirect target was never
+                # re-vetted: a caller pointed us at their own public host, it answered
+                # `302 Location: http://169.254.169.254/...` (or any address inside Railway's
+                # network), and we fetched it and handed back the body. Audit finding F4,
+                # docs/security/AUDIT_auth_and_tenancy.md.
+                #
+                # A 3xx now falls into the `!= 200` branch below and reads as upstream_error,
+                # which is correct: a product thumbnail that needs a redirect is not one we serve.
+                allow_redirects=False,
                 headers={
                     "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
                 },
