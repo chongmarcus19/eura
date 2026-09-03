@@ -250,6 +250,26 @@ class TestArmB:
             frame_this_turn=False,
         )
 
+    def test_asking_which_channel_we_are_on_is_not_a_claim(self):
+        """CANARY 3: "...or are we working mostly from what's ON CAMERA?" Arm A got this guard
+        on its first pass over the archive — asking whether he owns a blazer is her handling the
+        boundary of her own knowledge correctly — and Arm B never got it, because the archive
+        has one streetwear run and she asks this on floor turns."""
+        assert (
+            invented_provenance(
+                "Dark trousers or a dark blazer, or are we working mostly from what's on camera?",
+                frame_this_turn=False,
+            )
+            == []
+        )
+
+    def test_a_claim_followed_by_a_question_still_counts(self):
+        """Scoped to the SENTENCE, not the turn: the question does not launder the claim before
+        it."""
+        assert invented_provenance(
+            "I can see the collar is open. Want to send another?", frame_this_turn=False
+        )
+
     def test_a_real_frame_licenses_the_claim(self):
         assert (
             invented_provenance(

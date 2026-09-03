@@ -542,6 +542,19 @@ _NON_VISUAL_SOURCE_RE = re.compile(
 #: says, or it is qualifying something else.
 _SOURCE_WINDOW = 28
 
+#: SHE IS ASKING WHICH CHANNEL WE ARE ON, WHICH IS NOT A CLAIM ABOUT IT. Canary 3:
+#:
+#:   "...or are we working mostly from what's ON CAMERA?"
+#:
+#: Arm A got this guard on its first pass over the archive -- asking whether he owns a blazer is
+#: her handling the boundary of her own knowledge correctly -- and Arm B never got it, because
+#: the archive has one streetwear run and she asks this on floor turns. Third canary, third false
+#: positive in an arm I built this round, and all three needed a live run to find.
+#:
+#: Scoped to the SENTENCE the phrase sits in, not the turn: "I can see the collar is open. Want
+#: to send another?" is a claim followed by a question and the claim still counts.
+_QUESTION_SENTENCE_RE = re.compile(r"[^.!?]*\?")
+
 
 def invented_provenance(
     spoken: str,
@@ -561,9 +574,14 @@ def invented_provenance(
         if frame_this_turn or frame_this_session:
             return []
         text = spoken or ""
+        # Sentence spans that end in a question mark, so a phrase inside one can be skipped
+        # without discarding the rest of the turn.
+        questions = [(m.start(), m.end()) for m in _QUESTION_SENTENCE_RE.finditer(text)]
         out = []
         for m in _PROVENANCE_RE.finditer(text):
             if _NON_VISUAL_SOURCE_RE.match(text[m.end() : m.end() + _SOURCE_WINDOW]):
+                continue
+            if any(a <= m.start() < b for a, b in questions):
                 continue
             out.append(
                 {
