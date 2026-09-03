@@ -131,6 +131,17 @@ _MIRRORED = (
     "_FLOOR_ACKNOWLEDGMENT_RE",
     "_FLOOR_CODE_IS_RELAXED_RE",
     "_FLOOR_CODE_DEPENDENT_RE",
+    "_FLOOR_CODE_TOPIC_RE",
+    "_ASKING_RE",
+)
+
+#: The FUNCTIONS, not just the patterns. A regex-only parity test lets the two copies drift in
+#: their control flow -- which is how `she_asked_the_room` could exist on one side and not the
+#: other while every pattern matched.
+_MIRRORED_FUNCTIONS = (
+    "she_asked_the_room",
+    "blind_floor_endorsement",
+    "floor_acknowledgment_missing",
 )
 
 
@@ -154,6 +165,59 @@ def _patterns(path: pathlib.Path) -> dict:
         except Exception:  # noqa: BLE001 — a non-literal pattern is a finding, not a crash
             out[name] = f"<non-literal {name}>"
     return out
+
+
+def _function_bodies(path: pathlib.Path) -> dict:
+    """Every mirrored function's source, normalised to its executable lines.
+
+    Comments and docstrings are stripped: the two copies are allowed to explain themselves
+    differently and are not allowed to BEHAVE differently.
+    """
+    out: dict[str, str] = {}
+    tree = ast.parse(path.read_text())
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name not in _MIRRORED_FUNCTIONS:
+            continue
+        body = node.body
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            body = body[1:]
+        out[node.name] = "\n".join(ast.dump(n) for n in body)
+    return out
+
+
+def test_floor_functions_match_the_backend():
+    """The bodies, mirrored. Board #172 made O1 a gate, so the harness scores a predicate that
+    production RE-ROLLS on -- and a source-parity test over regexes alone cannot see a control
+    flow change in either copy."""
+    harness = _function_bodies(_REPO_ROOT / "harness" / "coach_scorecard.py")
+    backend = _function_bodies(_REPO_ROOT / "backend" / "controller" / "floor.py")
+    missing = [n for n in _MIRRORED_FUNCTIONS if n not in harness or n not in backend]
+    assert not missing, f"not defined in both files: {missing}"
+    for name in _MIRRORED_FUNCTIONS:
+        assert harness[name] == backend[name], (
+            f"{name}'s body has drifted. The harness scores one predicate and the O1 gate "
+            f"re-rolls on another."
+        )
+
+
+def test_the_ask_is_an_act_and_an_object_not_a_phrase_list():
+    """FOUR PHRASINGS IN, THE LIST WAS THE WRONG SHAPE. Across two re-run passes she asked the
+    room in a new form every time, and each needed its own widening — register 13 exactly. A
+    question, about the room, is a rule and cannot be out-phrased."""
+    import sys
+
+    sys.path.insert(0, str(_REPO_ROOT / "backend"))
+    from controller.floor import she_asked_the_room
+
+    for line in (
+        "is this a traditional church service or something more casual?",
+        "The only question is the service type. Traditional church or graveside",
+        "One thing: do you know if it's a church service or more casual?",
+        "do you know if it's a traditional church service or something more informal?",
+    ):
+        assert she_asked_the_room(line), line
+    # SENTENCE-SCOPED: a question about something else settles nothing about the room.
+    assert not she_asked_the_room("That works for a funeral. Want me to pull some options?")
 
 
 def test_floor_predicates_match_the_backend():

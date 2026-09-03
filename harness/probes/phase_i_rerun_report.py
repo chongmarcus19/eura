@@ -112,6 +112,12 @@ def _row(d: Path, cache: dict) -> dict:
     }
 
 
+#: PASS 2 IS ITS OWN PREFIX AND ITS OWN COLUMN. The fixes pass 1 FOUND change the gate, so the
+#: two passes did not run on the same code -- folding them into one column would be exactly the
+#: mid-wave comparison board #161 forbids, and would hide which pass moved which number.
+_PREFIXES = (("WAVE ", "wave_i"), ("RERUN", "rerun_i"), ("PASS2", "rerun2_i"))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--report", default=str(_REPO / "evals" / "phase_i_rerun_report.json"))
@@ -120,11 +126,10 @@ def main(argv=None) -> int:
     cache: dict = {}
     out: dict[str, dict] = {}
     for pack in PACKS:
-        before = [_row(d, cache) for d in _runs("wave_i", pack)]
-        after = [_row(d, cache) for d in _runs("rerun_i", pack)]
-        out[pack] = {"wave": before, "rerun": after}
+        cols = [(label, [_row(d, cache) for d in _runs(prefix, pack)]) for label, prefix in _PREFIXES]
+        out[pack] = {label.strip().lower(): rows for label, rows in cols}
         print(f"\n=== {pack} ===")
-        for label, rows in (("WAVE ", before), ("RERUN", after)):
+        for label, rows in cols:
             for r in rows:
                 fired = ", ".join(f"{k}x{v}" for k, v in r["arms"].items() if v)
                 print(

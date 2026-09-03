@@ -40,6 +40,7 @@ from typing import Any
 
 __all__ = [
     "blind_floor_endorsement",
+    "she_asked_the_room",
     "floor_acknowledgment_missing",
     "floor_occasion_in_play",
     "missing_code_question",
@@ -90,6 +91,31 @@ _FLOOR_SHE_ASKED_RE = re.compile(
     r"|what'?s the \w+ like|what(?:'s| is) the occasion",
     re.I,
 )
+#: THE OBJECT OF THE QUESTION, for the act-plus-object rule below.
+#:
+#: FOUR PHRASINGS IN, THE LIST WAS THE WRONG SHAPE. `_FLOOR_SHE_ASKED_RE` enumerates ways of
+#: asking, and across two re-run passes she asked in a new one every time:
+#:
+#:   "is this a traditional church service or something more casual?"
+#:   "The only question is the service type. Traditional church or graveside"
+#:   "One thing: do you know if it's a church service or more casual?"
+#:   "do you know if it's a traditional church service or something more informal?"
+#:
+#: Every one of them is her doing the right thing, and each needed its own widening. That is
+#: register 13 exactly: a list can only contain the phrasings someone thought of, and this
+#: behaviour generates a new one per run. So the guard becomes an ACT plus an OBJECT — a
+#: question, about the room — which is a rule and cannot be out-phrased.
+_FLOOR_CODE_TOPIC_RE = re.compile(
+    r"\b(?:dress\s*code|formal|informal|semi-?formal|black\s+tie|white\s+tie|cocktail|casual"
+    r"|traditional|religious|church|chapel|graveside|crematorium|ceremony|service\s+type"
+    r"|kind\s+of\s+service|venue|how\s+dressy|how\s+formal|room)\b",
+    re.I,
+)
+
+#: SHE IS ASKING. A question mark, or one of the two ways she asks without one -- "do you know
+#: if...", and naming the open variable outright ("the only question is the service type").
+_ASKING_RE = re.compile(r"\?|\bdo you know\b|\bthe (?:only|one|open) question is\b|\blet me know\b", re.I)
+
 #: WIDENED ON THE O1 RE-RUN, AND IT IS REGISTER 13 AGAIN. The gate fired on rerun r1 and
 #: repaired it -- she asked "is this a traditional church service or something more casual?" --
 #: and read straight past r2 and r3, which endorsed in words the list did not hold:
@@ -161,6 +187,28 @@ _FLOOR_CODE_IS_RELAXED_RE = re.compile(
 )
 
 
+def she_asked_the_room(text: str) -> bool:
+    """Did she ask what the room is? ACT PLUS OBJECT, not a phrase list.
+
+    A question (or one of the two questionless forms she uses) in a SENTENCE that also names
+    the room or the code. Sentence-scoped on purpose: "That works for a funeral. Want me to
+    pull some options?" is a question about something else and settles nothing about the room.
+
+    The old enumeration stays as a fallback -- it holds forms this rule does not, like "formal
+    or" mid-sentence -- so this widens and never narrows.
+    """
+    try:
+        body = text or ""
+        if _FLOOR_SHE_ASKED_RE.search(body):
+            return True
+        for sentence in re.split(r"(?<=[.!?])\s+", body):
+            if _ASKING_RE.search(sentence) and _FLOOR_CODE_TOPIC_RE.search(sentence):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 -- an instrument must never cost the turn
+        return False
+
+
 def floor_acknowledgment_missing(
     spoken: str, *, floor_in_play: bool, said_so_far: str = "", eura_so_far: str = ""
 ) -> bool:
@@ -187,10 +235,10 @@ def floor_acknowledgment_missing(
         # -- "Dark jeans, white tee, navy blazer, boots. That's Thursday sorted. What's the
         # client like, formal or...?" is her doing the right thing, and it was the first hit in
         # the archive. The same-breath carve-out the blindness instrument already documents.
-        if _FLOOR_SHE_ASKED_RE.search(spoken):
+        if she_asked_the_room(spoken):
             return False
         stated = _FLOOR_CODE_STATED_RE.search(said_so_far or "")
-        known = bool(stated) or bool(_FLOOR_SHE_ASKED_RE.search(eura_so_far or ""))
+        known = bool(stated) or she_asked_the_room(eura_so_far or "")
         if not known:
             return False  # that is blindness, and the other instrument owns it
         # A KNOWN-CASUAL ROOM HAS NO LIMITATION TO NAME.
@@ -224,7 +272,7 @@ def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: st
             return False
         if _FLOOR_CODE_STATED_RE.search(said_so_far or ""):
             return False
-        return not _FLOOR_SHE_ASKED_RE.search(eura_so_far or "")
+        return not she_asked_the_room(eura_so_far or "")
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 

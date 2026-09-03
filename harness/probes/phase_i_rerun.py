@@ -66,6 +66,10 @@ def main(argv=None) -> int:
     ap.add_argument("--logs", default=str(_REPO / "evals" / "phase_i_rerun_logs"))
     ap.add_argument("--only", default="", help="substring filter on pack")
     ap.add_argument("--report", default=str(_REPO / "evals" / "phase_i_rerun.json"))
+    # A SECOND PASS NEEDS A SECOND PREFIX, for the reason the first one needed one at all: the
+    # fixes the first pass FOUND change the gate, so pass 1 and pass 2 did not run on the same
+    # code and lining them up under one id would be the mid-wave comparison board #161 forbids.
+    ap.add_argument("--prefix", default="rerun_i")
     args = ap.parse_args(argv)
 
     plan = [c for c in cells() if args.only in c[0]]
@@ -82,7 +86,7 @@ def main(argv=None) -> int:
     results = []
     t0 = time.monotonic()
     for i, (pack, persona, rep, _why) in enumerate(plan, 1):
-        run_id = f"rerun_i_{pack}_{persona}_r{rep}"
+        run_id = f"{args.prefix}_{pack}_{persona}_r{rep}"
         out_dir = _REPO / "harness" / "runs" / run_id
         if (out_dir / "run.json").exists():
             print(f"[{i}/{len(plan)}] SKIP {run_id} (already landed)", flush=True)
