@@ -47,7 +47,7 @@ def _spoken(raw: str) -> str:
 @pytest.fixture(autouse=True)
 def stub_identity(monkeypatch):
     # The two-value form is what `generate_live_response` calls — see test_clm_hardening.
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: ("user-under-test", "token"))
+    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid, voice_ticket=None: ("user-under-test", "token"))
 
 
 @pytest.mark.asyncio
