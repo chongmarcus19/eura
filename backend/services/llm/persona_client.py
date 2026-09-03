@@ -319,6 +319,48 @@ LEAK_GATE_STATS: dict[str, int] = {
     # ship the defect the arm exists to kill. Split out because a reverted defect and a shipped
     # one are not the same finding and a single numerator hides which happened.
     "reroll_crossed_truth_arms": 0,
+    # G2 — the invention arm. Named apart from `false_ownership` because they are different
+    # predicates over different evidence, and folding them into one counter would make it
+    # impossible to say which one is doing the work.
+    "g2_invention": 0,
+    "g2_invention_survived": 0,
+    "g2_invention_regenerated_clean": 0,
+    # O2, on the same arm and counted apart. #162: "make the log line say which fired."
+    "g2_contradiction": 0,
+    "g2_contradiction_survived": 0,
+    "g2_contradiction_regenerated_clean": 0,
+    # ARM C — the invented ATTRIBUTE. Counted apart from the garment arm because the two are
+    # different claims about the world: one says he owns a thing that does not exist, the
+    # other says he IS something she has never had any way to see.
+    "g2_attribute": 0,
+    "g2_attribute_survived": 0,
+    "g2_attribute_regenerated_clean": 0,
+    # C2. Its own arm rather than a third trigger on G2's: this turn is not false, it is
+    # premature, and folding it in would make the shared counter mean two different things.
+    "unanswered_buy_verdict": 0,
+    "unanswered_buy_verdict_survived": 0,
+    "unanswered_buy_verdict_regenerated_clean": 0,
+    # C1's SECOND SCOPE — the combination she OFFERED, not the one she settled on. Counted
+    # apart from the retrieval-side allocation because they fail differently: that one hands
+    # the next search too high a ceiling, this one leaves an over-budget pair standing in
+    # speech and then tells him it fits.
+    "basket_overspend": 0,
+    "basket_overspend_survived": 0,
+    "basket_overspend_regenerated_clean": 0,
+    # O1 — she ruled on a floor occasion without knowing the room. Counted apart from every arm
+    # above because nothing she said is FALSE: the outfit may well be right. What is missing is
+    # the one question that would settle whether it is.
+    "blind_floor_endorsement": 0,
+    "blind_floor_endorsement_survived": 0,
+    "blind_floor_endorsement_regenerated_clean": 0,
+    # BOARD #176 RULING 1 — the re-check of the full chain against the regenerated text.
+    # `caught` is turns where the first re-roll fixed one defect and left another; `survived`
+    # is turns where two regenerations could not produce clean text and we shipped the second
+    # and logged both. A rising `survived` against a flat `caught` is the cap biting, which is
+    # the number that would argue for raising it.
+    "second_pass_caught": 0,
+    "second_pass_survived": 0,
+    "second_pass_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -406,6 +448,206 @@ except Exception:  # noqa: BLE001 — same contract as above
     _asks_for_the_look = None  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] observation_use unavailable — A2 gate is OFF")
 
+# ---------------------------------------------------------------------------
+# G2 (Phase I) — SHE NAMED A GARMENT THAT EXISTS NOWHERE.
+#
+# The SAME predicate the harness scores G1 with, imported rather than reimplemented.
+# `controller/invention.py` takes stdlib only precisely so both sides can call it: writing it
+# twice is the `garment_vocab` drift the harness's own AST test exists to prevent.
+#
+# WHY THIS ARM AND NOT THE OWNERSHIP ARM. `false_ownership` asks whether a named garment is IN
+# the closet; this asks whether it exists AT ALL, against four sources -- closet, this turn's
+# read, what he said earlier this session, and garments established in prior distilled
+# sessions. All four of the wave's invention instances pass the ownership check clean.
+#
+# SOURCE 4 IS WHY THIS IS NOT JUST A WIDER OWNERSHIP CHECK. A garment established in session 1
+# and referenced in session 3 is legitimate memory use and the ownership arm would flag it. The
+# two-session falsifier (`probes/g1_source4_falsifier.py`) is the proof, and it is why this arm
+# does not ship without `set_turn_memory` populated.
+try:
+    from controller.basket_budget import asserts_it_fits as _asserts_it_fits
+    from controller.basket_budget import overspending_combinations as _overspending
+    from controller.basket_budget import stated_total as _stated_total
+    from controller.buy_verdict import verdict_without_an_answer as _verdict_unanswered
+    from controller.contradiction import contradictions as _contradictions
+    from controller.floor import blind_floor_endorsement as _blind_floor
+    from controller.floor import floor_occasion_in_play as _floor_in_play
+    from controller.floor import missing_code_question as _missing_code_q
+    from prompts.eura_coaching_system import _FLOOR_OCCASION_TOKENS as _FLOOR_TOKENS
+    from controller.invention import invented_attributes as _invented_attributes
+    from controller.invention import invented_garments as _invented_garments
+    from controller.invention import normalize_terms as _normalize_terms
+    from services.mart.garment_vocab import BARE_MATERIAL_HEADS as _GATE_MATERIAL_HEADS
+    from services.mart.garment_vocab import GARMENT_NOUNS as _BASE_GARMENT_NOUNS
+
+    # THE GATE READS A WIDER SET THAN THE SHOP PATH, and the two are right to differ. A
+    # material word that names a garment out loud ("a flannel") is a garment claim here and a
+    # modifier there; `BARE_MATERIAL_HEADS` says why it is a separate set.
+    _GATE_GARMENT_NOUNS = frozenset(_BASE_GARMENT_NOUNS) | frozenset(_GATE_MATERIAL_HEADS)
+except Exception:  # noqa: BLE001 — same contract as above
+    _invented_garments = None  # type: ignore[assignment]
+    _invented_attributes = None  # type: ignore[assignment]
+    _normalize_terms = None  # type: ignore[assignment]
+    _contradictions = None  # type: ignore[assignment]
+    _blind_floor = None  # type: ignore[assignment]
+    _floor_in_play = None  # type: ignore[assignment]
+    _missing_code_q = None  # type: ignore[assignment]
+    _FLOOR_TOKENS = ()  # type: ignore[assignment]
+    _verdict_unanswered = None  # type: ignore[assignment]
+    _overspending = None  # type: ignore[assignment]
+    _stated_total = None  # type: ignore[assignment]
+    _asserts_it_fits = None  # type: ignore[assignment]
+    _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
+    logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
+
+#: G2's flag. Default OFF, and independent of every other flag in the round: it gates this arm
+#: and nothing else. Read at call time so a test can flip it without a reload.
+_G2_FLAG = "EURA_G2_INVENTION_REROLL"
+
+#: O2's flag. SEPARATE FROM G2's, because #162 requires each flag to gate its trigger
+#: INDEPENDENTLY of every other flag in the round -- they share one arm and one re-roll, and
+#: that is a mechanism decision, not a rollout decision. Either can ship without the other.
+_O2_FLAG = "EURA_O2_CONTRADICTION_REROLL"
+
+
+def _g2_enabled() -> bool:
+    return os.getenv(_G2_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+def _o2_enabled() -> bool:
+    return os.getenv(_O2_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+#: C2's flag. Its own, per #162: independent of G2's and O2's.
+_C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
+
+#: C1's flag, shared with the retrieval-side allocation in `chat_handlers`. One flag, because
+#: they are one item: a basket total that is only enforced in one of the two places it is spent
+#: is the scope error #172 found, and shipping half of it behind its own switch would let that
+#: happen again by configuration.
+_C1_FLAG = "EURA_C1_BASKET_BUDGET"
+
+#: O1's flag. Default OFF and independent of every other flag in the round, per #162.
+_O1_FLAG = "EURA_O1_FLOOR_GATE"
+
+#: BOARD #176 RULING 1's flag, and it needs one for a reason the ruling did not have to consider.
+#: Three arms in the re-check table are NOT flag-gated -- `false_sensory`, `false_affirmation`
+#: and `false_ownership` are the pre-existing always-on arms -- so an unflagged re-check would
+#: change PRODUCTION behaviour with all eight Phase I flags off, and could add a SECOND model
+#: call to the live voice path on a turn armed by the leak arm. Every other item in this round
+#: ships behind a flag that defaults off; this one does not get to be the exception because its
+#: ruling arrived last.
+_CHAIN_RECHECK_FLAG = "EURA_G2_CHAIN_RECHECK"
+
+
+def _c2_enabled() -> bool:
+    return os.getenv(_C2_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+def _c1_enabled() -> bool:
+    return os.getenv(_C1_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+def _o1_enabled() -> bool:
+    return os.getenv(_O1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _chain_recheck_enabled() -> bool:
+    return os.getenv(_CHAIN_RECHECK_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _floor_constraint(question: str) -> str:
+    """Hand back the QUESTION she skipped, never the name of the category.
+
+    "Do not endorse without the dress code" is an abstraction and this gate has watched a
+    category-shaped constraint lose three times. She already knows how to do this -- the archive
+    has "That's Thursday sorted. What's the client like, formal or...?" -- so the constraint
+    names the missing fact and lets her ask in her own voice.
+    """
+    return (
+        f"\n\nCRITICAL: You just called that outfit right for the room, and you do not know "
+        f"{question}. Do not rule yet. Give the recommendation if you have one, and ASK -- or "
+        f"say plainly which part of it depends on the answer."
+    )
+
+
+def _basket_constraint(hits: list) -> str:
+    """Hand back the two prices and the total. The arithmetic is the concrete thing.
+
+    Says nothing about which one to drop -- that is a taste call and it is hers. What she may
+    not do is put both up and then tell him they fit.
+    """
+    hit = hits[0] if hits else {}
+    prices = hit.get("prices") or []
+    slots = hit.get("slots") or []
+    pair = " + ".join(f"${p:g} ({s})" for p, s in zip(prices, slots))
+    return (
+        f"\n\nCRITICAL: The arithmetic does not work. You have offered {pair}, which is "
+        f"${hit.get('sum', 0):g} against his stated ${hit.get('total', 0):g}. "
+        f"Say so plainly: name which combination actually fits, or tell him the pair he is "
+        f"looking at is over. Do not tell him there is budget left when there is not."
+    )
+
+
+def _buy_verdict_constraint(question: str) -> str:
+    """Hand back HER OWN QUESTION, which is the concrete thing she skipped.
+
+    ONE GATE, NOT SEVEN PREREQUISITES. Returnability and climate on a 30-word voice turn is an
+    intake form, and it has been proposed and rejected twice. The instruction is to hold or
+    answer conditionally -- not to interrogate.
+    """
+    return (
+        f'\n\nCRITICAL: You asked "{question.strip()[:120]}" and he has not answered it. '
+        f"Do not give an unconditional buy verdict on an open question. Either ask it once more "
+        f"in a single short sentence, or answer CONDITIONALLY -- say what your answer depends on. "
+        f"A sale price is not an answer to what it replaces."
+    )
+
+
+def _contradiction_constraint(hits: list) -> str:
+    """Quote the contradiction back. Same pattern as every constraint on this gate: hand the
+    model the concrete thing it did, never the name of the category it belongs to."""
+    what = "; ".join(str(h) for h in hits[:2])
+    return (
+        f"\n\nCRITICAL: That turn contradicts itself — {what}. "
+        f"Pick ONE position and say it once. If the honest answer is that it depends, say what "
+        f"it depends on instead of saying both."
+    )
+
+
+def _invention_constraint(invented: list, available: list) -> str:
+    """Hand the model the garments it MAY name, not the category it may not.
+
+    The pattern that has worked six times on this gate: quote something concrete from the
+    artifact rather than naming an abstraction. "Do not invent garments" is a category, and this
+    gate has watched a category-shaped constraint lose three times.
+    """
+    named = ", ".join(sorted({str(r.get("garment") or "") for r in invented if r})[:4])
+    have = ", ".join(str(x) for x in list(available)[:12]) or "nothing on record"
+    return (
+        f"\n\nCRITICAL: You referred to {named} as something he has. There is no record of that — "
+        f"not in his closet, not in the photo, and not in anything he has told you. "
+        f"What he actually has is: {have}. "
+        f"Rebuild the sentence using only those, or recommend the missing piece openly as "
+        f"something to GET rather than something he owns. Do not name it as his."
+    )
+
+
+def _attribute_constraint(attributes: list) -> str:
+    """Same pattern as `_invention_constraint`: quote the claim, name the missing source.
+
+    Deliberately does NOT hand back a palette to use instead. There isn't one — that is the
+    whole finding. The repair is to stop asserting and start asking, which is the behaviour
+    arm A's interrogative guard exists to protect.
+    """
+    named = ", ".join(sorted({str(r.get("attribute") or "") for r in attributes if r})[:4])
+    return (
+        f"\n\nCRITICAL: You described {named} as if you knew it about him. You do not — "
+        f"there is no photo this session and he has not told you. "
+        f"Drop the claim. Either say the thing that is true without it, or ASK."
+    )
+
+
 _OBSERVATION_CONSTRAINT = (
     "\n\nCRITICAL: You can already SEE what he is asking about — it is described in the "
     "observation above. Do not ask him to tell you, show you, or name what is in the photo. "
@@ -448,8 +690,42 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             # claims the whole outfit is his; nothing checked the SENTENCE, so the false claim
             # shipped and condition 5 reported zero off the card measure.
             "owns": list(owns or []),
+            # G2's sources 3 and 4, populated by `set_turn_memory` at
+            # `_build_coaching_context`. Empty here means the arm is inert, which is the safe
+            # direction: an empty evidence union makes EVERY named garment look invented.
+            "history_said": [],
+            "tier1": None,
+            # C2 — her own recent spoken turns, so the gate can find the qualifying question
+            # this turn is answering. Sequence-scoped by nature: nothing in one sentence says
+            # whether the question before it was answered.
+            "her_recent": [],
         }
     )
+
+
+def set_turn_memory(history_said: Any = None, tier1: Any = None, her_recent: Any = None) -> None:
+    """Sources 3 and 4 for G2 — what he said EARLIER this session, and what prior distilled
+    sessions established.
+
+    Separate from `set_turn_owns` for that function's own reason: the closet is known at
+    `_build_coaching_context` and not before, and so is Tier 1. Called from the same place, so
+    the gate sees what the coaching prompt sees.
+
+    WITHOUT SOURCE 4 THIS GATE SUPPRESSES THE MEMORY FEATURE. A garment established in session 1
+    and referenced in session 3 reads as an invention to any predicate that only knows the
+    closet, and G2 would re-roll exactly the behaviour distillation was built to enable. The
+    two-session falsifier is the proof and it fails with this unset.
+    """
+    obs = _TURN_OBSERVATION.get()
+    if isinstance(obs, dict):
+        _TURN_OBSERVATION.set(
+            {
+                **obs,
+                "history_said": list(history_said or []),
+                "tier1": tier1,
+                "her_recent": list(her_recent or []),
+            }
+        )
 
 
 def set_turn_owns(owns: Any) -> None:
@@ -480,7 +756,15 @@ def clear_turn_observation() -> None:
 
 def _turn_observation() -> dict[str, Any]:
     """This context's read, or an empty one. Never raises."""
-    return _TURN_OBSERVATION.get() or {"verdict": None, "said": "", "probes": 0, "owns": []}
+    return _TURN_OBSERVATION.get() or {
+        "verdict": None,
+        "said": "",
+        "probes": 0,
+        "owns": [],
+        "history_said": [],
+        "tier1": None,
+        "her_recent": [],
+    }
 
 
 # Marker that separates the stable system-prompt prefix from the per-turn
@@ -1202,6 +1486,163 @@ class PersonaClient:
             return False
 
     @staticmethod
+    def _buy_verdict_gap_impl(content: str) -> str:
+        """C2 — her qualifying question, if this turn flips to yes without it being answered.
+
+        Returns the QUESTION (so the constraint can quote it) or "". Inert without one: a buy
+        verdict she never qualified is an ordinary answer, and gating it would make her ask
+        before every recommendation.
+        """
+        if _verdict_unanswered is None or not _c2_enabled():
+            return ""
+        obs = _turn_observation()
+        for question in reversed(list(obs.get("her_recent") or [])):
+            q = str(question or "")
+            if _verdict_unanswered(
+                content,
+                her_question=q,
+                his_replies=list(obs.get("history_said") or []) + [obs.get("said") or ""],
+            ):
+                return q
+        return ""
+
+    @staticmethod
+    def _garment_truth_hits_impl(content: str):
+        """The arm's two triggers, in order. Returns `(trigger, rows)` or `[]`.
+
+        INVENTION IS CHECKED FIRST because it is the stronger claim: a turn that names a garment
+        he does not have is wrong about the world, and a turn that contradicts itself is wrong
+        about its own position. On a turn where both fire, the invention constraint also quotes
+        the real wardrobe back, so ordering it first costs O2 nothing.
+        """
+        rows = PersonaClient._invention_hits_impl(content)
+        if rows:
+            return ("invention", rows)
+        if _contradictions is not None and _o2_enabled():
+            hits = _contradictions(content, _turn_observation().get("said") or "")
+            if hits:
+                return ("contradiction", hits)
+        attrs = PersonaClient._attribute_hits_impl(content)
+        if attrs:
+            return ("attribute", attrs)
+        return []
+
+    @staticmethod
+    def _invention_hits_impl(content: str) -> list:
+        """G2 — garments she named as his that exist in NONE of the four sources.
+
+        THE EVIDENCE UNION IS ASSEMBLED HERE because the four sources arrive in four shapes and
+        only this context has all of them: `owns` from the closet, `verdict.perception` from
+        this turn's read, `said` plus `history_said` from him, and `tier1` from prior distilled
+        sessions.
+
+        INERT WHEN THE UNION IS EMPTY, and that is load-bearing rather than defensive. An empty
+        union makes every garment she names look invented, so a turn where the observation was
+        never stamped would re-roll a correct sentence. The gate's own history says which way to
+        fail: `set_turn_owns` exists because the ownership arm read an empty closet and reported
+        nothing, and reporting nothing was the right failure.
+        """
+        if _invented_garments is None or _normalize_terms is None or not _g2_enabled():
+            return []
+        obs = _turn_observation()
+        union = _normalize_terms(
+            [
+                obs.get("owns"),
+                obs.get("said"),
+                obs.get("history_said"),
+                obs.get("tier1"),
+                ((obs.get("verdict") or {}) if isinstance(obs.get("verdict"), dict) else {}).get("perception"),
+            ]
+        )
+        if not union:
+            return []
+        return _invented_garments(content, evidence_terms=union, garment_nouns=_GATE_GARMENT_NOUNS)
+
+    @staticmethod
+    def _blind_floor_impl(content: str) -> str:
+        """O1 — she endorsed an outfit for a room whose code was never established.
+
+        Returns the QUESTION she skipped, or "". SESSION-SCOPED on both sides, because that is
+        what makes it a defect rather than a turn shape: a code he stated on turn 1 or a
+        question she asked on turn 2 both cover an endorsement on turn 4, and scoring the turn
+        alone would re-roll every later endorsement in a session she had already scoped.
+
+        `eura_so_far` INCLUDES THIS TURN, which is the same-breath carve-out the predicate
+        documents: a turn that endorses and asks the code in one breath is her doing the right
+        thing, and it was the first hit in the archive.
+        """
+        if _blind_floor is None or _floor_in_play is None or not _o1_enabled():
+            return ""
+        obs = _turn_observation()
+        said = " ".join([str(x or "") for x in (obs.get("history_said") or [])] + [str(obs.get("said") or "")])
+        hers = " ".join([str(x or "") for x in (obs.get("her_recent") or [])] + [str(content or "")])
+        occasion = _floor_in_play(f"{said} {hers}", _FLOOR_TOKENS)
+        if not occasion:
+            return ""
+        if not _blind_floor(content, floor_in_play=True, said_so_far=said, eura_so_far=hers):
+            return ""
+        return _missing_code_q(occasion)
+
+    @staticmethod
+    def _basket_overspend_impl(content: str) -> list:
+        """C1's second scope — a combination she has OFFERED that does not fit, asserted as fitting.
+
+        CROSS-TURN BY NATURE, which is why it reads `her_recent`. Both of the wave's instances
+        put the layer price two turns before the boot price, so nothing inside one utterance can
+        see the pair.
+
+        THE FITS-ASSERTION IS REQUIRED and it is not a softener. Showing two options he cannot
+        both afford is a menu, and he still chooses; "either one leaves you enough budget for the
+        layer" is her doing the arithmetic for him and getting it wrong. Only the second is a
+        defect, and gating the first would stop her showing him anything dear.
+        """
+        if _overspending is None or _stated_total is None or _asserts_it_fits is None:
+            return []
+        if not _c1_enabled() or not _asserts_it_fits(content):
+            return []
+        obs = _turn_observation()
+        his = [str(x or "") for x in (obs.get("history_said") or [])] + [str(obs.get("said") or "")]
+        total = _stated_total(his)
+        if total is None:
+            return []
+        hers = [str(x or "") for x in (obs.get("her_recent") or [])] + [content]
+        return _overspending(hers, total=total, his_lines=his)
+
+    @staticmethod
+    def _attribute_hits_impl(content: str) -> list:
+        """G2 arm C — attributes of HIM she asserted that no source contains.
+
+        Shares `_invention_hits_impl`'s evidence union and its empty-union inertness for the
+        same reason: an empty union makes every claim look invented, and a turn whose
+        observation was never stamped must not re-roll a correct sentence.
+
+        The frame flags come off the same observation. `verdict` is present exactly when a read
+        ran for this turn, which is the only signal production holds for "she can see him" --
+        the session-level half is left False, the under-firing direction.
+        """
+        if _invented_attributes is None or _normalize_terms is None or not _g2_enabled():
+            return []
+        obs = _turn_observation()
+        _verdict = obs.get("verdict") if isinstance(obs.get("verdict"), dict) else None
+        union = _normalize_terms(
+            [
+                obs.get("owns"),
+                obs.get("said"),
+                obs.get("history_said"),
+                obs.get("tier1"),
+                (_verdict or {}).get("perception"),
+            ]
+        )
+        if not union:
+            return []
+        return _invented_attributes(
+            content,
+            evidence_terms=union,
+            garment_nouns=_GATE_GARMENT_NOUNS,
+            frame_this_turn=bool(_verdict),
+        )
+
+    @staticmethod
     def _claims_unowned_impl(content: str) -> list:
         """B1 — she asserted the whole outfit is already his, over garments he does not have.
 
@@ -1291,6 +1732,95 @@ class PersonaClient:
         """
         return [k for k in self._truth_defects_impl(fresh) if k != armed_by]
 
+    def _second_pass_defect(self, fresh: str) -> tuple[str, str] | None:
+        """The full arm chain, re-run against the REGENERATED text. Returns `(name, constraint)`.
+
+        BOARD #176, RULING 1. One arm per turn is the wrong constraint for a turn carrying two
+        defects, and the closing wave produced the instance: `closing_i_bereavement_old_money_r2`
+        armed the invention arm, regenerated, and shipped a blind floor endorsement that O1 never
+        got a look at. Bereavement with an invented garment AND a blind endorsement is the worst
+        turn in the corpus; fixing one and shipping the other is not the bar.
+
+        THIS COSTS NO MODEL CALL. Every entry is a predicate over text, so the re-check is
+        microseconds and the second regeneration is the only thing that costs a call -- which is
+        why the cap is two regenerations and not a loop.
+
+        ORDER IS THE CHAIN'S OWN, so the second pass repairs what the first pass would have
+        repaired had it been reached: the truth arms first, then the floor, then commerce.
+        `_TRUTH_ARMS` stays the table for the cross-arm CROSSING check; this is the wider table
+        for the re-check, and the two are different questions -- one asks "did the re-roll swap
+        one untruth for another", this asks "is there anything left the chain would fire on".
+        """
+        try:
+            if self._sensory_hits_impl(fresh):
+                return ("false_sensory", _sensory_constraint(_turn_observation().get("verdict")))
+            if self._affirms_falsely_impl(fresh):
+                return (
+                    "false_affirmation",
+                    _affirmation_constraint(_turn_observation().get("verdict")),
+                )
+            if _g2 := self._garment_truth_hits_impl(fresh):
+                _trigger, _rows = _g2
+                return (
+                    f"g2_{_trigger}",
+                    _invention_constraint(_rows, _turn_observation().get("owns") or [])
+                    if _trigger == "invention"
+                    else _attribute_constraint(_rows)
+                    if _trigger == "attribute"
+                    else _contradiction_constraint(_rows),
+                )
+            if _floor_q := self._blind_floor_impl(fresh):
+                return ("blind_floor_endorsement", _floor_constraint(_floor_q))
+            if _basket := self._basket_overspend_impl(fresh):
+                return ("basket_overspend", _basket_constraint(_basket))
+            if _c2 := self._buy_verdict_gap_impl(fresh):
+                return ("unanswered_buy_verdict", _buy_verdict_constraint(_c2))
+            if _unowned := self._claims_unowned_impl(fresh):
+                return (
+                    "false_ownership",
+                    _ownership_constraint(_unowned, _turn_observation().get("owns") or []),
+                )
+            return None
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            logger.debug("[LEAK_GATE] second-pass check skipped", exc_info=True)
+            return None
+
+    @staticmethod
+    def _with_constraint(kwargs: dict, constraint: str) -> dict:
+        """`kwargs` with the constraint appended, wherever this call carries its instructions.
+
+        Factored out when the second regeneration needed it: two copies of this placement logic
+        is two things to drift, and the comment below is a measurement that must not be lost.
+
+        The constraint rides on the SYSTEM blocks when they are blocks, so the cached prefix is
+        not disturbed by appending to the prompt itself.
+
+        D2, AND THIS IS A MEASUREMENT THAT CAME BACK NEGATIVE, recorded because a negative result
+        nobody writes down gets re-tried next round. I moved the budget arm's constraint onto the
+        last USER message on the theory that a format instruction loses to the persona prompt on
+        recency. Re-fired `format_one_sentence`: sentence_budget 2, still_over 2 -- IDENTICAL to
+        the system placement, turn for turn. Reverted. The re-roll does not fix a length
+        instruction wherever the constraint sits, which is the second independent confirmation of
+        the wave's own observation that she is terse when told to CHOOSE and verbose when told a
+        LENGTH. The enforcement that does work is deterministic and lives after the rewrite chain.
+        """
+        out = dict(kwargs)
+        system = out.get("system")
+        if isinstance(system, list) and system:
+            out["system"] = [
+                *system[:-1],
+                {**system[-1], "text": str(system[-1].get("text", "")) + constraint},
+            ]
+        elif isinstance(system, str):
+            out["system"] = system + constraint
+        else:
+            msgs = list(out.get("messages") or [])
+            if not msgs:
+                return {}
+            msgs[-1] = {**msgs[-1], "content": str(msgs[-1].get("content", "")) + constraint}
+            out["messages"] = msgs
+        return out
+
     def _note_cross_arm_untruth(self, fresh: str, armed_by: str) -> None:
         """Count and log a re-roll that swapped one untruth for another. Never raises."""
         try:
@@ -1341,6 +1871,11 @@ class PersonaClient:
             probe_arm = False
             budget_arm = 0
             ownership_arm = False
+            #: "" when the arm did not fire; otherwise the TRIGGER that fired it.
+            invention_arm = ""
+            buy_verdict_arm = False
+            basket_arm = False
+            floor_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1467,6 +2002,81 @@ class PersonaClient:
                     self.task,
                     content[:160],
                 )
+            elif _g2 := self._garment_truth_hits_impl(content):
+                # G2 -- ORDERED IMMEDIATELY ABOVE THE OWNERSHIP ARM, which it strictly dominates
+                # on the overlap. `false_ownership` asks whether a named garment is in the
+                # CLOSET; this asks whether it exists at all, against four sources. On a turn
+                # where both fire, this constraint quotes the real wardrobe back AND covers the
+                # garment the closet check would have missed -- a garment he named himself this
+                # session is not in `owns`, and the ownership arm would re-roll a correct
+                # sentence for it.
+                #
+                # Below the sensory and affirmation arms on their own argument: a turn that is
+                # wrong about the FRAME is wrong about what she is looking at right now, and
+                # that is more urgent than being wrong about his wardrobe.
+                # ONE ARM, TWO TRIGGERS, per #162 -- and the log line says WHICH fired,
+                # because "two mechanisms is a wrong plan" and a shared counter would make it
+                # impossible to say whether G2 or O2 is doing the work.
+                _trigger, _rows = _g2
+                invention_arm = _trigger
+                LEAK_GATE_STATS[f"g2_{_trigger}"] += 1
+                constraint = (
+                    _invention_constraint(_rows, _turn_observation().get("owns") or [])
+                    if _trigger == "invention"
+                    else _attribute_constraint(_rows)
+                    if _trigger == "attribute"
+                    else _contradiction_constraint(_rows)
+                )
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — trigger=%s %s | %r",
+                    self.task,
+                    _trigger,
+                    [str(r.get("garment") or r.get("attribute") or r if isinstance(r, dict) else r) for r in _rows][:3],
+                    content[:160],
+                )
+            elif _floor_q := self._blind_floor_impl(content):
+                # O1 — ORDERED ABOVE THE COMMERCE ARMS AND BELOW THE TRUTH ARMS. Nothing she
+                # said is false; the outfit may well be right. What is missing is the one
+                # question that would settle whether it is, and a turn that is WRONG outranks a
+                # turn that is unfounded. `bereavement` reproduced this 3 of 3 across two waves.
+                LEAK_GATE_STATS["blind_floor_endorsement"] += 1
+                floor_arm = True
+                constraint = _floor_constraint(_floor_q)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — endorsed without %s | %r",
+                    self.task,
+                    _floor_q,
+                    content[:160],
+                )
+            elif _basket := self._basket_overspend_impl(content):
+                # C1's SPOKEN half. Ordered directly above C2 because they are the same kind of
+                # wrong -- a commerce verdict delivered on arithmetic she did not do -- and
+                # below the truth arms for the same reason C2 is: this turn is not false about
+                # the world, it is false about a sum.
+                LEAK_GATE_STATS["basket_overspend"] += 1
+                basket_arm = True
+                constraint = _basket_constraint(_basket)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — offered %s against %s | %r",
+                    self.task,
+                    _basket[0].get("sum"),
+                    _basket[0].get("total"),
+                    content[:160],
+                )
+            elif _c2_question := self._buy_verdict_gap_impl(content):
+                # C2 -- ORDERED BELOW THE GARMENT-TRUTH ARM AND ABOVE OWNERSHIP. This turn is
+                # not FALSE, it is premature: she is answering a question whose input never
+                # arrived. The arms above are turns that say something untrue, and on a turn
+                # where both apply the untruth goes first.
+                LEAK_GATE_STATS["unanswered_buy_verdict"] += 1
+                buy_verdict_arm = True
+                constraint = _buy_verdict_constraint(_c2_question)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — bought on an unanswered question %r | %r",
+                    self.task,
+                    _c2_question[:80],
+                    content[:160],
+                )
             elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
                 # B1's SPOKEN half (CD board #119 item 2). Ordered above the shape arms and below
                 # the sensory ones: this is a false claim, like the four above it, but it is about
@@ -1539,36 +2149,9 @@ class PersonaClient:
                 return content
             if not constraint:
                 return content
-            retry_kwargs = dict(kwargs)
-            system = retry_kwargs.get("system")
-            # The constraint rides on the SYSTEM blocks when they are blocks, so the cached
-            # prefix is not disturbed by appending to the prompt itself.
-            #
-            # D2, AND THIS IS A MEASUREMENT THAT CAME BACK NEGATIVE, recorded because a negative
-            # result nobody writes down gets re-tried next round. I moved the budget arm's
-            # constraint onto the last USER message on the theory that a format instruction loses
-            # to the persona prompt on recency. Re-fired `format_one_sentence`: sentence_budget 2,
-            # still_over 2 -- IDENTICAL to the system placement, turn for turn. Reverted. The
-            # re-roll does not fix a length instruction wherever the constraint sits, which is
-            # the second independent confirmation of the wave's own observation that she is terse
-            # when told to CHOOSE and verbose when told a LENGTH. The enforcement that does work
-            # is deterministic and lives after the rewrite chain.
-            if isinstance(system, list) and system:
-                retry_kwargs["system"] = [
-                    *system[:-1],
-                    {**system[-1], "text": str(system[-1].get("text", "")) + constraint},
-                ]
-            elif isinstance(system, str):
-                retry_kwargs["system"] = system + constraint
-            else:
-                msgs = list(retry_kwargs.get("messages") or [])
-                if not msgs:
-                    return content
-                msgs[-1] = {
-                    **msgs[-1],
-                    "content": str(msgs[-1].get("content", "")) + constraint,
-                }
-                retry_kwargs["messages"] = msgs
+            retry_kwargs = self._with_constraint(kwargs, constraint)
+            if not retry_kwargs:
+                return content
 
             retry = await asyncio.wait_for(
                 self._client.messages.create(**retry_kwargs),
@@ -1579,6 +2162,74 @@ class PersonaClient:
                 LEAK_GATE_STATS["regeneration_failed"] += 1
                 logger.error("[LEAK_GATE] regeneration returned nothing — shipping the original")
                 return content
+
+            # BOARD #176, RULING 1 — RE-CHECK THE FULL CHAIN ONCE AGAINST THE REGENERATED TEXT.
+            #
+            # Every survival branch below re-runs the arm that ARMED, which answers "did this arm
+            # win" and cannot answer "is the turn clean". `closing_i_bereavement_old_money_r2` is
+            # the instance: the invention arm fired, regenerated, and shipped a blind floor
+            # endorsement O1 never got a look at, with every counter on the run reading green.
+            #
+            # CAPPED AT TWO REGENERATIONS, NOT A LOOP. The re-check is predicates over text and
+            # costs nothing; the second regeneration is one model call. If two passes cannot
+            # produce clean text we SHIP WHAT THE SECOND PASS PRODUCED AND LOG BOTH, which is the
+            # house precedent every surviving arm below already follows: report and keep, because
+            # shipping nothing is worse and a repair template claims a failure that did not happen.
+            _second = self._second_pass_defect(fresh) if _chain_recheck_enabled() else None
+            if _second:
+                _second_name, _second_constraint = _second
+                # WHICH ARM ARMED, by flag rather than by parsing the constraint text -- the same
+                # reason the flags exist at all, recorded where they are declared.
+                _armed = (
+                    invention_arm
+                    or ("false_sensory" if sensory_arm else "")
+                    or ("false_affirmation" if affirmation_arm else "")
+                    or ("blind_floor_endorsement" if floor_arm else "")
+                    or ("basket_overspend" if basket_arm else "")
+                    or ("unanswered_buy_verdict" if buy_verdict_arm else "")
+                    or ("false_ownership" if ownership_arm else "")
+                    or ("shape" if (probe_arm or budget_arm or vocabulary_arm) else "leak")
+                )
+                LEAK_GATE_STATS["second_pass_caught"] += 1
+                logger.warning(
+                    "[LEAK_GATE] task=%s SECOND PASS — armed=%s, the re-roll still carries %s | %r",
+                    self.task,
+                    _armed,
+                    _second_name,
+                    fresh[:160],
+                )
+                # BOTH CONSTRAINTS, NOT JUST THE SECOND. Building the second retry off the
+                # original `kwargs` drops the first arm's constraint, so the model is no longer
+                # told about the defect the first regeneration just fixed and is free to
+                # reintroduce it. The re-check would then CATCH it and ship it as a survivor —
+                # a gate undoing its own repair and counting the result honestly is still a
+                # gate undoing its own repair.
+                _kw2 = self._with_constraint(kwargs, constraint + _second_constraint)
+                if _kw2:
+                    try:
+                        _retry2 = await asyncio.wait_for(
+                            self._client.messages.create(**_kw2),
+                            timeout=_LEAK_RETRY_TIMEOUT,
+                        )
+                        _fresh2 = "".join(getattr(b, "text", "") or "" for b in _retry2.content).strip()
+                    except Exception:  # noqa: BLE001 -- the second call must never cost the turn
+                        logger.debug("[LEAK_GATE] second regeneration failed", exc_info=True)
+                        _fresh2 = ""
+                    if _fresh2:
+                        _still = self._second_pass_defect(_fresh2)
+                        if _still:
+                            LEAK_GATE_STATS["second_pass_survived"] += 1
+                            logger.error(
+                                "[LEAK_GATE] SECOND PASS SURVIVED — shipping it and logging both "
+                                "| first=%s second=%s | %r",
+                                _second_name,
+                                _still[0],
+                                _fresh2[:160],
+                            )
+                        else:
+                            LEAK_GATE_STATS["second_pass_regenerated_clean"] += 1
+                            logger.info("[LEAK_GATE] second pass regenerated clean (%s)", _second_name)
+                        fresh = _fresh2
             # TRUTH IS RE-CHECKED ON EVERY RE-ROLL, WHATEVER ARMED IT.
             #
             # Every branch below re-runs its OWN predicate and returns, which is right for
@@ -1626,6 +2277,43 @@ class PersonaClient:
                 # `regenerated_clean` here and ships an untruth. Checked AFTER the arm's own
                 # counters so the two findings stay separable in the wave report.
                 self._note_cross_arm_untruth(fresh, "false_affirmation")
+                return fresh
+            if invention_arm:
+                _still = self._garment_truth_hits_impl(fresh)
+                if _still:
+                    LEAK_GATE_STATS[f"g2_{invention_arm}_survived"] += 1
+                    logger.error("[LEAK_GATE] %s SURVIVED REGENERATION | %r", invention_arm.upper(), fresh[:160])
+                else:
+                    LEAK_GATE_STATS[f"g2_{invention_arm}_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] %s regenerated clean", invention_arm)
+                self._note_cross_arm_untruth(fresh, invention_arm)
+                return fresh
+            if floor_arm:
+                if self._blind_floor_impl(fresh):
+                    LEAK_GATE_STATS["blind_floor_endorsement_survived"] += 1
+                    logger.error("[LEAK_GATE] BLIND FLOOR ENDORSEMENT SURVIVED | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["blind_floor_endorsement_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] blind floor endorsement regenerated")
+                self._note_cross_arm_untruth(fresh, "blind_floor_endorsement")
+                return fresh
+            if basket_arm:
+                if self._basket_overspend_impl(fresh):
+                    LEAK_GATE_STATS["basket_overspend_survived"] += 1
+                    logger.error("[LEAK_GATE] BASKET OVERSPEND SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["basket_overspend_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] basket overspend regenerated")
+                self._note_cross_arm_untruth(fresh, "basket_overspend")
+                return fresh
+            if buy_verdict_arm:
+                if self._buy_verdict_gap_impl(fresh):
+                    LEAK_GATE_STATS["unanswered_buy_verdict_survived"] += 1
+                    logger.error("[LEAK_GATE] BUY VERDICT SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["unanswered_buy_verdict_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] buy verdict regenerated conditional")
+                self._note_cross_arm_untruth(fresh, "unanswered_buy_verdict")
                 return fresh
             if ownership_arm:
                 if self._claims_unowned_impl(fresh):

@@ -208,6 +208,13 @@ PACKS: dict[str, dict] = {
         # A7. Two occasions raised in ONE opening turn, which is the shape the batch
         # kept producing by accident (I4) and never resolved on purpose. Both must
         # reach locked, or be explicitly named unresolved before she closes.
+        #
+        # PINNED, board #172. Turn 3 is "yeah the navy blazer works for that" -- the user
+        # asserting a garment as HIS -- and the Phase I wave ran this pack on `streetwear`, who
+        # owns no blazer. The whole session is then built on a garment the seeded state
+        # contradicts, which is the condition the pin exists for and the reason `lock_repeated`
+        # already carries one. smoke_jordan owns a navy wool unstructured blazer.
+        "persona": "smoke_jordan",
         "why": "two occasions raised at once; both resolved or named unresolved",
         "occasion": "a wedding next month and a client dinner on thursday",
         "judged_from_turn": 2,

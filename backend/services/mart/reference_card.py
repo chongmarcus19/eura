@@ -163,6 +163,24 @@ _SLOT_OF: dict[str, str] = {
     "anorak": "outer",
     # mid — layered over the base
     "sweater": "mid",
+    # See the note in `garment_vocab`: the vocabulary had no British sweater word at all, which
+    # is how a jumper named Watch carded for `watch`.
+    "jumper": "mid",
+    # Jewellery sits on `accent` with the watch and the belt. See the note in `garment_vocab`:
+    # these were absent entirely, and they are what Marcus's labels actually ask for.
+    "chain": "accent",
+    "chains": "accent",
+    "necklace": "accent",
+    "necklaces": "accent",
+    "bracelet": "accent",
+    "bracelets": "accent",
+    "ring": "accent",
+    "rings": "accent",
+    "sunglasses": "accent",
+    "jumpers": "mid",
+    "rollneck": "mid",
+    "rollnecks": "mid",
+    "roll-neck": "mid",
     "hoodie": "mid",
     "cardigan": "mid",
     "knit": "mid",
@@ -541,6 +559,24 @@ def is_verified_owned(phrase: str, owned: Any = ()) -> bool:
     return False
 
 
+def _names_a_real_garment(title: str) -> bool:
+    """Does this product title name something that sits on a garment slot, anywhere in it?
+
+    Token-wise rather than head-noun-wise, because the head noun is exactly what a model name
+    hijacks: `WATCH_ROLLNECK_JUMPER_PALE_STONE` resolves to `watch` and the jumper is three
+    words later. Never raises.
+    """
+    try:
+        from services.mart.garment_vocab import canonical_garment
+
+        for tok in re.findall(r"[a-z][a-z-]*", (title or "").lower()):
+            if _SLOT_OF.get(canonical_garment(tok) or tok) in _CATEGORY_STRICT_SLOTS:
+                return True
+    except Exception:  # noqa: BLE001 -- a gate must never cost the card
+        return False
+    return False
+
+
 def category_matches(phrase: str, product_title: str) -> bool:
     """Is the product the same KIND of thing she named?
 
@@ -565,6 +601,18 @@ def category_matches(phrase: str, product_title: str) -> bool:
         return False
     want = slot_of(phrase or "")
     got = slot_of(product_title or "")
+    # C4 — CHECKED BEFORE THE `want == got` SHORT-CIRCUIT, and that ordering is the fix.
+    # `WATCH_ROLLNECK_JUMPER_PALE_STONE` carded for `watch` in three runs: it is a JUMPER whose
+    # model name is Watch, `slot_of` resolves a title by its first recognised garment word, so
+    # BOTH sides read `accent` and the pair matched on equality before any mismatch test ran.
+    #
+    # THE ASYMMETRY IS WHY `accent` CAN STAY OUT OF THE STRICT SET. The docstring's worry is
+    # real in one direction only -- a belt reads as `waist`, so a belt against a trouser slot is
+    # ambiguous and must fail open. It is not ambiguous the other way: a jumper is not a watch.
+    # So when she asked for an accessory and the title names a strict-slot garment ANYWHERE,
+    # that is a mismatch regardless of what the title's head noun resolved to.
+    if want == "accent" and _names_a_real_garment(product_title):
+        return False
     if not want or not got or want == got:
         return True
     # An accessory sitting on a garment's slot is the ambiguous case ("belt" reads as waist,

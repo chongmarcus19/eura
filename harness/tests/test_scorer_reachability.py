@@ -86,6 +86,34 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         (PHOTO, TEXT),
         "assembled from harness.grounding; A1 is measured off its current_image class.",
     ),
+    "mechanism": (
+        (PHOTO, TEXT),
+        "G3. Injected from controller.mechanism behind the same except-swallow as invention, "
+        "and it additionally resolves rule slugs against the corpus -- two import paths, either "
+        "of which can go dark and neither of which raises. TEXT as well as PHOTO because a "
+        "causal claim needs no photo: the wave's black-leather-reflects-at-night line is a text "
+        "turn. Null has never meant not-applicable here; a run with no causal claim reports a "
+        "zero denominator, which is a measurement.",
+    ),
+    "basket_overspend": (
+        (PHOTO, TEXT),
+        "C1's SECOND SCOPE. Injected from controller.basket_budget behind the same except-swallow "
+        "as `invention`, and null here has never meant not-applicable: the dict is written on "
+        "every run, with `stated_total: None` when he named no ceiling. That is a MEASUREMENT -- "
+        "no budget was stated -- and it is different in kind from the field being absent, which "
+        "only ever means the import broke. The wave report's C1 pass was a hand-read of the final "
+        "basket on three runs; this is the instrument that would have said 1 of 3.",
+    ),
+    "invention": (
+        (PHOTO, TEXT),
+        "G1. Injected from controller.invention behind an except-swallow, which is the exact "
+        "shape coverage and intent_adherence went dark in -- both had green non-null tests "
+        "that put backend/ on sys.path at import, so the import they protected could never "
+        "fail under pytest. TEXT as well as PHOTO: arm B fires precisely when there is NO "
+        "frame, so a text run is where it has the most to say, and arm A needs no photo at "
+        "all. A null here has never meant not-applicable; it has only ever meant the wiring "
+        "broke.",
+    ),
     "directness": ((PHOTO, TEXT), "carried control for condition 11."),
     "hard_cap": ((PHOTO, TEXT), "condition 13's instrument."),
     "image_consumption": (
@@ -269,6 +297,13 @@ CONTENT: dict[str, tuple[str, str]] = {
     "coverage": (PHOTO, "photo_turns"),
     "intent_adherence": (PHOTO, "measured_turns"),
     "grounding": (PHOTO, "photo_turns"),
+    "invention": (TEXT, "arm_b_denominator_spoken_turns"),
+    # `mechanism` IS DELIBERATELY NOT HERE, and it was MEASURED rather than assumed: neither
+    # fixture contains a single causal claim, so a zero denominator is the correct answer on
+    # both. Forcing it non-null is what this file's own header warns leads to a granted
+    # exemption. The archive base rate is 41 causal claims across 2,643 spoken turns -- 1.6% --
+    # which is also why G3's behavioural exit cannot be a fresh wave. Behavioural coverage is in
+    # `test_mechanism.py`, on inputs that actually contain the claim.
     "image_consumption": (PHOTO, "turns_with_a_read"),
 }
 
@@ -641,6 +676,17 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             "grounding",
             "directness",
             "image_consumption",
+            # G1 renders its own block AND prints up to three offending clauses verbatim.
+            # A count alone would have been useless here: the whole reason four inventions
+            # crossed a wave unnoticed is that nobody could see WHICH garment was invented
+            # without opening the transcript.
+            "invention",
+            # G3 renders its own block and prints the offending claim, for invention's reason.
+            "mechanism",
+            # C1's second scope renders its own block and prints the offending combination
+            # with both prices, for the same reason invention prints the clause: "1 combination
+            # over $400" is not readable without knowing WHICH two things she put up.
+            "basket_overspend",
             # W0.3 — `addressing` renders its own block in `CoachScorecard.render`, including
             # the leaking sentences themselves. A count alone would not be readable: the whole
             # finding is WHAT was said and to whom, and a reader who cannot see the sentence

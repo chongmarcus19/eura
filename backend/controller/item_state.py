@@ -144,6 +144,16 @@ class ItemState:
     #: A durable preference against the garment or its category — "I don't wear
     #: loafers". Distinct from `stance == REJECTED`, which is about tonight. DURABLE.
     general_dislike: bool = False
+    #: W2 — THIS ROW IS A COLOUR OR MATERIAL FAMILY, NOT A GARMENT. "I don't wear olive or
+    #: earth tones" states a durable constraint that belongs to no single garment, and the
+    #: model had nowhere to put it: guard 2 drops any row whose name carries no garment noun,
+    #: so the correction vanished between the utterance and the state. Two turns later she
+    #: recommended rust, camel and olive.
+    #:
+    #: A family row is inert everywhere except `dislikes`. It is not owned, not missing, not
+    #: rejected and not unengaged -- `state_summary` skips it for every other bucket, because
+    #: "olive" appearing in a recap of what he owns would be worse than the bug it fixes.
+    is_family: bool = False
     #: He is open to buying in this category this session. SESSION-scoped: wanting to
     #: shop tonight is not a standing fact about him.
     shopping_interest: bool = False
@@ -212,6 +222,7 @@ class ItemState:
             "wants_replacement": self.wants_replacement,
             "wants_variant": self.wants_variant,
             "general_dislike": self.general_dislike,
+            "is_family": self.is_family,
             "shopping_interest": self.shopping_interest,
         }
 
@@ -2526,6 +2537,13 @@ def state_summary(states: dict[str, ItemState]) -> dict:
     # a different question from "may she say so without hedging".
     hedged, unspoken = [], []
     for st in states.values():
+        # W2 — A FAMILY ROW IS A CONSTRAINT, NOT A GARMENT. It carries exactly one fact and
+        # it belongs in exactly one bucket; letting "olive" reach `owns` or `unengaged` would
+        # put a colour into a recap of his wardrobe.
+        if getattr(st, "is_family", False):
+            if st.general_dislike:
+                dislikes.append(st.name)
+            continue
         # T1 — READ BEFORE THE REJECTION SHORT-CIRCUIT. These are facts about the
         # GARMENT and they survive a decline: he can turn the boxy overshirt down for
         # tonight and it is still boxy next week. Putting them after the `continue`

@@ -1221,10 +1221,24 @@ def test_multi_family_categories_never_become_a_garment_key():
     hat, cap, beanie, scarf, sunglasses, glove, tie, sock) and `jewelry` across six. Keying on
     either would cap a wallet against a tote — a genuine over-merge, caught by
     `test_garment_cap_never_caps_an_empty_key` when the fallback was first written unconditionally.
-    Every OTHER category names one family, which is what makes the fallback safe there."""
+    Every OTHER category names one family, which is what makes the fallback safe there.
+
+    UPDATED (Phase I, C4): the titles below are chosen so the CATEGORY fallback is what is being
+    tested. `ring`, `chain`, `necklace` and `bracelet` were absent from `garment_vocab` entirely
+    -- `has_garment_noun("a chain")` returned False -- which is how a jumper named Watch carded
+    for `watch` and why I1 could not see the jewellery Marcus's labels ask for on three of four
+    frames. Now that they resolve, "Signet Ring" gets its key FROM THE TITLE, before the
+    category fallback is reached, and that is strictly better than this test's own argument
+    asks for: `ring` names one family, so it caps rings against rings.
+    "Gold Pendant" and "Cufflinks" keep the original assertion honest -- jewellery titles with
+    no resolvable garment noun, where the multi-family `jewelry` category is genuinely all the
+    fallback would have to go on."""
     assert _prod_item_entry({"title": "Leather Wallet", "category": "accessories"})["garment"] == ""
-    assert _prod_item_entry({"title": "Signet Ring", "category": "jewelry"})["garment"] == ""
-    # ...while the single-family categories still carry the cap.
+    assert _prod_item_entry({"title": "Gold Pendant", "category": "jewelry"})["garment"] == ""
+    assert _prod_item_entry({"title": "Cufflinks", "category": "jewelry"})["garment"] == ""
+    # ...while a title that DOES name one family carries the cap, from the title.
+    assert _prod_item_entry({"title": "Signet Ring", "category": "jewelry"})["garment"] == "ring"
+    # ...and the single-family categories still carry it from the category.
     assert _prod_item_entry({"title": "New Balance Gator", "category": "sneakers"})["garment"] == "cat:sneakers"
 
 

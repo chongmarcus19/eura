@@ -279,6 +279,18 @@ class TestTheLexiconHasNotDriftedFromTheBackend:
     def test_garment_nouns(self):
         assert _GARMENT_NOUNS == self._backend("GARMENT_NOUNS")
 
+    def test_bare_material_heads(self):
+        """The sixth mirrored set, pinned for the reason the other five are.
+
+        Also asserts the two sets stay DISJOINT. A word in both is a word the shop path was
+        told to treat as a modifier and the grounding path was told to treat as a head, and
+        a silent overlap would hide that contradiction instead of failing on it.
+        """
+        from harness.grounding import _BARE_MATERIAL_HEADS
+
+        assert _BARE_MATERIAL_HEADS == self._backend("BARE_MATERIAL_HEADS")
+        assert not (_BARE_MATERIAL_HEADS & _GARMENT_NOUNS)
+
     def test_color_words(self):
         assert _COLOR_WORDS == self._backend("COLOR_WORDS")
 

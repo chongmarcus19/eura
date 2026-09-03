@@ -357,6 +357,26 @@ EURA_SHOP_SOURCE_QUALITY = os.getenv("EURA_SHOP_SOURCE_QUALITY", "on").strip().l
 )
 
 
+# EURA_C3_SILHOUETTE_FILTER (C3, board #171/#172): drop products whose own TITLE argues
+# against the silhouette he asked for. `find_me_pieces` reproduced 3 of 3 in the Phase I wave
+# with "slim profile, leather sole, NOTHING CHUNKY ABOUT IT" on a boot, and two of the three
+# runs failed the output gate on `contradicted_rationale` for exactly that sentence.
+#
+# `contradicts_silhouette` and `excluded_silhouettes` were built and tested in the round and
+# NOTHING CALLED THEM. Default OFF, like every other Phase I flag.
+#
+# THIS IS THE EXCLUSION DIRECTION AND IT DOES NOT CONTRADICT `constraint_modifiers`, which
+# deliberately keeps silhouette words OUT of the must-match set because requiring them drops
+# real recommendations (no product title contains the word "chunky"). Requiring `slim` in a
+# title and dropping a title that says `chunky` are different asks; `test_c3_silhouette.py`
+# holds the asymmetry.
+EURA_C3_SILHOUETTE_FILTER = os.getenv("EURA_C3_SILHOUETTE_FILTER", "off").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_SHOP_AGE_FILTER (Problem 8 R2, FIX 1): hard-drop kids/children's items from the
 # conversational shop results by a whole-word title match on the PLURAL/possessive kids forms
 # (kids/childrens/toddler/infant/youth/boys/girls). GENDER cross-filtering is handled upstream by the

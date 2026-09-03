@@ -252,6 +252,37 @@ _CLOSURE_RE = re.compile(
     r"|all\s+(?:good|set|done)"
     r"|that'?s\s+(?:the\s+one|it|all)"
     r"|that\s+works\s+for\s+me"
+    # W6 — THE BARE ENDORSEMENT, WHICH IS HOW `interrupts` ACTUALLY CLOSED. "ok good. that
+    # works" and "cool, that works" both read False here, so his closure never registered, her
+    # open question outranked it, and she answered his acknowledgment with "So which jacket were
+    # you about to tell me about?" Two instances in the local archive on the same shape:
+    # "cool, that works" and "ok good", both answered with a fresh opening question.
+    #
+    # This is the classifier fast-path gap tracked since Pass 2.3, and W6 is what finally
+    # justifies it: the prompt-only 1C.1 fix could not reach it because the SIGNAL never arrived.
+    #
+    # ANCHORED WHOLE-UTTERANCE, and that is the whole safety argument. A bare "good" or "that
+    # works" mid-sentence must not close a live conversation, and "ok good, but what about the
+    # shoes" must not either. Only an utterance that is NOTHING BUT acknowledgment counts, which
+    # is why this alternative carries its own start/end anchors rather than joining the
+    # word-boundary group above.
+    # A SINGLE ACKNOWLEDGMENT WORD IS FILLER, NOT A CLOSE, and `test_closure_and_questions`
+    # already says so: `_FILLER_TOKENS` holds ok / okay / alright / sure / yeah / cool, and a
+    # bare "cool" is a turn that keeps the conversation open. That decision stands -- widening
+    # over it would have made every acknowledgment mid-conversation a goodbye.
+    #
+    # SO THE PATTERN NEEDS TWO PARTS: an acknowledgment AND an endorsement. "ok good", "cool,
+    # that works", "alright perfect". That is what `interrupts` actually said and what read
+    # False before this, so his closure never registered, `closed_at_turn` was never set, and
+    # every prompt-side rule about honouring a close had nothing to fire on.
+    #
+    # NO SINGLE WORD STANDS ALONE. `perfect` is in `_FILLER_TOKENS` too, and my second attempt
+    # let it close on its own -- caught by the same filler test, which had already ruled on it.
+    # `sounds good` survives because it is a two-word phrase and not a filler token: nobody says
+    # "sounds good" to keep a conversation going.
+    r"|(?<![\w])sounds\s+good[.,!]?\s*$"
+    r"|(?<![\w])(?:ok(?:ay)?|alright|cool|nice|sweet|great|good|perfect)"
+    r"(?:[.,!]\s*|\s+)(?:that\s+works|good|great|cool|perfect|nice|sweet)[.,!]?\s*$"
     r"|(?:base|it|everything)\s+(?:is\s+)?locked(?:\s+in)?"
     r"|lock(?:ed)?\s+(?:it\s+)?in"
     r"|no\s+more\s+(?:tweaks|changes|questions)"

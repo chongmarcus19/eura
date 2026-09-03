@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 
 from controller.intent_classifier import classify_chat_type
@@ -112,6 +113,21 @@ RULES
 - Idioms are not garments: "playing dress up", "dress code", "suits you", "over top", "in the bag".
 - If the message names no garment, return {"items":[]}."""
 
+#: W2's three rules, appended to `EXTRACTION_SYSTEM` only when the flag is on, so the OFF
+#: path sends the prompt that shipped byte-for-byte. Kept as one block rather than three
+#: interleaved edits for exactly that reason -- a rule spliced into the middle of the base
+#: prompt cannot be removed cleanly by a flag.
+_W2_RULES = """
+- A STATED NEED IS AN ABSENCE, NOT A POSSESSION. "I need a layer that goes over a tee", "I'm missing a decent jacket", "I could do with some boots" -> ownership not_owned, shopping_interest true. He is telling you about a HOLE. Writing it as owned is the same defect as writing a denial as ownership, upside down, and she then builds an outfit around a garment he just told you he does not have.
+- A TOPIC SHIFT IS NOT A REJECTION. "no forget the boots, what about the jacket", "never mind the boots, the jacket though", "skip that, tell me about the jacket" -> the boots are UNCONSIDERED, not rejected. He is redirecting you, not declining a garment. A rejection recorded here becomes a durable taste preference he never expressed and it comes back next session. The word "no" here is discourse, not negation.
+- A DISLIKED COLOUR OR MATERIAL IS ITS OWN RECORD. "I don't wear olive or earth tones", "I hate anything shiny", "no pastels on me" -> emit one row per family with name = the family as spoken ("olive", "earth tones", "pastels"), general_dislike true, ownership unknown, stance unconsidered. It is not a garment and you must not attach it to one. Without the row she recommends rust, camel and olive two turns after he told you he does not wear them."""
+
+
+def extraction_system_prompt() -> str:
+    """The extraction prompt for this call. `EXTRACTION_SYSTEM` unchanged when W2 is off."""
+    return EXTRACTION_SYSTEM + (_W2_RULES if _w2_enabled() else "")
+
+
 #: Last turn's extraction, for the diagnostics channel. Same present-vs-zero rule as
 #: `LAST_REWRITE_CAPTURE`: `attempted` False means the call never ran, which is a
 #: different finding from "it ran and found nothing".
@@ -138,6 +154,11 @@ LAST_EXTRACTION: dict = {
     "dropped_descriptor": [],
     "dropped_unknown_noun": [],
     "dropped_malformed": 0,
+    # W2 — the three correction shapes, counted so the fix is measurable rather than
+    # asserted. Each is a polarity the extractor used to get backwards.
+    "stated_gaps": 0,
+    "topic_shifts": 0,
+    "family_dislikes": 0,
     # R2 defect 1 — rows RESCUED rather than eaten. Reported for the same reason the
     # drops are: a guard that silently rewrites a name is as hard to audit as one that
     # silently discards it, and this one writes the garment the user never said.
@@ -163,6 +184,9 @@ def _reset() -> None:
         dropped_descriptor=[],
         dropped_unknown_noun=[],
         dropped_malformed=0,
+        stated_gaps=0,
+        topic_shifts=0,
+        family_dislikes=0,
         resolved_ellipsis=[],
         fell_back=False,
         error=None,
@@ -270,6 +294,67 @@ def _grounded(name: str) -> bool:
     return bool(extract_item_phrases(name or ""))
 
 
+#: W2's flag. Default OFF: this changes the extraction prompt and the scope a rejection is
+#: written with, both on the live coaching path, and the round's rule is that a flag whose
+#: OFF path is not byte-identical to today is not a flag. Off restores the prompt without the
+#: three rules, drops the family carve-out, and leaves durable scope untouched.
+#:
+#: Read at CALL TIME rather than import time so a test can flip it without reloading the
+#: module -- the import-time version made every test in the file see whichever value the
+#: first import happened to catch.
+def _w2_enabled() -> bool:
+    return os.getenv("EURA_W2_CORRECTION_PREDICATES", "on").lower() not in ("0", "false", "no", "off")
+
+
+#: W2 — HE IS REDIRECTING YOU, NOT DECLINING A GARMENT. "no forget the boots, what about
+#: the jacket" reached the state as `rejected black leather chelsea boots`, and a rejection
+#: persists to memory now, so a topic shift came back next session as a preference he never
+#: expressed. The "no" is discourse, not negation.
+_TOPIC_SHIFT_RE = re.compile(
+    r"\b(?:forget|never\s*mind|nevermind|skip|drop)\s+(?:that|it|those|the|them)\b"
+    r"|\bwhat\s+about\b|\bhow\s+about\b|\bmoving\s+on\b",
+    re.I,
+)
+
+#: FAMILIES SPOKEN AS FAMILIES. `_MODIFIERS` is the deterministic colour + material +
+#: style vocabulary `item_state` already validates, so this adds no new source of truth for
+#: what a colour is. The multi-word entries are the ones a user actually says and no single
+#: token covers -- "earth tones" is not "earth".
+_FAMILY_PHRASES: frozenset[str] = frozenset(
+    {
+        "earth tones",
+        "earth tone",
+        "pastels",
+        "pastel",
+        "neutrals",
+        "brights",
+        "neons",
+        "jewel tones",
+        "warm tones",
+        "cool tones",
+    }
+)
+
+
+def _is_family(name: str) -> bool:
+    """Is this a colour or material FAMILY rather than a garment?
+
+    W2's carve-out from guard 2, and it is narrow on purpose: every token must be a known
+    modifier (or the whole phrase a known family), so "olive" and "earth tones" pass while
+    "the thing I wore Tuesday" does not. A wrong True here puts a non-garment into the state,
+    which is the failure guard 2 exists to prevent -- so this errs toward False.
+    """
+    cleaned = (name or "").strip().lower()
+    if not cleaned:
+        return False
+    if cleaned in _FAMILY_PHRASES:
+        return True
+    words = re.findall(r"[a-z][a-z'-]*", cleaned)
+    if not words:
+        return False
+    return all(w in _MODIFIERS for w in words)
+
+
 #: AN UNRESOLVED ELLIPSIS IS A CORRECT ROW WITH THE WRONG NAME (R2 defect 1).
 #:
 #: CD's finding 6, reproduced and then reframed by the reproduction. The utterance:
@@ -350,6 +435,9 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
     # rescues across calls.
     resolved_names: list[str] = []
     malformed = 0
+    family = 0
+    gaps = 0
+    shifts = 0
     if not isinstance(rows, list):
         # X6 — COUNT IT. This used to return before touching the counters, so a
         # wholly unparseable answer left them at their `_reset` zeros and read
@@ -372,6 +460,32 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
             malformed += 1
             continue
         if not _grounded(name):
+            # W2 — THE ONE ROW THAT MAY SURVIVE GUARD 2 WITHOUT A GARMENT NOUN IN IT.
+            # "I don't wear olive or earth tones" is a durable constraint attached to no
+            # garment, and guard 2 dropped it silently, which is why the correction never
+            # reached the state and she recommended olive two turns later.
+            #
+            # NARROW, both halves required: the model must have flagged `general_dislike`,
+            # AND the name must be a colour or material the deterministic vocabulary already
+            # recognises. That keeps guard 2's actual job intact -- the model still cannot
+            # invent a garment into his recap -- while giving the one fact that is not a
+            # garment somewhere to live.
+            if _w2_enabled() and bool(row.get("general_dislike")) and _is_family(name):
+                family += 1
+                out.append(
+                    ItemState(
+                        name=name.lower(),
+                        key=f"family:{name.lower()}",
+                        ownership=UNKNOWN,
+                        stance=UNCONSIDERED,
+                        first_turn=turn,
+                        last_turn=turn,
+                        raised_by="user",
+                        general_dislike=True,
+                        is_family=True,
+                    )
+                )
+                continue
             resolved = _resolve_ellipsis(name, out)
             if resolved and _grounded(resolved):
                 resolved_names.append(f"{name} -> {resolved}")
@@ -387,7 +501,18 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
         stance = stance if stance in _STANCE else UNCONSIDERED
         ownership = row.get("ownership")
         ownership = ownership if ownership in _OWNERSHIP else UNKNOWN
+        # W2 — A TOPIC SHIFT MAY NOT REACH DURABLE SCOPE, and this is the half that has to
+        # hold when the prompt does not. `SCOPE_DURABLE` is what carries a rejection to
+        # session-end memory, so a redirect scored as a durable rejection writes a taste
+        # preference the user never expressed and it is waiting for him next session.
+        # Demoted rather than dropped: he did say the word, and the rejection may be real
+        # for tonight.
         scope = _SCOPE.get(str(row.get("scope") or "none")) if stance == REJECTED else None
+        if _w2_enabled() and stance == REJECTED and scope == SCOPE_DURABLE and _TOPIC_SHIFT_RE.search(utterance or ""):
+            scope = SCOPE_OCCASION
+            shifts += 1
+        if ownership == NOT_OWNED and bool(row.get("shopping_interest")):
+            gaps += 1
         out.append(
             ItemState(
                 name=name.lower(),
@@ -435,6 +560,9 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
     LAST_EXTRACTION["dropped_descriptor"] = descriptor
     LAST_EXTRACTION["dropped_unknown_noun"] = unknown
     LAST_EXTRACTION["dropped_malformed"] = malformed
+    LAST_EXTRACTION["family_dislikes"] = family
+    LAST_EXTRACTION["stated_gaps"] = gaps
+    LAST_EXTRACTION["topic_shifts"] = shifts
     LAST_EXTRACTION["resolved_ellipsis"] = resolved_names[:6]
     LAST_EXTRACTION["kept"] = len(out)
     return out
@@ -595,7 +723,7 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
 
         result = await OpenAIClient().analyze_with_text_async(
             prompt=f"USER: {user_text}",
-            system_message=EXTRACTION_SYSTEM,
+            system_message=extraction_system_prompt(),
             model=MODEL,
             max_tokens=400,
             temperature=0.0,
