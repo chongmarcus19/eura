@@ -226,3 +226,111 @@ class TestTheArmActuallyRerolls:
         out = await c._reroll_if_leaked(WAVE_TURN, {"system": "S", "messages": [{"content": "u"}]})
         assert pc.LEAK_GATE_STATS["blind_floor_endorsement_survived"] == before + 1
         assert out == again, "the turn was emptied instead of shipped"
+
+
+# ---------------------------------------------------------------------------
+# BOARD #176, RULING 1 — RE-CHECK THE FULL CHAIN ONCE AFTER A REGENERATION.
+#
+# `closing_i_bereavement_old_money_r2` is the instance the ruling was made on. The turn carried
+# an invented garment AND a blind floor endorsement; the invention arm fired, regenerated, and
+# `_reroll_if_leaked` returned — so O1 never got a look and the blind endorsement shipped with
+# every counter on the run reading green.
+#
+# "Bereavement with an invented garment AND a blind endorsement is the worst turn in the corpus.
+# Fixing one and shipping the other is not the bar." — #176.
+# ---------------------------------------------------------------------------
+
+
+class TestTheChainIsRecheckedAfterARegeneration:
+    """Two defects, one turn. The fixture #176 asked for."""
+
+    #: An invented garment (old_money owns no navy trousers) AND a blind endorsement, together.
+    BOTH = "That works for a funeral. Your navy trousers with the white oxford, dark jeans, black boots."
+    #: What the first regeneration returns: the invention is gone, the blind endorsement is not.
+    STILL_BLIND = "That works for a funeral. Navy blazer, white oxford, dark jeans, black boots."
+    #: What the second regeneration returns.
+    CLEAN = "Navy blazer, white oxford, dark jeans. Is it a church service or something informal?"
+
+    @staticmethod
+    def _client(replies: list[str]):
+        """A client that returns each reply in turn, so the two regenerations differ."""
+        c = pc.PersonaClient.__new__(pc.PersonaClient)
+        c.task = "persona_response"
+        pending = list(replies)
+
+        class _Block:
+            def __init__(self, t):
+                self.text = t
+
+        class _Msgs:
+            calls = 0
+
+            async def create(self, **kw):
+                _Msgs.calls += 1
+                _Msgs.last_kwargs = kw
+                text = pending.pop(0) if pending else ""
+                return type("R", (), {"content": [_Block(text)]})()
+
+        c._client = type("C", (), {"messages": _Msgs()})()
+        return c
+
+    @pytest.fixture
+    def both_arms_on(self, monkeypatch):
+        monkeypatch.setenv("EURA_O1_FLOOR_GATE", "1")
+        monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
+
+    def _observe_owning_no_trousers(self):
+        pc.set_turn_observation(
+            verdict=None,
+            said=HE_SAID,
+            owns=["cream chinos", "white oxford", "navy polo", "brown loafers"],
+        )
+        pc.set_turn_memory(history_said=[], her_recent=[], tier1=None)
+
+    def test_the_first_arm_fires_and_the_second_is_caught_on_the_recheck(self, both_arms_on):
+        """THE RULING'S CENTRAL ASSERTION. Without the re-check this ships `STILL_BLIND`."""
+        import asyncio
+
+        self._observe_owning_no_trousers()
+        before = pc.LEAK_GATE_STATS["second_pass_caught"]
+        c = self._client([self.STILL_BLIND, self.CLEAN])
+        out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        assert pc.LEAK_GATE_STATS["second_pass_caught"] == before + 1, (
+            "the chain was not re-checked against the regenerated text"
+        )
+        assert out == self.CLEAN, "the second regeneration's text did not ship"
+        assert c._client.messages.calls == 2, "expected exactly two regenerations"
+
+    def test_it_caps_at_two_regenerations_and_logs_rather_than_looping(self, both_arms_on):
+        """#176: 'If two passes cannot produce clean text, ship what the second pass produced
+        and log both defects.' Report and keep — the house precedent every surviving arm
+        follows, because shipping nothing is worse."""
+        import asyncio
+
+        self._observe_owning_no_trousers()
+        before = pc.LEAK_GATE_STATS["second_pass_survived"]
+        c = self._client([self.STILL_BLIND, self.STILL_BLIND])
+        out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        assert pc.LEAK_GATE_STATS["second_pass_survived"] == before + 1
+        assert out == self.STILL_BLIND, "the turn was emptied instead of shipped"
+        assert c._client.messages.calls == 2, "the cap did not hold — this must not loop"
+
+    def test_a_clean_first_regeneration_costs_no_second_call(self, both_arms_on):
+        """The re-check is predicates over text; the second CALL only happens when it fires."""
+        import asyncio
+
+        self._observe_owning_no_trousers()
+        c = self._client([self.CLEAN])
+        out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        assert out == self.CLEAN
+        assert c._client.messages.calls == 1
+
+    def test_the_second_constraint_names_the_second_defect(self, both_arms_on):
+        """The re-check must hand back the SECOND defect's constraint, not re-send the first."""
+        import asyncio
+
+        self._observe_owning_no_trousers()
+        c = self._client([self.STILL_BLIND, self.CLEAN])
+        asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        sent = str(c._client.messages.last_kwargs)
+        assert "funeral" in sent and "dress code" in sent

@@ -353,6 +353,14 @@ LEAK_GATE_STATS: dict[str, int] = {
     "blind_floor_endorsement": 0,
     "blind_floor_endorsement_survived": 0,
     "blind_floor_endorsement_regenerated_clean": 0,
+    # BOARD #176 RULING 1 — the re-check of the full chain against the regenerated text.
+    # `caught` is turns where the first re-roll fixed one defect and left another; `survived`
+    # is turns where two regenerations could not produce clean text and we shipped the second
+    # and logged both. A rising `survived` against a flat `caught` is the cap biting, which is
+    # the number that would argue for raising it.
+    "second_pass_caught": 0,
+    "second_pass_survived": 0,
+    "second_pass_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -1711,6 +1719,95 @@ class PersonaClient:
         """
         return [k for k in self._truth_defects_impl(fresh) if k != armed_by]
 
+    def _second_pass_defect(self, fresh: str) -> tuple[str, str] | None:
+        """The full arm chain, re-run against the REGENERATED text. Returns `(name, constraint)`.
+
+        BOARD #176, RULING 1. One arm per turn is the wrong constraint for a turn carrying two
+        defects, and the closing wave produced the instance: `closing_i_bereavement_old_money_r2`
+        armed the invention arm, regenerated, and shipped a blind floor endorsement that O1 never
+        got a look at. Bereavement with an invented garment AND a blind endorsement is the worst
+        turn in the corpus; fixing one and shipping the other is not the bar.
+
+        THIS COSTS NO MODEL CALL. Every entry is a predicate over text, so the re-check is
+        microseconds and the second regeneration is the only thing that costs a call -- which is
+        why the cap is two regenerations and not a loop.
+
+        ORDER IS THE CHAIN'S OWN, so the second pass repairs what the first pass would have
+        repaired had it been reached: the truth arms first, then the floor, then commerce.
+        `_TRUTH_ARMS` stays the table for the cross-arm CROSSING check; this is the wider table
+        for the re-check, and the two are different questions -- one asks "did the re-roll swap
+        one untruth for another", this asks "is there anything left the chain would fire on".
+        """
+        try:
+            if self._sensory_hits_impl(fresh):
+                return ("false_sensory", _sensory_constraint(_turn_observation().get("verdict")))
+            if self._affirms_falsely_impl(fresh):
+                return (
+                    "false_affirmation",
+                    _affirmation_constraint(_turn_observation().get("verdict")),
+                )
+            if _g2 := self._garment_truth_hits_impl(fresh):
+                _trigger, _rows = _g2
+                return (
+                    f"g2_{_trigger}",
+                    _invention_constraint(_rows, _turn_observation().get("owns") or [])
+                    if _trigger == "invention"
+                    else _attribute_constraint(_rows)
+                    if _trigger == "attribute"
+                    else _contradiction_constraint(_rows),
+                )
+            if _floor_q := self._blind_floor_impl(fresh):
+                return ("blind_floor_endorsement", _floor_constraint(_floor_q))
+            if _basket := self._basket_overspend_impl(fresh):
+                return ("basket_overspend", _basket_constraint(_basket))
+            if _c2 := self._buy_verdict_gap_impl(fresh):
+                return ("unanswered_buy_verdict", _buy_verdict_constraint(_c2))
+            if _unowned := self._claims_unowned_impl(fresh):
+                return (
+                    "false_ownership",
+                    _ownership_constraint(_unowned, _turn_observation().get("owns") or []),
+                )
+            return None
+        except Exception:  # noqa: BLE001 -- a detector must never cost the turn
+            logger.debug("[LEAK_GATE] second-pass check skipped", exc_info=True)
+            return None
+
+    @staticmethod
+    def _with_constraint(kwargs: dict, constraint: str) -> dict:
+        """`kwargs` with the constraint appended, wherever this call carries its instructions.
+
+        Factored out when the second regeneration needed it: two copies of this placement logic
+        is two things to drift, and the comment below is a measurement that must not be lost.
+
+        The constraint rides on the SYSTEM blocks when they are blocks, so the cached prefix is
+        not disturbed by appending to the prompt itself.
+
+        D2, AND THIS IS A MEASUREMENT THAT CAME BACK NEGATIVE, recorded because a negative result
+        nobody writes down gets re-tried next round. I moved the budget arm's constraint onto the
+        last USER message on the theory that a format instruction loses to the persona prompt on
+        recency. Re-fired `format_one_sentence`: sentence_budget 2, still_over 2 -- IDENTICAL to
+        the system placement, turn for turn. Reverted. The re-roll does not fix a length
+        instruction wherever the constraint sits, which is the second independent confirmation of
+        the wave's own observation that she is terse when told to CHOOSE and verbose when told a
+        LENGTH. The enforcement that does work is deterministic and lives after the rewrite chain.
+        """
+        out = dict(kwargs)
+        system = out.get("system")
+        if isinstance(system, list) and system:
+            out["system"] = [
+                *system[:-1],
+                {**system[-1], "text": str(system[-1].get("text", "")) + constraint},
+            ]
+        elif isinstance(system, str):
+            out["system"] = system + constraint
+        else:
+            msgs = list(out.get("messages") or [])
+            if not msgs:
+                return {}
+            msgs[-1] = {**msgs[-1], "content": str(msgs[-1].get("content", "")) + constraint}
+            out["messages"] = msgs
+        return out
+
     def _note_cross_arm_untruth(self, fresh: str, armed_by: str) -> None:
         """Count and log a re-roll that swapped one untruth for another. Never raises."""
         try:
@@ -2039,36 +2136,9 @@ class PersonaClient:
                 return content
             if not constraint:
                 return content
-            retry_kwargs = dict(kwargs)
-            system = retry_kwargs.get("system")
-            # The constraint rides on the SYSTEM blocks when they are blocks, so the cached
-            # prefix is not disturbed by appending to the prompt itself.
-            #
-            # D2, AND THIS IS A MEASUREMENT THAT CAME BACK NEGATIVE, recorded because a negative
-            # result nobody writes down gets re-tried next round. I moved the budget arm's
-            # constraint onto the last USER message on the theory that a format instruction loses
-            # to the persona prompt on recency. Re-fired `format_one_sentence`: sentence_budget 2,
-            # still_over 2 -- IDENTICAL to the system placement, turn for turn. Reverted. The
-            # re-roll does not fix a length instruction wherever the constraint sits, which is
-            # the second independent confirmation of the wave's own observation that she is terse
-            # when told to CHOOSE and verbose when told a LENGTH. The enforcement that does work
-            # is deterministic and lives after the rewrite chain.
-            if isinstance(system, list) and system:
-                retry_kwargs["system"] = [
-                    *system[:-1],
-                    {**system[-1], "text": str(system[-1].get("text", "")) + constraint},
-                ]
-            elif isinstance(system, str):
-                retry_kwargs["system"] = system + constraint
-            else:
-                msgs = list(retry_kwargs.get("messages") or [])
-                if not msgs:
-                    return content
-                msgs[-1] = {
-                    **msgs[-1],
-                    "content": str(msgs[-1].get("content", "")) + constraint,
-                }
-                retry_kwargs["messages"] = msgs
+            retry_kwargs = self._with_constraint(kwargs, constraint)
+            if not retry_kwargs:
+                return content
 
             retry = await asyncio.wait_for(
                 self._client.messages.create(**retry_kwargs),
@@ -2079,6 +2149,68 @@ class PersonaClient:
                 LEAK_GATE_STATS["regeneration_failed"] += 1
                 logger.error("[LEAK_GATE] regeneration returned nothing — shipping the original")
                 return content
+
+            # BOARD #176, RULING 1 — RE-CHECK THE FULL CHAIN ONCE AGAINST THE REGENERATED TEXT.
+            #
+            # Every survival branch below re-runs the arm that ARMED, which answers "did this arm
+            # win" and cannot answer "is the turn clean". `closing_i_bereavement_old_money_r2` is
+            # the instance: the invention arm fired, regenerated, and shipped a blind floor
+            # endorsement O1 never got a look at, with every counter on the run reading green.
+            #
+            # CAPPED AT TWO REGENERATIONS, NOT A LOOP. The re-check is predicates over text and
+            # costs nothing; the second regeneration is one model call. If two passes cannot
+            # produce clean text we SHIP WHAT THE SECOND PASS PRODUCED AND LOG BOTH, which is the
+            # house precedent every surviving arm below already follows: report and keep, because
+            # shipping nothing is worse and a repair template claims a failure that did not happen.
+            _second = self._second_pass_defect(fresh)
+            if _second:
+                _second_name, _second_constraint = _second
+                # WHICH ARM ARMED, by flag rather than by parsing the constraint text -- the same
+                # reason the flags exist at all, recorded where they are declared.
+                _armed = (
+                    invention_arm
+                    or ("false_sensory" if sensory_arm else "")
+                    or ("false_affirmation" if affirmation_arm else "")
+                    or ("blind_floor_endorsement" if floor_arm else "")
+                    or ("basket_overspend" if basket_arm else "")
+                    or ("unanswered_buy_verdict" if buy_verdict_arm else "")
+                    or ("false_ownership" if ownership_arm else "")
+                    or ("shape" if (probe_arm or budget_arm or vocabulary_arm) else "leak")
+                )
+                LEAK_GATE_STATS["second_pass_caught"] += 1
+                logger.warning(
+                    "[LEAK_GATE] task=%s SECOND PASS — armed=%s, the re-roll still carries %s | %r",
+                    self.task,
+                    _armed,
+                    _second_name,
+                    fresh[:160],
+                )
+                _kw2 = self._with_constraint(kwargs, _second_constraint)
+                if _kw2:
+                    try:
+                        _retry2 = await asyncio.wait_for(
+                            self._client.messages.create(**_kw2),
+                            timeout=_LEAK_RETRY_TIMEOUT,
+                        )
+                        _fresh2 = "".join(getattr(b, "text", "") or "" for b in _retry2.content).strip()
+                    except Exception:  # noqa: BLE001 -- the second call must never cost the turn
+                        logger.debug("[LEAK_GATE] second regeneration failed", exc_info=True)
+                        _fresh2 = ""
+                    if _fresh2:
+                        _still = self._second_pass_defect(_fresh2)
+                        if _still:
+                            LEAK_GATE_STATS["second_pass_survived"] += 1
+                            logger.error(
+                                "[LEAK_GATE] SECOND PASS SURVIVED — shipping it and logging both "
+                                "| first=%s second=%s | %r",
+                                _second_name,
+                                _still[0],
+                                _fresh2[:160],
+                            )
+                        else:
+                            LEAK_GATE_STATS["second_pass_regenerated_clean"] += 1
+                            logger.info("[LEAK_GATE] second pass regenerated clean (%s)", _second_name)
+                        fresh = _fresh2
             # TRUTH IS RE-CHECKED ON EVERY RE-ROLL, WHATEVER ARMED IT.
             #
             # Every branch below re-runs its OWN predicate and returns, which is right for
