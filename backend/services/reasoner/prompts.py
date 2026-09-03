@@ -1368,6 +1368,39 @@ FIT_READ_DIMENSIONS: dict[str, list[tuple[str, str]]] = {
         ("sleeve rolled", "the sleeve is rolled or pushed up"),
         ("sleeve unseen", "the sleeve end is not visible in this frame"),
     ],
+    # K1/board #189 — THE DIMENSION THAT WAS MISSING, and it is why the round's clearest founder
+    # label never reached THE READ. The label on first_day_of_business_52 reads "shirt is too baggy,
+    # too much fabric at the belt area". Traced end to end: OBSERVATION recorded only "sleeves end
+    # at wrist, shoulder seams at shoulder"; the fit call had shoulder, chest, sleeve and length and
+    # NO DIMENSION FOR THE WAIST OF A TOP; and THE READ, told nothing, asserted the opposite --
+    # "the shirt's clean fit and natural waistline create a balanced silhouette".
+    #
+    # THE DIMENSION IS HERE BECAUSE THE DEFECT IS DETECTABLE, AND IT IS NOT YET RELIABLE. Asked in
+    # one prompt shape the same model answers `torso blousing` 8 times out of 8. In the shipped
+    # shape it answers `torso clean` 8 times out of 8. It is NOT field count -- measured, same
+    # system prompt, same rungs, same model and temperature, one photo, n=8 each:
+    #
+    #     1 field   (top.torso alone)      torso clean     8/8   WRONG
+    #     5 fields  (top only)             torso blousing  8/8   RIGHT
+    #     11 fields (the shipped shape)    torso clean     8/8   WRONG
+    #
+    # Not monotonic, so the field-count story I put on the board at #184 does not survive either.
+    # Something about the framing decides it and I have not isolated what. n=8 on ONE photo.
+    #
+    # AND THE THIRD LINE IS THE ONE THAT MATTERS BEYOND THIS FIELD: all three cells are perfectly
+    # self-consistent and two of them are perfectly wrong. AGREEMENT CANNOT TELL RIGHT FROM WRONG,
+    # which is exactly how the sighted read's 0-breaks-in-58 passed every reproducibility check this
+    # round has run. K1's gate metric measures the wrong thing on its own.
+    #
+    # Kept rather than reverted: it costs one field, it was silent before, and it is the only route
+    # to a defect the founders named. It must not be quoted as working until the framing is settled.
+    "torso": [
+        ("torso clean", "the shirt follows the torso, little excess fabric above the waistband"),
+        ("torso blousing", "a visible roll or gather of excess shirt fabric sitting over the waistband"),
+        ("torso straining", "the shirt pulls tight, gaping or strain at the buttons"),
+        ("torso untucked", "the shirt is not tucked in, so there is nothing to judge here"),
+        ("torso unseen", "the waistband area is not visible in this frame"),
+    ],
     "chest": [
         ("chest clean", "the fabric lies flat across the chest"),
         ("chest pulling", "visible strain, gaping between buttons or pulling at a closure"),
@@ -1387,7 +1420,7 @@ FIT_READ_DIMENSIONS: dict[str, list[tuple[str, str]]] = {
 #: shoe from a full-body frame, and inventing a rung for it would be the guess this design removes.
 FIT_READ_ROLES: dict[str, list[str]] = {
     "bottom": ["waist", "hem"],
-    "top": ["shoulder", "chest", "sleeve", "length"],
+    "top": ["shoulder", "chest", "torso", "sleeve", "length"],
     "outerwear": ["shoulder", "chest", "sleeve", "length"],
 }
 
