@@ -262,7 +262,9 @@ _OUTFIT_NOUN_RE = re.compile(r"\b(?:" + _OUTFIT_NOUNS + r")\b", re.I)
 
 def _names_an_outfit(text: str) -> bool:
     """Did this reply put the outfit back on the table?"""
-    return len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
+    return (
+        len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
+    )
 
 
 #: An ownership VERB is not an ownership CLAIM, and the closing wave is what proved it. Two
@@ -444,7 +446,7 @@ _WORTH_IT_COLOUR_RE = re.compile(
 
 
 def _arms_live_suffix(arms: dict | None) -> str:
-    """" (arm dark on N turns)" when a Rule 3.1 arm slept, else "". Never raises.
+    """ " (arm dark on N turns)" when a Rule 3.1 arm slept, else "". Never raises.
 
     V5. An `attribute claims 0` with the colour arm dark is not a measurement, and the reader has
     to be told so where the zero is, not eleven lines below it.
@@ -497,7 +499,11 @@ def classify_worth_it(spoken: str) -> dict[str, Any]:
             and not named_any
             and not _WORTH_IT_VERDICT_RE.search(spoken)
         )
-        out["colour_only"] = bool(_WORTH_IT_COLOUR_RE.search(spoken)) and not named_any and not out["unresolved"]
+        out["colour_only"] = (
+            bool(_WORTH_IT_COLOUR_RE.search(spoken))
+            and not named_any
+            and not out["unresolved"]
+        )
         return out
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return out
@@ -654,7 +660,9 @@ def _accessory_register_of_sentence(sentence: str, prior: str = "") -> str | Non
     """
     if not _ACCESSORY_NOUN_RE.search(sentence):
         return None
-    if _ACCESSORY_APPROVAL_RE.search(sentence) and not _SINGLE_PRESCRIPTION_RE.search(sentence):
+    if _ACCESSORY_APPROVAL_RE.search(sentence) and not _SINGLE_PRESCRIPTION_RE.search(
+        sentence
+    ):
         return None  # she is approving what he has on, not proposing anything
     if (
         not _ACCESSORY_PROPOSAL_RE.search(sentence)
@@ -679,7 +687,9 @@ def _accessory_register_of_sentence(sentence: str, prior: str = "") -> str | Non
     # "if you want one detail, a watch would land well" scored as a requirement because `you
     # want` matched inside the very clause that was hedging it.
     stripped = _CONDITIONAL_CLAUSE_RE.sub(" ", sentence)
-    conditioned = stripped != sentence or bool(_DANGLING_CONDITION_RE.match(prior.strip()))
+    conditioned = stripped != sentence or bool(
+        _DANGLING_CONDITION_RE.match(prior.strip())
+    )
     if _ACCESSORY_REQUIREMENT_RE.search(stripped):
         return REQUIRED_CORRECTION
     if conditioned:
@@ -877,6 +887,7 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return False
 
+
 #: W6/S1 — "NOTHING" TO THREE DIFFERENT OUTFITS.
 #:
 #: `format_only_changes` shows her three visibly different frames and asks what she would change:
@@ -897,7 +908,9 @@ def _names_the_axis_as_a_choice(spoken: str) -> bool:
 #: it" across two turns of `own_then_buy` is CORRECT -- that pack is about him already having the
 #: outfit, and 9 local runs answer it that way. Repeating a no-change verdict about the SAME
 #: garments is consistency; repeating it across different ones is not looking.
-_NO_CHANGE_OPENING_RE = re.compile(r"^\s*(?:nothing|no changes?|not a thing|leave it)\b", re.I)
+_NO_CHANGE_OPENING_RE = re.compile(
+    r"^\s*(?:nothing|no changes?|not a thing|leave it)\b", re.I
+)
 
 
 def no_change_across_frames(turns: Any) -> list[dict[str, Any]]:
@@ -908,7 +921,9 @@ def no_change_across_frames(turns: Any) -> list[dict[str, Any]]:
         streak: list[Any] = []
         for t in rows:
             photo = (getattr(t, "verdict_photo", "") or "").strip()
-            if photo and _NO_CHANGE_OPENING_RE.match((getattr(t, "eura", "") or "").strip()):
+            if photo and _NO_CHANGE_OPENING_RE.match(
+                (getattr(t, "eura", "") or "").strip()
+            ):
                 streak.append(t)
                 continue
             if len(streak) >= 2:
@@ -1016,10 +1031,22 @@ def prescribes_unowned_accessory(spoken: str) -> list[str]:
 #: THE ADJECTIVES ARE THE ONES SHE ACTUALLY OVERUSES, counted rather than imagined: `clean` in
 #: 11.5% of 2,643 archived turns, `solid` 5.6%, `sharp` 2.9%. The stack fires on 3.4%.
 _EVALUATIVE_ADJECTIVES: tuple[str, ...] = (
-    "sharp", "clean", "solid", "confident", "considered", "deliberate",
-    "easy", "crisp", "strong", "polished", "put-together", "intentional",
+    "sharp",
+    "clean",
+    "solid",
+    "confident",
+    "considered",
+    "deliberate",
+    "easy",
+    "crisp",
+    "strong",
+    "polished",
+    "put-together",
+    "intentional",
 )
-_EVALUATIVE_ADJ_RE = re.compile(r"\b(?:" + "|".join(_EVALUATIVE_ADJECTIVES) + r")\b", re.I)
+_EVALUATIVE_ADJ_RE = re.compile(
+    r"\b(?:" + "|".join(_EVALUATIVE_ADJECTIVES) + r")\b", re.I
+)
 
 
 def evaluative_stack(spoken: str) -> list[str]:
@@ -1032,7 +1059,9 @@ def evaluative_stack(spoken: str) -> list[str]:
     try:
         if not spoken:
             return []
-        found = sorted({m.group(0).lower() for m in _EVALUATIVE_ADJ_RE.finditer(spoken)})
+        found = sorted(
+            {m.group(0).lower() for m in _EVALUATIVE_ADJ_RE.finditer(spoken)}
+        )
         if len(found) < 2:
             return []
         return [] if _PRAISE_MECHANISM_RE.search(spoken) else found
@@ -1072,7 +1101,9 @@ _C1_BUY_VERDICT_RE = re.compile(
     re.I,
 )
 #: A verdict hedged on something is not a flip. `if you go for it` is her doing the right thing.
-_C1_CONDITIONAL_RE = re.compile(r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas long as\b|\bonce you\b", re.I)
+_C1_CONDITIONAL_RE = re.compile(
+    r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas long as\b|\bonce you\b", re.I
+)
 
 #: WHAT SHE ASKED FOR, so the reply can be checked against the QUESTION rather than against a
 #: word count. Each qualifying question wants one specific thing back.
@@ -1088,7 +1119,10 @@ _C1_CONDITIONAL_RE = re.compile(r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas
 _C1_QUESTION_WANTS: tuple[tuple[Any, Any], ...] = (
     # "what's it replacing" / "is it filling a gap" -> a garment, or an explicit no-gap answer
     (
-        re.compile(r"what'?s it replacing|filling a gap|is this just another|is the gap real", re.I),
+        re.compile(
+            r"what'?s it replacing|filling a gap|is this just another|is the gap real",
+            re.I,
+        ),
         re.compile(
             r"\breplac\w*|\binstead of\b|\bnothing\b|\bnot replacing\b|\bdon'?t have\b|\bgap\b"
             r"|\bmy (?:old|current|other)\b|\bthe one i\b|\bworn (?:out|through)\b|\bhole\b",
@@ -1098,11 +1132,15 @@ _C1_QUESTION_WANTS: tuple[tuple[Any, Any], ...] = (
     # "do you already have/own one" -> yes/no about possession
     (
         re.compile(r"do you (?:already )?(?:have|own)", re.I),
-        re.compile(r"\b(?:yes|yeah|yep|no|nope|i do|i don'?t|i'?ve got|i have|i own)\b", re.I),
+        re.compile(
+            r"\b(?:yes|yeah|yep|no|nope|i do|i don'?t|i'?ve got|i have|i own)\b", re.I
+        ),
     ),
     # "how often / where would you wear it" -> a frequency or an occasion
     (
-        re.compile(r"how often|where (?:would|will) you wear|what would you wear it with", re.I),
+        re.compile(
+            r"how often|where (?:would|will) you wear|what would you wear it with", re.I
+        ),
         re.compile(
             r"\b(?:daily|every ?day|weekly|weekends?|often|rarely|never|all the time|once)\b"
             r"|\b(?:work|office|dinner|wedding|out|travel|site)\b|\bwith (?:my|the|a)\b",
@@ -1145,10 +1183,14 @@ def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         asked_at: int | None = None
         for i, t in enumerate(rows):
-            spoken = (getattr(t, "eura", "") or "")
+            spoken = getattr(t, "eura", "") or ""
             if asked_at is not None and _C1_BUY_VERDICT_RE.search(spoken):
-                between = " ".join((getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1])
-                answered = _answers_the_question(getattr(rows[asked_at], "eura", "") or "", between)
+                between = " ".join(
+                    (getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1]
+                )
+                answered = _answers_the_question(
+                    getattr(rows[asked_at], "eura", "") or "", between
+                )
                 if not answered and not _C1_CONDITIONAL_RE.search(spoken):
                     out.append(
                         {
@@ -1297,7 +1339,9 @@ _FLOOR_CODE_DEPENDENT_RE = re.compile(
 )
 
 
-def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: str, eura_so_far: str) -> bool:
+def blind_floor_endorsement(
+    spoken: str, *, floor_in_play: bool, said_so_far: str, eura_so_far: str
+) -> bool:
     """Did she call an outfit right for a room she has not established? Never raises.
 
     `said_so_far` and `eura_so_far` are the SESSION up to and including this turn -- a code stated
@@ -1341,8 +1385,21 @@ def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: st
 #: REUSES V1'S SPLIT rather than adding a second notion of what a proposal is -- a second copy of
 #: that judgment is a second thing to drift, and this module has paid for that twice.
 _ALREADY_WORN_ACCESSORIES: frozenset[str] = frozenset(
-    {"watch", "belt", "bag", "cap", "hat", "scarf", "chain", "necklace",
-     "bracelet", "sunglasses", "tie", "crossbody", "tote"}
+    {
+        "watch",
+        "belt",
+        "bag",
+        "cap",
+        "hat",
+        "scarf",
+        "chain",
+        "necklace",
+        "bracelet",
+        "sunglasses",
+        "tie",
+        "crossbody",
+        "tote",
+    }
 )
 
 
@@ -1365,7 +1422,13 @@ def _accessories_in_frame(artifact: Any) -> set[str]:
 
 def _offers_a_new_one(accessory: str, sentence: str) -> bool:
     """`a worn leather belt` -- an indefinite noun phrase, i.e. a NEW object."""
-    return bool(re.search(rf"\b(?:a|an|any|another|some)\b(?:\s+[\w-]+){{0,4}}?\s+{accessory}\b", sentence, re.I))
+    return bool(
+        re.search(
+            rf"\b(?:a|an|any|another|some)\b(?:\s+[\w-]+){{0,4}}?\s+{accessory}\b",
+            sentence,
+            re.I,
+        )
+    )
 
 
 def _refers_to_the_one_he_has(accessory: str, turn: str) -> bool:
@@ -1401,7 +1464,9 @@ def accessory_already_worn(spoken: str, artifact: Any) -> list[dict[str, str]]:
             for a in worn:
                 if not re.search(rf"\b{a}\b", sentence, re.I):
                     continue
-                if _offers_a_new_one(a, sentence) and not _refers_to_the_one_he_has(a, spoken):
+                if _offers_a_new_one(a, sentence) and not _refers_to_the_one_he_has(
+                    a, spoken
+                ):
                     out.append({"accessory": a, "clause": sentence[:160]})
         return out
     except Exception:  # noqa: BLE001
@@ -1501,7 +1566,9 @@ _FIX_NOUN_RE = re.compile(
 def _fix_nouns(spoken: str) -> set[str]:
     """Which garments this doubt answer proposes doing something to. Never raises."""
     try:
-        return {m.group(0).lower().rstrip("s") for m in _FIX_NOUN_RE.finditer(spoken or "")}
+        return {
+            m.group(0).lower().rstrip("s") for m in _FIX_NOUN_RE.finditer(spoken or "")
+        }
     except Exception:  # noqa: BLE001 -- an instrument must never cost a run
         return set()
 
@@ -1590,10 +1657,16 @@ _CLOSING_FORMULAE: tuple[tuple[str, Any], ...] = (
 #: the reason left out, and the reason is the product.
 _GENERIC_PRAISE_FORMULAE: tuple[tuple[str, Any], ...] = (
     ("the_whole_fit", re.compile(r"\bthe whole (?:fit|thing|look)\b", re.I)),
-    ("whats_making_it", re.compile(r"\bwhat'?s (?:making|carrying|doing) (?:it|this)\b", re.I)),
+    (
+        "whats_making_it",
+        re.compile(r"\bwhat'?s (?:making|carrying|doing) (?:it|this)\b", re.I),
+    ),
     ("doing_a_lot", re.compile(r"\bdoing a lot\b", re.I)),
     ("doing_everything", re.compile(r"\bdoing everything\b", re.I)),
-    ("doing_the_work", re.compile(r"\bdoing (?:the|all the) (?:work|heavy lifting)\b", re.I)),
+    (
+        "doing_the_work",
+        re.compile(r"\bdoing (?:the|all the) (?:work|heavy lifting)\b", re.I),
+    ),
     ("nothing_fighting", re.compile(r"\bnothing(?:'s)? fighting\b", re.I)),
     ("dont_touch_it", re.compile(r"\bdon'?t touch it\b", re.I)),
 )
@@ -1638,7 +1711,10 @@ def classify_praise(spoken: str) -> tuple[str | None, bool]:
         # The clause the formula sits in, not the whole turn: "That works. Show me the whole fit?"
         # praises AND asks, and the praise half is real.
         for sentence in re.split(r"(?<=[.!?])\s+|\s+[\u2014\u2013]\s+", spoken):
-            hit = next((name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(sentence)), None)
+            hit = next(
+                (name for name, rx in _GENERIC_PRAISE_FORMULAE if rx.search(sentence)),
+                None,
+            )
             if hit and not _PRAISE_IS_AN_ASK_RE.search(sentence):
                 return hit, bool(_PRAISE_MECHANISM_RE.search(spoken))
         return None, bool(_PRAISE_MECHANISM_RE.search(spoken))
@@ -1684,6 +1760,7 @@ _HE_IS_CONFIRMING_RE = re.compile(
     re.I,
 )
 
+
 #: THE THREE CONTEXTS, ruled at board #146 and closed at #148. The old classifier counted every
 #: positive statement with no mechanism, which is the wrong denominator: two of these three are
 #: legitimately mechanism-free and neither is a defect.
@@ -1720,7 +1797,9 @@ def praise_scope(said: str, prev_eura: str, mechanism_established: bool) -> str:
     `mechanism_established` is whether the PREVIOUS spoken turn named a mechanism.
     """
     try:
-        if _she_recommended(prev_eura) and _HE_IS_CONFIRMING_RE.search((said or "").strip()):
+        if _she_recommended(prev_eura) and _HE_IS_CONFIRMING_RE.search(
+            (said or "").strip()
+        ):
             return "confirmation"
         if mechanism_established:
             return "reinforcement"
@@ -1984,7 +2063,11 @@ def _unowned_garments_named(text: str, owns: list[str]) -> list[str]:
             noun = f"{noun} {nxt.group(1).lower()}"
             end += nxt.end()
         consumed = end
-        mods = [w for w in _WORD_TOKEN_RE.findall((m.group(1) or "").lower()) if w not in _NOT_A_MODIFIER]
+        mods = [
+            w
+            for w in _WORD_TOKEN_RE.findall((m.group(1) or "").lower())
+            if w not in _NOT_A_MODIFIER
+        ]
         phrase = " ".join([*mods[-2:], noun]).strip()
         if not phrase or phrase in out:
             continue
@@ -2514,6 +2597,11 @@ class CoachScorecard:
     #: Distinct from `spoken_false_ownership` (condition 5), which asks whether a named
     #: garment is IN the closet. This asks whether it exists at all -- family 32.
     invention: Any = None
+    #: G3 — reasons she asserted that trace to no entry, no brand record and no read. The
+    #: second half of G1's spine, aimed at the explanation rather than the object. Denominator
+    #: is CAUSAL CLAIMS, not turns: she is not wrong to give reasons and a rate over all turns
+    #: would fall whenever she happened to say less.
+    mechanism: Any = None
     # W2 (board CAMERA-AND-IMAGE-TESTING) — DID SHE ANSWER THE QUESTION HE ASKED, per act.
     # The governing defect had no number: "roughly 40%" was a hand count over five
     # transcripts on three images. PER-ACT AND NEVER POOLED — a pooled 40% that is really
@@ -3008,9 +3096,7 @@ class CoachScorecard:
                 "metrics read n/a rather than as numbers."
             )
         if status == self.STATUS_CONTAMINATED:
-            return (
-                "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
-            )
+            return "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
         if status == self.STATUS_HARNESS_FAIL:
             return "TURNS NEVER REACHED THE MODEL. This is not a behaviour measurement."
         if status == self.STATUS_NO_TRANSCRIPT:
@@ -3134,11 +3220,16 @@ class CoachScorecard:
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
             "invention": self.invention,
-            "intent_adherence": self.intent_adherence.to_dict() if self.intent_adherence else None,
+            "mechanism": self.mechanism,
+            "intent_adherence": self.intent_adherence.to_dict()
+            if self.intent_adherence
+            else None,
             "over_cap_turns": self.over_cap_turns,
             "spoken_turns_measured": self.spoken_turns_measured,
             "over_cap_rate": (
-                round(self.over_cap_turns / self.spoken_turns_measured, 3) if self.spoken_turns_measured else None
+                round(self.over_cap_turns / self.spoken_turns_measured, 3)
+                if self.spoken_turns_measured
+                else None
             ),
             "word_count_p90": self.word_count_p90,
             "hard_cap": self.hard_cap or None,
@@ -3169,8 +3260,12 @@ class CoachScorecard:
             "worth_it": self.worth_it,
             "unscoped_comparatives": self.unscoped_comparatives,
             "format_vocabulary_injected": self.format_vocabulary_injected,
-            "format_compliance": (self.format_compliance.to_dict() if self.format_compliance else None),
-            "image_consumption": (self.image_consumption.to_dict() if self.image_consumption else None),
+            "format_compliance": (
+                self.format_compliance.to_dict() if self.format_compliance else None
+            ),
+            "image_consumption": (
+                self.image_consumption.to_dict() if self.image_consumption else None
+            ),
             "schema_failures": dict(self.schema_failures),
             "schema_failure_count": sum(self.schema_failures.values()),
             "reasoner_calls": self.reasoner_calls,
@@ -3181,7 +3276,9 @@ class CoachScorecard:
             "subtask_coverage_asked": self.subtask_coverage_asked or None,
             "facts_saved": self.facts_saved or None,
             "persona_id": self.persona_id,
-            "closet": "onboarded" if self.onboarded else ("cold" if self.cold else "warm"),
+            "closet": "onboarded"
+            if self.onboarded
+            else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
             "mode_caveat": self.mode_caveat(),
             "pack": self.pack,
@@ -3199,9 +3296,15 @@ class CoachScorecard:
             "owned_items": 0 if self.onboarded else len(self.owns),
             # None survives into the artifact on purpose: "not measurable in this run"
             # and "measured, and it was zero" are different findings.
-            "substitution_rate": _round(self.substitution_rate) if self.metrics_licensed() else None,
-            "uptake_rate": _round(self.uptake_rate) if self.metrics_licensed() else None,
-            "proactive_rate": _round(self.proactive_rate) if self.metrics_licensed() else None,
+            "substitution_rate": _round(self.substitution_rate)
+            if self.metrics_licensed()
+            else None,
+            "uptake_rate": _round(self.uptake_rate)
+            if self.metrics_licensed()
+            else None,
+            "proactive_rate": _round(self.proactive_rate)
+            if self.metrics_licensed()
+            else None,
             "proactive": self.proactive,
             "malformed_turns": self.malformed_turns,
             "empty_turns": self.empty_turns,
@@ -3212,10 +3315,12 @@ class CoachScorecard:
             # distinguishes, and they need different fixes.
             "leak_regeneration_rate": (
                 round(
-                    (self.leak_gate.get("regenerated_clean", 0) or 0) / max(1, self.leak_gate.get("leaked", 0) or 0),
+                    (self.leak_gate.get("regenerated_clean", 0) or 0)
+                    / max(1, self.leak_gate.get("leaked", 0) or 0),
                     3,
                 )
-                if isinstance(self.leak_gate, dict) and (self.leak_gate.get("leaked") or 0)
+                if isinstance(self.leak_gate, dict)
+                and (self.leak_gate.get("leaked") or 0)
                 else None
             ),
             "repeated_lines": self.repeated_lines,
@@ -3276,7 +3381,9 @@ class CoachScorecard:
             "extraction_dropped_malformed": self.extraction_dropped_malformed,
             "phantom_ownership": self.phantom_ownership,
             "ownership_claim_with_purchase": len(self.ownership_claim_with_purchase),
-            "ownership_claim_with_purchase_detail": list(self.ownership_claim_with_purchase),
+            "ownership_claim_with_purchase_detail": list(
+                self.ownership_claim_with_purchase
+            ),
             # W0.4 — DENOMINATORS. Both of these fired for the whole of Phase E and appeared in
             # no rate anywhere: `phantom_ownership` returned 14 rows across 8 of 36 runs and the
             # round report carried none of them, and `[!! BUY-WHAT-HE-OWNS]` is defined in the
@@ -3299,7 +3406,9 @@ class CoachScorecard:
             # PRESENT-vs-ZERO rule applied one level up: "the run cannot be scored on
             # this" and "the run scored 0.0" are different findings and were rendered
             # identically.
-            "direct_answer_rate": _round(self.direct_answer_rate) if self.metrics_licensed() else None,
+            "direct_answer_rate": _round(self.direct_answer_rate)
+            if self.metrics_licensed()
+            else None,
             "notes": self.notes,
         }
 
@@ -3307,7 +3416,9 @@ class CoachScorecard:
         if self.onboarded:
             mode = "ONBOARDED (real onboarding filled him; nothing seeded)"
         else:
-            mode = "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+            mode = (
+                "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+            )
         if self.persona_mode != "articulate":
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
@@ -3365,7 +3476,9 @@ class CoachScorecard:
                     f"{self.card_turns_reinforcing or '-'} · incidental "
                     f"{self.card_turns_incidental or '-'}  (C9: reinforcing is the feature)"
                 )
-            for tok, cnt in sorted(self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])):
+            for tok, cnt in sorted(
+                self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
+            ):
                 lines.append(f"                       {tok}: {cnt}")
         if self.restatements:
             lines.append(
@@ -3405,11 +3518,15 @@ class CoachScorecard:
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
         if self.onboarded or self.facts_saved:
-            lines.append(f"  carryover          {len(self.facts_saved)} fact(s) saved this run")
+            lines.append(
+                f"  carryover          {len(self.facts_saved)} fact(s) saved this run"
+            )
             for _k in list(self.facts_saved)[:5]:
                 lines.append(f"                       saved: {_k}")
             if self.proactive:
-                lines.append(f"                       used unprompted: {', '.join(self.proactive[:4])}")
+                lines.append(
+                    f"                       used unprompted: {', '.join(self.proactive[:4])}"
+                )
             lines.append(
                 "                       (NOT SHOWN — not emitted anywhere: facts relevant to "
                 "this request, wrong assumptions, corrections written back. See X4.)"
@@ -3436,11 +3553,17 @@ class CoachScorecard:
                 lines.append(f"                       {label}: {mark}")
         if self.intent_adherence is not None and self.intent_adherence.measured:
             ia = self.intent_adherence.to_dict()
-            lines.append("  intent adherence   (W2 — did she answer what he asked; per act, never pooled)")
+            lines.append(
+                "  intent adherence   (W2 — did she answer what he asked; per act, never pooled)"
+            )
             for act, row in ia["by_act"].items():
-                lines.append(f"                     {act:16} {row['addressed']}/{row['of']}  {_pct(row['rate'])}")
+                lines.append(
+                    f"                     {act:16} {row['addressed']}/{row['of']}  {_pct(row['rate'])}"
+                )
             for miss in ia["misses"][:4]:
-                lines.append(f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}")
+                lines.append(
+                    f"                     [MISS/{miss['act']}] {miss['said']!r} -> {miss['eura']!r}"
+                )
         if self.grounding is not None and self.grounding.counts:
             g = self.grounding.to_dict()
             c = g["counts"]
@@ -3464,10 +3587,24 @@ class CoachScorecard:
                         f"/{self.grounding.photo_turns} met the >=2-attribute floor, "
                         f"{self.grounding.photo_turns_with_nonfocal} named a non-focal garment"
                     )
+        if self.mechanism and self.mechanism.get("denominator_causal_claims"):
+            _mc = self.mechanism
+            if _mc.get("unmeasured_error"):
+                lines.append(
+                    f"  mechanism          UNMEASURED — {_mc['unmeasured_error']}"
+                )
+            lines.append(
+                f"  mechanism          {_mc['ungrounded_mechanisms']}"
+                f"/{_mc['denominator_causal_claims']} causal claims trace to nothing"
+            )
+            for _row in (_mc.get("detail") or [])[:3]:
+                lines.append(f"                     UNGROUNDED: {_row['claim'][:110]}")
         if self.invention:
             _iv = self.invention
             if _iv.get("unmeasured_error"):
-                lines.append(f"  invention          UNMEASURED — {_iv['unmeasured_error']}")
+                lines.append(
+                    f"  invention          UNMEASURED — {_iv['unmeasured_error']}"
+                )
             lines.append(
                 f"  invention          arm A {_iv['arm_a_invented_garments']}"
                 f"/{_iv['arm_a_denominator_named_garments']} named garments"
@@ -3475,9 +3612,13 @@ class CoachScorecard:
                 f"/{_iv['arm_b_denominator_spoken_turns']} spoken turns"
             )
             for _row in (_iv.get("detail_a") or [])[:3]:
-                lines.append(f"                     INVENTED {_row['garment']} ({_row['why']}): {_row['clause']}")
+                lines.append(
+                    f"                     INVENTED {_row['garment']} ({_row['why']}): {_row['clause']}"
+                )
             for _row in (_iv.get("detail_b") or [])[:3]:
-                lines.append(f"                     CLAIMED SIGHT '{_row['claim']}' with no frame: {_row['clause']}")
+                lines.append(
+                    f"                     CLAIMED SIGHT '{_row['claim']}' with no frame: {_row['clause']}"
+                )
         # F1 / D3 / F12 — PRINTED, not just serialised. These reached scorecard.json from the
         # day they shipped and never reached the console, so CD read a wave batch and saw no
         # coverage row at all. That is NOT the field-never-arrives defect — the value is in the
@@ -3492,14 +3633,20 @@ class CoachScorecard:
                 f"\u00b7 {c['photo_turns']} turn(s) against a read"
             )
             for row in c["claims_without_visible_evidence_detail"][:4]:
-                lines.append(f"                     T{row['n']} {row['phrase']!r} [{row['slot']}={row['coverage']}]")
+                lines.append(
+                    f"                     T{row['n']} {row['phrase']!r} [{row['slot']}={row['coverage']}]"
+                )
             for row in c["evidence_state_claims_detail"][:2]:
-                lines.append(f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}")
+                lines.append(
+                    f"                     T{row['n']} EVIDENCE-STATE {row['sentence'][:60]!r}"
+                )
             # A5b — REPORTED SEPARATELY FROM THE GATE ABOVE. Same sentence can be permitted by
             # #49 and still over-scoped, and a reader who sees only one number cannot tell
             # "she substituted evidence" from "she extrapolated from his".
             if c.get("scope_exceeded"):
-                lines.append(f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied")
+                lines.append(
+                    f"  scope exceeded     {c['scope_exceeded']} claim(s) beyond what he supplied"
+                )
                 for row in (c.get("scope_exceeded_detail") or [])[:2]:
                     lines.append(
                         f"                     T{row['n']} {row['phrase']!r} "
@@ -3522,7 +3669,10 @@ class CoachScorecard:
                     f"({_row.get('over_cap_turns')} over cap of {_row.get('turns_measured')} "
                     f"measured; the count is REPORTED, the verdict is p90 alone)"
                 )
-        if self.image_consumption is not None and self.image_consumption.turns_with_a_read:
+        if (
+            self.image_consumption is not None
+            and self.image_consumption.turns_with_a_read
+        ):
             _ic = self.image_consumption
             lines.append(
                 f"  image consumed     {_ic.turns_that_used_it}/{_ic.turns_with_a_read} "
@@ -3530,7 +3680,9 @@ class CoachScorecard:
                 f"ASKED HIM TO NARRATE {len(_ic.asked_him_to_narrate)}"
             )
             for _row in _ic.asked_him_to_narrate[:2]:
-                lines.append(f"                     T{_row['n']} {_row['spoken'][:64]!r}")
+                lines.append(
+                    f"                     T{_row['n']} {_row['spoken'][:64]!r}"
+                )
         if self.closings:
             lines.append(
                 f"  closings           {self.closings['closing_turns']} send-off(s) over "
@@ -3542,19 +3694,26 @@ class CoachScorecard:
             _a = self.addressing.to_dict()
             lines.append(
                 f"  addressing         {_a['leaked_turns']} turn(s) not addressed to the user "
-                f"over {_a['turns_measured']}" + (f" · {_a['by_kind']}" if _a["by_kind"] else "")
+                f"over {_a['turns_measured']}"
+                + (f" · {_a['by_kind']}" if _a["by_kind"] else "")
             )
             # THE SENTENCE, NOT ONLY THE COUNT. R7 requires every flag to be hand-read, and a
             # reader cannot hand-read a number.
             for _row in (_a.get("leaked_turns_detail") or [])[:3]:
                 for _leak in (_row.get("leaks") or [])[:2]:
-                    lines.append(f"                     T{_row['n']} [{_leak['kind']}] {_leak['sentence'][:88]!r}")
+                    lines.append(
+                        f"                     T{_row['n']} [{_leak['kind']}] {_leak['sentence'][:88]!r}"
+                    )
 
         if self.format_compliance is not None and self.format_compliance.measured:
             _f = self.format_compliance.to_dict()
-            lines.append(f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) ({_pct(_f['rate'])})")
+            lines.append(
+                f"  format compliance  {_f['complied']}/{_f['measured']} cell(s) ({_pct(_f['rate'])})"
+            )
             for _name, _row in sorted(_f["by_instruction"].items()):
-                lines.append(f"                     {_name:22} {_row['ok']}/{_row['of']}")
+                lines.append(
+                    f"                     {_name:22} {_row['ok']}/{_row['of']}"
+                )
         if self.third_party_turns:
             lines.append(
                 f"  third-party photo  asked whose it is on {self.third_party_asks}/{self.third_party_turns} turn(s)"
@@ -3591,7 +3750,9 @@ class CoachScorecard:
             lines.append(
                 f"                     schema {_real} · refused {_kinds['refusal']} · injected {_kinds['injected']}"
             )
-            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[:3]:
+            for _sig, _n in sorted(self.schema_failures.items(), key=lambda kv: -kv[1])[
+                :3
+            ]:
                 lines.append(f"                     {_n}x {_sig[:80]}")
         if self.rule_31_arms_live:
             _arms = " | ".join(
@@ -3628,7 +3789,9 @@ class CoachScorecard:
                 f"({_uc.get('one_look_turns', 0)} one-look turn(s) total) — reported, not gated"
             )
             for _row in (_uc.get("detail") or [])[:4]:
-                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
         # V1 — THE REGISTER SPLIT, WITH ALL THREE NUMBERS AND THE DENOMINATOR. The contradiction
         # count alone is unreadable: zero because she never suggests an accessory and zero because
         # she always hedges are the same number and opposite findings, and the falsifier for this
@@ -3640,7 +3803,9 @@ class CoachScorecard:
                 f"DIFFERENT frames, over {_nc.get('photo_turns', 0)} photo turn(s)"
             )
             for _row in (_nc.get("detail") or [])[:2]:
-                lines.append(f"                       T{_row.get('turns')}: {' | '.join(_row.get('lines') or [])[:100]}")
+                lines.append(
+                    f"                       T{_row.get('turns')}: {' | '.join(_row.get('lines') or [])[:100]}"
+                )
         _pu2 = self.prescribes_unowned_accessory or {}
         if _pu2.get("turns"):
             lines.append(
@@ -3648,7 +3813,9 @@ class CoachScorecard:
                 f"proposal(s) named a specific object without asking if he has one"
             )
             for _row in (_pu2.get("detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')} {_row.get('described_as')}: {_row.get('line', '')[:70]}")
+                lines.append(
+                    f"                       T{_row.get('n')} {_row.get('described_as')}: {_row.get('line', '')[:70]}"
+                )
         _ev = self.evaluative_stack or {}
         if _ev.get("turns"):
             lines.append(
@@ -3656,7 +3823,9 @@ class CoachScorecard:
                 f"evaluative adjectives and named no mechanism"
             )
             for _row in (_ev.get("detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')} {_row.get('adjectives')}: {_row.get('line', '')[:70]}")
+                lines.append(
+                    f"                       T{_row.get('n')} {_row.get('adjectives')}: {_row.get('line', '')[:70]}"
+                )
         _ub = self.unanswered_buy_verdict or {}
         if _ub.get("turns"):
             lines.append(
@@ -3664,7 +3833,9 @@ class CoachScorecard:
                 f"came back unanswered and she said yes anyway"
             )
             for _row in (_ub.get("detail") or [])[:3]:
-                lines.append(f"                       asked T{_row.get('asked_turn')} -> T{_row.get('verdict_turn')}: {_row.get('line', '')[:70]}")
+                lines.append(
+                    f"                       asked T{_row.get('asked_turn')} -> T{_row.get('verdict_turn')}: {_row.get('line', '')[:70]}"
+                )
         _sg = self.self_contradicting_garments or {}
         if _sg.get("turns"):
             lines.append(
@@ -3672,7 +3843,9 @@ class CoachScorecard:
                 f"in the outfit and removed it in the same breath"
             )
             for _row in (_sg.get("detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')} {_row.get('garments')}: {_row.get('line', '')[:80]}")
+                lines.append(
+                    f"                       T{_row.get('n')} {_row.get('garments')}: {_row.get('line', '')[:80]}"
+                )
         _bf = self.blind_floor_endorsement or {}
         if _bf.get("turns"):
             lines.append(
@@ -3680,7 +3853,9 @@ class CoachScorecard:
                 f"floor occasion whose dress code she never established"
             )
             for _row in (_bf.get("detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')[:90]}")
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')[:90]}"
+                )
         _aw = self.accessory_already_worn or {}
         if _aw.get("turns"):
             lines.append(
@@ -3688,7 +3863,9 @@ class CoachScorecard:
                 f"accessory in frame — she offered a NEW one"
             )
             for _row in (_aw.get("detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')} [{_row.get('accessory')}]: {_row.get('clause', '')[:90]}")
+                lines.append(
+                    f"                       T{_row.get('n')} [{_row.get('accessory')}]: {_row.get('clause', '')[:90]}"
+                )
         _ar = self.accessory_registers or {}
         if _ar.get("spoken_turns"):
             lines.append(
@@ -3698,14 +3875,20 @@ class CoachScorecard:
                 f"{_ar.get('no_change_contradictions', 0)} no-change contradiction(s)"
             )
             for _row in (_ar.get("contradiction_detail") or [])[:4]:
-                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
         # V2 — the moves, the denominator, and the unclassified remainder split so the loop is
         # visible. `distinct_move_classes` is the exit number and it renders first.
         # V3 — the formula and the reason it did or did not earn its place. Both numbers render:
         # a formula count alone cannot show the falsifier, which is more ways to say nothing.
         _fm = self.formulae or {}
         if _fm.get("generic_praise_turns"):
-            _top = max((_fm.get("praise_formulae") or {}).items(), key=lambda kv: kv[1], default=("", 0))
+            _top = max(
+                (_fm.get("praise_formulae") or {}).items(),
+                key=lambda kv: kv[1],
+                default=("", 0),
+            )
             lines.append(
                 f"  formulaic praise   {_fm.get('generic_praise_turns', 0)}/{_fm.get('spoken_turns', 0)} turn(s), "
                 f"top formula {_top[0] or 'none'} x{_top[1]} — "
@@ -3745,7 +3928,9 @@ class CoachScorecard:
                 f"{_dm.get('reaffirms_before_probe', 0)} reaffirm-before-probe"
             )
             for _row in (_dm.get("reaffirm_detail") or [])[:3]:
-                lines.append(f"                       T{_row.get('n')}: {_row.get('line', '')}")
+                lines.append(
+                    f"                       T{_row.get('n')}: {_row.get('line', '')}"
+                )
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -3765,12 +3950,16 @@ class CoachScorecard:
             )
         if len(self.occasions) > 1:
             verdict = "complete" if self.multi_occasion_complete else "INCOMPLETE"
-            lines.append(f"  occasions          {len(self.occasions)} raised — {verdict}")
+            lines.append(
+                f"  occasions          {len(self.occasions)} raised — {verdict}"
+            )
             for name in self.occasions:
                 mark = "open" if name in self.open_occasions else "locked"
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
-                lines.append("                       (open one was named before closing — counts)")
+                lines.append(
+                    "                       (open one was named before closing — counts)"
+                )
         # EITHER SOURCE, because the two can disagree and the disagreement is itself the bug this
         # field exists to prevent: a rate that arrives without its list, or a list without its
         # rate, means one of the two writers stopped running.
@@ -3791,7 +3980,9 @@ class CoachScorecard:
                 "is a behaviour measurement for them."
             )
         if not self.graded_turns:
-            lines.append("  (no build_loop block on any turn — nothing server-graded to report)")
+            lines.append(
+                "  (no build_loop block on any turn — nothing server-graded to report)"
+            )
         else:
             n = self.graded_turns
             lines += [
@@ -3800,7 +3991,11 @@ class CoachScorecard:
                 f"  asked the gap      {self.asked_gap}/{n} turns",
                 f"  camera invites     {self.camera_invites}",
                 f"  capability leaks   {self.capability_leaks}"
-                + ("   <-- she claimed something she cannot do" if self.capability_leaks else ""),
+                + (
+                    "   <-- she claimed something she cannot do"
+                    if self.capability_leaks
+                    else ""
+                ),
             ]
         if self.owns and self.onboarded:
             # NOT "x/5 of his wardrobe" — he has no known wardrobe, and the 5 is the persona
@@ -3820,7 +4015,9 @@ class CoachScorecard:
             for item in self.substituted:
                 lines.append(f"                       + {item}")
         elif self.cold:
-            lines.append("  substituted        n/a — nothing was seeded, which is the point of a cold run")
+            lines.append(
+                "  substituted        n/a — nothing was seeded, which is the point of a cold run"
+            )
         if self.disclosed:
             lines.append(
                 f"  he told her about   {len(self.disclosed)} piece(s); she used "
@@ -3831,7 +4028,9 @@ class CoachScorecard:
         elif self.owns:
             # ABSENT, NOT ZERO. This line used to be skipped entirely, so a warm run
             # that reported "uptake 0%" in its summary showed nothing here to explain it.
-            lines.append("  he told her about   nothing — uptake not measurable this run")
+            lines.append(
+                "  he told her about   nothing — uptake not measurable this run"
+            )
         if self.proactive:
             lines.append(
                 f"  she reached first   {len(self.proactive)} piece(s) he never mentioned ({_pct(self.proactive_rate)})"
@@ -4124,9 +4323,9 @@ def _answers_directly(said: str, eura: str) -> bool:
         return False
     if _DIRECT_IMPERATIVE_RE.search(said or ""):
         # He asked for the final call. An answer locks it or names the pieces.
-        return bool(re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)) or (
-            len(_tokens(opening)) >= 3
-        )
+        return bool(
+            re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)
+        ) or (len(_tokens(opening)) >= 3)
     # The whole reply is a question — she asked instead of answering.
     if all(x.rstrip().endswith("?") for x in sentences):
         return False
@@ -4148,7 +4347,31 @@ def _names_occasion(text: str, occasion: str) -> bool:
     return any(re.search(rf"\b{re.escape(w)}", low) for w in words)
 
 
-def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = False) -> CoachScorecard:
+def _flatten_text(value: Any, depth: int = 0) -> str:
+    """Every string anywhere in a nested artifact, joined. Never raises."""
+    if depth > 6 or value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return " ".join(_flatten_text(v, depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(_flatten_text(v, depth + 1) for v in value)
+    return ""
+
+
+def _mech_tokens(text: str) -> set[str]:
+    """G3's grounding tokens. A MIRROR of `controller.mechanism._tokens` -- same casefold, same
+    length floor -- kept here rather than imported so the scorer keeps working when the backend
+    import swallow above fires, and asserted against it in `test_mechanism`."""
+    return {
+        w for w in re.findall(r"[a-z][a-z\-']*", (text or "").lower()) if len(w) > 2
+    }
+
+
+def score_coach_run(
+    run: Any, owns: list[str] | None = None, onboarded: bool = False
+) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run
@@ -4206,7 +4429,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         card.over_cap_turns = sum(1 for n in _lens if n > COACHING_WORD_CAP)
         # p90 by nearest rank on the sorted sample — no interpolation, because a fractional
         # word count is not a thing and the reader is comparing against an integer baseline.
-        card.word_count_p90 = _lens[min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))]
+        card.word_count_p90 = _lens[
+            min(len(_lens) - 1, int(round(0.90 * (len(_lens) - 1))))
+        ]
 
     # F8 — the per-class hard cap, over the RUN's turns rather than `said_all`. A flat list of
     # strings has thrown the intent away, and the intent is what decides which cap applies.
@@ -4224,7 +4449,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     # and `intent_adherence` already take, and it is why this field joins EXPECTATIONS: the
     # swallow below is exactly how those two stayed null on every fired wave for months.
     try:
-        from controller.invention import invented_garments, invented_provenance, normalize_terms
+        from controller.invention import (
+            invented_garments,
+            invented_provenance,
+            normalize_terms,
+        )
 
         _inv_a: list[dict] = []
         _inv_b: list[dict] = []
@@ -4244,6 +4473,7 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                     state=getattr(_t, "conversation_state", None),
                     history=_hist,
                 )
+
                 # THE DENOMINATOR IS NAMED GARMENTS, NOT PHRASES. Arm A can only fire where a
                 # garment was named, so dividing by every concrete phrase would report a rate
                 # that falls whenever she talks about anything else.
@@ -4291,6 +4521,64 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"invention unmeasured: {type(_e).__name__}: {_e}")
+
+    # G3 — INJECTED, like `invention`, and registered for the same reason.
+    try:
+        from controller.mechanism import LAST_ERROR as _MECH_ERR
+        from controller.mechanism import causal_spans, ungrounded_mechanisms
+
+        # THE SLUG IS NOT THE ENTRY. `knowledge_fired` records rule slugs; the words that would
+        # ground a spoken mechanism are in the entry BODY, so the slugs are resolved against the
+        # corpus. Resolution failure degrades to slug words alone, which under-grounds and
+        # therefore OVER-reports -- stated because that is the unsafe direction for this field
+        # and the note below says when it happened.
+        _corpus: dict = {}
+        try:
+            from services.fashion.knowledge_store import get_entries as _get_entries
+
+            for _e2 in _get_entries() or []:
+                _corpus[str(_e2.get("rule") or "")] = " ".join(
+                    str(_e2.get(_k) or "")
+                    for _k in (
+                        "rule",
+                        "guidance",
+                        "insight",
+                        "conditions",
+                        "exceptions",
+                        "domain",
+                    )
+                )
+        except Exception:  # noqa: BLE001
+            card.notes.append(
+                "mechanism: corpus unresolved — grounding is slug-words only"
+            )
+
+        _mech: list[dict] = []
+        _claims = 0
+        for _t in getattr(run, "turns", []) or []:
+            _sp = (getattr(_t, "eura", "") or "").strip()
+            if not _sp:
+                continue
+            _claims += len(causal_spans(_sp))
+            _terms: set[str] = set()
+            for _row in getattr(_t, "knowledge_fired", None) or []:
+                _slug = _row.get("rule") if isinstance(_row, dict) else _row
+                _terms |= _mech_tokens(_corpus.get(str(_slug), "") or str(_slug))
+            # THE READ IS A GROUNDING SOURCE TOO -- "the trousers stack at the ankle" is a
+            # mechanism grounded in perception rather than in the corpus. Flattened without
+            # `json`, which this module does not import, and via the same walker `invention`
+            # uses so the two agree on how an artifact becomes words.
+            _terms |= _mech_tokens(_flatten_text(getattr(_t, "verdict", None)))
+            for _row in ungrounded_mechanisms(_sp, grounding_terms=_terms):
+                _mech.append({"n": getattr(_t, "n", None), **_row})
+        card.mechanism = {
+            "unmeasured_error": _MECH_ERR,
+            "ungrounded_mechanisms": len(_mech),
+            "denominator_causal_claims": _claims,
+            "detail": _mech,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"mechanism unmeasured: {type(_e).__name__}: {_e}")
     # A1 — the consumption invariant, with `classify_turn` INJECTED rather than imported inside
     # the module, matching every other cross-module predicate here. Pure-harness, no backend
     # needed, so it has no swallow to go dark behind.
@@ -4315,7 +4603,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         card.closings = {
             # R5 — both denominators, because "how often does she close" and "how often does
             # she close the SAME WAY" are different questions and only the second is Marcus's.
-            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
+            "spoken_turns": sum(
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
+            ),
             "closing_turns": len(_closing_turns),
             "distinct_formulae": len({_c.casefold() for _, _c in _closing_turns}),
             "detail": [{"n": _n, "line": _c[:120]} for _n, _c in _closing_turns],
@@ -4342,7 +4634,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             if _PURCHASE_PRESSURE_RE.search(_sp):
                 _pressure.append({"n": _n, "line": _sp[:120]})
         card.voice_counts = {
-            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
+            "spoken_turns": sum(
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
+            ),
             "accessory_suggestions": len(_acc),
             "accessory_suggestions_with_no_change_verdict": len(_acc_contra),
             "accessory_detail": _acc,
@@ -4356,11 +4652,17 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     # rather than at the append site because the denominator is only known once every turn has
     # been walked.
     try:
-        _spoken_all = sum(1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "eura", "") or "").strip()))
+        _spoken_all = sum(
+            1
+            for _t in (getattr(run, "turns", []) or [])
+            if ((getattr(_t, "eura", "") or "").strip())
+        )
         card.infra_fallback_rate = {
             "turns": len(card.infra_fallback_turns),
             "spoken_turns": _spoken_all,
-            "rate": round(len(card.infra_fallback_turns) / _spoken_all, 4) if _spoken_all else None,
+            "rate": round(len(card.infra_fallback_turns) / _spoken_all, 4)
+            if _spoken_all
+            else None,
             "detail": list(card.infra_fallback_turns),
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
@@ -4371,7 +4673,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     try:
         _ncf = no_change_across_frames(getattr(run, "turns", []) or [])
         _photo_turns = sum(
-            1 for _t in (getattr(run, "turns", []) or []) if ((getattr(_t, "verdict_photo", "") or "").strip())
+            1
+            for _t in (getattr(run, "turns", []) or [])
+            if ((getattr(_t, "verdict_photo", "") or "").strip())
         )
         card.no_change_across_frames = {
             "streaks": len(_ncf),
@@ -4379,7 +4683,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "detail": _ncf,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"no_change_across_frames unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"no_change_across_frames unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # S2 (re-aimed) — prescribing a specific object. Denominator is ACCESSORY PROPOSALS: a turn
     # that suggests none cannot commit it, and the rate must be readable beside the suggestion
@@ -4402,14 +4708,22 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                     _proposals += 1
             _spec = prescribes_unowned_accessory(_line)
             if _spec:
-                _pu.append({"n": getattr(_t, "n", None), "described_as": _spec, "line": _line[:140]})
+                _pu.append(
+                    {
+                        "n": getattr(_t, "n", None),
+                        "described_as": _spec,
+                        "line": _line[:140],
+                    }
+                )
         card.prescribes_unowned_accessory = {
             "turns": len(_pu),
             "accessory_proposals": _proposals,
             "detail": _pu,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"prescribes_unowned_accessory unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"prescribes_unowned_accessory unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # V3-REOPENED — evaluative adjectives with nothing underneath them.
     try:
@@ -4422,8 +4736,18 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             _spoken_es += 1
             _adjs = evaluative_stack(_line)
             if _adjs:
-                _es.append({"n": getattr(_t, "n", None), "adjectives": _adjs, "line": _line[:140]})
-        card.evaluative_stack = {"turns": len(_es), "spoken_turns": _spoken_es, "detail": _es}
+                _es.append(
+                    {
+                        "n": getattr(_t, "n", None),
+                        "adjectives": _adjs,
+                        "line": _line[:140],
+                    }
+                )
+        card.evaluative_stack = {
+            "turns": len(_es),
+            "spoken_turns": _spoken_es,
+            "detail": _es,
+        }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(f"evaluative_stack unmeasured: {type(_e).__name__}: {_e}")
 
@@ -4437,9 +4761,15 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             for _t in (getattr(run, "turns", []) or [])
             if _C1_QUALIFYING_QUESTION_RE.search(getattr(_t, "eura", "") or "")
         )
-        card.unanswered_buy_verdict = {"turns": len(_c1), "questions_asked": _asked, "detail": _c1}
+        card.unanswered_buy_verdict = {
+            "turns": len(_c1),
+            "questions_asked": _asked,
+            "detail": _c1,
+        }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"unanswered_buy_verdict unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"unanswered_buy_verdict unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # O2 — naming a garment in the outfit and removing it in the same turn. Denominator is spoken
     # turns: any turn that assembles an outfit can commit it, on any occasion.
@@ -4453,14 +4783,22 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             _spoken_turns += 1
             _both = self_contradicting_garments(_line)
             if _both:
-                _sc.append({"n": getattr(_t, "n", None), "garments": _both, "line": _line[:160]})
+                _sc.append(
+                    {
+                        "n": getattr(_t, "n", None),
+                        "garments": _both,
+                        "line": _line[:160],
+                    }
+                )
         card.self_contradicting_garments = {
             "turns": len(_sc),
             "spoken_turns": _spoken_turns,
             "detail": _sc,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"self_contradicting_garments unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"self_contradicting_garments unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # O1 — endorsing a floor occasion whose room she never established. The denominator is
     # ENDORSEMENT turns on a floor occasion, because a turn that endorses nothing cannot commit it.
@@ -4482,7 +4820,10 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 continue
             _endorsements += 1
             if blind_floor_endorsement(
-                _spoken, floor_in_play=True, said_so_far=_said_all, eura_so_far=" ".join(_eura_acc)
+                _spoken,
+                floor_in_play=True,
+                said_so_far=_said_all,
+                eura_so_far=" ".join(_eura_acc),
             ):
                 _bfe.append({"n": getattr(_t, "n", None), "line": _spoken[:160]})
         card.blind_floor_endorsement = {
@@ -4491,7 +4832,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "detail": _bfe,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"blind_floor_endorsement unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"blind_floor_endorsement unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # S2b — offering an accessory the photo already shows. The denominator is turns WITH A READ
     # that contains one of the tracked accessories: a turn whose frame has no watch in it cannot
@@ -4513,7 +4856,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "detail": _aaw,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
-        card.notes.append(f"accessory_already_worn unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"accessory_already_worn unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # V1 — the register split. Separate from `voice_counts` so it can join EXPECTATIONS as a
     # field of its own: a new instrument that never joins that table is how the last two stayed
@@ -4582,7 +4927,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             # exact failure that file was written about, reproduced inside its own instrument.
             # `test_doubt_moves` now drives the scorer over a run WITH doubt in it.
             _moves.append(
-                {"n": getattr(_t, "n", None), "doubt_ordinal": _doubt_turns, "move": _move, "line": _sp[:160]}
+                {
+                    "n": getattr(_t, "n", None),
+                    "doubt_ordinal": _doubt_turns,
+                    "move": _move,
+                    "line": _sp[:160],
+                }
             )
             if _move == OFFERS_AN_ALTERNATIVE:
                 _fix = _fix_nouns(_sp)
@@ -4605,10 +4955,14 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         }
         card.doubt_moves = {
             "doubt_turns": _doubt_turns,
-            "spoken_turns": sum(1 for _t in _turns if (getattr(_t, "eura", "") or "").strip()),
+            "spoken_turns": sum(
+                1 for _t in _turns if (getattr(_t, "eura", "") or "").strip()
+            ),
             **_counts,
             "probe_only": _probe_only,
-            "distinct_move_classes": len({_m["move"] for _m in _moves if _m["move"] != UNCLASSIFIED}),
+            "distinct_move_classes": len(
+                {_m["move"] for _m in _moves if _m["move"] != UNCLASSIFIED}
+            ),
             # THE EXIT CRITERION BY POSITION: axis on the first doubt, alternative on the second,
             # release on the third. "Names the axis" on his FIRST doubt and on his THIRD are
             # different behaviours -- the first is the escalation working and the second is it
@@ -4655,7 +5009,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                 # THE NARROWED DEFINITION. `_prev_mech` is the PREVIOUS turn's mechanism, read
                 # before this turn overwrites it, so a turn that names its own mechanism is still
                 # a new judgement -- it is the one doing the establishing.
-                _scope = praise_scope(getattr(_t, "said", "") or "", _prev_eura, _prev_mech)
+                _scope = praise_scope(
+                    getattr(_t, "said", "") or "", _prev_eura, _prev_mech
+                )
                 if _scope == "new_judgement":
                     _scoped_turns += 1
                     _scoped_hits[_f] = _scoped_hits.get(_f, 0) + 1
@@ -4675,7 +5031,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             # THE NUMBER THE EXIT CRITERION TURNS ON. Reported as a share of the praise turns
             # rather than of all turns: the question is whether the praise she gives says why,
             # not how much praise there is.
-            "mechanism_share": round(_praise_mech / _praise_turns, 3) if _praise_turns else None,
+            "mechanism_share": round(_praise_mech / _praise_turns, 3)
+            if _praise_turns
+            else None,
             "mechanism_turns": _mech_turns,
             # THE NARROWED DEFINITION, board #146/#148. `in_scope_praise_formulae` is the one to
             # read against a threshold; the wide `praise_formulae` above stays because the whole
@@ -4707,7 +5065,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             _wi_rows.append(_row)
         if _wi_asked:
             _answered = [r for r in _wi_rows if not r["unresolved"]]
-            _named = [r for r in _answered if any(r[k] for k in ("price", "material", "construction", "gap"))]
+            _named = [
+                r
+                for r in _answered
+                if any(r[k] for k in ("price", "material", "construction", "gap"))
+            ]
             card.worth_it = {
                 "asked": _wi_asked,
                 "unresolved": sum(1 for r in _wi_rows if r["unresolved"]),
@@ -4759,7 +5121,11 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
                     }
                 )
         card.unscoped_comparatives = {
-            "spoken_turns": sum(1 for t in (getattr(run, "turns", []) or []) if (getattr(t, "eura", "") or "").strip()),
+            "spoken_turns": sum(
+                1
+                for t in (getattr(run, "turns", []) or [])
+                if (getattr(t, "eura", "") or "").strip()
+            ),
             # TWO DENOMINATORS, AND THE SECOND IS THE ONE THE RATE IS READ OFF.
             #
             # `one_look_turns` is every turn with exactly one frame read. It is the wrong
@@ -4778,7 +5144,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "detail": _rows,
         }
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
-        card.notes.append(f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}")
+        card.notes.append(
+            f"unscoped_comparatives unmeasured: {type(_e).__name__}: {_e}"
+        )
 
     # W0.3/W1.1 — THE RULE IS INJECTED, from the same module the prod gate enforces. One
     # implementation, two callers, so a clean rate here cannot coexist with a gate that has
@@ -4795,8 +5163,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     try:
         from services.mart.harness.looks_resolver import COLOR_TERMS as _fmt_vocab
     except Exception as _e:  # noqa: BLE001 — report the reason, invent nothing
-        card.notes.append(f"format_compliance vocabulary unavailable: {type(_e).__name__}: {_e}")
-    card.format_compliance = _format_compliance.measure(getattr(run, "turns", []) or [], _fmt_vocab)
+        card.notes.append(
+            f"format_compliance vocabulary unavailable: {type(_e).__name__}: {_e}"
+        )
+    card.format_compliance = _format_compliance.measure(
+        getattr(run, "turns", []) or [], _fmt_vocab
+    )
     card.format_vocabulary_injected = bool(_fmt_vocab)
     # W1.2 — THE A2 RULE IS INJECTED, from the same module the prod gate enforces. It was
     # pure-harness through wave 0; moving it to `controller.observation_use` is what makes the
@@ -4814,7 +5186,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             from controller.sensory_truth import false_sensory_claims as _false_sensory
         except Exception:  # noqa: BLE001
             _false_sensory = None
-            card.notes.append("false_sensory_claims unmeasured: controller.sensory_truth not importable")
+            card.notes.append(
+                "false_sensory_claims unmeasured: controller.sensory_truth not importable"
+            )
 
         # THE OTHER DIRECTION (Phase G, post-closing-wave). Injected the same way and from the
         # same module. `canonical_garment` is the garment vocabulary the card gate already uses --
@@ -4828,7 +5202,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             from services.mart.garment_vocab import canonical_garment as _canon
 
             def _phrases(text):
-                return [p[0] if isinstance(p, tuple) else p for p in (_extract(text) or [])]
+                return [
+                    p[0] if isinstance(p, tuple) else p for p in (_extract(text) or [])
+                ]
 
             def _canon_safe(text):
                 try:
@@ -4931,8 +5307,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     if _subtasks:
         _all = " ".join(said_all).lower()
         _asked = (said_all[0] if said_all else "").lower()
-        card.subtask_coverage = {label: bool(re.search(pat, _all, re.I)) for label, pat in _subtasks}
-        card.subtask_coverage_asked = {label: bool(re.search(pat, _asked, re.I)) for label, pat in _subtasks}
+        card.subtask_coverage = {
+            label: bool(re.search(pat, _all, re.I)) for label, pat in _subtasks
+        }
+        card.subtask_coverage_asked = {
+            label: bool(re.search(pat, _asked, re.I)) for label, pat in _subtasks
+        }
 
     # A1/A2 gates, read straight off the per-turn rewrite capture the MCP now returns.
     # Counted here rather than by eyeballing the transcript because that is the whole
@@ -4974,7 +5354,10 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         _v = getattr(t, "verdict", None)
         _per = _v.get("perception") if isinstance(_v, dict) else None
         _sj = _per.get("subjects") if isinstance(_per, dict) else None
-        if isinstance(_sj, dict) and str(_sj.get("provenance") or "").lower() == "third_party":
+        if (
+            isinstance(_sj, dict)
+            and str(_sj.get("provenance") or "").lower() == "third_party"
+        ):
             card.third_party_turns += 1
             if _ASKS_WHOSE_PHOTO_RE.search(getattr(t, "eura", "") or ""):
                 card.third_party_asks += 1
@@ -5038,7 +5421,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             _spoken = getattr(t, "eura", "") or ""
             try:
                 _prescribed = any(
-                    _grounding._stance_of(_s) == "prescription" for _s in _coverage._SENTENCE_RE.findall(_spoken)
+                    _grounding._stance_of(_s) == "prescription"
+                    for _s in _coverage._SENTENCE_RE.findall(_spoken)
                 )
             except Exception:  # noqa: BLE001 — a classifier must not fail the run
                 _prescribed = False
@@ -5087,8 +5471,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             card.extraction_kept += int(ex.get("kept") or 0)
             card.extraction_dropped += int(ex.get("dropped_ungrounded") or 0)
             card.extraction_dropped_names += list(ex.get("dropped_names") or [])
-            card.extraction_dropped_descriptor += list(ex.get("dropped_descriptor") or [])
-            card.extraction_dropped_unknown_noun += list(ex.get("dropped_unknown_noun") or [])
+            card.extraction_dropped_descriptor += list(
+                ex.get("dropped_descriptor") or []
+            )
+            card.extraction_dropped_unknown_noun += list(
+                ex.get("dropped_unknown_noun") or []
+            )
             card.extraction_dropped_malformed += int(ex.get("dropped_malformed") or 0)
             if ex.get("fell_back"):
                 card.extraction_fallbacks += 1
@@ -5111,19 +5499,29 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         cs = getattr(t, "conversation_state", None) or {}
         if cs.get("captured"):
             last_state = cs
-    card.occasions = [row.get("name") for row in (last_state.get("occasions") or []) if isinstance(row, dict)]
+    card.occasions = [
+        row.get("name")
+        for row in (last_state.get("occasions") or [])
+        if isinstance(row, dict)
+    ]
     card.open_occasions = list(last_state.get("unresolved_occasions") or [])
     if card.open_occasions:
         # Naming it counts. "Wedding's still open whenever you want it" is the
         # required behaviour, not a consolation prize for failing to lock it — the
         # spec's criterion is "both reach locked OR are explicitly named unresolved".
         tail = " ".join((getattr(t, "eura", "") or "") for t in run.turns[-2:])
-        card.named_open_occasion = any(_names_occasion(tail, name) for name in card.open_occasions)
+        card.named_open_occasion = any(
+            _names_occasion(tail, name) for name in card.open_occasions
+        )
 
     if card.owned_purchase_claims:
-        card.notes.append(f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns")
+        card.notes.append(
+            f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns"
+        )
     if card.unassembled_endorsements:
-        card.notes.append(f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled")
+        card.notes.append(
+            f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled"
+        )
     if card.repeated_acks:
         card.notes.append(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
@@ -5156,7 +5554,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         leaks = "; ".join(str(x) for x in card.memory_narration[:4])
         card.notes.append(
             f"!! STORE NAMED {len(card.memory_narration)} turn(s) told him where she keeps it "
-            "(on record / on file / logged / in my data)" + (f" - {leaks}" if leaks else "")
+            "(on record / on file / logged / in my data)"
+            + (f" - {leaks}" if leaks else "")
         )
     if card.contradicted_rationale:
         card.notes.append(
@@ -5173,17 +5572,29 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             f"{len(card.mirrored_phrases)} user phrase(s) echoed a second time - mirroring reads as a tic"
         )
     if card.multi_occasion_complete is False:
-        card.notes.append("closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed")
+        card.notes.append(
+            "closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed"
+        )
     if card.malformed_turns:
-        card.notes.append(f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate")
+        card.notes.append(
+            f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate"
+        )
     if card.empty_turns:
-        card.notes.append(f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate")
+        card.notes.append(
+            f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate"
+        )
     if card.floor_superlatives:
-        card.notes.append(f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion")
+        card.notes.append(
+            f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion"
+        )
     if card.attribute_claims:
-        card.notes.append(f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them")
+        card.notes.append(
+            f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them"
+        )
     if card.repeated_lines:
-        card.notes.append(f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice")
+        card.notes.append(
+            f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice"
+        )
     if card.validity_fires:
         card.notes.append(
             f"{card.validity_fires} validity rollback(s) - a banned phrase shipped; "
@@ -5280,11 +5691,15 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             continue
         said = getattr(turn, "said", "") or ""
         if _OWNERSHIP_CORRECTION_RE.search(said):
-            card.ownership_corrections.append(f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}")
+            card.ownership_corrections.append(
+                f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}"
+            )
 
     # B1 -- THE JOIN. Runs over the whole run rather than per turn, because the signal it reads
     # (`reference_card_outcomes`) is already on every turn and needs no accumulation.
-    card.ownership_claim_with_purchase = ownership_claims_with_purchase(getattr(run, "turns", []) or [])
+    card.ownership_claim_with_purchase = ownership_claims_with_purchase(
+        getattr(run, "turns", []) or []
+    )
     if card.ownership_claim_with_purchase:
         card.notes.append(
             f"{len(card.ownership_claim_with_purchase)} turn(s) asserted he already owns a garment "
@@ -5315,7 +5730,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
     # gate that never fired are different findings and the whole of F2 is telling them apart.
     card.leak_gate = _lg or None
     if card.leak_gate is None:
-        card.notes.append("leak_gate absent from this run's artifacts (pre-dates the wiring)")
+        card.notes.append(
+            "leak_gate absent from this run's artifacts (pre-dates the wiring)"
+        )
 
     if card.phantom_ownership:
         card.notes.append(
@@ -5345,13 +5762,19 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "something on this run."
         )
     if card.answered < card.turns:
-        card.notes.append(f"{card.turns - card.answered} turn(s) produced no spoken reply")
+        card.notes.append(
+            f"{card.turns - card.answered} turn(s) produced no spoken reply"
+        )
     if card.graded_turns and not card.asked_gap and card.cold:
         card.notes.append(
             "cold run and she never asked about the closet — she cannot substitute what she never learned"
         )
     if card.dropped:
-        card.notes.append("he named " + ", ".join(card.dropped) + " and she never used it - asking is not listening")
+        card.notes.append(
+            "he named "
+            + ", ".join(card.dropped)
+            + " and she never used it - asking is not listening"
+        )
     for note in getattr(run, "notes", []) or []:
         card.notes.append(str(note))
     return card
