@@ -292,6 +292,108 @@ WEIGHT_MODIFIERS: frozenset[str] = frozenset(
     }
 )
 
+# C3 — A SILHOUETTE HE RULED OUT IS NOT A SILHOUETTE HE ASKED FOR, and the asymmetry is the
+# whole of this addition.
+#
+# `constraint_modifiers` deliberately excludes silhouette words, and its reasoning is measured
+# and correct: REQUIRING "chunky" to appear in a title drops "chunky sneaker" entirely, because
+# no product title contains the word. That decision stands.
+#
+# But the wave's defect runs the other way. He asked for slim, NOT chunky, and she returned and
+# endorsed the Thursday Diplomat -- a moc-toe with a substantial wedge -- as "slim profile,
+# nothing bulky about it." EXCLUDING a title that actively contradicts an explicit negation
+# cannot drop everything: it only ever removes products whose own words argue against the
+# advice, and a query with no negation in it is untouched.
+#
+# So this is not the silhouette-matching `constraint_modifiers` refused. It is the negation, and
+# it is cheap because the title has to say the contradicting word out loud.
+_SILHOUETTE_ANTONYMS: dict[str, frozenset[str]] = {
+    "slim": frozenset({"chunky", "bulky", "oversized", "baggy", "wide", "relaxed", "boxy", "wedge", "lug", "platform"}),
+    "fitted": frozenset({"oversized", "baggy", "relaxed", "boxy", "loose"}),
+    "sleek": frozenset({"chunky", "bulky", "lug", "platform", "wedge"}),
+    "tapered": frozenset({"wide", "baggy", "flared", "bootcut"}),
+    "cropped": frozenset({"longline", "long-line", "elongated"}),
+    "oversized": frozenset({"slim", "fitted", "skinny", "tailored"}),
+    "relaxed": frozenset({"slim", "skinny", "fitted"}),
+}
+
+#: "not chunky", "nothing bulky", "no wedge", "without a platform" — how a negation is actually
+#: spoken. The captured group is what he ruled out.
+_NEGATED_SILHOUETTE_RE = re.compile(
+    r"\b(?:not|no|nothing|without|avoid|steer\s+clear\s+of|less)\s+"
+    r"(?:too\s+|a\s+|any\s+|the\s+)?([a-z][a-z-]+)",
+    re.I,
+)
+
+
+def excluded_silhouettes(utterance: str) -> frozenset[str]:
+    """Silhouette words a product title may not contain, given what he ruled out.
+
+    Two sources, and the second is the one the wave needed. An explicit negation ("not chunky")
+    names the excluded word directly. A stated PREFERENCE ("slim", "sleek") implies its
+    antonyms, because "I want slim" and "I don't want chunky" are the same instruction and a user
+    only says one of them.
+
+    Never raises. Empty for an utterance with no silhouette language, which leaves retrieval
+    exactly as it is today.
+    """
+    try:
+        low = (utterance or "").lower()
+        out: set[str] = set()
+        for m in _NEGATED_SILHOUETTE_RE.finditer(low):
+            word = m.group(1)
+            if word in _SILHOUETTE_WORDS:
+                out.add(word)
+        for want, antonyms in _SILHOUETTE_ANTONYMS.items():
+            if re.search(rf"\b{want}\b", low):
+                out |= set(antonyms)
+        return frozenset(out)
+    except Exception:  # noqa: BLE001 -- a filter must never cost the search
+        return frozenset()
+
+
+def contradicts_silhouette(title: str, utterance: str) -> bool:
+    """Does this product's own title argue against what he asked for? Never raises."""
+    try:
+        excluded = excluded_silhouettes(utterance)
+        if not excluded:
+            return False
+        words = set(re.findall(r"[a-z][a-z-]*", (title or "").lower()))
+        return bool(words & excluded)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+#: Every silhouette word this module knows, for the negation lookup above.
+_SILHOUETTE_WORDS: frozenset[str] = frozenset(
+    {
+        "chunky",
+        "bulky",
+        "oversized",
+        "baggy",
+        "wide",
+        "wide-leg",
+        "relaxed",
+        "boxy",
+        "slim",
+        "skinny",
+        "fitted",
+        "tailored",
+        "tapered",
+        "cropped",
+        "longline",
+        "long-line",
+        "elongated",
+        "flared",
+        "bootcut",
+        "loose",
+        "sleek",
+        "wedge",
+        "lug",
+        "platform",
+    }
+)
+
 # PATTERN is the same kind of claim as colour, and just as visible in a picture. Measured: "a
 # striped breton tee" carded a plain heather grey tee — neither striped nor breton — because
 # `striped` was in none of the constraint sets and the fallback had nothing to reject it with. A
