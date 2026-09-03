@@ -381,10 +381,22 @@ def test_item_fields_sourced_from_correct_keys():
     assert it["reviews"] == 7
     assert it["source"] == "SOURCE"
     assert it["image_url"] == "IMAGE"  # NOT the "thumbnail" decoy
+    assert it["image_urls"] == ["IMAGE"]
     assert it["product_url"] == "RETAILER"  # retailer_url wins over url/product_url decoy
     assert it["gap_category"] == "CATEGORY"  # from category
     assert it["rationale"] == "RATIONALE"  # taste-first copy source (gap_title retired)
     assert it["origin"] == "ORIGIN"  # non-null key sourced from origin (gap_id retired)
+
+
+def test_item_serializes_the_full_image_gallery():
+    entry = _standalone_entry(
+        image_url="https://img/front.jpg",
+        image_urls=["https://img/front.jpg", "https://img/back.jpg"],
+    )
+    assert serialize_item(entry)["image_urls"] == [
+        "https://img/front.jpg",
+        "https://img/back.jpg",
+    ]
 
 
 def test_product_url_falls_back_to_url_when_no_retailer_url():

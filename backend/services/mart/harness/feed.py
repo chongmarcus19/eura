@@ -570,6 +570,7 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         "source": p.get("source"),
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
+        "image_urls": p.get("image_urls") or [],
         # Present only when the retailer link was resolved (board #133) — lets the
         # report show resolved-vs-fallback. None when enrichment was off or fell back.
         "retailer_url": p.get("retailer_url"),

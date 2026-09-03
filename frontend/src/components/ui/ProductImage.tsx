@@ -36,6 +36,20 @@ const PROXY_COOLDOWN_MS = 5 * 60 * 1000; // Re-try proxy after 5 minutes
 let proxyDisabledAt = 0;
 let consecutiveFailures = 0;
 const failedUrls = new Set<string>();
+const sourceAspectRatios = new Map<string, number>();
+
+/** Preserve the whole product when `cover` would discard more than 18% of either axis. */
+export function productImageFit(
+  sourceAspectRatio: number,
+  containerAspectRatio: number,
+): "cover" | "contain" {
+  if (sourceAspectRatio <= 0 || containerAspectRatio <= 0) return "cover";
+  const visibleFraction =
+    sourceAspectRatio > containerAspectRatio
+      ? containerAspectRatio / sourceAspectRatio
+      : sourceAspectRatio / containerAspectRatio;
+  return visibleFraction < 0.82 ? "contain" : "cover";
+}
 
 function isProxyAvailable(): boolean {
   if (consecutiveFailures < PROXY_FAILURE_THRESHOLD) return true;
@@ -66,11 +80,15 @@ export function ProductImage({
   url,
   style,
   onLoad,
+  contentFit = "cover",
+  adaptiveContainerAspectRatio,
   ...rest
 }: {
   url: string;
   style?: any;
   onLoad?: (event: ImageLoadEventData) => void;
+  contentFit?: React.ComponentProps<typeof Image>["contentFit"];
+  adaptiveContainerAspectRatio?: number;
   [key: string]: any;
 }) {
   const { colors } = useTheme();
@@ -86,11 +104,23 @@ export function ProductImage({
   // survive that and show the "no image" icon over a perfectly good image from the next search.
   // Comparing against the current url makes the reset automatic and stateless.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [measuredSource, setMeasuredSource] = useState<{ url: string; aspectRatio: number } | null>(
+    () => {
+      const cached = sourceAspectRatios.get(url);
+      return cached ? { url, aspectRatio: cached } : null;
+    },
+  );
   const failed = failedUrl === url;
   const token = getAccessToken();
   // Only use proxy if token is available — avoids sending Bearer null
   const canProxy = useProxy && token != null;
   const src = canProxy ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}` : url;
+  const sourceAspectRatio =
+    measuredSource?.url === url ? measuredSource.aspectRatio : sourceAspectRatios.get(url);
+  const resolvedContentFit =
+    adaptiveContainerAspectRatio && sourceAspectRatio
+      ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)
+      : contentFit;
 
   if (failed) {
     return (
@@ -109,13 +139,23 @@ export function ProductImage({
         headers: canProxy ? { Authorization: `Bearer ${token}` } : undefined,
       }}
       style={style}
-      contentFit="cover"
+      contentFit={resolvedContentFit}
       cachePolicy="memory-disk"
       recyclingKey={url}
       transition={200}
       placeholder={{ blurhash: "L6PZfSi_.AyE_3t7t7R**0o#DgR4" }}
       onLoad={(event) => {
         if (canProxy) noteProxySuccess();
+        const { width, height } = event.source;
+        if (adaptiveContainerAspectRatio && width > 0 && height > 0) {
+          const aspectRatio = width / height;
+          sourceAspectRatios.set(url, aspectRatio);
+          setMeasuredSource((previous) =>
+            previous?.url === url && previous.aspectRatio === aspectRatio
+              ? previous
+              : { url, aspectRatio },
+          );
+        }
         onLoad?.(event);
       }}
       onError={() => {

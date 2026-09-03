@@ -112,6 +112,23 @@ def test_types_match_across_engines(catalog_rows, serpapi_row):
         assert isinstance(catalog_rows[0][field], str), field
     assert isinstance(serpapi_row["extensions"], list)
     assert isinstance(catalog_rows[0]["extensions"], list)
+    assert isinstance(serpapi_row["image_urls"], list)
+    assert isinstance(catalog_rows[0]["image_urls"], list)
+
+
+def test_catalog_preserves_all_distinct_product_images():
+    product = _variant(url="https://us.sunspel.com/products/linen-shirt")
+    product["media"] = [
+        {"type": "image", "url": "https://img/front.jpg"},
+        {"type": "image", "url": "https://img/back.jpg"},
+        {"type": "image", "url": "https://img/front.jpg"},
+        {"type": "video", "url": "https://video/product.mp4"},
+    ]
+
+    row = to_feed_dict(product)
+
+    assert row["image_url"] == "https://img/front.jpg"
+    assert row["image_urls"] == ["https://img/front.jpg", "https://img/back.jpg"]
 
 
 # --- the seller.domain trap ----------------------------------------------------------------

@@ -288,13 +288,18 @@ class SearchService:
             # Use Google Shopping link - it has a "Visit site" button that goes to the actual product
             product_url = result.get("product_link", "")
 
+            image_url = result.get("thumbnail", "")
             return {
                 "product_id": result.get("product_id", ""),
                 "title": title,
                 "brand": brand,
                 "price": result.get("price", ""),
                 "currency": "USD",  # SerpAPI typically returns USD
-                "image_url": result.get("thumbnail", ""),
+                "image_url": image_url,
+                # The shopping-results endpoint only exposes its primary thumbnail. The
+                # post-select Immersive lookup expands this with alternate angles when the
+                # retailer provides them.
+                "image_urls": [image_url] if image_url else [],
                 "product_url": product_url,  # Google Shopping link with "Visit site" option
                 "source": source,
                 "rating": result.get("rating"),

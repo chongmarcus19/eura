@@ -149,6 +149,16 @@ async def resolve_retailer_links(
         if _is_footwear(item) and len(thumbs) >= 2:
             item["image_url"] = thumbs[1]
 
+        # Keep the card's selected primary first, followed by every distinct alternate angle.
+        # This is additive: callers that only know `image_url` remain unchanged, while the app
+        # detail sheet can render the full gallery.
+        image_urls: list[str] = []
+        for url in [item.get("image_url"), *(item.get("image_urls") or []), *thumbs]:
+            clean = str(url or "").strip()
+            if clean and clean not in image_urls:
+                image_urls.append(clean)
+        item["image_urls"] = image_urls
+
     await asyncio.gather(*(_one(it) for it in items))
     return items
 

@@ -157,6 +157,7 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "price": entry.get("price"),
         "currency": entry.get("price_currency") or "USD",
         "image_url": entry.get("image_url"),
+        "image_urls": entry.get("image_urls") or ([entry.get("image_url")] if entry.get("image_url") else []),
         # resolved retailer link (board #133) wins over the Google Shopping link, with the
         # cart-URL backstop applied — see `_buy_url`.
         "product_url": _buy_url(entry),
@@ -194,6 +195,7 @@ def serialize_look_item(it: dict[str, Any]) -> dict[str, Any]:
         "price": it.get("price"),
         "currency": it.get("price_currency") or "USD",
         "image_url": it.get("image_url"),
+        "image_urls": it.get("image_urls") or ([it.get("image_url")] if it.get("image_url") else []),
         # Same buy link, same backstop as `serialize_item` — a look's pieces are bought the
         # same way its standalone cousins are, and a cart URL is no better inside a look.
         "product_url": _buy_url(it),

@@ -70,4 +70,6 @@ class SerpApiRetriever:
             # `retailer_url` is: the contract test compares KEY SETS, and a field on one engine
             # only is the drift it exists to catch. SerpAPI has no Catalog tier by construction.
             row.setdefault("catalog_tier", None)
+            image_url = str(row.get("image_url") or "").strip()
+            row.setdefault("image_urls", [image_url] if image_url else [])
         return rows

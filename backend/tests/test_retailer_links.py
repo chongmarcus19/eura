@@ -267,6 +267,7 @@ def test_non_footwear_keeps_primary_image():
     resolved = {"T": {"link": "https://store.com/k", "thumbnails": ["a", "b", "c"]}}
     out = asyncio.run(resolve_retailer_links(items, resolver=_resolver(resolved)))
     assert out[0]["image_url"] == "front"
+    assert out[0]["image_urls"] == ["front", "a", "b", "c"]
 
 
 def test_oxford_shirt_is_not_footwear():
@@ -285,6 +286,24 @@ def test_footwear_single_thumbnail_not_swapped():
     resolved = {"T": {"link": "https://store.com/b", "thumbnails": ["only"]}}
     out = asyncio.run(resolve_retailer_links(items, resolver=_resolver(resolved)))
     assert out[0]["image_url"] == "front"  # need >= 2 to swap
+
+
+def test_footwear_gallery_starts_with_the_selected_card_image_and_dedupes():
+    items = [
+        {
+            "immersive_token": "T",
+            "product_url": "g",
+            "image_url": "front",
+            "image_urls": ["front"],
+            "title": "Leather Boots",
+        }
+    ]
+    resolved = {"T": {"link": "https://store.com/b", "thumbnails": ["front", "side", "back"]}}
+
+    out = asyncio.run(resolve_retailer_links(items, resolver=_resolver(resolved)))
+
+    assert out[0]["image_url"] == "side"
+    assert out[0]["image_urls"] == ["side", "front", "back"]
 
 
 def test_resolver_returning_none_is_graceful():

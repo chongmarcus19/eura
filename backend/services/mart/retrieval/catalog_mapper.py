@@ -121,11 +121,16 @@ def to_feed_dict(
     price_display, currency = _price_string(variant.get("price"))
 
     media = product.get("media") or []
-    image_url = ""
+    image_urls: list[str] = []
     for item in media:
-        if isinstance(item, dict) and item.get("url"):
-            image_url = str(item["url"])
-            break
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("type") or "image").strip().lower() != "image":
+            continue
+        url = str(item.get("url") or "").strip()
+        if url and url not in image_urls:
+            image_urls.append(url)
+    image_url = image_urls[0] if image_urls else ""
 
     rating = product.get("rating") or {}
     rating_value = rating.get("value") if isinstance(rating, dict) else None
@@ -143,6 +148,7 @@ def to_feed_dict(
             "price": price_display,
             "currency": currency,
             "image_url": image_url,
+            "image_urls": image_urls,
             "product_url": product_url,
             "source": str(seller.get("name") or "").strip(),
             "rating": rating_value,

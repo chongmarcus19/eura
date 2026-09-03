@@ -61,6 +61,7 @@ import { withAlpha } from "../utils/withAlpha";
 import { FeatureFlags } from "../config/featureFlags";
 import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 import { MartProductCard } from "../components/mart/MartProductCard";
+import { ProductImageCarousel } from "../components/mart/ProductImageCarousel";
 import { EuraOrbMark } from "../components/MiraOrb";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
@@ -1012,6 +1013,7 @@ export function MartScreen() {
                         <MartImage
                           url={piece.image_url}
                           style={{ width: "100%", height: "100%" }}
+                          adaptiveContainerAspectRatio={3 / 4}
                         />
                       ) : (
                         <ImageIcon
@@ -1796,9 +1798,9 @@ export function MartScreen() {
                 className="flex-1 rounded-2xl overflow-hidden mb-4 items-center justify-center"
               >
                 {selectedItem?.image_url ? (
-                  <MartImage
-                    url={selectedItem.image_url}
-                    style={{ width: "100%", height: "100%" }}
+                  <ProductImageCarousel
+                    primary={selectedItem.image_url}
+                    images={selectedItem.image_urls}
                   />
                 ) : (
                   <ImageIcon size={64} color={colors.mutedForeground} style={{ opacity: 0.3 }} />

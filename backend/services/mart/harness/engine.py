@@ -63,6 +63,7 @@ class Product:
     product_url: str
     source: str  # raw merchant string from SerpAPI (e.g. "Nike", "nordstrom.com")
     domain: str  # parsed host of product_url (may be the Google Shopping host)
+    image_urls: list[str] = field(default_factory=list)
     # R3 Pass E: the bucketed taste tier this candidate sorted at, stamped by
     # `_apply_taste_sourcing`. Carried so `feed._rotate_picks` can exempt a strongly-scored brand
     # from the prior-drop demote — that boolean outranks the engine's whole sort, so without a
@@ -116,6 +117,7 @@ class Product:
             # Fall back to SerpAPI's declared currency field, then the symbol parse.
             price_currency=(raw.get("currency") or currency),
             image_url=raw.get("image_url", "") or "",
+            image_urls=list(raw.get("image_urls") or []),
             product_url=product_url,
             source=raw.get("source", "") or "",
             domain=domain_of(product_url),
@@ -139,6 +141,7 @@ class Product:
             "price_amount": self.price_amount,
             "price_currency": self.price_currency,
             "image_url": self.image_url,
+            "image_urls": self.image_urls,
             "product_url": self.product_url,
             "source": self.source,
             "domain": self.domain,

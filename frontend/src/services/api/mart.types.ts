@@ -14,6 +14,7 @@ export interface MartProduct {
   price: string;
   currency: string;
   image_url: string;
+  image_urls?: string[];
   product_url: string;
   source: string;
   rating: number | null;
@@ -43,6 +44,7 @@ export interface MartLookItem {
   price: string;
   currency: string;
   image_url: string;
+  image_urls?: string[];
   product_url: string;
   source: string;
   slot?: string;

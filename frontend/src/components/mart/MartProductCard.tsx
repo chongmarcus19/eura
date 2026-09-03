@@ -137,7 +137,11 @@ function MartProductCardImpl({
           className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
         >
           {item.image_url ? (
-            <ProductImage url={item.image_url} style={{ width: "100%", height: "100%" }} />
+            <ProductImage
+              url={item.image_url}
+              style={{ width: "100%", height: "100%" }}
+              adaptiveContainerAspectRatio={3 / 4}
+            />
           ) : (
             <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
           )}
