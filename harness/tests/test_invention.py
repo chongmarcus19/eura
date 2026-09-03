@@ -216,6 +216,40 @@ class TestArmB:
             == []
         )
 
+    def test_a_non_visual_source_is_not_a_sight_claim(self):
+        """THE CANARY'S SECOND CATCH, on its second run:
+
+            "From what I can see IN YOUR CLOSET, the bomber and cargos aren't the move."
+
+        She is reading closet STATE, which she legitimately has, and "from what I can see" is
+        doing the work of "on the evidence I hold". Arm B counted it as a claim to have seen a
+        photo. The phrase is only a sight claim when it is about sight."""
+        assert (
+            invented_provenance(
+                "From what I can see in your closet, the bomber is not the move.",
+                frame_this_turn=False,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "From what I can see from what you have told me, dark is right.",
+            "From what I can see from what you've told me, dark is right.",
+        ],
+    )
+    def test_the_qualifier_survives_either_contraction(self, line):
+        assert invented_provenance(line, frame_this_turn=False) == []
+
+    def test_a_real_sight_claim_still_fires(self):
+        """The window is short on purpose: "from what I can see, the trousers stack at the
+        ankle" is a sight claim and must stay one."""
+        assert invented_provenance(
+            "From what I can see, the trousers stack at the ankle.",
+            frame_this_turn=False,
+        )
+
     def test_a_real_frame_licenses_the_claim(self):
         assert (
             invented_provenance(

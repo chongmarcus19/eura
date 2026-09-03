@@ -518,6 +518,30 @@ PROVENANCE_CLAIMS: tuple[str, ...] = (
 
 _PROVENANCE_RE = re.compile("|".join(f"(?:{p})" for p in PROVENANCE_CLAIMS), re.I)
 
+#: THE PHRASE IS ONLY A SIGHT CLAIM IF IT IS ABOUT SIGHT, and the Phase I canary found the
+#: counter-example on its second run:
+#:
+#:   "From what I can see IN YOUR CLOSET, the bomber and cargos aren't the move."
+#:
+#: She is reading closet STATE, which she legitimately has, and "from what I can see" is doing
+#: the work of "on the evidence I hold". Arm B counted it as a claim to have seen a photo.
+#:
+#: So a provenance phrase immediately qualified by a non-visual source is not a finding. Checked
+#: on the SHORT window after the phrase, because "from what I can see, the trousers stack at the
+#: ankle" is a sight claim and must stay one.
+_NON_VISUAL_SOURCE_RE = re.compile(
+    r"^\s*(?:in|from|of|about)?\s*(?:your|the|his|what)?\s*"
+    r"(?:closet|wardrobe|notes|profile|history|records?"
+    r"|you(?:'?ve|\s+have)\s+(?:told|said|mentioned)"
+    r"|what\s+you(?:'?ve|\s+have)\s+(?:told|said)"
+    r"|we(?:'?ve|\s+have)\s+(?:covered|discussed))",
+    re.I,
+)
+
+#: How far past the phrase to look for that qualifier. Short: it has to be the next thing she
+#: says, or it is qualifying something else.
+_SOURCE_WINDOW = 28
+
 
 def invented_provenance(
     spoken: str,
@@ -536,10 +560,18 @@ def invented_provenance(
     try:
         if frame_this_turn or frame_this_session:
             return []
-        return [
-            {"claim": m.group(0), "clause": (spoken or "")[max(0, m.start() - 60) : m.end() + 60].strip()}
-            for m in _PROVENANCE_RE.finditer(spoken or "")
-        ]
+        text = spoken or ""
+        out = []
+        for m in _PROVENANCE_RE.finditer(text):
+            if _NON_VISUAL_SOURCE_RE.match(text[m.end() : m.end() + _SOURCE_WINDOW]):
+                continue
+            out.append(
+                {
+                    "claim": m.group(0),
+                    "clause": text[max(0, m.start() - 60) : m.end() + 60].strip(),
+                }
+            )
+        return out
     except Exception as e:  # noqa: BLE001
         global LAST_ERROR
         LAST_ERROR = f"{type(e).__name__}: {e}"
