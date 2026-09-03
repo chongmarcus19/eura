@@ -61,8 +61,8 @@ export function canPlayAck({
 }
 
 const VISUAL_INTENTS = new Set(["analyze_outfit", "rate_outfit"]);
-const VISUAL_ACK_KEYS = ["hmm", "one_sec"] as const;
-const DEFAULT_ACK_KEYS = ["let_me_think", "hmm", "one_sec"] as const;
+const VISUAL_ACK_KEYS = ["one_sec"] as const;
+const DEFAULT_ACK_KEYS = ["let_me_think", "one_sec"] as const;
 
 /** Neutral, intent-appropriate clips only. Agreement words such as "Right" are unsafe here. */
 export function ackKeysForIntent(intent: string, availableKeys: readonly string[]): string[] {

@@ -158,7 +158,6 @@ const CUE_SINGLES: Record<string, EuraAudioAsset> = {
 const ACK_SINGLES = {
   let_me_think: require("../../assets/audio/eura/acks/let_me_think.wav"),
   one_sec: require("../../assets/audio/eura/acks/one_sec.wav"),
-  hmm: require("../../assets/audio/eura/acks/hmm.wav"),
 } satisfies Record<string, EuraAudioAsset>;
 type AckKey = keyof typeof ACK_SINGLES;
 
@@ -168,7 +167,6 @@ type AckKey = keyof typeof ACK_SINGLES;
 export const ACK_SUBTITLES: Readonly<Record<AckKey, string>> = {
   let_me_think: "Let me think.",
   one_sec: "One sec.",
-  hmm: "Hmm.",
 };
 
 export function ackSubtitleForKey(key: string): string | null {

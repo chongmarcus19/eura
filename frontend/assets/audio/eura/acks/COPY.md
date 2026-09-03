@@ -25,7 +25,6 @@ Short is the point. Two words beats five. These are a breath, not a sentence.
 | `right` | Right. |
 | `let_me_think` | Let me think. |
 | `one_sec` | One sec. |
-| `hmm` | Hmm. |
 | `okay_so` | Okay. |
 
 ## Open questions for sign-off

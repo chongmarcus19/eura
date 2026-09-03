@@ -12,7 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { canPlayAck, nextAckKey } from "../src/components/live/thinkingAck.ts";
+import { ackKeysForIntent, canPlayAck, nextAckKey } from "../src/components/live/thinkingAck.ts";
 
 const OK = {
   agentState: "thinking",
@@ -58,6 +58,12 @@ test("one per turn — an ack is a breath, not a stutter", () => {
 // ---------------------------------------------------------------------------
 
 const KEYS = ["mm_okay", "right", "let_me_think"];
+
+test("never selects the removed Hmm utterance", () => {
+  const available = ["let_me_think", "hmm", "one_sec"];
+  assert.deepEqual(ackKeysForIntent("analyze_outfit", available), ["one_sec"]);
+  assert.deepEqual(ackKeysForIntent("general", available), ["let_me_think", "one_sec"]);
+});
 
 test("does not repeat until the set is exhausted", () => {
   // Six substantive turns in a sitting is ordinary; the same clip six times turns a considered

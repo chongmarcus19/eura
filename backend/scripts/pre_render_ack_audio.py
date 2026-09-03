@@ -69,7 +69,6 @@ LINES: dict[str, str] = {
     "right": "Right.",
     "let_me_think": "Let me think.",
     "one_sec": "One sec.",
-    "hmm": "Hmm.",
     "okay_so": "Okay.",
 }
 
