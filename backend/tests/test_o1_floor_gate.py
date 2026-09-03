@@ -278,6 +278,23 @@ class TestTheChainIsRecheckedAfterARegeneration:
     def both_arms_on(self, monkeypatch):
         monkeypatch.setenv("EURA_O1_FLOOR_GATE", "1")
         monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
+        monkeypatch.setenv("EURA_G2_CHAIN_RECHECK", "1")
+
+    def test_the_recheck_is_behind_a_flag_that_defaults_off(self, monkeypatch):
+        """THREE ARMS IN THE RE-CHECK TABLE ARE NOT FLAG-GATED — `false_sensory`,
+        `false_affirmation` and `false_ownership` are the pre-existing always-on arms. An
+        unflagged re-check would change PRODUCTION behaviour with all eight Phase I flags off,
+        and could add a second model call to the live voice path."""
+        import asyncio
+
+        monkeypatch.setenv("EURA_O1_FLOOR_GATE", "1")
+        monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
+        monkeypatch.delenv("EURA_G2_CHAIN_RECHECK", raising=False)
+        self._observe_owning_no_trousers()
+        c = self._client([self.STILL_BLIND, self.CLEAN])
+        out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        assert c._client.messages.calls == 1, "the re-check fired with its flag off"
+        assert out == self.STILL_BLIND
 
     def _observe_owning_no_trousers(self):
         pc.set_turn_observation(
@@ -324,6 +341,20 @@ class TestTheChainIsRecheckedAfterARegeneration:
         out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
         assert out == self.CLEAN
         assert c._client.messages.calls == 1
+
+    def test_the_second_regeneration_still_carries_the_first_constraint(self, both_arms_on):
+        """Building the second retry off the original kwargs would drop the first arm's
+        constraint, leaving the model free to reintroduce the defect the first regeneration just
+        fixed. The re-check would catch it and ship it as a survivor — a gate undoing its own
+        repair and counting it honestly is still a gate undoing its own repair."""
+        import asyncio
+
+        self._observe_owning_no_trousers()
+        c = self._client([self.STILL_BLIND, self.CLEAN])
+        asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        sent = str(c._client.messages.last_kwargs)
+        assert "referred to trouser" in sent, "the first arm's constraint was dropped on the retry"
+        assert "dress code" in sent, "the second arm's constraint is missing"
 
     def test_the_second_constraint_names_the_second_defect(self, both_arms_on):
         """The re-check must hand back the SECOND defect's constraint, not re-send the first."""

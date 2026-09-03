@@ -30,7 +30,7 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
 
-#: All EIGHT, on. Verified live in the MCP subprocess rather than assumed: `mcp_client` passes
+#: All NINE, on. Verified live in the MCP subprocess rather than assumed: `mcp_client` passes
 #: `env={**os.environ}`, and S1's flag prints `vision_terms=N` on the knowledge_select line,
 #: which is how the canary confirmed it.
 #:
@@ -40,6 +40,10 @@ _REPO = Path(__file__).resolve().parents[2]
 FLAGS = {
     "EURA_O1_FLOOR_GATE": "1",
     "EURA_C3_SILHOUETTE_FILTER": "1",
+    # Board #176 ruling 1. Flagged because three arms in its re-check table are the
+    # pre-existing always-on ones, so an unflagged re-check changes production with every
+    # other flag here off.
+    "EURA_G2_CHAIN_RECHECK": "1",
     "EURA_S1_VISION_SELECTOR": "1",
     "EURA_W2_CORRECTION_PREDICATES": "1",
     "EURA_G2_INVENTION_REROLL": "1",

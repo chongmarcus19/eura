@@ -530,6 +530,15 @@ _C1_FLAG = "EURA_C1_BASKET_BUDGET"
 #: O1's flag. Default OFF and independent of every other flag in the round, per #162.
 _O1_FLAG = "EURA_O1_FLOOR_GATE"
 
+#: BOARD #176 RULING 1's flag, and it needs one for a reason the ruling did not have to consider.
+#: Three arms in the re-check table are NOT flag-gated -- `false_sensory`, `false_affirmation`
+#: and `false_ownership` are the pre-existing always-on arms -- so an unflagged re-check would
+#: change PRODUCTION behaviour with all eight Phase I flags off, and could add a SECOND model
+#: call to the live voice path on a turn armed by the leak arm. Every other item in this round
+#: ships behind a flag that defaults off; this one does not get to be the exception because its
+#: ruling arrived last.
+_CHAIN_RECHECK_FLAG = "EURA_G2_CHAIN_RECHECK"
+
 
 def _c2_enabled() -> bool:
     return os.getenv(_C2_FLAG, "").lower() in ("1", "true", "yes", "on")
@@ -541,6 +550,10 @@ def _c1_enabled() -> bool:
 
 def _o1_enabled() -> bool:
     return os.getenv(_O1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _chain_recheck_enabled() -> bool:
+    return os.getenv(_CHAIN_RECHECK_FLAG, "").lower() in ("1", "true", "yes", "on")
 
 
 def _floor_constraint(question: str) -> str:
@@ -2162,7 +2175,7 @@ class PersonaClient:
             # produce clean text we SHIP WHAT THE SECOND PASS PRODUCED AND LOG BOTH, which is the
             # house precedent every surviving arm below already follows: report and keep, because
             # shipping nothing is worse and a repair template claims a failure that did not happen.
-            _second = self._second_pass_defect(fresh)
+            _second = self._second_pass_defect(fresh) if _chain_recheck_enabled() else None
             if _second:
                 _second_name, _second_constraint = _second
                 # WHICH ARM ARMED, by flag rather than by parsing the constraint text -- the same
@@ -2185,7 +2198,13 @@ class PersonaClient:
                     _second_name,
                     fresh[:160],
                 )
-                _kw2 = self._with_constraint(kwargs, _second_constraint)
+                # BOTH CONSTRAINTS, NOT JUST THE SECOND. Building the second retry off the
+                # original `kwargs` drops the first arm's constraint, so the model is no longer
+                # told about the defect the first regeneration just fixed and is free to
+                # reintroduce it. The re-check would then CATCH it and ship it as a survivor —
+                # a gate undoing its own repair and counting the result honestly is still a
+                # gate undoing its own repair.
+                _kw2 = self._with_constraint(kwargs, constraint + _second_constraint)
                 if _kw2:
                     try:
                         _retry2 = await asyncio.wait_for(
