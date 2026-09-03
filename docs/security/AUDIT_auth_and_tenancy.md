@@ -217,7 +217,15 @@ sidecar, an unresolved turn is attributed to them.
    re-registers." During the victim's reconnect their sidecar is momentarily down —
    which is precisely the window where `live_users == {attacker}`.
 4. `_resolve_turn_user_id` returns the **attacker's** id with `source="borrow"`.
-5. That id is passed to `_get_or_create_controller` ([hume.py:790](backend/api/routes/hume.py#L790)).
+5. That id is passed to `_acquire_live_controller` ([hume.py:819](backend/api/routes/hume.py#L819)),
+   which caches on `_controllers[user_id]` (lines 828, 844, 848).
+
+   *Correction, 2026-09-03:* the first draft of this finding named
+   `_get_or_create_controller` (hume.py:796). That function is **dead** — PR #706 moved the
+   live path onto `_acquire_live_controller` and left the old door defined with zero call
+   sites and a docstring still claiming both doors use it (see board #215). The finding is
+   unaffected: the surviving door keys `_controllers` by `user_id` exactly as the old one did,
+   so two humans resolving to the same id still share one controller and one history.
    The victim's spoken words are processed against the attacker's profile, and
    heard-item extraction plus session distillation — which the docstring at line
    1041 confirms "run on every turn and WRITE under this user_id" — persist the
