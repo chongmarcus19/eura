@@ -263,7 +263,7 @@ class SearchService:
                 # the flag shipped ON by config default, so this is the behaviour prod has run since
                 # Step 17. The original first-store-with-a-link branch is deleted.
                 link = self._pick_best_store(stores)
-                thumbnails = [t for t in (pr.get("thumbnails") or []) if isinstance(t, str) and t]
+                thumbnails = self._image_urls(pr.get("thumbnails"))
                 if not link and not thumbnails:
                     return None
                 return {"link": link, "thumbnails": thumbnails, "stores": stores}
@@ -288,7 +288,16 @@ class SearchService:
             # Use Google Shopping link - it has a "Visit site" button that goes to the actual product
             product_url = result.get("product_link", "")
 
-            image_url = result.get("thumbnail", "")
+            image_urls: list[str] = []
+            for value in (
+                result.get("thumbnail"),
+                result.get("thumbnails"),
+                result.get("serpapi_thumbnails"),
+            ):
+                for candidate in self._image_urls(value):
+                    if candidate not in image_urls:
+                        image_urls.append(candidate)
+            image_url = image_urls[0] if image_urls else ""
             return {
                 "product_id": result.get("product_id", ""),
                 "title": title,
@@ -296,10 +305,7 @@ class SearchService:
                 "price": result.get("price", ""),
                 "currency": "USD",  # SerpAPI typically returns USD
                 "image_url": image_url,
-                # The shopping-results endpoint only exposes its primary thumbnail. The
-                # post-select Immersive lookup expands this with alternate angles when the
-                # retailer provides them.
-                "image_urls": [image_url] if image_url else [],
+                "image_urls": image_urls,
                 "product_url": product_url,  # Google Shopping link with "Visit site" option
                 "source": source,
                 "rating": result.get("rating"),
@@ -318,6 +324,26 @@ class SearchService:
         except Exception as e:
             logger.error(f"Error parsing product: {e}")
             return None
+
+    @staticmethod
+    def _image_urls(value: Any) -> list[str]:
+        """Normalize SerpAPI's inconsistent image fields.
+
+        Depending on the engine/result, thumbnails arrive as a URL, a list of URLs,
+        or objects containing ``url``/``link``/``thumbnail``. Treating a string as
+        an iterable used to turn one URL into individual characters.
+        """
+        values = value if isinstance(value, list) else [value]
+        urls: list[str] = []
+        for item in values:
+            candidate: Any = item
+            if isinstance(item, dict):
+                candidate = item.get("url") or item.get("link") or item.get("thumbnail")
+            if isinstance(candidate, str):
+                clean = candidate.strip()
+                if clean.startswith(("http://", "https://")) and clean not in urls:
+                    urls.append(clean)
+        return urls
 
     def _extract_brand(self, title: str, source: str) -> str:
         """Extract brand name from title or source"""

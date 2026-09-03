@@ -109,6 +109,14 @@ export async function sendSignal(productId: string, signal: MartSignal): Promise
   }
 }
 
+/** Expand the search thumbnail with images embedded by the retailer product page. */
+export async function getProductGallery(productId: string): Promise<string[]> {
+  const response = await http.get<{ image_urls: string[] }>(
+    `/mart/product-gallery?product_id=${encodeURIComponent(productId)}`,
+  );
+  return response.image_urls;
+}
+
 /**
  * Record an explicit card reaction and return the server's acknowledgement.
  *
@@ -226,6 +234,7 @@ export const martService = {
   getBookmarkIds,
   getBookmarks,
   sendSignal,
+  getProductGallery,
   recordSignal,
   sendFeedback,
   undoSignal,

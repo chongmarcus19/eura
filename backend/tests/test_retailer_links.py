@@ -191,6 +191,21 @@ def test_resolve_immersive_none_when_no_link_and_no_thumbnails(monkeypatch):
     assert SearchService(api_key="x").resolve_immersive("TOK") is None
 
 
+def test_resolve_immersive_accepts_single_thumbnail_string(monkeypatch):
+    payload = {
+        "product_results": {
+            "stores": [],
+            "thumbnails": "https://gstatic/single.jpg",
+        }
+    }
+    import services.mart.search_service as ss
+
+    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(payload))
+    assert SearchService(api_key="x").resolve_immersive("TOK")["thumbnails"] == [
+        "https://gstatic/single.jpg"
+    ]
+
+
 # --------------------------------------------------------------------------- #
 # resolve_retailer_links — the shared pass                                     #
 # --------------------------------------------------------------------------- #

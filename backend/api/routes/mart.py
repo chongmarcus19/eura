@@ -38,6 +38,7 @@ from services.mart.app_feed import _product_id_of, build_app_feed_response
 from services.mart.daily_refresh import build_candidate_for_user, current_eura_day
 from services.mart.harness.mart import SIGNALS as MART_SIGNALS
 from services.mart.persistence import ledger_for_storage
+from services.mart.product_gallery import discover_product_images
 from services.storage.closet_db import ClosetDatabase, MartStateMutation
 
 logger = logging.getLogger(__name__)
@@ -374,6 +375,42 @@ def _find_feed_entry(state: dict[str, Any] | None, product_id: str) -> dict[str,
         if entry.get("type") != "look" and _product_id_of(entry) == product_id:
             return entry
     return None
+
+
+def _find_gallery_entry(state: dict[str, Any] | None, product_id: str) -> dict[str, Any] | None:
+    """Find either a standalone card or an individual product inside a look."""
+    feed = ((state or {}).get("feed") or {}).get("feed") or []
+    for entry in feed:
+        candidates = entry.get("items") or [] if entry.get("type") == "look" else [entry]
+        for candidate in candidates:
+            if _product_id_of(candidate) == product_id:
+                return candidate
+    return None
+
+
+@router.get("/product-gallery")
+async def get_product_gallery(
+    product_id: str = Query(..., min_length=1),
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, list[str]]:
+    """Lazily expand a card thumbnail into retailer-provided alternate images."""
+    state = await asyncio.to_thread(db.get_mart_state, current_user["user_id"])
+    entry = _find_gallery_entry(state, product_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Product not found in active Mart")
+
+    existing = [entry.get("image_url"), *(entry.get("image_urls") or [])]
+    images: list[str] = []
+    for url in existing:
+        if isinstance(url, str) and url and url not in images:
+            images.append(url)
+    product_url = str(entry.get("retailer_url") or entry.get("product_url") or entry.get("url") or "")
+    if product_url:
+        discovered = await asyncio.to_thread(discover_product_images, product_url, _is_safe_url)
+        for url in discovered:
+            if url not in images:
+                images.append(url)
+    return {"image_urls": images}
 
 
 def _signal_response(turn: dict[str, Any] | None) -> dict[str, Any]:

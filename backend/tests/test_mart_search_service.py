@@ -106,6 +106,23 @@ def test_no_api_key_still_returns_mock_for_dev(monkeypatch):
     assert all(p["product_id"].startswith("mock-") for p in results)
 
 
+def test_parse_product_collects_all_thumbnail_shapes():
+    parsed = SearchService(api_key="x")._parse_product(
+        {
+            "title": "Gallery product",
+            "thumbnail": "https://img/primary.jpg",
+            "thumbnails": ["https://img/primary.jpg", {"url": "https://img/side.jpg"}],
+            "serpapi_thumbnails": [{"thumbnail": "https://img/back.jpg"}],
+        }
+    )
+    assert parsed["image_url"] == "https://img/primary.jpg"
+    assert parsed["image_urls"] == [
+        "https://img/primary.jpg",
+        "https://img/side.jpg",
+        "https://img/back.jpg",
+    ]
+
+
 # --- retry on transient timeout (the live-feed reliability fix) -----------------
 
 

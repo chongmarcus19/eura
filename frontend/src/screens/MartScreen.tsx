@@ -679,6 +679,18 @@ export function MartScreen() {
       displayedDropIdRef.current,
     );
     setSelectedItem(item);
+    martService
+      .getProductGallery(item.product_id)
+      .then((imageUrls) => {
+        setSelectedItem((current) =>
+          current?.product_id === item.product_id && imageUrls.length > 0
+            ? { ...current, image_urls: imageUrls }
+            : current,
+        );
+      })
+      .catch(() => {
+        // Some retailers block automated page reads. Keep the primary image in that case.
+      });
     // Opening a card is intentionally a weak, implicit signal. It remains fire-and-forget so
     // a network problem never blocks product detail.
     martService.sendSignal(item.product_id, "interest");
@@ -1794,7 +1806,7 @@ export function MartScreen() {
               {/* Large product image — flexes to the available sheet height so the
                   fixed detail layout works across screen sizes without scrolling. */}
               <Animated.View
-                style={[{ backgroundColor: colors.secondary, minHeight: 0 }, detailImageStyle]}
+                style={[{ backgroundColor: "#FFFFFF", minHeight: 0 }, detailImageStyle]}
                 className="flex-1 rounded-2xl overflow-hidden mb-4 items-center justify-center"
               >
                 {selectedItem?.image_url ? (

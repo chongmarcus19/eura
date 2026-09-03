@@ -24,6 +24,7 @@
 
 import React, { useState } from "react";
 import { Image, type ImageLoadEventData } from "expo-image";
+import { StyleSheet, View } from "react-native";
 import { Image as ImageIcon } from "lucide-react-native";
 import { getAccessToken } from "../../services/api";
 import { API_BASE_URL } from "../../services/api/config";
@@ -121,6 +122,9 @@ export function ProductImage({
     adaptiveContainerAspectRatio && sourceAspectRatio
       ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)
       : contentFit;
+  const useEdgeExtension = Boolean(
+    adaptiveContainerAspectRatio && resolvedContentFit === "contain",
+  );
 
   if (failed) {
     return (
@@ -132,7 +136,7 @@ export function ProductImage({
     );
   }
 
-  return (
+  const image = (
     <Image
       source={{
         uri: src,
@@ -168,5 +172,28 @@ export function ProductImage({
       }}
       {...rest}
     />
+  );
+
+  if (!useEdgeExtension) return image;
+
+  return (
+    <View style={[style, { overflow: "hidden", backgroundColor: "#FFFFFF" }]}>
+      <Image
+        source={{
+          uri: src,
+          headers: canProxy ? { Authorization: `Bearer ${token}` } : undefined,
+        }}
+        style={[StyleSheet.absoluteFillObject, { opacity: 0.2 }]}
+        contentFit="cover"
+        blurRadius={32}
+        cachePolicy="memory-disk"
+        recyclingKey={`${url}:edge`}
+      />
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFillObject, { backgroundColor: "rgba(255,255,255,0.68)" }]}
+      />
+      {React.cloneElement(image, { style: StyleSheet.absoluteFillObject })}
+    </View>
   );
 }
