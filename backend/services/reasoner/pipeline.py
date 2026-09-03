@@ -1075,9 +1075,12 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         # against the pipeline. This is the shape that makes the cost acceptable; it does NOT make
         # the serialisation go away, and nothing can -- THE READ's prompt is built before a sibling
         # arm of the same gather has produced anything.
-        fit = None
-        if EURA_K1_FIT_IN_READ and _fit_read_task is not None:
-            fit, _ = await asyncio.shield(_fit_read_task)
+        # THE KWARG IS ONLY PASSED WHEN THERE IS SOMETHING TO PASS, so flag-off is call-identical to
+        # what this line was before K1 -- which is what a paired arm needs, and which seven existing
+        # tests assert by stubbing run_verdict with its old signature.
+        if not (EURA_K1_FIT_IN_READ and _fit_read_task is not None):
+            return await phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model)
+        fit, _ = await asyncio.shield(_fit_read_task)
         return await phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model, fit_read=fit)
 
     (
