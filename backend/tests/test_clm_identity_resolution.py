@@ -311,17 +311,95 @@ def test_sidecar_token_overrides_prestamped_fallback_user(monkeypatch):
     # proof of who the socket belongs to — it must reclaim the session, or every
     # later session-matched turn of this chat stays pinned to the wrong user.
     monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
-    hume.sessions.get_or_create("chat-x").user_id = "test-user"
+    stamped = hume.sessions.get_or_create("chat-x")
+    stamped.user_id = "test-user"
+    stamped.id_source = "fallback"  # a GUESS — reclaimable
 
     with _sidecar_client().websocket_connect(f"/ws/chat-x?token={_token_for(USER_A)}") as ws:
         assert ws.receive_json()["type"] == "agent_ready"
         assert hume.sessions.get("chat-x").user_id == USER_A
 
 
-def test_sidecar_bad_token_keeps_existing_session_user(monkeypatch):
-    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
-    hume.sessions.get_or_create("chat-y").user_id = USER_B
+# ---------------------------------------------------------------------------
+# 5b. Sidecar door: authentication is REQUIRED, and it happens before accept()
+#
+# These pin audit finding F1 (docs/security/AUDIT_auth_and_tenancy.md). The door used to
+# accept every socket and authenticate none: a caller who knew a session_id inherited the
+# identity stamped on it AND took over `session.websocket`, i.e. the victim's push channel.
+# `test_sidecar_bad_token_keeps_existing_session_user` used to assert exactly that, as
+# intended behaviour. It is replaced by the three refusals below.
+# ---------------------------------------------------------------------------
 
-    with _sidecar_client().websocket_connect("/ws/chat-y?token=not.a.jwt") as ws:
+
+@pytest.mark.parametrize(
+    "query, case",
+    [
+        ("", "no token at all"),
+        ("?token=not.a.jwt", "malformed token"),
+        ("?token=", "empty token"),
+    ],
+)
+def test_sidecar_refuses_unauthenticated_socket(monkeypatch, query, case):
+    """An anonymous socket must not reach a session, whatever identity is on it."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
+    victim_socket = object()
+    victim = hume.sessions.get_or_create("chat-y")
+    victim.user_id = USER_B
+    victim.id_source = "token"
+    victim.websocket = victim_socket
+
+    # Bare Exception on purpose: the handshake is rejected before accept(), so the client
+    # raises rather than yielding a socket, and the exact type is a TestClient detail.
+    with (
+        pytest.raises(Exception),  # noqa: B017
+        _sidecar_client().websocket_connect(f"/ws/chat-y{query}") as ws,
+    ):
+        ws.receive_json()
+
+    live = hume.sessions.get("chat-y")
+    assert live.user_id == USER_B, case
+    # The victim keeps their push channel — this is the half that leaked cards and camera invokes.
+    assert live.websocket is victim_socket, case
+
+
+def test_sidecar_refuses_valid_token_for_a_session_another_user_proved(monkeypatch):
+    """A valid JWT is not a licence to join someone else's session."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
+    victim_socket = object()
+    victim = hume.sessions.get_or_create("chat-z")
+    victim.user_id = USER_B
+    victim.id_source = "token"  # PROVEN, not a guess
+    victim.websocket = victim_socket
+
+    with (
+        pytest.raises(Exception),  # noqa: B017 — see the note in the test above
+        _sidecar_client().websocket_connect(f"/ws/chat-z?token={_token_for(USER_A)}") as ws,
+    ):
+        ws.receive_json()
+
+    assert hume.sessions.get("chat-z").user_id == USER_B
+    assert hume.sessions.get("chat-z").websocket is victim_socket
+
+
+def test_sidecar_admits_the_owner_reconnecting(monkeypatch):
+    """Regression guard: the real phone reconnecting to its own session still gets in."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
+    owned = hume.sessions.get_or_create("chat-own")
+    owned.user_id = USER_A
+    owned.id_source = "token"
+
+    with _sidecar_client().websocket_connect(f"/ws/chat-own?token={_token_for(USER_A)}") as ws:
         assert ws.receive_json()["type"] == "agent_ready"
-        assert hume.sessions.get("chat-y").user_id == USER_B
+        assert hume.sessions.get("chat-own").user_id == USER_A
+
+
+def test_sidecar_stamps_id_source_token_on_connect(monkeypatch):
+    """A socket that authenticated marks the session PROVEN, so nothing may reclaim it after."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
+
+    with _sidecar_client().websocket_connect(f"/ws/chat-fresh?token={_token_for(USER_A)}") as ws:
+        assert ws.receive_json()["type"] == "agent_ready"
+        live = hume.sessions.get("chat-fresh")
+        assert live.user_id == USER_A
+        assert live.id_source == "token"
+        assert live.id_source in hume.AUTHORITATIVE_ID_SOURCES

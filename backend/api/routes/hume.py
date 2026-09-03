@@ -163,6 +163,12 @@ class Session:
     websocket: Optional[WebSocket] = None
     connected_at: float = field(default_factory=time.time)
     user_id: Optional[str] = None
+    # HOW `user_id` was established — one of the sources in `_resolve_turn_user_id_with_source`
+    # (`token` | `session` | `borrow` | `fallback`), or None while unstamped. Load-bearing at the
+    # sidecar door: a socket that PROVES its identity may reclaim a session a CLM turn stamped with
+    # a guess, but must never take over one another user proved. Without this the two cases are
+    # indistinguishable and the door has to either refuse legitimate reconnects or admit hijacks.
+    id_source: Optional[str] = None
 
     @property
     def is_connected(self) -> bool:
@@ -1262,6 +1268,9 @@ async def generate_live_response(
     session = sessions.get_or_create(session_id)
     if not session.user_id:
         session.user_id = user_id
+        # Record HOW we got it. A `borrow` or `fallback` stamp is a guess, and the sidecar door
+        # needs to know that to let the real phone reclaim its own session (see websocket_endpoint).
+        session.id_source = _id_source
 
     # Per-turn record opens HERE — the first line at which both ids are known, and
     # still ahead of the controller, so every producer downstream (intent
@@ -1695,34 +1704,66 @@ async def chat_completions(request: Request):
 
 @router.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
-    await websocket.accept()
-    session = sessions.get_or_create(session_id)
-    session.websocket = websocket
+    """The phone's data channel for a live coaching session. Requires a valid JWT.
 
-    # Resolve user_id from JWT token query param. A valid token OVERRIDES any
-    # user_id already on the session: an unresolved CLM turn can race ahead of
-    # this handshake and pre-stamp the chatId session with a guessed/fallback
-    # identity (see _resolve_turn_user_id) — the token is proof of who this
-    # socket belongs to, the stamp is not. Without the override, a pre-stamped
-    # session would pin every later session-matched turn to the wrong user.
+    AUTHENTICATION HAPPENS BEFORE `accept()`, and that ordering is the fix.
+
+    This door used to accept first and authenticate never. The token was optional, a decode
+    failure was swallowed with "keep whatever identity the session already has", and there was
+    no branch that refused a socket carrying no token at all. Anyone who knew a session_id — it
+    is Hume's chatId — could open `/ws/<id>` anonymously and:
+
+      - inherit the victim's `user_id`, still sitting on the Session object;
+      - REPLACE `session.websocket`, taking the victim's push channel, so every reference card,
+        shop card and camera invoke Eura sent that phone arrived at the attacker instead;
+      - drive `handle_inbound` / `handle_binary` as the victim, which writes attacker-supplied
+        images into the victim's closet via `spawn_closet_ingest`;
+      - force-end the victim's session on disconnect (`_finalize_session_end`).
+
+    Reproduced end-to-end during the 2026-09-02 audit; see docs/security/AUDIT_auth_and_tenancy.md
+    finding F1. Closing before `accept()` rejects the HTTP handshake outright, so an
+    unauthenticated caller never holds a socket at any point.
+    """
+    # Never log the token itself, on any branch.
     token = websocket.query_params.get("token")
+    token_user = None
     if token:
         try:
             from api.auth import decode_token
 
             payload = decode_token(token)
             token_user = payload.get("sub") or payload.get("user_id")
-            if token_user:
-                if session.user_id and session.user_id != token_user:
-                    logger.warning(
-                        f"[SEC1] [{session_id}] sidecar token overrides pre-stamped user "
-                        f"{session.user_id} -> {token_user}"
-                    )
-                session.user_id = token_user
-            logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
         except Exception as e:
-            # Invalid/expired token: keep whatever identity the session already has.
-            logger.warning(f"[{session_id}] Token decode failed: {type(e).__name__}: {e}")
+            logger.warning(f"[{session_id}] Sidecar token rejected ({type(e).__name__})")
+
+    if not token_user:
+        logger.warning(f"[{session_id}] Sidecar refused: no valid token")
+        await websocket.close(code=1008)  # policy violation
+        return
+
+    # A proven identity may RECLAIM a session that a CLM turn stamped with a guess: an unresolved
+    # turn races ahead of this handshake and pre-stamps the chatId via the borrow or the dev
+    # fallback, and the real phone must still be able to connect to its own session. It may never
+    # take over a session whose identity another user PROVED — that is the hijack.
+    existing = sessions.get(session_id)
+    if existing and existing.user_id and existing.user_id != token_user:
+        if existing.id_source in AUTHORITATIVE_ID_SOURCES:
+            logger.error(
+                f"[SEC1] [{session_id}] sidecar refused: user {token_user} tried to join a session "
+                f"owned by {existing.user_id} (source={existing.id_source})"
+            )
+            await websocket.close(code=1008)
+            return
+        logger.warning(
+            f"[SEC1] [{session_id}] sidecar token reclaims pre-stamped user "
+            f"{existing.user_id} (source={existing.id_source}) -> {token_user}"
+        )
+
+    await websocket.accept()
+    session = sessions.get_or_create(session_id)
+    session.websocket = websocket
+    session.user_id = token_user
+    session.id_source = "token"
 
     logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
     await session.send({"type": "agent_ready"})

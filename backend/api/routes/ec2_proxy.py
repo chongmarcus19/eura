@@ -44,8 +44,40 @@ def is_proxied_route(path: str) -> bool:
     return path in _EXACT_ROUTES
 
 
+def _is_local_host(host: str) -> bool:
+    """A developer's own machine, where plaintext costs nothing."""
+    from urllib.parse import urlparse
+
+    hostname = (urlparse(host).hostname or "").lower()
+    return hostname in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
 def is_proxy_enabled() -> bool:
-    return bool(EC2_ML_HOST)
+    """Whether to mount the proxy at all — and it REFUSES to mount over plaintext.
+
+    This middleware forwards every inbound header, `Authorization` included, plus the raw
+    request body. Two of the four proxied routes carry a photograph of the user's face
+    (`/color-analysis/analyze`, `/api/v1/photo-grading/grade`). The documented example value
+    for EC2_ML_HOST is `http://203.0.113.10:8000` — a plaintext hop across the public
+    internet carrying a live bearer token and a selfie, where anyone on path reads both and
+    replays the token against api.eura.style for the rest of its 30-minute life.
+
+    As of the 2026-09-02 audit EC2_ML_HOST is UNSET in Railway and this whole path is dead
+    (detectron2 is commented out of requirements.txt too, so PersonSegmentor cannot load
+    even where it lands). The guard is here so that turning it back on cannot silently
+    reintroduce the exposure — a misconfiguration reads as a refusal at boot rather than as
+    working software. Audit finding F3, docs/security/AUDIT_auth_and_tenancy.md.
+    """
+    if not EC2_ML_HOST:
+        return False
+    if EC2_ML_HOST.startswith("https://") or _is_local_host(EC2_ML_HOST):
+        return True
+    logger.error(
+        "EC2_ML_HOST is set to a non-HTTPS host (%s) — refusing to enable the ML proxy. "
+        "It forwards Authorization headers and user selfies; use https:// or unset it.",
+        EC2_ML_HOST.split("://")[0] + "://…",
+    )
+    return False
 
 
 class EC2ProxyMiddleware(BaseHTTPMiddleware):
