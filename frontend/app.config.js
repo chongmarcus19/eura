@@ -292,6 +292,12 @@ export default {
           ios: {
             newArchEnabled: true,
             deploymentTarget: "16.0",
+            // Google Sign-In pulls AppCheckCore, whose non-modular transitive pods cannot be
+            // integrated as static Swift libraries under Expo SDK 55 without module maps.
+            extraPods: [
+              { name: "GoogleUtilities", modular_headers: true },
+              { name: "RecaptchaInterop", modular_headers: true },
+            ],
           },
         },
       ],
