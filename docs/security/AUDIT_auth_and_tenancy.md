@@ -17,12 +17,12 @@ findings reproduced there unchanged.
 |---|---|---|
 | F1 | Unauthenticated sidecar WebSocket | **FIXED** — auth required before `accept()`; pinned by `tests/test_clm_identity_resolution.py` |
 | F2 | Voice turn attributed to the wrong user (borrow / shared `test-user`) | **OPEN** — needs the voice-identity mechanism; design put to the board, follow-up PR |
-| F3 | EC2 proxy forwards tokens + selfies over plaintext | **MITIGATED** — `EC2_ML_HOST` is unset in Railway (confirmed with the founders) so the path is dead; the proxy now refuses to mount over plaintext at all |
+| F3 | EC2 proxy forwards tokens + selfies over plaintext | **DELETED** — `ec2_proxy.py` and `person_detector.py` removed; the middleware, its mount, and the Detectron2 `PersonSegmentor` are gone. The four routes it intercepted still exist independently (color analysis uses `selfie_grader`, not Detectron2) but nothing forwards them off-box. |
 | F4 | SSRF via unvalidated redirect in `/mart/image-proxy` | **FIXED** — `allow_redirects=False` |
 | F5 | JWTs written to the access log via `?token=` | **OPEN** — the sidecar half is subsumed by the F2 ticket work; the `/bridge/items` half still to do |
 | F6 | `/health` publishes commit + retrieval flags | **FIXED** — diagnostic block gated behind authentication |
 
-Regression tests for F3, F4 and F6 live in `backend/tests/test_security_auth_tenancy.py`;
+Regression tests for F4 and F6 live in `backend/tests/test_security_auth_tenancy.py` (F3 had no test to keep — the code was deleted);
 F1's live next to the identity-resolution tests they belong with. Each of them was
 confirmed to FAIL against the unfixed code before being accepted.
 
@@ -38,7 +38,7 @@ the handler body, not from the presence of a dependency.
 
 | Entry point | file:line | Auth |
 |---|---|---|
-| `EC2ProxyMiddleware.dispatch` (intercepts POST to 4 paths) | [ec2_proxy.py:54](backend/api/routes/ec2_proxy.py#L54) | **None locally** — forwards headers to EC2, which re-authenticates |
+| ~~`EC2ProxyMiddleware.dispatch`~~ | ~~ec2_proxy.py~~ | **DELETED** — proxy and `PersonSegmentor` removed; see F3. |
 | `add_rate_limit_headers` | [main.py:521](backend/api/main.py#L521) | n/a |
 | `log_requests` | [main.py:535](backend/api/main.py#L535) | n/a |
 | `CORSMiddleware` | [main.py:511](backend/api/main.py#L511) | `allow_credentials=False`, origins from env |
@@ -117,7 +117,7 @@ never from client input. Scoping was confirmed by reading each body.
 | Client → server (HTTP) | all routes above | JWT bearer, HS256 pinned, no `iss`/`aud` |
 | Client → server (WS) | [hume.py:1696](backend/api/routes/hume.py#L1696) | **unauthenticated** |
 | Hume → server (CLM) | [hume.py:1599](backend/api/routes/hume.py#L1599) | shared key in `Authorization` **or** body `model` |
-| Server → EC2 | [ec2_proxy.py:61](backend/api/routes/ec2_proxy.py#L61) | `EC2_ML_HOST`, example is `http://` |
+| ~~Server → EC2~~ | ~~ec2_proxy.py~~ | **DELETED** — proxy removed; see F3. |
 | Server → Hume TTS/EVI | [voice.py:40](backend/api/routes/voice.py#L40) | account-scoped token |
 | Third party → server | [visual_qa.py:60](backend/api/routes/visual_qa.py#L60), [pinterest.py:309](backend/api/routes/pinterest.py#L309) | Twilio HMAC; HMAC state |
 | Attacker-controlled URL → server | [mart.py:1036](backend/api/routes/mart.py#L1036) | fetched server-side |
@@ -267,41 +267,26 @@ confirmed; the write is asserted by the module's own docstring, not by my test.
 
 ---
 
-### F3 — The EC2 proxy forwards bearer tokens and raw selfies over plain HTTP, and it runs before the router so no auth dependency ever executes
+### F3 — ~~The EC2 proxy forwards bearer tokens and raw selfies over plain HTTP~~ — RESOLVED by deletion
 
-**Severity: 2/3 — High**
-[api/routes/ec2_proxy.py:23,54–95](backend/api/routes/ec2_proxy.py#L23)
+**Original severity: 2/3 — High** | **Status: DELETED**
 
-`EC2ProxyMiddleware` is added at [main.py:601](backend/api/main.py#L601), *before*
-`include_router`. For the four paths in `_EXACT_ROUTES` ([ec2_proxy.py:27](backend/api/routes/ec2_proxy.py#L27)) —
-`/color-analysis/analyze`, `/api/v1/photo-grading/grade`, `/pinterest/onboard`,
-`/style/signals` — the request never reaches FastAPI's router, so
-`Depends(get_current_user)` never runs on this instance. Authentication for those
-four routes is enforced only at the far end, by the EC2 copy of the same app.
+The proxy middleware (`ec2_proxy.py`), its mount in `main.py`, and the Detectron2-based
+`PersonSegmentor` (`person_detector.py`) have been removed from the codebase. The
+middleware forwarded `Authorization` headers and raw selfie bodies to an `EC2_ML_HOST`
+whose documented example was `http://203.0.113.10:8000` — plaintext over the public
+internet. It intercepted four routes before `include_router`, so `Depends(get_current_user)`
+never ran on those requests locally.
 
-The loop at lines 67–69 copies **every** header except `host`/`content-length`/
-`transfer-encoding` — including `Authorization` — and line 61 builds the target from
-`EC2_ML_HOST`, documented at line 23 as `# e.g. "http://203.0.113.10:8000"`.
+The four routes it intercepted (`/color-analysis/analyze`, `/api/v1/photo-grading/grade`,
+`/pinterest/onboard`, `/style/signals`) still exist as independent endpoints with their
+own auth — color analysis uses `selfie_grader` (not Detectron2), and the photo grading
+route gracefully degrades when `PersonSegmentor` is unavailable. Nothing forwards
+requests off-box anymore.
 
-**Attack path:** a passive observer on any hop between Railway and that EC2 IP reads
-(a) the user's access token in cleartext, and (b) for `/color-analysis/analyze`, the
-selfie the user just took, which is the single most sensitive byte-stream in the app.
-The token is then replayed against `api.eura.style` for the remainder of its 30-minute
-life, and `get_current_user` will honour it — it validates the signature and nothing
-else ([auth.py:147–180](backend/api/auth.py#L147)).
-
-**Blast radius:** full account takeover for the token's lifetime (closet crops,
-taste profile, conversation history, `DELETE /user/account`), plus interception of
-face photographs in flight.
-
-**Verification: NOT VERIFIED.** Whether this fires depends entirely on
-`EC2_ML_HOST` being set in Railway, and on whether its value is `http://` or
-`https://`. Both live only in the Railway dashboard. The repo cannot answer it — the
-same trap as `CLOSET_INGEST_ENABLED`. **The code is unambiguous; the trigger is not.**
-See §3 for the exact check.
-
-**Fix direction:** require `https://` on `EC2_ML_HOST` (refuse to enable otherwise),
-and stop forwarding `Authorization` — mint a proxy-scoped credential instead.
+`EC2_ML_HOST` was unset in Railway (confirmed with the founders, 2026-09-02) and
+`detectron2` was already commented out of `requirements.txt`, so this was dead code.
+Deletion eliminates both the exposure and the risk of accidental reactivation.
 
 ---
 
@@ -396,10 +381,8 @@ Railway's poller.
 
 ## 3. Suspected, needs manual check
 
-1. **Is `EC2_ML_HOST` set in Railway, and is it `https://`?** This is the whole of F3.
-   Railway dashboard → backend service → Variables. Then:
-   `curl -s https://api.eura.style/health` and compare against the EC2 host directly.
-   If it is set to an `http://` URL, F3 is live and should outrank F4.
+1. ~~**Is `EC2_ML_HOST` set in Railway?**~~ **RESOLVED** — confirmed unset with the
+   founders (2026-09-02), and the proxy code has since been deleted. No longer relevant.
 
 2. **Does anything ship Railway logs off-platform?** Determines F5's real blast radius.
    Railway dashboard → Observability → log drains.

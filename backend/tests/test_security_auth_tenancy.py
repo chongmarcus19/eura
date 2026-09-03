@@ -18,33 +18,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
-# ---------------------------------------------------------------------------
-# F3 — the EC2 ML proxy must refuse to mount over plaintext
-#
-# The middleware forwards every inbound header (Authorization included) and the raw body,
-# and two of its four routes carry a photo of the user's face. The documented example value
-# was `http://203.0.113.10:8000`. EC2_ML_HOST is unset in Railway today; this guard is what
-# stops it coming back insecurely.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "host, expected, why",
-    [
-        ("", False, "unset — proxy stays off"),
-        ("http://203.0.113.10:8000", False, "plaintext public host — REFUSED"),
-        ("http://ml.eura.style", False, "plaintext named host — REFUSED"),
-        ("https://ml.eura.style", True, "encrypted — allowed"),
-        ("http://localhost:8000", True, "developer loopback — allowed"),
-        ("http://127.0.0.1:8000", True, "developer loopback — allowed"),
-    ],
-)
-def test_ec2_proxy_refuses_plaintext_hosts(monkeypatch, host, expected, why):
-    import api.routes.ec2_proxy as ec2_proxy
-
-    monkeypatch.setattr(ec2_proxy, "EC2_ML_HOST", host)
-    assert ec2_proxy.is_proxy_enabled() is expected, why
-
 
 # ---------------------------------------------------------------------------
 # F4 — /mart/image-proxy must not follow redirects

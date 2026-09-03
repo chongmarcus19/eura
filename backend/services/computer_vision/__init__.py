@@ -16,12 +16,6 @@ from .clothing_segmentor_fashn import (
     segment_with_fallback,
 )
 
-# Person detection (Detectron2) - optional, requires special installation
-try:
-    from .person_detector import PersonSegmentor
-except ImportError:
-    PersonSegmentor = None
-
 # FashionCLIP embeddings
 # Color analysis
 from .color_analysis import get_color_analysis, get_color_tone, tones_compatible
@@ -38,7 +32,6 @@ from .fashion_clip_async import AsyncFashionCLIP, get_async_fashionclip
 __all__ = [
     # Segmentation
     "CLIPSegClothingSegmentor",
-    "PersonSegmentor",
     # Embeddings
     "load_fashionclip_model",
     "generate_image_embedding",

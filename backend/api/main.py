@@ -595,12 +595,6 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-# Include EC2 ML proxy middleware (only active when EC2_ML_HOST is set, i.e. on Railway)
-from api.routes.ec2_proxy import EC2ProxyMiddleware, is_proxy_enabled
-
-if is_proxy_enabled():
-    app.add_middleware(EC2ProxyMiddleware)
-    logger.info(f"EC2 ML proxy enabled -> {os.getenv('EC2_ML_HOST')}")
 
 # Include routers
 app.include_router(auth_router)
