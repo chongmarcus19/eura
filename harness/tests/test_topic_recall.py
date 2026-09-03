@@ -170,3 +170,24 @@ class TestTheFindingThatMustNotBeLost:
         assert sum(r["mark"] == "miss" for r in rows) == 4, (
             "a miss appeared outside office_look_18 -- re-read the J0 report before editing this"
         )
+
+
+class TestTheEdgesTheWaveWillHit:
+    """A wave scores every turn that carries a `verdict_photo`, including frames nobody labelled
+    and turns that are not answers. These must be inert, not exceptions."""
+
+    def test_an_unlabelled_frame_scores_nothing_rather_than_raising(self):
+        s = score_turn("The trousers are stacking.", "some_frame_nobody_labelled")
+        assert s["per_topic"] == {}
+        assert s["primary"] is None
+        assert s["primary_hit"] is False
+
+    @pytest.mark.parametrize("spoken", ["", "   ", None])
+    def test_an_empty_utterance_is_silent_not_an_error(self, spoken):
+        s = score_turn(spoken, F18)
+        assert s["primary_hit"] is False
+        assert set(s["per_topic"].values()) == {"silent"}
+
+    def test_topics_named_never_raises_on_junk(self):
+        for bad in ("", None, "…", "🧥" * 50):
+            assert isinstance(topics_named(bad), set)

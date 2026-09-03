@@ -103,3 +103,40 @@ class TestTheSharedRegexIsNotWidened:
         assert rw.is_sendoff("Take care of yourself Saturday.") is True
         assert rw.is_sendoff("Have fun tonight.") is True
         assert rw.is_sendoff("What's the dress code on the invite?") is False
+
+
+class TestTheChainWiringItself:
+    """The stage is only worth anything if the chain calls it, and Phase I's handoff names this
+    as the failure mode: a right predicate proves nothing about whether the arm is reachable."""
+
+    def test_the_chain_calls_it_and_guards_it(self):
+        from pathlib import Path
+
+        from controller import mira_controller
+
+        src = Path(mira_controller.__file__).read_text()
+        assert "_rw.suppress_repeat_sendoff(" in src, "the stage is not wired into the chain"
+        i = src.index("_rw.suppress_repeat_sendoff(")
+        block = src[i : i + 1100]
+        # Every chain stage carries all four guards plus its note_stage. test_ask_invariant and
+        # test_meaning_preserved assert the counts globally; this asserts THIS stage locally, so
+        # a future edit that drops one fails here with a readable name rather than as a count.
+        for guard in (
+            "protect_the_ask",
+            "preserve_meaning",
+            "preserve_consistency",
+            "preserve_no_self_collision",
+            "note_stage",
+        ):
+            assert guard in block, f"suppress_repeat_sendoff is missing {guard}"
+
+    def test_it_runs_after_the_farewell_stage_it_extends(self):
+        """Ordering matters: the farewell stage rotates short acks on a closed conversation, and
+        this one handles what that stage cannot reach. Running it first would let it rotate a
+        line the farewell stage was about to cut."""
+        from pathlib import Path
+
+        from controller import mira_controller
+
+        src = Path(mira_controller.__file__).read_text()
+        assert src.index('_rw.note_stage("suppress_repeat_farewell"') < src.index("_rw.suppress_repeat_sendoff(")

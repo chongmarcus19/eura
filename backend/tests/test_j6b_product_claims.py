@@ -227,3 +227,50 @@ class TestTheArmSurvivesItsOwnRegeneration:
         assert chain.count("self._product_claim_impl(content)") == 1, (
             "the predicate runs more than once on the same content in the arm chain"
         )
+
+
+class TestTheStampSurvivesAnUnsetObservation:
+    """`set_turn_products` runs at the narrator, which on the async shop path can be reached
+    without `set_turn_observation` having run in that context first (the ContextVar is per-task).
+    An exception there would cost the shop turn its narration."""
+
+    def test_it_does_not_raise_on_a_cold_contextvar(self):
+        pc._TURN_OBSERVATION.set(None)
+        pc.set_turn_products([DIPLOMAT])
+        assert pc._turn_observation().get("products") == [DIPLOMAT]
+
+    def test_the_arm_is_inert_when_only_products_were_stamped(self):
+        """The other arms read `verdict`, `owns`, `said` off the same dict. A dict carrying only
+        `products` must return None from those rather than raising."""
+        pc._TURN_OBSERVATION.set(None)
+        pc.set_turn_products([DIPLOMAT])
+        obs = pc._turn_observation()
+        assert obs.get("verdict") is None
+        assert obs.get("owns") is None
+        assert obs.get("history_said") is None
+
+    def test_non_dict_rows_are_dropped_at_the_stamp(self):
+        pc.set_turn_observation(verdict=None, said="", owns=[])
+        pc.set_turn_products([DIPLOMAT, "not a product", None, 7])
+        assert pc._turn_observation()["products"] == [DIPLOMAT]
+
+    def test_none_clears_rather_than_raises(self):
+        pc.set_turn_observation(verdict=None, said="", owns=[])
+        pc.set_turn_products(None)
+        assert pc._turn_observation()["products"] == []
+
+
+class TestProductTextReadsEveryFieldRetrievalMightCarry:
+    """`product_text` is the grounding side of the predicate: a claim supported by ANY field the
+    row carried is grounded, and the failure direction to avoid is flagging a true statement."""
+
+    def test_a_list_valued_field_is_flattened_not_stringified(self):
+        """`tags` comes back as a list. `str(["leather sole"])` would still contain the substring
+        by luck; a row whose tags are ["leather", "sole"] would not."""
+        row = {"title": "Major | Black", "tags": ["leather", "sole", "slim"]}
+        assert unsupported_claims("The Major is slim.", [row]) == []
+
+    def test_a_description_grounds_a_claim_the_title_cannot(self):
+        row = {"title": "Major | Black", "description": "Goodyear welt, leather sole"}
+        assert unsupported_claims("The Major has a leather sole.", [row]) == []
+        assert [h["term"] for h in unsupported_claims("The Major is slim.", [row])] == ["slim"]

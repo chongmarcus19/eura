@@ -2452,6 +2452,7 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_sendoff")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_sendoff", _mod)
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_repeat_sendoff", user_input
                 )
