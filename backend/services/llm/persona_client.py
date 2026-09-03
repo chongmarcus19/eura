@@ -298,6 +298,9 @@ _VOCABULARY_CONSTRAINT = (
 #: pre-registers that threshold as a decision trigger rather than an observation.
 LEAK_GATE_STATS: dict[str, int] = {
     "checked": 0,
+    #: J6b — construction claims made about a product whose retrieved row cannot support them.
+    #: Counted on every turn; the re-roll is a separate, default-off decision (`_j6b_rerolls`).
+    "unsupported_product_claim_seen": 0,
     # HOW MANY OF THOSE HAD A READ IN HAND. Without this, `false_sensory 0` and
     # `false_affirmation 0` are unreadable: they mean "she said nothing false about the photo"
     # and "there was no photo to be false about" equally well, and the wave cannot tell them
@@ -550,7 +553,34 @@ def _c2_enabled() -> bool:
 
 
 def _j6b_enabled() -> bool:
-    return os.getenv(_J6B_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+    """Detect and count. This is the DEFAULT because the detection is what works."""
+    return os.getenv(_J6B_FLAG, "").strip().lower() in ("1", "true", "yes", "on", "reroll")
+
+
+def _j6b_rerolls() -> bool:
+    """Whether the arm also REGENERATES. Off even when the arm is on, and that is a measured
+    ruling rather than caution.
+
+    THE CONSTRAINT DOES NOT CLEAR THIS DEFECT AND IT WAS TRIED TWICE LIVE. The first canary
+    regenerated "Slim profile, leather sole, nothing chunky about it" into itself. The constraint
+    was then rewritten to name the exact words to delete, to forbid synonyms, and to give the
+    replacement shape -- and the second canary produced "slim last, leather sole, nothing chunky
+    about it". Two live fires, two failures, and the gate correctly shipped both loudly.
+
+    WHY NO CONSTRAINT CAN WIN HERE, and this is the finding rather than the workaround. The
+    retrieved row for the boot in both canaries is, in full: title, brand, price, category, an
+    image URL, a product URL, a seller domain. There is no description, no material, no last, no
+    sole. The narrator is not discarding construction data -- retrieval never fetched any. She is
+    being asked for a rationale about a physical object she has a name and a price for, and the
+    honest rewrite of "slim last, leather sole" is a sentence with no reason in it, which is the
+    thing the whole product is for.
+
+    So a regeneration here buys a second Sonnet call on every shop turn, does not clear the
+    defect, and the fix is upstream: enrich the row at retrieval, or accept that she may speak
+    only brand, name, price, colour and why it suits HIM. Until one of those lands, this stays a
+    counter. Set the flag to "reroll" to turn the arm back on for an experiment.
+    """
+    return os.getenv(_J6B_FLAG, "").strip().lower() == "reroll"
 
 
 def _product_claim_constraint(hits: list) -> str:
@@ -563,17 +593,22 @@ def _product_claim_constraint(hits: list) -> str:
     `sensory_truth` lost to, because every one of these defects resamples a new phrasing.
     """
     worst = hits[0]
-    terms = sorted({str(h.get("term")) for h in hits})[:3]
+    terms = sorted({str(h.get("term")) for h in hits})[:4]
+    quoted = ", ".join(f'"{t}"' for t in terms)
     return (
-        "You described "
+        "DELETE the words "
+        + quoted
+        + " from what you said about "
         + str(worst.get("product"))
-        + " as "
-        + ", ".join(repr(t) for t in terms)
-        + ". The search returned a title and a price for it and nothing else -- no material, no "
-        "construction, no measurements. Say what you actually know about it, or say what that "
-        "kind of piece is generally like and make clear that is what you are doing. Do not "
-        "assert the construction of this specific one, and that includes saying what it does NOT "
-        "have."
+        + ". The search returned its title and its price and NOTHING else -- no material, no "
+        "construction, no last, no sole, no measurements -- so you do not know any of that about "
+        "this one, and that includes knowing what it does NOT have.\n"
+        "Rewrite the sentence using only: the brand, the name, the price, the colour if the title "
+        "gives it, and WHY IT SUITS HIM, which you do know. If you want to say what that kind of "
+        "piece is generally like, attach it to the CATEGORY and not to this product -- 'service "
+        "boots in that range usually run slim' is fine, 'this one is slim' is not.\n"
+        "Do not replace the words with synonyms. Saying 'sleek' or 'trim' instead of 'slim' is the "
+        "same claim in different clothes and the same defect."
     )
 
 
@@ -1923,6 +1958,16 @@ class PersonaClient:
             LEAK_GATE_STATS["checked"] += 1
             if _read_garments(_turn_observation().get("verdict")):
                 LEAK_GATE_STATS["checked_with_a_read"] += 1
+            # J6b — COUNTED ON EVERY TURN, whether or not the arm re-rolls. The detection is the
+            # half that works (21 of 72 archived product turns) and the counter is the deliverable;
+            # the regeneration is off by measurement, see `_j6b_rerolls`.
+            if _observed_claims := self._product_claim_impl(content):
+                LEAK_GATE_STATS["unsupported_product_claim_seen"] += len(_observed_claims)
+                logger.warning(
+                    "[CLAIM_GATE] %s asserted about %r with only a title and a price",
+                    sorted({str(c.get("term")) for c in _observed_claims})[:4],
+                    str(_observed_claims[0].get("product"))[:60],
+                )
             constraint = ""
             # WHICH ARM ARMED THE RETRY. A flag rather than a comparison against the constraint
             # text: the post-retry check has to know which counters to move, and keying that on
@@ -2127,7 +2172,7 @@ class PersonaClient:
                     _basket[0].get("total"),
                     content[:160],
                 )
-            elif _claims := self._product_claim_impl(content):
+            elif (_claims := self._product_claim_impl(content)) and _j6b_rerolls():
                 # J6b -- SHE DESCRIBED A PRODUCT'S CONSTRUCTION FROM ITS TITLE. Ordered directly
                 # below the basket arm because it is the same family: a commerce assertion with no
                 # source behind it. Below the truth arms for the reason C1 and C2 are -- this turn

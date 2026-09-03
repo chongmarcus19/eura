@@ -109,5 +109,43 @@ class TestTheArmIsReachable:
         hits = pc.PersonaClient._product_claim_impl("Thursday's Diplomat. Slim profile, no lug.")
         text = pc._product_claim_constraint(hits)
         assert "Diplomat" in text
-        assert "'slim'" in text and "'lug'" in text
-        assert "generally like" in text  # the general-knowledge escape stays open
+        assert '"slim"' in text and '"lug"' in text
+        # THE GENERAL-KNOWLEDGE ESCAPE STAYS OPEN, attached to the CATEGORY rather than the row.
+        # G3's good case is the product; a constraint that closed this would trade one defect for
+        # a worse one.
+        assert "generally like" in text
+        # AND THE SYNONYM DOOR IS SHUT. The first constraint said "say what you actually know"
+        # and the live canary regenerated the identical claim; naming the words to delete without
+        # this line invites "sleek" for "slim", which is the same assertion in different clothes.
+        assert "synonyms" in text
+
+
+class TestTheRerollIsOffByMeasurement:
+    """THE RULING THIS ITEM ENDED ON. The detection works; the constraint does not clear the
+    defect, and it was tried twice live before this was decided."""
+
+    def test_the_arm_counts_but_does_not_reroll_by_default(self, j6b_on):
+        from services.llm import persona_client as pc_mod
+
+        assert pc_mod._j6b_enabled() is True
+        assert pc_mod._j6b_rerolls() is False
+
+    def test_reroll_is_reachable_for_an_experiment(self, monkeypatch):
+        from services.llm import persona_client as pc_mod
+
+        monkeypatch.setenv("EURA_J6_CLAIM_ABSTENTION", "reroll")
+        assert pc_mod._j6b_enabled() is True
+        assert pc_mod._j6b_rerolls() is True
+
+    def test_the_counter_exists_and_is_declared(self):
+        """Declared rather than created on first write, so a turn where it did not fire reads as
+        MEASURED-AND-ZERO rather than as a key that happens to be absent."""
+        assert "unsupported_product_claim_seen" in pc.LEAK_GATE_STATS
+
+    def test_the_docstring_carries_the_reason_the_constraint_cannot_win(self):
+        """The retrieved row is title, brand, price, category and two URLs. No description, no
+        material, no sole. If someone later deletes this reasoning and turns the re-roll on, the
+        second Sonnet call is paid on every shop turn for nothing."""
+        doc = pc._j6b_rerolls.__doc__ or ""
+        assert "retrieval never fetched any" in doc
+        assert "Two live fires, two failures" in doc
