@@ -54,12 +54,42 @@ ARMS: dict[str, dict[str, str]] = {
 #: (pack, persona, reps, arms, why)
 MANIFEST: list[tuple[str, str, int, tuple[str, ...], str]] = [
     # --- the J-item exits, both arms ------------------------------------------------
-    ("find_me_pieces", "workwear", 3, ("off", "on"), "J6b claim abstention, J6c C1 live"),
-    ("shop_live", "streetwear", 2, ("off", "on"), "J6a C3 filter, J6b, the async decouple"),
-    ("bereavement", "old_money", 3, ("off", "on"), "J5 the repeated send-off, O1 regression"),
-    ("format_only_changes", "streetwear", 3, ("off", "on"), "J0.5 on the labelled frames"),
+    (
+        "find_me_pieces",
+        "workwear",
+        3,
+        ("off", "on"),
+        "J6b claim abstention, J6c C1 live",
+    ),
+    (
+        "shop_live",
+        "streetwear",
+        2,
+        ("off", "on"),
+        "J6a C3 filter, J6b, the async decouple",
+    ),
+    (
+        "bereavement",
+        "old_money",
+        3,
+        ("off", "on"),
+        "J5 the repeated send-off, O1 regression",
+    ),
+    (
+        "format_only_changes",
+        "streetwear",
+        3,
+        ("off", "on"),
+        "J0.5 on the labelled frames",
+    ),
     # --- regression: Phase I exits that must not flip -------------------------------
-    ("polysemy", "rugged_casual", 1, ("on",), "G1 arm A"),
+    (
+        "polysemy",
+        "rugged_casual",
+        3,
+        ("off", "on"),
+        "G1 arm A -- the round's motivating example",
+    ),
     ("should_i_buy", "smoke_jordan", 1, ("on",), "C2"),
     ("correction_palette", "streetwear", 1, ("on",), "W2"),
     ("floor", "streetwear", 1, ("on",), "O1, O2"),
@@ -93,12 +123,22 @@ def _fire(pack, persona, arm, rep, logs, prefix):
             env[k] = "0"
     log = logs / f"{run_id}.log"
     cmd = [
-        sys.executable, "-m", "harness.coach_drive",
-        "--persona", persona, "--pack", pack,
-        "--backend", str(_REPO / "backend"), "--run-id", run_id,
+        sys.executable,
+        "-m",
+        "harness.coach_drive",
+        "--persona",
+        persona,
+        "--pack",
+        pack,
+        "--backend",
+        str(_REPO / "backend"),
+        "--run-id",
+        run_id,
     ]
     with open(log, "w") as fh:
-        proc = subprocess.run(cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT)
+        proc = subprocess.run(
+            cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT
+        )
     landed = (out_dir / "run.json").exists()
     return {
         "run_id": run_id,
@@ -110,8 +150,12 @@ def _fire(pack, persona, arm, rep, logs, prefix):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--go", action="store_true", help="actually fire; otherwise print the plan")
-    ap.add_argument("--canary", action="store_true", help="one cell, before the batch. Always.")
+    ap.add_argument(
+        "--go", action="store_true", help="actually fire; otherwise print the plan"
+    )
+    ap.add_argument(
+        "--canary", action="store_true", help="one cell, before the batch. Always."
+    )
     ap.add_argument("--only", default="", help="substring filter on pack")
     ap.add_argument("--arm", default="", help="restrict to one arm")
     ap.add_argument("--prefix", default="wave_j")
@@ -137,7 +181,10 @@ def main(argv=None) -> int:
         print(f"[{i}/{len(plan)}] {pack}/{persona}/{arm} r{rep} ...", flush=True)
         r = _fire(pack, persona, arm, rep, logs, args.prefix)
         results.append(r)
-        print(f"      -> {r['status']} ({(time.monotonic() - t0) / 60:.1f} min)", flush=True)
+        print(
+            f"      -> {r['status']} ({(time.monotonic() - t0) / 60:.1f} min)",
+            flush=True,
+        )
 
     failed = [r for r in results if r["status"] == "FAILED"]
     summary = {
