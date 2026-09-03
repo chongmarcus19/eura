@@ -2433,6 +2433,7 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_repeat_sendoff", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_sendoff")
                 _rw.note_stage("suppress_repeat_sendoff", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one

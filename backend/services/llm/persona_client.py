@@ -477,6 +477,7 @@ try:
     from controller.invention import invented_attributes as _invented_attributes
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
+    from controller.product_claims import unsupported_claims as _unsupported_claims
     from services.mart.garment_vocab import BARE_MATERIAL_HEADS as _GATE_MATERIAL_HEADS
     from services.mart.garment_vocab import GARMENT_NOUNS as _BASE_GARMENT_NOUNS
 
@@ -497,6 +498,7 @@ except Exception:  # noqa: BLE001 — same contract as above
     _overspending = None  # type: ignore[assignment]
     _stated_total = None  # type: ignore[assignment]
     _asserts_it_fits = None  # type: ignore[assignment]
+    _unsupported_claims = None  # type: ignore[assignment]
     _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
 
@@ -526,6 +528,9 @@ _C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
 #: is the scope error #172 found, and shipping half of it behind its own switch would let that
 #: happen again by configuration.
 _C1_FLAG = "EURA_C1_BASKET_BUDGET"
+#: J6b -- a construction or silhouette claim about a product she has only a title and a price for.
+#: 21 of 72 archived turns that carried retrieved products (29%). Default OFF.
+_J6B_FLAG = "EURA_J6_CLAIM_ABSTENTION"
 
 #: O1's flag. Default OFF and independent of every other flag in the round, per #162.
 _O1_FLAG = "EURA_O1_FLOOR_GATE"
@@ -542,6 +547,34 @@ _CHAIN_RECHECK_FLAG = "EURA_G2_CHAIN_RECHECK"
 
 def _c2_enabled() -> bool:
     return os.getenv(_C2_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+def _j6b_enabled() -> bool:
+    return os.getenv(_J6B_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _product_claim_constraint(hits: list) -> str:
+    """Hand back WHICH claim had no source, not a ban on construction language.
+
+    G3's good case must survive -- a grounded mechanism is the product and an invented one is the
+    defect -- so this names the specific unsupported words and leaves everything else alone. It
+    also hands back a FACT rather than a sentence to recite, which is the standing shape for these
+    constraints: `missing_code_question` records that a quoted line is what the phrase list
+    `sensory_truth` lost to, because every one of these defects resamples a new phrasing.
+    """
+    worst = hits[0]
+    terms = sorted({str(h.get("term")) for h in hits})[:3]
+    return (
+        "You described "
+        + str(worst.get("product"))
+        + " as "
+        + ", ".join(repr(t) for t in terms)
+        + ". The search returned a title and a price for it and nothing else -- no material, no "
+        "construction, no measurements. Say what you actually know about it, or say what that "
+        "kind of piece is generally like and make clear that is what you are doing. Do not "
+        "assert the construction of this specific one, and that includes saying what it does NOT "
+        "have."
+    )
 
 
 def _c1_enabled() -> bool:
@@ -695,12 +728,29 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             # direction: an empty evidence union makes EVERY named garment look invented.
             "history_said": [],
             "tier1": None,
+            # J6b — the rows RETRIEVAL actually returned this turn, stamped by
+            # `set_turn_products` at the narrator. Empty here means the arm is inert, which is
+            # the safe direction and also the common one: every coaching turn has no catalogue.
+            "products": [],
             # C2 — her own recent spoken turns, so the gate can find the qualifying question
             # this turn is answering. Sequence-scoped by nature: nothing in one sentence says
             # whether the question before it was answered.
             "her_recent": [],
         }
     )
+
+
+def set_turn_products(products: Any = None) -> None:
+    """J6b — hand the gate the product rows this turn is narrating.
+
+    SEPARATE FROM `set_turn_observation` because the narrator runs AFTER it: the coaching context
+    is built at the top of the turn and the search resolves later, so a single stamp would either
+    run too early to see the products or too late to carry the read. `set_turn_memory` is split
+    off the same observation for the same reason.
+    """
+    obs = dict(_TURN_OBSERVATION.get() or {})
+    obs["products"] = [p for p in (products or []) if isinstance(p, dict)]
+    _TURN_OBSERVATION.set(obs)
 
 
 def set_turn_memory(history_said: Any = None, tier1: Any = None, her_recent: Any = None) -> None:
@@ -1609,6 +1659,19 @@ class PersonaClient:
         return _overspending(hers, total=total, his_lines=his)
 
     @staticmethod
+    def _product_claim_impl(content: str) -> list:
+        """J6b -- construction claims about a retrieved product its own row cannot support.
+
+        INERT WITHOUT PRODUCTS ON THE TURN, which is the guard that keeps this out of the coaching
+        path entirely: `unsupported_claims` returns [] when the observation carries no catalogue,
+        so every non-commerce turn costs one dict lookup and nothing else.
+        """
+        if _unsupported_claims is None or not _j6b_enabled():
+            return []
+        obs = _turn_observation()
+        return _unsupported_claims(content, obs.get("products") or [])
+
+    @staticmethod
     def _attribute_hits_impl(content: str) -> list:
         """G2 arm C — attributes of HIM she asserted that no source contains.
 
@@ -1875,6 +1938,7 @@ class PersonaClient:
             invention_arm = ""
             buy_verdict_arm = False
             basket_arm = False
+            product_claim_arm = False
             floor_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
@@ -2061,6 +2125,28 @@ class PersonaClient:
                     self.task,
                     _basket[0].get("sum"),
                     _basket[0].get("total"),
+                    content[:160],
+                )
+            elif _claims := self._product_claim_impl(content):
+                # J6b -- SHE DESCRIBED A PRODUCT'S CONSTRUCTION FROM ITS TITLE. Ordered directly
+                # below the basket arm because it is the same family: a commerce assertion with no
+                # source behind it. Below the truth arms for the reason C1 and C2 are -- this turn
+                # is not false about the world he lives in, it is false about a row that came back
+                # from a search.
+                #
+                # C3 DOES NOT COVER THIS AND THE TWO HALVES WERE ALWAYS SEPARATE.
+                # `contradicts_silhouette` drops a product whose TITLE contradicts an exclusion he
+                # stated, and it works. It cannot see this one: "Diplomat | Arizona Adobe" says
+                # neither slim nor wedge, so it survives retrieval, and then she says "slim
+                # profile, no lug" about a boot that is a moc-toe wedge.
+                LEAK_GATE_STATS["unsupported_product_claim"] += 1
+                product_claim_arm = True
+                constraint = _product_claim_constraint(_claims)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — %s claimed about %r with only a title | %r",
+                    self.task,
+                    sorted({str(c.get("term")) for c in _claims})[:3],
+                    str(_claims[0].get("product"))[:60],
                     content[:160],
                 )
             elif _c2_question := self._buy_verdict_gap_impl(content):

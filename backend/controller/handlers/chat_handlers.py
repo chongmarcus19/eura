@@ -3566,6 +3566,17 @@ Top colors: {color_summary}.
             lines.append(line)
         picks_summary = "\n".join(lines)
 
+        # J6b — hand the gate the rows this turn is narrating. Stamped HERE rather than in
+        # `_build_coaching_context` because the search resolves after that context is built: a
+        # stamp at the top of the turn would carry an empty catalogue on exactly the async path
+        # this defect lives on. Never costs the turn.
+        try:
+            from services.llm.persona_client import set_turn_products
+
+            set_turn_products(products[:summary_n])
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("J6b: could not stamp products for the claim arm", exc_info=True)
+
         coaching_ctx = await self._build_coaching_context(user_input)
         # R4 Pass 3 (Problem 8): surface modality into the coaching context so the
         # commerce_text_list_format section can gate on it. get_system_prompt takes
