@@ -201,6 +201,19 @@ public class EuraAudioModule: Module {
             await _soundPlayer?.clearQueue()
         }
 
+        // A real barge-in should be immediate without ending on a hard sample boundary. Hume's
+        // queue exposes volume, so ramp it down over 100ms, clear the stale response, then restore
+        // full volume for the next turn. Teardown and suppression still use stopPlayback().
+        AsyncFunction("interruptPlayback") {
+            guard let player = self._soundPlayer else { return }
+            for step in stride(from: 4, through: 0, by: -1) {
+                await player.setVolume(Float(step) / 5.0)
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            await player.clearQueue()
+            await player.setVolume(1.0)
+        }
+
         AsyncFunction("showMicrophoneModes") {
             if #available(iOS 15.0, *) {
                 let wasRecording = await self.audioHub.isRecording

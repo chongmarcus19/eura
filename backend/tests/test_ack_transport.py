@@ -17,7 +17,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.ack_transport import _SUBSTANTIVE_INTENTS, deliver_ack, fire_ack, should_ack
+from controller.ack_transport import (
+    _SUBSTANTIVE_INTENTS,
+    deliver_ack,
+    fire_ack,
+    should_ack,
+    voice_logical_turn_id,
+)
 
 # ---------------------------------------------------------------------------
 # should_ack — the taste gate
@@ -90,6 +96,18 @@ def test_deliver_sends_one_frame_of_the_expected_shape():
 
     assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
     assert sent == [("thinking_ack", {"intent": "fashion_question"})]
+
+
+def test_voice_turn_identity_is_forwarded_for_revision_deduplication():
+    sender, sent = _recorder()
+    token = voice_logical_turn_id.set("hume-chat:75")
+    try:
+        assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
+    finally:
+        voice_logical_turn_id.reset(token)
+    assert sent == [
+        ("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})
+    ]
 
 
 def test_deliver_sends_nothing_for_a_trivial_intent():

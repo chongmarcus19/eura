@@ -563,7 +563,7 @@ _controllers: dict = {}
 _session_end_tasks: set = set()
 
 # ---------------------------------------------------------------------------
-# Revised-transcript detection (detect-only)
+# Revised-transcript detection and suppression
 # ---------------------------------------------------------------------------
 #
 # Hume re-sends one spoken utterance as several CLM POSTs while ASR finalises, and today every
@@ -577,14 +577,10 @@ _session_end_tasks: set = set()
 # per-session key would not cover the two POSTs that share one. Hume also mints a fresh chatId on
 # every reconnect, so a session key would forget across exactly the reconnect this exists for.
 #
-# THIS SHIPS DARK. Nothing below acts on the verdict; it only records what it WOULD have done, so
-# the window and the similarity floor get set from counted false positives instead of my judgement.
-# `EURA_TURN_SUPERSESSION` gates the behaviour, in a later commit.
 _last_utterance: dict = {}
 
-# How long a prior utterance stays eligible to be revised. Generous on purpose for the detect-only
-# pass — the observed pairs land 3-7s apart, and a wide window here surfaces near-misses in the log
-# rather than hiding them. Narrow it from the data, not from taste.
+# How long a prior utterance stays eligible to be revised. Observed pairs land 3-7s apart; the
+# message-count structural gate keeps the wider window from swallowing genuine new turns.
 _REVISION_WINDOW_SEC = 20.0
 
 # One lock per user, NOT per session — `_controllers` is keyed by user_id, so the controller two
@@ -599,12 +595,41 @@ _REVISION_WINDOW_SEC = 20.0
 # the in-flight turn and THEN superseding costs latency on a rare path and has no torn state.
 _user_locks: dict = {}
 
+# A Hume "final" transcript can still be replaced by a longer transcript with the same message
+# count. Keep a handle for every response that is ready to speak so the replacement request can
+# silence it before its text reaches TTS. This is deliberately a short POST-generation window:
+# the controller's normal 3-7s work already absorbs most revisions, while a fixed multi-second
+# pre-response debounce would make every healthy turn feel broken.
+_utterance_events: dict[tuple[str, str], asyncio.Event] = {}
+_RESPONSE_SETTLE_SEC = 0.4
+
 
 def _lock_for(user_id: str):
     lock = _user_locks.get(user_id)
     if lock is None:
         lock = _user_locks[user_id] = asyncio.Lock()
     return lock
+
+
+def _utterance_event(user_id: str, text: str) -> asyncio.Event:
+    key = (user_id, text)
+    event = _utterance_events.get(key)
+    if event is None:
+        event = _utterance_events[key] = asyncio.Event()
+    return event
+
+
+async def _was_superseded_before_speech(user_id: str, text: str) -> bool:
+    """Give a just-finished answer one brief chance to be replaced before it reaches Hume TTS."""
+    key = (user_id, text)
+    event = _utterance_event(user_id, text)
+    try:
+        await asyncio.wait_for(event.wait(), timeout=_RESPONSE_SETTLE_SEC)
+        return True
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        _utterance_events.pop(key, None)
 
 
 def _note_utterance(
@@ -662,6 +687,10 @@ def _note_utterance(
             f"| messages={previous['messages']}->{message_count} | session={session_id} "
             f"| prev={previous['text'][:60]!r} | curr={user_text[:60]!r}"
         )
+        if same_count:
+            stale = _utterance_events.get((user_id, previous["text"]))
+            if stale is not None:
+                stale.set()
         return (kind, previous["text"]) if same_count else ("", "")
     except Exception:  # noqa: BLE001 — a detector must never cost the turn
         logger.debug("[SUPERSEDE] detector skipped", exc_info=True)
@@ -746,6 +775,8 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         # harmless in practice, but the dict growth is not).
         _last_utterance.pop(user_id, None)
         _user_locks.pop(user_id, None)
+        for key in [key for key in _utterance_events if key[0] == user_id]:
+            _utterance_events.pop(key, None)
 
 
 def _get_mira_controller_class():
@@ -1240,6 +1271,8 @@ async def generate_live_response(
     # identity resolution so the key is the same user_id `_controllers` uses. The detector runs
     # unconditionally and logs; only the ACTION below is flag-gated. See `_last_utterance`.
     _revision, _superseded_text = _note_utterance(user_id, _id_source, user_text, len(messages), custom_session_id)
+    if _id_source in AUTHORITATIVE_ID_SOURCES:
+        _utterance_event(user_id, user_text)
 
     # The voice path was the ONLY route family with no limiter — auth, bridge_tts,
     # color_analysis, conversation and onboarding all have one. Every turn here is a
@@ -1329,10 +1362,11 @@ async def generate_live_response(
     # a reimport — the same discipline `_shop_enabled()` uses in the coaching prompt.
     import utils.config as _cfg
 
-    if _revision and getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+    if _revision:
         _history = getattr(controller.state, "conversation_history", None) or []
         if _revision == "exact":
             logger.info(f"[SUPERSEDE] action=silence kind=exact | session={session_id}")
+            _utterance_events.pop((user_id, user_text), None)
             _t_first_chunk = time.monotonic()
             yield make_chunk("", finish_reason="stop")
             yield "data: [DONE]\n\n"
@@ -1426,17 +1460,31 @@ async def generate_live_response(
         # NO YIELD INSIDE THE LOCK. An async generator that yields while holding a lock leaks it
         # when the consumer walks away; everything between acquire and release here is awaits, and
         # `wait_for` bounds the hold at 30s regardless.
-        if getattr(_cfg, "EURA_TURN_SUPERSESSION", False):
+        from controller.ack_transport import voice_logical_turn_id
+
+        _logical_turn_token = voice_logical_turn_id.set(
+            f"{custom_session_id or session_id}:{len(messages)}"
+        )
+        try:
             async with _lock_for(user_id):
+                # A revision can arrive while the stale request is still inside the controller.
+                # The early cleanup above cannot pop history that has not been appended yet, so
+                # retry after acquiring the same lock. At this point the prior request has fully
+                # settled and its exchange, if any, is visible.
+                if _revision in ("prefix", "similar"):
+                    _history = getattr(controller.state, "conversation_history", None) or []
+                    if _history and _history[-1].get("user") == _superseded_text:
+                        _history.pop()
+                        logger.info(
+                            f"[SUPERSEDE] action=dropped_stale_exchange_after_wait "
+                            f"kind={_revision} | session={session_id}"
+                        )
                 result = await asyncio.wait_for(
                     controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
                     timeout=30.0,
                 )
-        else:
-            result = await asyncio.wait_for(
-                controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
-                timeout=30.0,
-            )
+        finally:
+            voice_logical_turn_id.reset(_logical_turn_token)
     except asyncio.TimeoutError:
         result = "Sorry, I'm taking too long. Can you try again?"
         # A turn the user experienced as a 30s wait and a non-answer is the single
@@ -1457,6 +1505,29 @@ async def generate_live_response(
     else:
         response_text = result or ""
         result_data = None
+
+    # The controller has finished, but Hume may still replace this "final" transcript. If that
+    # happened while we were working (or happens in the next 400ms), do not hand stale words to
+    # TTS. The replacement request owns the response and removes this exchange from history above.
+    if _id_source in AUTHORITATIVE_ID_SOURCES and await _was_superseded_before_speech(
+        user_id, user_text
+    ):
+        logger.info(f"[SUPERSEDE] action=silence_inflight | session={session_id}")
+        turn_record.note(superseded="inflight", response_text=response_text)
+        _t_first_chunk = time.monotonic()
+        yield make_chunk("", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        _log_turn_latency(
+            session_id=session_id,
+            path="superseded_inflight",
+            t_start=_t_start,
+            t_controller=_t_controller,
+            t_first_chunk=_t_first_chunk,
+            words=0,
+            record=_record,
+        )
+        persist_in_background(_record)
+        return
 
     # What she actually said, plus the metrics the controller kept for itself.
     # `_pipeline_metrics` is a dict the controller resets at the top of every turn

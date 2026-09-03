@@ -99,7 +99,11 @@ export async function prepareVoice(): Promise<VoicePrepareResponse> {
 }
 
 export function logVoiceFunnel(event: string, fields: Record<string, unknown> = {}): void {
-  console.log(`[VOICE_FUNNEL] ${JSON.stringify({ event, at: Date.now(), ...fields })}`);
+  const payload = { event, occurred_at_ms: Date.now(), fields };
+  console.log(`[VOICE_FUNNEL] ${JSON.stringify(payload)}`);
+  // Production builds strip console.log. Persist the same privacy-safe event on the backend so
+  // audible cutoffs can be reconstructed without attaching Xcode to a user's phone.
+  http.post("/tracking/voice/event", payload, true, false).catch(() => {});
 }
 
 export async function markVoiceSessionUsed(): Promise<void> {

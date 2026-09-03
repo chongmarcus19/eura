@@ -122,7 +122,7 @@ interface UseEuraSidecarReturn {
   /** A search is running and she has already said her bridge line. Null once it terminates. */
   shopPending: ShopPending | null;
   /** Set when the backend says this turn is substantive enough to cover the wait. */
-  thinkingAck: { intent: string; at: number } | null;
+  thinkingAck: { intent: string; turnId: string; at: number } | null;
   /** One authored line to speak when the cards land, so the payoff is not silent. */
   shopDoneBeat: SpokenBeat | null;
   dismissShopProducts: () => void;
@@ -222,7 +222,11 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   // The thinking-ack signal. `at` is what makes each turn's ack distinct — the
   // consumer keys 'already played this turn' off it, so a duplicate frame cannot
   // double the sound.
-  const [thinkingAck, setThinkingAck] = useState<{ intent: string; at: number } | null>(null);
+  const [thinkingAck, setThinkingAck] = useState<{
+    intent: string;
+    turnId: string;
+    at: number;
+  } | null>(null);
   const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
@@ -386,6 +390,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           // is sent through Hume, so there is no send to be refused and no turn to talk over.
           setThinkingAck({
             intent: typeof msg.intent === "string" ? msg.intent : "",
+            turnId: typeof msg.turn_id === "string" ? msg.turn_id : `legacy:${Date.now()}`,
             at: Date.now(),
           });
           break;

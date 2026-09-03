@@ -44,8 +44,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 
 logger = logging.getLogger(__name__)
+
+# Set by the Hume door around one CLM request. Fire-and-forget ack tasks inherit ContextVars, so
+# revised transcripts with the same Hume message count carry the same identity to the phone.
+voice_logical_turn_id: ContextVar[str | None] = ContextVar("voice_logical_turn_id", default=None)
 
 #: The turns worth covering. An ALLOWLIST, not a deny-list, and reused rather than authored.
 #:
@@ -132,7 +137,10 @@ async def deliver_ack(
         # A sim or the text door — no sidecar to speak into. Not a failure.
         return False
     try:
-        delivered = await sender("thinking_ack", {"intent": primary_intent or ""})
+        payload = {"intent": primary_intent or ""}
+        if turn_id := voice_logical_turn_id.get():
+            payload["turn_id"] = turn_id
+        delivered = await sender("thinking_ack", payload)
     except Exception as e:  # pragma: no cover - transport is injected and faked in tests
         logger.warning(f"[{log_tag}] thinking_ack push failed (non-fatal): {type(e).__name__}: {e}")
         return False

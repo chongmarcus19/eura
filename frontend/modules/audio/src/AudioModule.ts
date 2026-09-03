@@ -11,6 +11,7 @@ declare class AudioModule extends NativeModule<AudioModuleEvents> {
   restartRecording(): Promise<void>;
   enqueueAudio(base64EncodedAudio: string): Promise<void>;
   stopPlayback(): Promise<void>;
+  interruptPlayback(): Promise<void>;
   mute(): Promise<void>;
   unmute(): Promise<void>;
   showMicrophoneModes(): Promise<void>;

@@ -7,9 +7,8 @@ part the text cannot decide — at the seam that will later act on it:
   * a borrowed or `test-user` identity never declares one, because that id is a bucket several
     unresolved people share and cancelling across it would drop real speech
 
-Detect-only for now: `_note_utterance` returns a verdict and logs, and nothing acts on it. These
-tests assert the verdict directly rather than scraping log lines, so they survive the behaviour
-commit unchanged.
+`_note_utterance` detects revisions; the CLM path suppresses exact duplicates, removes stale
+history, and gives generated responses a brief settlement window before sending them to Hume TTS.
 
 Run:  cd backend && pytest tests/test_transcript_supersession.py -q
 """
@@ -22,13 +21,14 @@ from types import SimpleNamespace
 
 import pytest
 
-import utils.config as cfg
 from api.routes import hume
 
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     monkeypatch.setattr(hume, "_last_utterance", {})
+    monkeypatch.setattr(hume, "_utterance_events", {})
+    monkeypatch.setattr(hume, "_RESPONSE_SETTLE_SEC", 0)
 
 
 USER = "user-under-test"
@@ -141,7 +141,7 @@ async def test_the_clm_path_records_utterances(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The BEHAVIOUR — flag on. Everything above holds with the flag off too.
+# The always-on behavior.
 # ---------------------------------------------------------------------------
 
 
@@ -176,7 +176,11 @@ def wired(monkeypatch):
     monkeypatch.setattr(hume, "settle_camera_invoke", _noop)
 
     controller = _RecordingController()
-    monkeypatch.setattr(hume, "_get_or_create_controller", lambda *a, **k: controller)
+
+    async def _acquire(*args, **kwargs):
+        return controller, "reused", "test", 0.0
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _acquire)
     return controller
 
 
@@ -200,13 +204,13 @@ async def _spoken(gen) -> str:
 
 
 @pytest.mark.asyncio
-async def test_flag_off_answers_both_halves(wired, monkeypatch):
-    """Today's behaviour, pinned. Turn this off and the bug is back."""
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", False)
+async def test_supersession_cannot_be_disabled(wired, monkeypatch):
+    """Revised Hume transcripts are transport artifacts, so protection is unconditional."""
     first, second, _, _ = REAL_PAIRS[0]
     await _spoken(hume.generate_live_response(_messages(first, 117), "s"))
-    await _spoken(hume.generate_live_response(_messages(second, 117), "s"))
-    assert wired.asked == [first, second], "the flag is off; both halves must still be answered"
+    said_second = await _spoken(hume.generate_live_response(_messages(second, 117), "s"))
+    assert said_second == ""
+    assert wired.asked == [first]
 
 
 @pytest.mark.asyncio
@@ -216,7 +220,6 @@ async def test_an_exact_revision_is_answered_once(wired, monkeypatch):
     Prod said "Already gave you the rundown last turn" on the second — the model reacting to a
     duplicate it had no way to know was a transport artifact.
     """
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", True)
     first, second, count, _ = REAL_PAIRS[0]
 
     said_first = await _spoken(hume.generate_live_response(_messages(first, count), "s"))
@@ -235,7 +238,6 @@ async def test_a_completed_sentence_drops_the_stale_exchange(wired, monkeypatch)
     degrees", and the next answer still built on the first one's assumption because the first
     exchange was sitting in history. Answer the completed thought; drop the half-answer.
     """
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", True)
     first, second, count, _ = REAL_PAIRS[1]
 
     await _spoken(hume.generate_live_response(_messages(first, count), "s"))
@@ -250,9 +252,24 @@ async def test_a_completed_sentence_drops_the_stale_exchange(wired, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_revision_silences_an_answer_waiting_to_reach_tts(wired, monkeypatch):
+    """A revision arriving just after generation must stop the stale answer before Hume speaks."""
+    monkeypatch.setattr(hume, "_RESPONSE_SETTLE_SEC", 0.1)
+    first, second, count, _ = REAL_PAIRS[1]
+
+    first_task = asyncio.create_task(_spoken(hume.generate_live_response(_messages(first, count), "s")))
+    await asyncio.sleep(0.02)
+    second_task = asyncio.create_task(_spoken(hume.generate_live_response(_messages(second, count), "s")))
+    first_said, second_said = await asyncio.gather(first_task, second_task)
+
+    assert first_said == ""
+    assert second_said
+    assert [h["user"] for h in wired.state.conversation_history] == [second]
+
+
+@pytest.mark.asyncio
 async def test_a_grown_array_is_answered_normally_even_with_the_flag_on(wired, monkeypatch):
     """The safety property. Similar words + a GROWN array is a real new turn."""
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", True)
     first, second, count, _ = REAL_PAIRS[0]
     await _spoken(hume.generate_live_response(_messages(first, count), "s"))
     said = await _spoken(hume.generate_live_response(_messages(second, count + 2), "s"))
@@ -270,7 +287,6 @@ async def test_turns_for_one_user_serialize(monkeypatch):
     monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: (USER, "token"))
     monkeypatch.setattr(hume, "_controllers", {})
     monkeypatch.setattr(hume, "_user_locks", {})
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", True)
 
     async def _noop(*args, **kwargs):
         return None
@@ -295,7 +311,12 @@ async def test_turns_for_one_user_serialize(monkeypatch):
             inside -= 1
             return {"response": "ok", "data": None}
 
-    monkeypatch.setattr(hume, "_get_or_create_controller", lambda *a, **k: Overlapping())
+    controller = Overlapping()
+
+    async def _acquire(*args, **kwargs):
+        return controller, "reused", "test", 0.0
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _acquire)
 
     await asyncio.gather(
         _spoken(hume.generate_live_response(_messages("first thing", 4), "s")),
@@ -321,7 +342,6 @@ async def test_a_silenced_turn_still_persists_its_turn_record(wired, monkeypatch
 
     persisted: list = []
     monkeypatch.setattr(_hume, "persist_in_background", lambda rec: persisted.append(rec))
-    monkeypatch.setattr(cfg, "EURA_TURN_SUPERSESSION", True)
 
     first, second, count, _ = REAL_PAIRS[0]
     await _spoken(hume.generate_live_response(_messages(first, count), "s"))
@@ -349,6 +369,7 @@ async def test_the_per_user_state_is_evicted_with_the_controller(monkeypatch):
 
     monkeypatch.setattr(hume, "_last_utterance", {USER: {"text": "x", "messages": 3, "at": 0.0}})
     monkeypatch.setattr(hume, "_user_locks", {USER: asyncio.Lock()})
+    monkeypatch.setattr(hume, "_utterance_events", {(USER, "x"): asyncio.Event()})
     monkeypatch.setattr(hume, "_controllers", {USER: _Exploding()})
     monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0)
 
@@ -357,3 +378,4 @@ async def test_the_per_user_state_is_evicted_with_the_controller(monkeypatch):
     assert USER not in hume._controllers
     assert USER not in hume._last_utterance, "the utterance store leaked past the session"
     assert USER not in hume._user_locks, "the lock store leaked past the session"
+    assert not hume._utterance_events, "in-flight utterance events leaked past the session"

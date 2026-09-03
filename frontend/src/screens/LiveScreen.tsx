@@ -11,7 +11,6 @@ import {
   Linking,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
 import {
   Layers3,
@@ -57,7 +56,11 @@ import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
 import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
-import { VOICE_IMAGE_PROGRESS_STAGES, useProgressText } from "../components/chat/progressStages";
+import {
+  CHAT_PROGRESS_STAGES,
+  VOICE_IMAGE_PROGRESS_STAGES,
+  useProgressText,
+} from "../components/chat/progressStages";
 import type { Message as ChatMessage } from "../services/api/types";
 import type { LiveScreenParams } from "../types/navigation";
 import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
@@ -730,7 +733,12 @@ export function LiveScreen() {
     hasShopPending: !!shopPending,
     idlePrompt: IDLE_VOICE_PROMPTS[idleVoicePromptIndex],
   });
-  const voiceStatusText = isShowingEura ? voiceImageProgressText : baseVoiceStatusText;
+  const voiceThinkingProgressText = useProgressText(CHAT_PROGRESS_STAGES, isVoiceProcessing);
+  const voiceStatusText = isShowingEura
+    ? voiceImageProgressText
+    : agentState === "thinking" && !isOutfitLoading && !shopPending
+      ? voiceThinkingProgressText
+      : baseVoiceStatusText;
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -815,7 +823,7 @@ export function LiveScreen() {
   const spokenBeatForRef = useRef<number>(0);
   //: Which ack frame has already played. Revised Hume transcripts can create distinct frames
   //: for one logical utterance, so the session-level cooldown below is the second guard.
-  const ackPlayedForRef = useRef<number | null>(null);
+  const ackPlayedForRef = useRef<string | null>(null);
   const lastAckPlayedAtRef = useRef<number>(0);
   //: Clips used this session, so rotation never repeats until the set is exhausted. One clip
   //: heard six times turns a considered pause into a verbal tic.
@@ -870,7 +878,7 @@ export function LiveScreen() {
       // Beats own the audio surface while they run; a clip enqueued during suppression is
       // dropped on the floor, not queued — same hazard the shop beat guards against.
       audioSuppressed: areBeatsActive,
-      alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.at,
+      alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.turnId,
       msSinceLastAck:
         lastAckPlayedAtRef.current === 0
           ? Number.POSITIVE_INFINITY
@@ -882,7 +890,7 @@ export function LiveScreen() {
     if (!key) return;
     const asset = EURA_AUDIO.acks.byKey(key);
     if (asset == null) return;
-    ackPlayedForRef.current = thinkingAck.at;
+    ackPlayedForRef.current = thinkingAck.turnId;
     lastAckPlayedAtRef.current = Date.now();
     ackUsedKeysRef.current = [...ackUsedKeysRef.current, key];
     if (ackUsedKeysRef.current.length >= ACK_KEYS.length) ackUsedKeysRef.current = [];
@@ -1624,10 +1632,56 @@ export function LiveScreen() {
                   pointerEvents="none"
                   accessibilityLiveRegion={isIdleVoicePrompt ? "none" : "polite"}
                 >
-                  {(isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle) ? (
+                  {!isHandoffBeatActive &&
+                    !isIdleVoicePrompt &&
+                    !rollingVoiceSubtitle &&
+                    voiceStatusText &&
+                    (isVoiceProcessing || agentState === "listening") && (
+                      <Animated.View
+                        key={voiceStatusText}
+                        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
+                        exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 7,
+                          paddingHorizontal: 4,
+                          paddingVertical: 6,
+                        }}
+                        accessibilityLabel={voiceStatusText}
+                      >
+                        <View
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 3.5,
+                            backgroundColor: colors.primary,
+                          }}
+                        />
+                        <Text
+                          style={{
+                            color: colors.mutedForeground,
+                            fontSize: 14,
+                            lineHeight: 20,
+                            fontWeight: "500",
+                            textAlign: "center",
+                          }}
+                        >
+                          {voiceStatusText}
+                        </Text>
+                      </Animated.View>
+                    )}
+
+                  {(
+                    isHandoffBeatActive
+                      ? beats.subtitle
+                      : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)
+                  ) ? (
                     <Animated.View
                       key={
-                        isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle
+                        isHandoffBeatActive
+                          ? beats.subtitle
+                          : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)
                       }
                       entering={FadeIn.duration(150)}
                       exiting={FadeOut.duration(120)}
@@ -1647,72 +1701,44 @@ export function LiveScreen() {
                           textAlign: "center",
                         }}
                       >
-                        {isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle}
+                        {isHandoffBeatActive
+                          ? beats.subtitle
+                          : rollingVoiceSubtitle || (!isVoiceProcessing ? ackSubtitle : null)}
                       </Text>
                     </Animated.View>
-                  ) : !isHandoffBeatActive ? (
-                    isIdleVoicePrompt ? (
-                      <View
-                        style={{
-                          width: 300,
-                          height: 20,
-                          justifyContent: "center",
-                          opacity: 0.8,
-                        }}
-                        accessibilityLabel={voiceStatusText}
-                      >
-                        <Animated.View
-                          style={[
-                            {
-                              position: "absolute",
-                              left: 0,
-                              right: 0,
-                              alignItems: "center",
-                            },
-                            idleVoicePromptStyle,
-                          ]}
-                        >
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              color: colors.mutedForeground,
-                              fontSize: 14,
-                              textAlign: "center",
-                            }}
-                          >
-                            {IDLE_VOICE_PROMPTS[idleVoicePromptIndex]}
-                          </Text>
-                        </Animated.View>
-                      </View>
-                    ) : (
+                  ) : !isHandoffBeatActive && isIdleVoicePrompt ? (
+                    <View
+                      style={{
+                        width: 300,
+                        height: 20,
+                        justifyContent: "center",
+                        opacity: 0.8,
+                      }}
+                      accessibilityLabel={voiceStatusText}
+                    >
                       <Animated.View
-                        key={voiceStatusText}
-                        entering={FadeIn.duration(reduceMotion ? 1 : 180)}
-                        exiting={FadeOut.duration(reduceMotion ? 1 : 140)}
-                        style={{ alignItems: "center", width: "100%" }}
+                        style={[
+                          {
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            alignItems: "center",
+                          },
+                          idleVoicePromptStyle,
+                        ]}
                       >
-                        {isVoiceProcessing && (
-                          <HangerLoader
-                            size={18}
-                            color={colors.primary}
-                            style={{ marginBottom: 8 }}
-                          />
-                        )}
                         <Text
                           numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.85}
                           style={{
                             color: colors.mutedForeground,
-                            opacity: 0.8,
                             fontSize: 14,
                             textAlign: "center",
                           }}
                         >
-                          {voiceStatusText}
+                          {IDLE_VOICE_PROMPTS[idleVoicePromptIndex]}
                         </Text>
                       </Animated.View>
-                    )
+                    </View>
                   ) : null}
                 </View>
 

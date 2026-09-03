@@ -296,8 +296,18 @@ export function useHumeEVI(): UseHumeEVIReturn {
    *
    * A ref, not state: this must not re-render anything, and the handler reads it synchronously.
    */
-  const turnRef = useRef<{ askedAt: number; textAt: number | null; logged: boolean } | null>(null);
+  const turnRef = useRef<{
+    id: number;
+    askedAt: number;
+    textAt: number | null;
+    firstAudioAt: number | null;
+    audioChunks: number;
+    audioBytes: number;
+    logged: boolean;
+  } | null>(null);
   const turnSequenceRef = useRef(0);
+  const chatIdRef = useRef<string | null>(null);
+  const dropInterruptedAudioRef = useRef(false);
   const connectionRef = useRef<{
     startedAt: number;
     firstAppSession: boolean;
@@ -322,6 +332,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       switch (message.type) {
         case "chat_metadata":
+          chatIdRef.current = message.chat_id ?? null;
           setChatId(message.chat_id ?? null);
           setChatGroupId(message.chat_group_id ?? null);
           console.log(`[HumeEVI] Chat started: ${message.chat_id}`);
@@ -359,11 +370,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
         case "audio_output":
           setAgentState("speaking");
+          if (dropInterruptedAudioRef.current) {
+            logVoiceFunnel("hume_audio_dropped_after_interruption", {
+              chatId: chatIdRef.current,
+              turnId: turnRef.current?.id,
+            });
+            break;
+          }
           // FIRST chunk only — audio_output fires once per chunk, and it's the leading edge of her
           // voice that the user experiences as "she answered", not the tail.
           if (turnRef.current && !turnRef.current.logged) {
             const t = turnRef.current;
             t.logged = true;
+            t.firstAudioAt = Date.now();
             const ttfa = Date.now() - t.askedAt;
             const think = t.textAt === null ? null : t.textAt - t.askedAt;
             const speak = t.textAt === null ? null : Date.now() - t.textAt;
@@ -371,6 +390,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
               `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
                 `text_to_audio_ms=${speak ?? "?"} | first_turn=${turnSequenceRef.current === 1}`,
             );
+            logVoiceFunnel("hume_first_audio", {
+              chatId: chatIdRef.current,
+              turnId: t.id,
+              ttfaMs: ttfa,
+              toTextMs: think,
+              textToAudioMs: speak,
+            });
           }
           if (audioSuppressedRef.current) {
             // Drop the chunk rather than queue it — enqueued audio would play the
@@ -378,6 +404,10 @@ export function useHumeEVI(): UseHumeEVIReturn {
             break;
           }
           if (message.data) {
+            if (turnRef.current) {
+              turnRef.current.audioChunks += 1;
+              turnRef.current.audioBytes += Math.floor((message.data.length * 3) / 4);
+            }
             if (!hasNativeOutputMeterRef.current) scheduleOutputEnvelope(message.data);
             await NativeAudio.enqueueAudio(message.data);
           }
@@ -385,17 +415,51 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
         case "user_message": {
           setAgentState("thinking");
-          // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
-          // which is what we want: an unfinished turn (interrupted, errored) should be dropped
-          // rather than have its stale start time contaminate the next one's number.
-          turnRef.current = { askedAt: Date.now(), textAt: null, logged: false };
+          const previousTurn = turnRef.current;
+          const audioStillPlaying = envelopeCursorRef.current > Date.now();
+          if (audioStillPlaying && !dropInterruptedAudioRef.current) {
+            dropInterruptedAudioRef.current = true;
+            void NativeAudio.interruptPlayback();
+            clearOutputEnvelope();
+            logVoiceFunnel("hume_playback_stopped_on_user_message", {
+              chatId: chatIdRef.current,
+              turnId: previousTurn?.id,
+              interim: message.interim === true,
+              speakingMs: previousTurn?.firstAudioAt
+                ? Date.now() - previousTurn.firstAudioAt
+                : null,
+            });
+          }
           if (message.message?.content) {
             setUserTranscript(message.message.content);
           }
+          logVoiceFunnel("hume_user_message", {
+            chatId: chatIdRef.current,
+            turnId: turnSequenceRef.current + (message.interim === true ? 0 : 1),
+            interim: message.interim === true,
+            fromText: message.fromText === true,
+            chars: message.message?.content?.length ?? 0,
+          });
+          // Verbose transcriptions arrive as the user is still talking. They can stop stale
+          // playback, but they are not a turn and must not reset latency or logical-turn state.
+          if (message.interim === true) break;
+          // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
+          // which is what we want: an unfinished turn (interrupted, errored) should be dropped
+          // rather than have its stale start time contaminate the next one's number.
+          const isRealFinal = message.interim !== true && message.fromText !== true;
+          if (isRealFinal) turnSequenceRef.current += 1;
+          turnRef.current = {
+            id: turnSequenceRef.current,
+            askedAt: Date.now(),
+            textAt: null,
+            firstAudioAt: null,
+            audioChunks: 0,
+            audioBytes: 0,
+            logged: false,
+          };
           // `fromText` is our own injected prompt (see sendUserInput) — a turn for Hume's purposes
           // but not a moment the user did anything, so it must not expire what is on screen.
           if (message.interim !== true && message.fromText !== true) {
-            turnSequenceRef.current += 1;
             setUserTurnId((n) => n + 1);
           }
           // Extract emotion scores from prosody
@@ -407,6 +471,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
         }
 
         case "assistant_message":
+          dropInterruptedAudioRef.current = false;
           // Her words exist — so our CLM has returned and Hume is now synthesising. Splits the
           // silence into the half we own and the half we don't.
           if (turnRef.current && turnRef.current.textAt === null) {
@@ -415,23 +480,55 @@ export function useHumeEVI(): UseHumeEVIReturn {
           if (message.message?.content) {
             setAgentTranscript(message.message.content);
           }
+          logVoiceFunnel("hume_assistant_message", {
+            chatId: chatIdRef.current,
+            turnId: turnRef.current?.id,
+            chars: message.message?.content?.length ?? 0,
+            userToTextMs: turnRef.current ? Date.now() - turnRef.current.askedAt : null,
+          });
           break;
 
         case "user_interruption":
           // The user talked over her, so this turn's time-to-first-audio is meaningless — the audio
           // that already played wasn't waited for. Drop the clock rather than log a flattering number.
-          turnRef.current = null;
-          NativeAudio.stopPlayback();
+          if (turnRef.current) {
+            const now = Date.now();
+            logVoiceFunnel("hume_user_interruption", {
+              chatId: chatIdRef.current,
+              turnId: turnRef.current.id,
+              speakingMs: turnRef.current.firstAudioAt ? now - turnRef.current.firstAudioAt : null,
+              sinceUserFinalMs: now - turnRef.current.askedAt,
+              audioChunks: turnRef.current.audioChunks,
+              audioBytes: turnRef.current.audioBytes,
+              micLevel: Number(userAudioLevel.value.toFixed(3)),
+            });
+          }
+          dropInterruptedAudioRef.current = true;
+          setAgentState("thinking");
+          void NativeAudio.interruptPlayback();
           clearOutputEnvelope();
           break;
 
         case "assistant_end":
-          setAgentState("listening");
+          // Hume can close the interrupted assistant turn before it finalizes the user's new
+          // speech. That is not a listening window; keep showing processing until user_message.
+          if (dropInterruptedAudioRef.current) setAgentState("thinking");
+          logVoiceFunnel("hume_assistant_end", {
+            chatId: chatIdRef.current,
+            turnId: turnRef.current?.id,
+            audioChunks: turnRef.current?.audioChunks ?? 0,
+            audioBytes: turnRef.current?.audioBytes ?? 0,
+            interrupted: dropInterruptedAudioRef.current,
+          });
           {
             const delay = Math.max(0, envelopeCursorRef.current - Date.now());
+            const completedTurnId = turnRef.current?.id;
             const timer = setTimeout(() => {
               envelopeTimersRef.current.delete(timer);
               agentAudioLevel.value = withTiming(0, { duration: 80 });
+              if (!dropInterruptedAudioRef.current && turnRef.current?.id === completedTurnId) {
+                setAgentState("listening");
+              }
             }, delay);
             envelopeTimersRef.current.add(timer);
           }
@@ -446,7 +543,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           break;
       }
     },
-    [agentAudioLevel, clearOutputEnvelope, scheduleOutputEnvelope],
+    [agentAudioLevel, clearOutputEnvelope, scheduleOutputEnvelope, userAudioLevel],
   );
 
   const connect = useCallback(async () => {
@@ -508,7 +605,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
       // Read imperatively (not via hook state) so the mount-time pre-connect doesn't
       // race the location cache's async hydration. Omitted when there's no fresh
       // cached fix (permission denied / not yet asked / stale).
-      let wsUrl = `${HUME_EVI_WS_URL}?access_token=${accessToken}&config_id=${HUME_CONFIG_ID}`;
+      let wsUrl = `${HUME_EVI_WS_URL}?access_token=${accessToken}&config_id=${HUME_CONFIG_ID}&verbose_transcription=true`;
       const loc = await readCachedLocation();
       if (loc) {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
