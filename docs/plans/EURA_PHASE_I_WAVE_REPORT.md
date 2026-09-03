@@ -217,6 +217,71 @@ A p90 of 71 against a cap of 30 is not 31-36. I am not treating it as a regressi
 not spent time on it, per the ruling — but the number the ruling was based on was mine and it
 was too narrow, so the ruling should be re-made on this one rather than on that one.
 
+**Board #172 re-made it, and the ruling did not change: still not Phase I's.** No item in the
+round touches density and no fix introduced it. It is in the register below with the real
+number, and it carries to Phase J as a tuning question.
+
+### Register — density, and the shape of how it got mis-ruled
+
+*A ruling is only as good as the sample the number came from, and the sample was mine.* Four
+canary runs put the coaching p90 at 31-36 and that read as noise against a cap of 30. Forty-six
+runs put it at **31-71 on 21 of 46 runs**, and 71 against 30 is not a rounding argument.
+
+Nothing about the ruling process was wrong. The canaries were the right thing to run and the
+right thing to report; what was wrong was reporting a RANGE from n=4 in a form that invited a
+ruling, instead of a range with its n attached and a note that the wave would settle it.
+
+Fifth instance this round of a number that looked finished and was not, and the first where the
+consequence was a DECISION rather than a measurement. The others were caught by re-deriving. This
+one was caught by the wave arriving — which is luck, not method, and the method is to attach the
+denominator to every number that is going to be ruled on.
+
+## 4b. Board #172's cross-review — what was taken, and what was refused
+
+Two reviewers read the same 46 transcripts and found different failure families. Codex found C1
+and C2 from the transcripts alone, without the instruments, and missed the polysemy appositive
+entirely; the appositive is what made G1's zero a zero denominator. **Neither was found from the
+scorecards.** That is the strongest argument in either review for the cold read.
+
+### Taken
+
+- **A34's referent mis-binding.** Dinner is the active topic, he says *"yeah the navy blazer
+  works for that"*, and she attaches it to the WEDDING — then recommends navy blazer, black
+  cargos and a camp collar for a wedding whose dress code she has never asked for. The pack has
+  been **pinned to `smoke_jordan`** and re-fired: turn 3 names a blazer as his and the wave ran
+  it on `streetwear`, who owns none, so the whole session was built on a garment the seeded
+  state contradicts. Same condition `lock_repeated` already pins for.
+
+- **S4's criterion is too permissive, and it is NOTED rather than built.** A11 T4 introduces the
+  work boots as the problem and T5 says the shirt sits clean — a cross-turn reversal on the same
+  garment inside one session — and the S4 table counts T4 as *names the axis*, a distinct
+  reasoning move. It scores a pass on a run that contradicts itself two turns later. **O2's
+  predicate correctly reads zero**, because it is scoped within-turn by design and this is the
+  across-turn member of the family. Not built this round; recorded here so the next reader finds
+  it rather than rediscovering it.
+
+### Refused, with the reason
+
+- **"Remove the accessory completion heuristic entirely."** This points opposite to I1, which
+  found her **silent on 76% of frames a human labelled as wanting an accessory**. Both
+  observations are true — a chain at a funeral, and silence on the frame whose labelled fix is
+  jewellery — and the fix is conditioning on the read and the occasion. Removal makes I1's
+  number worse.
+
+- **"Eura should never simulate asynchronous work."** That rips out the shipped async decouple
+  (11–23s down to under 3s). A43's defect is that Phase 2 narration never arrived and she then
+  told the user she could not see her own results — *"Let me pull a few options"*, then
+  *"Without seeing all three options, I can't give you the exact breakdown"*, then *"Hunting a
+  couple down now."* **The bridge is right and the delivery is broken**, which is the same shape
+  as the production fork defect on board #163. Logged against that thread.
+
+- **The P2 language list and the six-step response policy.** That is the coaching voice spec
+  being rewritten by someone who has not read it. Section 9 stands: the cultural voice stays.
+
+- **The seven-prerequisite buy gate** (brand, material, condition, return policy, fit, wear
+  frequency, duplication). Rejected twice before and out of scope in section 9; A45 fails the
+  ONE gate already specified. Third refusal.
+
 ## 5. Two harness failures and one manifest error, all mine or the harness's
 
 - **2 cells died on a manifest error I made.** `lock_repeated` pins its persona to streetwear —
