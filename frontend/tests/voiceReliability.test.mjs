@@ -44,7 +44,7 @@ test("the voice hook rebuilds a connected mic when callbacks stop", () => {
 
 test("the Hume playback patch preserves non-empty final partial buffers", () => {
   assert.match(humePlaybackPatch, /RawAudioPlayer\.swift/);
-  assert.match(humePlaybackPatch, /isSilence\.pointee = bytesProvided == 0/);
+  assert.match(humePlaybackPatch, /isSilence\.pointee = ObjCBool\(bytesProvided == 0\)/);
   assert.match(humePlaybackPatch, /final render buffer still contains real speech/);
   assert.match(audioPlugin, /PLAYBACK_TAIL_PATCH/);
   assert.match(audioPlugin, /hume_playback_patch/);
