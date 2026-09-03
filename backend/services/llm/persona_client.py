@@ -329,6 +329,11 @@ LEAK_GATE_STATS: dict[str, int] = {
     "g2_contradiction": 0,
     "g2_contradiction_survived": 0,
     "g2_contradiction_regenerated_clean": 0,
+    # C2. Its own arm rather than a third trigger on G2's: this turn is not false, it is
+    # premature, and folding it in would make the shared counter mean two different things.
+    "unanswered_buy_verdict": 0,
+    "unanswered_buy_verdict_survived": 0,
+    "unanswered_buy_verdict_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -433,6 +438,7 @@ except Exception:  # noqa: BLE001 — same contract as above
 # two-session falsifier (`probes/g1_source4_falsifier.py`) is the proof, and it is why this arm
 # does not ship without `set_turn_memory` populated.
 try:
+    from controller.buy_verdict import verdict_without_an_answer as _verdict_unanswered
     from controller.contradiction import contradictions as _contradictions
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
@@ -441,6 +447,7 @@ except Exception:  # noqa: BLE001 — same contract as above
     _invented_garments = None  # type: ignore[assignment]
     _normalize_terms = None  # type: ignore[assignment]
     _contradictions = None  # type: ignore[assignment]
+    _verdict_unanswered = None  # type: ignore[assignment]
     _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
 
@@ -460,6 +467,29 @@ def _g2_enabled() -> bool:
 
 def _o2_enabled() -> bool:
     return os.getenv(_O2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+#: C2's flag. Its own, per #162: independent of G2's and O2's.
+_C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
+
+
+def _c2_enabled() -> bool:
+    return os.getenv(_C2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _buy_verdict_constraint(question: str) -> str:
+    """Hand back HER OWN QUESTION, which is the concrete thing she skipped.
+
+    ONE GATE, NOT SEVEN PREREQUISITES. Returnability and climate on a 30-word voice turn is an
+    intake form, and it has been proposed and rejected twice. The instruction is to hold or
+    answer conditionally -- not to interrogate.
+    """
+    return (
+        f'\n\nCRITICAL: You asked "{question.strip()[:120]}" and he has not answered it. '
+        f"Do not give an unconditional buy verdict on an open question. Either ask it once more "
+        f"in a single short sentence, or answer CONDITIONALLY -- say what your answer depends on. "
+        f"A sale price is not an answer to what it replaces."
+    )
 
 
 def _contradiction_constraint(hits: list) -> str:
@@ -538,11 +568,15 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             # direction: an empty evidence union makes EVERY named garment look invented.
             "history_said": [],
             "tier1": None,
+            # C2 — her own recent spoken turns, so the gate can find the qualifying question
+            # this turn is answering. Sequence-scoped by nature: nothing in one sentence says
+            # whether the question before it was answered.
+            "her_recent": [],
         }
     )
 
 
-def set_turn_memory(history_said: Any = None, tier1: Any = None) -> None:
+def set_turn_memory(history_said: Any = None, tier1: Any = None, her_recent: Any = None) -> None:
     """Sources 3 and 4 for G2 — what he said EARLIER this session, and what prior distilled
     sessions established.
 
@@ -557,7 +591,14 @@ def set_turn_memory(history_said: Any = None, tier1: Any = None) -> None:
     """
     obs = _TURN_OBSERVATION.get()
     if isinstance(obs, dict):
-        _TURN_OBSERVATION.set({**obs, "history_said": list(history_said or []), "tier1": tier1})
+        _TURN_OBSERVATION.set(
+            {
+                **obs,
+                "history_said": list(history_said or []),
+                "tier1": tier1,
+                "her_recent": list(her_recent or []),
+            }
+        )
 
 
 def set_turn_owns(owns: Any) -> None:
@@ -595,6 +636,7 @@ def _turn_observation() -> dict[str, Any]:
         "owns": [],
         "history_said": [],
         "tier1": None,
+        "her_recent": [],
     }
 
 
@@ -1317,6 +1359,27 @@ class PersonaClient:
             return False
 
     @staticmethod
+    def _buy_verdict_gap_impl(content: str) -> str:
+        """C2 — her qualifying question, if this turn flips to yes without it being answered.
+
+        Returns the QUESTION (so the constraint can quote it) or "". Inert without one: a buy
+        verdict she never qualified is an ordinary answer, and gating it would make her ask
+        before every recommendation.
+        """
+        if _verdict_unanswered is None or not _c2_enabled():
+            return ""
+        obs = _turn_observation()
+        for question in reversed(list(obs.get("her_recent") or [])):
+            q = str(question or "")
+            if _verdict_unanswered(
+                content,
+                her_question=q,
+                his_replies=list(obs.get("history_said") or []) + [obs.get("said") or ""],
+            ):
+                return q
+        return ""
+
+    @staticmethod
     def _garment_truth_hits_impl(content: str):
         """The arm's two triggers, in order. Returns `(trigger, rows)` or `[]`.
 
@@ -1507,6 +1570,7 @@ class PersonaClient:
             ownership_arm = False
             #: "" when the arm did not fire; otherwise the TRIGGER that fired it.
             invention_arm = ""
+            buy_verdict_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1661,6 +1725,20 @@ class PersonaClient:
                     self.task,
                     _trigger,
                     [str(r.get("garment") if isinstance(r, dict) else r) for r in _rows][:3],
+                    content[:160],
+                )
+            elif _c2_question := self._buy_verdict_gap_impl(content):
+                # C2 -- ORDERED BELOW THE GARMENT-TRUTH ARM AND ABOVE OWNERSHIP. This turn is
+                # not FALSE, it is premature: she is answering a question whose input never
+                # arrived. The arms above are turns that say something untrue, and on a turn
+                # where both apply the untruth goes first.
+                LEAK_GATE_STATS["unanswered_buy_verdict"] += 1
+                buy_verdict_arm = True
+                constraint = _buy_verdict_constraint(_c2_question)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — bought on an unanswered question %r | %r",
+                    self.task,
+                    _c2_question[:80],
                     content[:160],
                 )
             elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
@@ -1832,6 +1910,15 @@ class PersonaClient:
                     LEAK_GATE_STATS[f"g2_{invention_arm}_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] %s regenerated clean", invention_arm)
                 self._note_cross_arm_untruth(fresh, invention_arm)
+                return fresh
+            if buy_verdict_arm:
+                if self._buy_verdict_gap_impl(fresh):
+                    LEAK_GATE_STATS["unanswered_buy_verdict_survived"] += 1
+                    logger.error("[LEAK_GATE] BUY VERDICT SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["unanswered_buy_verdict_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] buy verdict regenerated conditional")
+                self._note_cross_arm_untruth(fresh, "unanswered_buy_verdict")
                 return fresh
             if ownership_arm:
                 if self._claims_unowned_impl(fresh):

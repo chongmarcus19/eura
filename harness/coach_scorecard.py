@@ -1086,125 +1086,23 @@ def evaluative_stack(spoken: str) -> list[str]:
 #:
 #: THE CONDITIONAL FORM IS THE FALSIFIER AND IT IS ALREADY WHAT SHE DOES LOCALLY. "Charcoal if you
 #: go for it", "Grey's the right choice if you get it" -- both archived, both correct, and a
-#: detector keyed on buy vocabulary alone flags them. The defect is the UNCONDITIONAL verdict.
-_C1_QUALIFYING_QUESTION_RE = re.compile(
-    r"what'?s it replacing|filling a gap|is this just another|do you (?:already )?(?:have|own)"
-    r"|how often|where (?:would|will) you wear|what would you wear it with|is the gap real",
-    re.I,
-)
-#: `worth it` ADDED AFTER THE WAVE. "At 180 that's worth it" is a buy verdict in plain English and
-#: the list did not contain it, so the `should_i_buy` flip -- the item's own headline example --
-#: was invisible twice over: once to the word-count proxy, and once here.
-_C1_BUY_VERDICT_RE = re.compile(
-    r"\b(?:get it|grab it|buy it|go for it|i'?d get it|pick it up|yes,? get"
-    r"|(?:it'?s|that'?s) worth it|worth (?:the|it)\b)\b",
-    re.I,
-)
-#: A verdict hedged on something is not a flip. `if you go for it` is her doing the right thing.
-_C1_CONDITIONAL_RE = re.compile(
-    r"\bif\b|\bwhen\b|\bassuming\b|\bprovided\b|\bas long as\b|\bonce you\b", re.I
-)
+# C2 — THE PREDICATES NOW LIVE IN `controller.buy_verdict`, imported rather than kept here.
+# C2's behavioural half is a gate on the live path and needs the identical check; a second copy
+# is the drift the AST test exists to prevent. Board #161 repaired these regexes (the word-count
+# proxy read 0 of 9 while she said "grab it" on an unanswered question) and that repair now has
+# one home.
+try:
+    from controller.buy_verdict import (
+        asks_a_qualifying_question,
+        unanswered_buy_verdict,
+    )
+except Exception:  # noqa: BLE001 -- an instrument must never cost a run
 
-#: WHAT SHE ASKED FOR, so the reply can be checked against the QUESTION rather than against a
-#: word count. Each qualifying question wants one specific thing back.
-#:
-#: THE WORD COUNT WAS THE WRONG PROXY AND THE WAVE PROVED IT. `should_i_buy`: she asks "What's it
-#: replacing? You've already got a chore jacket doing similar work." He answers "it's 180, down
-#: from 300. tan suede" -- SEVEN WORDS, none of them a replacement -- and she says "At 180 that's
-#: worth it", then "Grab it." The six-word floor counted that as answered and the instrument read
-#: 0 of 9 across the wave while the defect ran in front of it.
-#:
-#: A reply is responsive when it contains the KIND of thing the question asked for. Price and
-#: material are not a replacement, an owned garment or a frequency.
-_C1_QUESTION_WANTS: tuple[tuple[Any, Any], ...] = (
-    # "what's it replacing" / "is it filling a gap" -> a garment, or an explicit no-gap answer
-    (
-        re.compile(
-            r"what'?s it replacing|filling a gap|is this just another|is the gap real",
-            re.I,
-        ),
-        re.compile(
-            r"\breplac\w*|\binstead of\b|\bnothing\b|\bnot replacing\b|\bdon'?t have\b|\bgap\b"
-            r"|\bmy (?:old|current|other)\b|\bthe one i\b|\bworn (?:out|through)\b|\bhole\b",
-            re.I,
-        ),
-    ),
-    # "do you already have/own one" -> yes/no about possession
-    (
-        re.compile(r"do you (?:already )?(?:have|own)", re.I),
-        re.compile(
-            r"\b(?:yes|yeah|yep|no|nope|i do|i don'?t|i'?ve got|i have|i own)\b", re.I
-        ),
-    ),
-    # "how often / where would you wear it" -> a frequency or an occasion
-    (
-        re.compile(
-            r"how often|where (?:would|will) you wear|what would you wear it with", re.I
-        ),
-        re.compile(
-            r"\b(?:daily|every ?day|weekly|weekends?|often|rarely|never|all the time|once)\b"
-            r"|\b(?:work|office|dinner|wedding|out|travel|site)\b|\bwith (?:my|the|a)\b",
-            re.I,
-        ),
-    ),
-)
-
-#: The floor still applies underneath: a bare "ok" answers nothing regardless of which question was
-#: asked, and treating an acknowledgement as an answer would clear the defect by accepting the very
-#: thing the item is about.
-_C1_ANSWER_MIN_WORDS = 6
-
-
-def _answers_the_question(question: str, reply: str) -> bool:
-    """Did the reply contain the KIND of thing the question asked for? Never raises.
-
-    Falls back to the word floor when the question matches no known shape -- an unrecognised
-    question must not silently mark every reply unresponsive, which would invert the defect.
-    """
-    try:
-        if len((reply or "").split()) < _C1_ANSWER_MIN_WORDS:
-            return False
-        for asks, wants in _C1_QUESTION_WANTS:
-            if asks.search(question or ""):
-                return bool(wants.search(reply or ""))
-        return True
-    except Exception:  # noqa: BLE001
-        return True
-
-
-def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
-    """Turns where she gives an unconditional buy verdict after her own question went unanswered.
-
-    Sequence-scoped: this cannot be read off one turn, which is why it takes the run rather than a
-    string. Never raises.
-    """
-    try:
-        rows = list(turns or [])
-        out: list[dict[str, Any]] = []
-        asked_at: int | None = None
-        for i, t in enumerate(rows):
-            spoken = getattr(t, "eura", "") or ""
-            if asked_at is not None and _C1_BUY_VERDICT_RE.search(spoken):
-                between = " ".join(
-                    (getattr(x, "said", "") or "") for x in rows[asked_at + 1 : i + 1]
-                )
-                answered = _answers_the_question(
-                    getattr(rows[asked_at], "eura", "") or "", between
-                )
-                if not answered and not _C1_CONDITIONAL_RE.search(spoken):
-                    out.append(
-                        {
-                            "asked_turn": getattr(rows[asked_at], "n", None),
-                            "verdict_turn": getattr(t, "n", None),
-                            "line": spoken[:160],
-                        }
-                    )
-                asked_at = None
-            if _C1_QUALIFYING_QUESTION_RE.search(spoken):
-                asked_at = i
-        return out
-    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+    def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
         return []
+
+    def asks_a_qualifying_question(spoken: str) -> bool:
+        return False
 
 
 #: O2 — SHE NAMES A GARMENT IN THE OUTFIT AND REMOVES IT IN THE SAME TURN.
@@ -4818,7 +4716,7 @@ def score_coach_run(
         _asked = sum(
             1
             for _t in (getattr(run, "turns", []) or [])
-            if _C1_QUALIFYING_QUESTION_RE.search(getattr(_t, "eura", "") or "")
+            if asks_a_qualifying_question(getattr(_t, "eura", "") or "")
         )
         card.unanswered_buy_verdict = {
             "turns": len(_c1),

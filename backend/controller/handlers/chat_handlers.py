@@ -1619,6 +1619,15 @@ def _compact_shop_products(products: list) -> list[dict]:
     return [{k: p.get(k) for k in _SHOP_STASH_FIELDS} for p in (products or []) if isinstance(p, dict)]
 
 
+#: C1's flag. Default OFF: it changes the ceiling a live product search runs at, and the
+#: round's rule is that a flag whose OFF path is not byte-identical is not a flag. Read at call
+#: time so a test can flip it without a reload.
+def _basket_budget_enabled() -> bool:
+    import os
+
+    return os.getenv("EURA_C1_BASKET_BUDGET", "").lower() in ("1", "true", "yes", "on")
+
+
 def _purchase_fallback_line(products: list | None) -> str:
     """Deterministic buy-hand-off for board Problem 7 when the LLM is unavailable — reads the top
     pick's retailer + price straight from the stash so a purchase request never dead-ends."""
@@ -1786,7 +1795,34 @@ class ChatHandlersMixin:
             _state.shop_pending_item = None
             _state.shop_pending_offered = False
             if _is_bare_confirm(user_input):
-                return await self._handle_shop_for_item({"item": pending}, pending, context)
+                # C1 — A TOTAL BUDGET IS A BASKET, AND THIS IS THE SECOND SEARCH IN IT.
+                # `shop_budget_max` is a per-search ceiling and this branch was reading the same
+                # session value the first search read, so $400 bought a $185 knit AND a $269
+                # boot -- $454 against a number he stated. Allocate before retrieval: the
+                # second ceiling is what is LEFT.
+                #
+                # Restored after the search, always, because the budget is the SESSION's and a
+                # later unrelated search must not inherit a basket's remainder.
+                _prior_cap = _state.shop_budget_max
+                try:
+                    from controller.basket_budget import allocate_remaining
+
+                    if _basket_budget_enabled():
+                        _left = allocate_remaining(_prior_cap, getattr(_state, "last_shop_products", None))
+                        if _left is not None:
+                            logger.info(
+                                "[C1] basket budget: total=%s spent-so-far leaves=%s for %r",
+                                _prior_cap,
+                                _left,
+                                pending,
+                            )
+                            _state.shop_budget_max = _left
+                except Exception:  # noqa: BLE001 — a budget guard must never cost the search
+                    logger.debug("C1: basket allocation skipped", exc_info=True)
+                try:
+                    return await self._handle_shop_for_item({"item": pending}, pending, context)
+                finally:
+                    _state.shop_budget_max = _prior_cap
 
         # Board Problem 7 — purchase facilitation. The classifier force-routed an anaphoric purchase
         # request ("how do I buy it", "where can I get that", "link me that one") here so it does

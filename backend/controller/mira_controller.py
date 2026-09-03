@@ -4338,7 +4338,16 @@ class MiraController(
                 for m in (getattr(self.state, "conversation_history", []) or [])
                 if isinstance(m, dict) and m.get("role") == "user"
             ]
+            # C2 — HER OWN RECENT TURNS, so the gate can find the qualifying question this turn
+            # is answering. Sequence-scoped by nature: nothing in one sentence says whether the
+            # question before it was answered.
+            _hers = [
+                (m.get("mira") or "")
+                for m in (getattr(self.state, "conversation_history", []) or [])
+                if isinstance(m, dict) and m.get("mira")
+            ][-6:]
             set_turn_memory(
+                her_recent=_hers,
                 history_said=_hist,
                 tier1={
                     "recent_sessions": (self._tier1_memory or {}).get("recent_sessions", []),
