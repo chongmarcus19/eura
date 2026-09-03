@@ -1,9 +1,46 @@
 # Phase I — handoff
 
-**Branch:** `phase-i-w1`, 25 commits, pushed and current with `origin/phase-i-w1` @ `f4197e72`.
-**Board:** last id **171** (mine). Read 162 → 171 before doing anything; 162 is the plan
-contract, 163/165/168/170 are CD's rulings, 171 is the wave report.
+**Branch:** `phase-i-w1`, 35 commits. The first 25 are pushed; **commits 26-35 are local only.**
+**Board:** last id **172** (CD's read of the wave). Read 162 → 172 before doing anything; 162 is
+the plan contract, 163/165/168/170 are CD's rulings, 171 is the wave report and **172 is the
+ruling this handoff's second half answers.**
 **Not merged.** No PR opened. Marcus is the trigger for both.
+
+---
+
+## 0. WHAT CHANGED AFTER #172 — read this before section 1
+
+Sections 1-3 below were written before board #172 and are **superseded on three numbers**. #172
+found that three exits reported as passing were measuring a narrower predicate than the defect,
+and every item it asked for is now built and validated over **24 re-run cells in two passes**.
+
+**Read `EURA_PHASE_I_RERUN_REPORT.md` instead of section 3.** In short:
+
+| #172 item | where it stands |
+|---|---|
+| 1. arm A appositive, arm B deictic, arm C attributes | built; polysemy 0 inventions over denominators 0/3/5 |
+| 2. C1 every offered combination | built; 1 of 3 remains, arm not firing live (see below) |
+| 3. C2 affirmative verdicts | built; three misses found, arm fires on all of them |
+| 4. gate table recount | done — 13 rows, `repeated_lines` **9**, not 7 |
+| 5. S1 republished | done — mechanism pass with the outcome beside it |
+| 6. multi_occasion pinned | done — `smoke_jordan`; referent mis-binding does not recur |
+| **O1's gate** | **built and working — she asks the room on 6 of 6 cells across two passes** |
+| **C3 wired** | `_drop_contradicting_silhouettes`, flag `EURA_C3_SILHOUETTE_FILTER` |
+
+**THE BIGGEST FINDING IS NOT ONE OF THE ITEMS.** `reduce_em_dash_density` runs AFTER G2 and
+re-cuts the sentence, so a turn whose invention was correctly inside a conditional pre-chain
+ships it in a bare sentence post-chain. G2's falsifier could not see it: that test compares
+garment SETS across the chain and the chain changes SCOPE. `invention.py` now splits on
+em-dashes like `sensory_truth` always has. §3 of the re-run report.
+
+**Eight flags now, not six.** `EURA_O1_FLOOR_GATE` and `EURA_C3_SILHOUETTE_FILTER` joined the
+six, all still default OFF, all in `phase_i_wave.FLAGS`.
+
+**Still open and none of it is CC-lane:** S3, I2's handler traces, the board-163 fork defect
+(A43 is a second instance), and one new one — `find_me_pieces` r2 leaves $467 standing against
+$400 and the C1 arm does not fire live although it fires on the same turn with the observation
+reconstructed by hand. Something upstream is not stamping `her_recent`/`history_said` on that
+turn, and `controller/handlers/` is Marcus's lane.
 
 ---
 
