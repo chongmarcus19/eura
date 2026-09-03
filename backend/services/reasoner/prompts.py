@@ -565,6 +565,14 @@ def build_verdict_prompt(
             "      - trouser hem stacking, pooling or breaking heavily over the shoe; or ending "
             "above the ankle bone when the cut is not cropped\n"
             "      - waist cinched hard enough to gather the fabric, or standing away from the body\n"
+            # BOARD #189/#191 — THE ONE VOCABULARY. The focused fit call emits rungs; this list is
+            # what THE READ grades against; and they did not intersect. NOT ONE of the 47
+            # defect-bearing rungs measured in the sweep mapped onto an item here. Demonstrated on
+            # the frame the founders labelled "shirt is too baggy, too much fabric at the belt
+            # area": once the field-ordering fix made OBSERVATION emit `torso blousing` 6 of 8, THE
+            # READ still answered `fit: working` with no break on 5 of 5 -- CORRECTLY, by its own
+            # criterion, because a shirt gathering over the waistband was not on this list.
+            "      - a tucked shirt gathering a visible roll of excess fabric over the waistband\n"
             "      - sleeve ending past the base of the thumb, or above the wrist bone on a long "
             "sleeve\n"
             "      - a shoulder seam inboard of the shoulder point on a garment otherwise cut close\n"
@@ -1418,9 +1426,29 @@ FIT_READ_DIMENSIONS: dict[str, list[tuple[str, str]]] = {
 
 #: role -> the dimensions that apply. FOOTWEAR IS DELIBERATELY ABSENT: fit is not assessable on a
 #: shoe from a full-body frame, and inventing a rung for it would be the guess this design removes.
+#
+# THE ORDER IS LOAD-BEARING AND IT WAS WRONG. Measured on first_day_of_business_52, whose founder
+# label reads "shirt is too baggy, too much fabric at the belt area". SAME eleven fields, SAME rungs,
+# SAME model and temperature, n=8 -- ONLY the order changed:
+#
+#     top first      (torso is field 3)    torso blousing 7/8   RIGHT
+#     bottom first   (torso is field 5)    torso clean    8/8   WRONG   <- what shipped
+#     outerwear first(torso is field 8)    torso clean    8/8   WRONG
+#
+# And within the top block alone: torso FIRST is wrong 8/8, torso THIRD is right 8/8, torso LAST is
+# wrong 8/8. So it is not "earlier is better". WHAT BOTH WINNING CONFIGURATIONS SHARE IS THE
+# ADJACENCY shoulder -> chest -> torso, and all four losing ones break it. The reading that fits
+# every cell: the model needs to have just answered about the shoulder and the chest before it can
+# judge how much fabric is gathered at the waist, because those are the reference points for
+# "excess". Asked cold it has nothing to compare against and answers clean.
+#
+# STATED AS A HYPOTHESIS, NOT A LAW: one photo, one defect, n=8 per cell, six configurations. It is
+# consistent with all six and it is not proven, and it has not been tested on another frame.
 FIT_READ_ROLES: dict[str, list[str]] = {
-    "bottom": ["waist", "hem"],
+    # `top` FIRST, and shoulder/chest/torso adjacent within it. Both are the measured order, not a
+    # preference -- reordering this dict is a behaviour change, not a tidy-up.
     "top": ["shoulder", "chest", "torso", "sleeve", "length"],
+    "bottom": ["waist", "hem"],
     "outerwear": ["shoulder", "chest", "sleeve", "length"],
 }
 
