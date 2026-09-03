@@ -29,14 +29,22 @@ from services.reasoner.prompts import (  # noqa: E402
 @pytest.fixture(autouse=True)
 def _restore():
     yield
-    os.environ["EURA_K12_FIT_READ"] = "0"
+    os.environ.pop("EURA_K1_FOCUSED_FIT", None)
     importlib.reload(cfg)
 
 
-def test_the_flag_defaults_off():
-    os.environ.pop("EURA_K12_FIT_READ", None)
+def test_the_flag_defaults_on():
+    """Marcus's call, against the round's usual default-off discipline. Safe because nothing
+    consumes the output yet: the only thing turning it on changes today is latency and cost."""
+    os.environ.pop("EURA_K1_FOCUSED_FIT", None)
     importlib.reload(cfg)
-    assert cfg.EURA_K12_FIT_READ is False
+    assert cfg.EURA_K1_FOCUSED_FIT is True
+
+
+def test_the_flag_can_still_be_turned_off():
+    os.environ["EURA_K1_FOCUSED_FIT"] = "0"
+    importlib.reload(cfg)
+    assert cfg.EURA_K1_FOCUSED_FIT is False
 
 
 def test_every_dimension_ends_in_an_unseen_rung():

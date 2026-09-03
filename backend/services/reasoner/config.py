@@ -335,7 +335,7 @@ K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
 EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 
 # ---------------------------------------------------------------------------
-# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. Default OFF.
+# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. DEFAULT ON, Marcus's call.
 #
 # THE TOPOLOGY, because board #183 assumed one that is not what the code does. THE READ already runs
 # with perception=None -- run_ab gathers run_verdict and thread B side by side, so THE READ has
@@ -345,9 +345,16 @@ EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 # the advisor block. Critical-path cost is whatever it adds beyond max(READ, thread B), and at a
 # p50 of 2.1s against thread B's 6-7s that is zero.
 #
-# ADDITIVE AND FAILURE-TOLERANT. run_fit_read never raises; an unparseable response degrades to no
-# fit data and the read is exactly what it was before this phase existed.
-EURA_K12_FIT_READ = os.getenv("EURA_K12_FIT_READ", "0") == "1"
+# ADDITIVE AND FAILURE-TOLERANT, which is what makes default-ON safe ahead of a wave. run_fit_read
+# never raises: an unparseable response logs and degrades to no fit data, leaving the read exactly
+# what it was before this phase existed. NOTHING CONSUMES ITS OUTPUT YET, so the only thing turning
+# it on can change today is latency and cost.
+#
+# WHAT DEFAULT-ON COSTS, STATED SO IT IS NOT DISCOVERED LATER. About +1.28s at p50 on run_ab
+# (12.52s -> 13.80s, n=9) and nothing at the tail (max 18.74s -> 18.53s). $4.62 per thousand photo
+# turns. No wave has run behind it; the evidence is offline, n=10 on six photos.
+# Disable with EURA_K1_FOCUSED_FIT=0.
+EURA_K1_FOCUSED_FIT = os.getenv("EURA_K1_FOCUSED_FIT", "1") == "1"
 FIT_READ_PROMPT_VERSION = "fitread-1"
 
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
