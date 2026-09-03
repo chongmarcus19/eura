@@ -480,6 +480,7 @@ async def run_verdict(
     mechanics_knowledge_text: str = "",
     model: str | None = None,
     subject_constraint: str = "",
+    fit_read: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """Phase B — Sonnet 4.6, MULTIMODAL. Receives A's perception AND the image (VERDICT_SEES_IMAGE),
     so B is not a text-only judge reasoning over prose (#350). Returns (verdict_block, run).
@@ -489,7 +490,7 @@ async def run_verdict(
     not new infrastructure (#350). If a run must fall back to text-only, set VERDICT_SEES_IMAGE=False
     — the run then records model but no image, flagged as a known limit.
     """
-    system, user = build_verdict_prompt(subject, perception, mechanics_knowledge_text, subject_constraint)
+    system, user = build_verdict_prompt(subject, perception, mechanics_knowledge_text, subject_constraint, fit_read)
     return await call_verdict_llm(system, user, image_bytes, model=model)
 
 

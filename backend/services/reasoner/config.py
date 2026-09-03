@@ -357,6 +357,28 @@ EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 EURA_K1_FOCUSED_FIT = os.getenv("EURA_K1_FOCUSED_FIT", "1") == "1"
 FIT_READ_PROMPT_VERSION = "fitread-1"
 
+# ---------------------------------------------------------------------------
+# K1 — THE FOCUSED FIT DATA REACHES THE READ. Default OFF, independent of EURA_K1_FOCUSED_FIT.
+#
+# WHY, AND IT IS THE ROUND'S REMAINING PROBLEM. K13 measured THE READ naming exactly the right
+# garment and refusing to call it broken: dark_green_wedding_34 named the shoes or the hem on 8 of 8
+# reps and flagged them as a problem on 0 of 8; brown_in_town_21 named the sleeve or tie 6 of 8 and
+# flagged 0 of 8. That is J0.5's working-on-589-of-589, still present after the minor rung. A STATUS
+# can always be answered `working`. A RUNG cannot: "hem stacks" is a fact, and a stage handed it has
+# to either use it or contradict it.
+#
+# IT DOES REQUIRE SERIALISATION AND BOARD #187 EXPECTED IT NOT TO. Its reasoning was that both calls
+# are arms of the same gather and both finish before THE READ's output is consumed downstream. But
+# THE READ IS ITSELF IN THAT GATHER: its prompt is built at the moment the gather starts, when the
+# sibling arm has produced nothing. A stage cannot read a value that does not exist yet, so giving
+# THE READ the fit data means the fit call must COMPLETE FIRST. That is serialisation by definition.
+#
+# THE COST IS SMALL ANYWAY, AND THE IMPLEMENTATION IS WHY. The fit call is still started
+# concurrently; only THE READ waits for it, and thread B does not. So the critical path is
+# max(fit + read, thread B) rather than max(read, thread B), and thread B is the pole -- 6 to 7s
+# against a fit call at p50 2.1s. The serialisation is between two arms, not against the pipeline.
+EURA_K1_FIT_IN_READ = os.getenv("EURA_K1_FIT_IN_READ", "0") == "1"
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
@@ -364,6 +386,7 @@ VERDICT_PROMPT_VERSION = (
     + ("+vis" if EURA_VISIBILITY_CONTRACT else "")
     + ("+blind" if EURA_READ_OCCASION_BLIND else "")
     + ("+minor" if EURA_J05_MINOR_RUNG else "")
+    + ("+fitdata" if EURA_K1_FIT_IN_READ else "")
 )  # +P1 visibility, +P4 occasion-blind
 FIT_PROMPT_VERSION = (
     "fit-6"

@@ -29,6 +29,7 @@ from .config import (
     AESTHETIC_VOCAB,
     EURA_ELEVATION_ALWAYS,
     EURA_J05_MINOR_RUNG,
+    EURA_K1_FIT_IN_READ,
     EURA_K1_FIT_RUBRIC,
     EURA_READ_OCCASION_BLIND,
     EURA_RECOGNITION_ALWAYS,
@@ -368,11 +369,42 @@ def _render_perception(perception: dict[str, Any]) -> str:
     )
 
 
+def render_fit_read_block(fit_read: dict[str, Any] | None) -> str:
+    """The focused fit call's rungs, as a handrail for THE READ.
+
+    THE POINT IS THAT A RUNG IS NOT A STATUS. THE READ's `fit` mechanic can always be answered
+    `working`, and measured, it almost always is -- 8 of 8 reps naming the right garment and
+    flagging it 0 of 8. "hem stacks" is a fact rather than a judgement, so a stage handed it has to
+    use it or contradict it. That is the whole reason this block exists.
+
+    Empty when there is no fit data, so a failed or disabled fit call renders nothing rather than a
+    placeholder inviting the model to remark on the absence.
+    """
+    if not isinstance(fit_read, dict) or not fit_read:
+        return ""
+    lines = []
+    for role in sorted(fit_read):
+        dims = fit_read[role]
+        if not isinstance(dims, dict):
+            continue
+        seen = [f"{v}" for v in dims.values() if isinstance(v, str) and not v.endswith("unseen")]
+        if seen:
+            lines.append(f"  - {role}: {', '.join(seen)}")
+    if not lines:
+        return ""
+    return (
+        "\nHOW THE GARMENTS PHYSICALLY SIT (a separate, focused read of THIS photo — these are\n"
+        "OBSERVATIONS, not verdicts. Use them. Do not contradict them, and do not answer `working`\n"
+        "for a mechanic these describe without saying why they are fine):\n" + "\n".join(lines) + "\n"
+    )
+
+
 def build_verdict_prompt(
     subject: SubjectBlock,
     perception: dict[str, Any] | None,
     mechanics_knowledge_text: str = "",
     subject_constraint: str = "",
+    fit_read: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the Phase B Sonnet call. B ALSO receives the image (attached by
     phases.run_verdict) — this text is the perception handrail + the emit contract.
@@ -425,10 +457,14 @@ def build_verdict_prompt(
         if subject_constraint.strip()
         else ""
     )
+    # AFTER the perception handrail and BEFORE the emit contract. It is more evidence about the
+    # photo, so it belongs with the other evidence rather than among the instructions.
+    fit_block = render_fit_read_block(fit_read) if EURA_K1_FIT_IN_READ else ""
     user = (
         f"{who}"
         f"{utter}"
         f"{handrail}"
+        f"{fit_block}"
         f"{'' if EURA_READ_OCCASION_BLIND else _occasion_floor_instruction(subject.occasion)}\n"
         f"{knowledge_section}\n"
         "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"

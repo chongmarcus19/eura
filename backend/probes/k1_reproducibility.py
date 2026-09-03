@@ -116,6 +116,25 @@ async def one_rep(image_bytes: bytes, occasion: str, weather: str) -> dict:
 
     subject = SubjectBlock(subject_type="single", provenance="unknown", occasion=occasion, weather=weather)
     t0 = time.monotonic()
+    # BOARD #187's arm has to go through run_ab, because that is where the fit call is issued and
+    # where THE READ picks it up. Calling the two phases by hand would measure a topology that does
+    # not exist. Every other arm keeps the direct path -- that is the one which bypasses the
+    # controller's frame-keyed cache by construction.
+    if os.getenv("EURA_K1_FIT_IN_READ") == "1":
+        from services.reasoner import pipeline as _pl
+
+        ab = await _pl.run_ab(image_bytes, subject)
+        return {
+            "observation": ab.perception_d,
+            "room": None,
+            "verdict": ab.verdict_d,
+            "obs_seconds": round(time.monotonic() - t0, 2),
+            "read_seconds": 0.0,
+            "prompt_versions": {
+                "obsroom": OBSERVATION_ROOM_PROMPT_VERSION,
+                "verdict": VERDICT_PROMPT_VERSION,
+            },
+        }
     observation, room, _floor, obs_run = await phases.run_observation_room(image_bytes, subject)
     t1 = time.monotonic()
     perception = observation if isinstance(observation, dict) else None
@@ -253,6 +272,12 @@ def main() -> None:
     ap.add_argument("--minor-rung", default="1", choices=["0", "1"])
     ap.add_argument("--fit-rubric", default="0", choices=["0", "1"], help="K1's closed hem list")
     ap.add_argument(
+        "--fit-in-read",
+        default="0",
+        choices=["0", "1"],
+        help="board #187: hand THE READ the focused fit call's rungs and see if the break rate moves",
+    )
+    ap.add_argument(
         "--read-blind",
         action="store_true",
         help=(
@@ -278,6 +303,8 @@ def main() -> None:
     # BEFORE any reasoner import: every flag is read from os.getenv at import time.
     os.environ["EURA_J05_MINOR_RUNG"] = a.minor_rung
     os.environ["EURA_K1_FIT_RUBRIC"] = a.fit_rubric
+    os.environ["EURA_K1_FIT_IN_READ"] = a.fit_in_read
+    os.environ["EURA_K1_FOCUSED_FIT"] = "1" if a.fit_in_read == "1" else os.environ.get("EURA_K1_FOCUSED_FIT", "1")
     from dotenv import load_dotenv
 
     load_dotenv(_REPO / "backend" / ".env")
@@ -293,7 +320,7 @@ def main() -> None:
         phases.VERDICT_SEES_IMAGE = False
     print(
         f"K1 · frames={len(frames)} reps={a.reps} arms={a.arms} minor_rung={a.minor_rung} "
-        f"fit_rubric={a.fit_rubric} read_blind={a.read_blind} "
+        f"fit_rubric={a.fit_rubric} fit_in_read={a.fit_in_read} read_blind={a.read_blind} "
         f"temperature={'default 0.2' if a.temperature is None else a.temperature}"
     )
     res = asyncio.run(run(frames, a.reps, a.arms, a.occasion, a.weather))
@@ -310,6 +337,7 @@ def main() -> None:
                     "weather": a.weather,
                     "EURA_J05_MINOR_RUNG": a.minor_rung,
                     "EURA_K1_FIT_RUBRIC": a.fit_rubric,
+                    "EURA_K1_FIT_IN_READ": a.fit_in_read,
                     "read_blind": a.read_blind,
                 },
                 "cells": res,
