@@ -16,10 +16,10 @@ findings reproduced there unchanged.
 | # | Finding | Status |
 |---|---|---|
 | F1 | Unauthenticated sidecar WebSocket | **FIXED** — auth required before `accept()`; pinned by `tests/test_clm_identity_resolution.py` |
-| F2 | Voice turn attributed to the wrong user (borrow / shared `test-user`) | **OPEN** — needs the voice-identity mechanism; design put to the board, follow-up PR |
+| F2 | Voice turn attributed to the wrong user (borrow / shared `test-user`) | **FIXED** — voice tickets bind each Hume session to a user_id; borrow + dev fallback deleted; 401 on unresolved; pinned by `tests/test_voice_ticket.py` (10 tests) |
 | F3 | EC2 proxy forwards tokens + selfies over plaintext | **DELETED** — `ec2_proxy.py` and `person_detector.py` removed; the middleware, its mount, and the Detectron2 `PersonSegmentor` are gone. The four routes it intercepted still exist independently (color analysis uses `selfie_grader`, not Detectron2) but nothing forwards them off-box. |
 | F4 | SSRF via unvalidated redirect in `/mart/image-proxy` | **FIXED** — `allow_redirects=False` |
-| F5 | JWTs written to the access log via `?token=` | **OPEN** — the sidecar half is subsumed by the F2 ticket work; the `/bridge/items` half still to do |
+| F5 | JWTs written to the access log via `?token=` | **PARTIAL** — sidecar now prefers voice ticket over JWT (F2 fix); the `/bridge/items` query-param token still to do |
 | F6 | `/health` publishes commit + retrieval flags | **FIXED** — diagnostic block gated behind authentication |
 
 Regression tests for F4 and F6 live in `backend/tests/test_security_auth_tenancy.py` (F3 had no test to keep — the code was deleted);
@@ -262,8 +262,23 @@ with 2 live users -> test-user | source: fallback
 unresolved window in production. The code path and the identity it carries are
 confirmed; the write is asserted by the module's own docstring, not by my test.
 
-**Fix direction:** delete the borrow, and make the dev fallback raise unless
-`ENVIRONMENT != "production"` — refuse the turn rather than answer it as someone else.
+**Fix (PR #2, 2026-09-02):**
+
+The voice-ticket mechanism replaces the borrow and dev-fallback paths entirely.
+
+1. **`voice_tickets` table** (migration 068): `ticket VARCHAR(64) PRIMARY KEY`,
+   `user_id UUID NOT NULL`, 30-minute TTL via `expires_at`.
+2. **Minting** (`services/voice/voice_ticket.py:mint_voice_ticket`): the
+   `/voice/hume-token` endpoint mints a ticket alongside the Hume access token.
+   Both travel in the same response, so the phone always has one.
+3. **Resolution** (`_resolve_turn_user_id_with_source` in `hume.py`): ticket →
+   JWT → session match → **401**. The borrow path and `DEV_USER_ID`/`"test-user"`
+   fallback are deleted. An unresolved turn is refused, not attributed.
+4. **Frontend wiring**: the phone appends `&voice_ticket=` to both the Hume EVI
+   WebSocket URL and the sidecar WebSocket URL. Both sockets accept either
+   ticket or JWT, so old app versions continue working during rollout.
+5. **Tests**: `tests/test_voice_ticket.py` — 10 cases covering mint, resolve,
+   expiry, cascade priority, 401 on unresolved, and the borrow-is-gone assertion.
 
 ---
 

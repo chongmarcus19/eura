@@ -319,6 +319,7 @@ async def lifespan(app: FastAPI):
                 # Daily Mart release lifecycle: one queued candidate, revision-guarded
                 # promotion, and edition-level analytics attribution.
                 "067_daily_mart_refresh.sql",
+                "068_voice_tickets.sql",
             ]
 
             with db.get_connection() as conn:

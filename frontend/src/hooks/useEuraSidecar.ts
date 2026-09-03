@@ -11,6 +11,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
+import { getVoiceTicket } from "../services/api/voice.service";
 import type { ShopProduct, ReferenceCard } from "../services/api/types";
 
 // Types shared with other components (previously exported from useLiveKit)
@@ -154,13 +155,17 @@ interface UseEuraSidecarReturn {
 }
 
 // Derive sidecar WebSocket URL from API base URL.
-// Includes JWT token as query param so the sidecar can resolve user_id
-// and MiraController loads the right closet/memory/profile.
+// Voice ticket is the preferred credential (F2); JWT kept as fallback during rollout.
 async function getSidecarUrl(sessionId: string): Promise<string> {
   const base = API_BASE_URL.replace(/^http/, "ws");
   const token = await ensureValidToken();
-  const url = `${base}/ws/${sessionId}`;
-  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+  let url = `${base}/ws/${sessionId}`;
+  const params: string[] = [];
+  const ticket = getVoiceTicket();
+  if (ticket) params.push(`voice_ticket=${encodeURIComponent(ticket)}`);
+  if (token) params.push(`token=${encodeURIComponent(token)}`);
+  if (params.length) url += `?${params.join("&")}`;
+  return url;
 }
 
 const BINARY_ADD_TO_CLOSET = 0x02;

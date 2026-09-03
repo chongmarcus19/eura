@@ -164,10 +164,8 @@ class Session:
     connected_at: float = field(default_factory=time.time)
     user_id: Optional[str] = None
     # HOW `user_id` was established — one of the sources in `_resolve_turn_user_id_with_source`
-    # (`token` | `session` | `borrow` | `fallback`), or None while unstamped. Load-bearing at the
-    # sidecar door: a socket that PROVES its identity may reclaim a session a CLM turn stamped with
-    # a guess, but must never take over one another user proved. Without this the two cases are
-    # indistinguishable and the door has to either refuse legitimate reconnects or admit hijacks.
+    # (`ticket` | `token` | `session`), or None while unstamped. All surviving sources are
+    # authoritative (the borrow and dev fallback were deleted in the F2 fix).
     id_source: Optional[str] = None
 
     @property
@@ -1017,48 +1015,51 @@ def _log_turn_latency(
         record.note(path=path, words=words, timings=timings)
 
 
-def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> str:
-    """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order.
-
-    Thin wrapper, kept because every existing caller wants only the id. Anything that must know
-    HOW the id was reached — supersession, which may not act on a guessed identity — calls the
-    two-value form instead.
-    """
-    return _resolve_turn_user_id_with_source(token, custom_session_id)[0]
+def _resolve_turn_user_id(
+    token: str | None, custom_session_id: str | None, voice_ticket: str | None = None
+) -> str:
+    """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order."""
+    return _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)[0]
 
 
-# Resolution sources, in descending trust. Only `token` and `session` identify a specific human;
-# `borrow` is an educated guess and `fallback` is a shared bucket that several unresolved users
-# can land in at once.
-AUTHORITATIVE_ID_SOURCES = frozenset({"token", "session"})
+# Every surviving resolution source is authoritative — the borrow and dev fallback have been
+# deleted (F2). The cascade now raises 401 rather than guessing.
+AUTHORITATIVE_ID_SOURCES = frozenset({"ticket", "token", "session"})
 
 
-def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str | None) -> tuple[str, str]:
-    """Which user does this CLM turn belong to, and how sure are we? (audit SEC-1)
+def _resolve_turn_user_id_with_source(
+    token: str | None,
+    custom_session_id: str | None,
+    voice_ticket: str | None = None,
+) -> tuple[str, str]:
+    """Which user does this CLM turn belong to, and how sure are we? (audit F2)
 
-    Returns ``(user_id, source)`` where source is ``token`` | ``session`` | ``borrow`` |
-    ``fallback``. The source is the load-bearing half for anything that CANCELS work: the borrow
-    is a guess, and the dev fallback is a bucket — with two unresolved users live, both land on
-    the same `test-user` and a supersession keyed on that id would let one person's utterance
-    cancel another's. Today that collision is a memory-contamination bug; acting on it would make
-    it a dropped-speech bug. Callers that mutate or discard a turn must require
-    `source in AUTHORITATIVE_ID_SOURCES`.
+    Returns ``(user_id, source)`` where source is ``ticket`` | ``token`` | ``session``.
+    Every source is authoritative — guessing paths (borrow, dev fallback) have been
+    deleted as of the F2 fix.
 
     The answer is load-bearing far beyond the reply: heard-item extraction and
     session distillation run on every turn and WRITE under this user_id, so a
     wrong resolution is silent cross-user data corruption, not just a wrong
     answer. Resolution order:
 
-      1. JWT on the CLM query params — authoritative. Same validation as the
-         sidecar door below (decode_token: signature + expiry), same claim
-         order (sub, then user_id). An invalid/expired/claimless token falls
-         through to the session match rather than failing the turn — voice
-         degrades gracefully, and the shipping app sends no token yet.
-      2. The sidecar session matching Hume's custom_session_id.
-      3. Borrow — ONLY when exactly one distinct user has a live sidecar
-         (see the comment at the borrow). Ambiguity never guesses.
-      4. Dev fallback.
+      1. Voice ticket — a short-lived opaque token minted by /voice/hume-token,
+         resolved against the voice_tickets DB table. Purpose-built for this
+         path: no JWT in Hume's logs, no borrow guessing.
+      2. JWT on the CLM query params — authoritative. Same validation as the
+         sidecar door (decode_token: signature + expiry), same claim order
+         (sub, then user_id).
+      3. The sidecar session matching Hume's custom_session_id.
+      4. Unresolved — refuse the turn rather than guess.
     """
+    from services.voice.voice_ticket import resolve_voice_ticket
+
+    if voice_ticket:
+        ticket_user = resolve_voice_ticket(voice_ticket)
+        if ticket_user:
+            return ticket_user, "ticket"
+        logger.warning("[SEC1] voice_ticket present but invalid/expired — falling through")
+
     if token:
         try:
             from api.auth import decode_token
@@ -1069,7 +1070,6 @@ def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str 
                 return token_user, "token"
             logger.warning("[SEC1] CLM token valid but carries no user claim — falling through to session match")
         except Exception as e:
-            # Never log the token itself. HTTPException from decode_token lands here too.
             logger.warning(f"[SEC1] CLM token rejected ({type(e).__name__}) — falling through to session match")
 
     if custom_session_id:
@@ -1077,33 +1077,16 @@ def _resolve_turn_user_id_with_source(token: str | None, custom_session_id: str 
         if matching and matching.user_id:
             return matching.user_id, "session"
 
-    # Borrow, guarded. Hume mints a fresh chatId on reconnect before the sidecar
-    # re-registers, so an unresolved turn mid-session is routine — with ONE user
-    # live, attributing it to them is the reconnect healing the token-less
-    # shipping app depends on. Guarded on distinct USERS, not session count: a
-    # reconnect overlap is briefly two sessions for the same user, and that is
-    # exactly the moment this path exists for. With 2+ distinct users there is
-    # no safe guess — the old any-session borrow here was audit SEC-1: user A's
-    # turn processed (and WROTE memory/wardrobe) as user B. Refuse instead.
-    # DELETE this whole borrow once the app ships the token on the CLM URL.
-    live_users = {s.user_id for s in sessions._sessions.values() if s.is_connected and s.user_id}
-    if len(live_users) == 1:
-        borrowed = next(iter(live_users))
-        logger.warning(
-            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) — "
-            f"borrowing the only live sidecar user {borrowed}"
-        )
-        return borrowed, "borrow"
-    if len(live_users) > 1:
-        logger.error(
-            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) and "
-            f"{len(live_users)} distinct users have live sidecars — refusing to borrow, "
-            f"falling to dev fallback"
-        )
-
-    fallback = os.getenv("DEV_USER_ID") or "test-user"
-    logger.warning(f"No authenticated user_id — using fallback '{fallback}'")
-    return fallback, "fallback"
+    logger.error(
+        "[SEC1] CLM turn completely unresolved (session=%s) — no ticket, no token, no session match. "
+        "Refusing the turn.",
+        custom_session_id,
+    )
+    raise HTTPException(
+        status_code=401,
+        detail="Voice identity could not be resolved",
+        headers={"X-Error-Code": "VOICE_IDENTITY_UNRESOLVED"},
+    )
 
 
 async def generate_live_response(
@@ -1111,6 +1094,7 @@ async def generate_live_response(
     custom_session_id: str | None,
     location: str | None = None,
     token: str | None = None,
+    voice_ticket: str | None = None,
     client_owns_opener: bool = False,
     clm_session_id_source: str = "unknown",
 ):
@@ -1213,9 +1197,7 @@ async def generate_live_response(
         )
         user_text = _deglued
 
-    # Resolve user_id first — token, then sidecar session match, then borrow.
-    # See _resolve_turn_user_id for the order and why it matters (SEC-1).
-    user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id)
+    user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
 
     # REVISED-TRANSCRIPT DETECTION.
     #
@@ -1651,6 +1633,7 @@ async def chat_completions(request: Request):
     # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
     # app today, so every downstream consumer must tolerate None. Never logged.
     token = request.query_params.get("token")
+    voice_ticket = request.query_params.get("voice_ticket")
     # The onboarding beats own the audio channel until their overlay unmounts, and the
     # last thing they play is session_opener.mp3 — a real opener, in Eura's voice, with
     # words of its own. Hume still fires its greeting instruction on that connect
@@ -1691,6 +1674,7 @@ async def chat_completions(request: Request):
             custom_session_id,
             location=location,
             token=token,
+            voice_ticket=voice_ticket,
             client_owns_opener=client_owns_opener,
             clm_session_id_source=session_id_source,
         )
@@ -1724,10 +1708,23 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     finding F1. Closing before `accept()` rejects the HTTP handshake outright, so an
     unauthenticated caller never holds a socket at any point.
     """
-    # Never log the token itself, on any branch.
+    # Resolve identity: voice_ticket (preferred) or JWT (fallback).
+    # The voice ticket is purpose-built for this path (F2); the JWT is kept for
+    # backwards compatibility during the rollout window.
+    from services.voice.voice_ticket import resolve_voice_ticket
+
+    ws_voice_ticket = websocket.query_params.get("voice_ticket")
     token = websocket.query_params.get("token")
     token_user = None
-    if token:
+    id_source_label = "token"
+
+    if ws_voice_ticket:
+        ticket_user = resolve_voice_ticket(ws_voice_ticket)
+        if ticket_user:
+            token_user = ticket_user
+            id_source_label = "ticket"
+
+    if not token_user and token:
         try:
             from api.auth import decode_token
 
@@ -1737,8 +1734,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             logger.warning(f"[{session_id}] Sidecar token rejected ({type(e).__name__})")
 
     if not token_user:
-        logger.warning(f"[{session_id}] Sidecar refused: no valid token")
-        await websocket.close(code=1008)  # policy violation
+        logger.warning(f"[{session_id}] Sidecar refused: no valid credential")
+        await websocket.close(code=1008)
         return
 
     # A proven identity may RECLAIM a session that a CLM turn stamped with a guess: an unresolved
@@ -1763,7 +1760,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
     session.user_id = token_user
-    session.id_source = "token"
+    session.id_source = id_source_label
 
     logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
     await session.send({"type": "agent_ready"})

@@ -24,6 +24,8 @@ import { ONBOARDING_KEYS } from "./config";
 interface HumeTokenResponse {
   access_token: string;
   expires_in: number;
+  voice_ticket?: string;
+  voice_ticket_expires_in?: number;
 }
 
 /**
@@ -35,6 +37,8 @@ const REFRESH_MARGIN_MS = 60_000;
 let cachedToken: string | null = null;
 let cachedExpiresAt = 0;
 let tokenPromise: Promise<string> | null = null;
+
+let cachedVoiceTicket: string | null = null;
 
 const LAST_VOICE_USED_KEY = "eura_last_voice_used_at";
 const PREPARE_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -81,6 +85,7 @@ export async function getHumeAccessToken(forceRefresh = false): Promise<string> 
 
     cachedToken = result.access_token;
     cachedExpiresAt = Date.now() + (result.expires_in ?? 0) * 1000;
+    cachedVoiceTicket = result.voice_ticket ?? null;
     mustForceRefresh = false;
     return cachedToken;
   };
@@ -156,6 +161,7 @@ export async function prefetchVoiceStartup(): Promise<void> {
 export function invalidateHumeAccessToken(): void {
   cachedToken = null;
   cachedExpiresAt = 0;
+  cachedVoiceTicket = null;
   mustForceRefresh = true;
 }
 
@@ -163,6 +169,12 @@ export function invalidateHumeAccessToken(): void {
 export function clearHumeAccessToken(): void {
   cachedToken = null;
   cachedExpiresAt = 0;
+  cachedVoiceTicket = null;
   mustForceRefresh = false;
   tokenPromise = null;
+}
+
+/** The voice ticket from the last /voice/hume-token fetch, or null. */
+export function getVoiceTicket(): string | null {
+  return cachedVoiceTicket;
 }
