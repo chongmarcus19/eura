@@ -31,7 +31,7 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
-import { shouldRearmAfterFirstPlayback } from "./voiceMicHealth";
+import { micRouteSettleDelayMs, shouldRearmAfterFirstPlayback } from "./voiceMicHealth";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -268,6 +268,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const lastMicInputAtRef = useRef<number | null>(null);
   const micRecoveryInFlightRef = useRef(false);
   const lastMicRecoveryAtRef = useRef(0);
+  const lastAudioRouteChangeAtRef = useRef(0);
+  const settledMicRecoveryRef = useRef<Promise<boolean> | null>(null);
   const firstPlaybackRearmDoneRef = useRef(false);
 
   // The mic is off for either of two independent reasons: the user muted it, or Eura isn't on
@@ -346,6 +348,29 @@ export function useHumeEVI(): UseHumeEVIReturn {
       micRecoveryInFlightRef.current = false;
     }
   }, [applyMicState]);
+
+  const restoreMicAfterAudioSettles = useCallback((): Promise<boolean> => {
+    if (settledMicRecoveryRef.current) return settledMicRecoveryRef.current;
+
+    const requestedAt = Date.now();
+    const recovery = (async () => {
+      // Playback ending can emit override -> category -> configuration notifications over a few
+      // hundred milliseconds. Restarting on the first one races the later changes and can leave
+      // AudioHub's input node alive-but-silent. Restart only after the entire burst is quiet.
+      let delay = micRouteSettleDelayMs(requestedAt, lastAudioRouteChangeAtRef.current, Date.now());
+      while (delay > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        delay = micRouteSettleDelayMs(requestedAt, lastAudioRouteChangeAtRef.current, Date.now());
+      }
+      return restoreMicAfterInterruption();
+    })();
+
+    settledMicRecoveryRef.current = recovery;
+    void recovery.finally(() => {
+      if (settledMicRecoveryRef.current === recovery) settledMicRecoveryRef.current = null;
+    });
+    return recovery;
+  }, [restoreMicAfterInterruption]);
 
   const handleIncomingMessage = useCallback(
     async (data: string) => {
@@ -579,7 +604,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
               // graph, the first playback can leave input callbacks flowing but carrying silence;
               // the heartbeat sees callbacks and cannot diagnose that failure.
               firstPlaybackRearmDoneRef.current = true;
-              void restoreMicAfterInterruption().then((recovered) => {
+              void restoreMicAfterAudioSettles().then((recovered) => {
                 logVoiceFunnel(
                   recovered
                     ? "microphone_rearmed_after_first_playback"
@@ -607,7 +632,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     [
       agentAudioLevel,
       clearOutputEnvelope,
-      restoreMicAfterInterruption,
+      restoreMicAfterAudioSettles,
       scheduleOutputEnvelope,
       userAudioLevel,
     ],
@@ -1019,6 +1044,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
       "onAudioSessionEvent",
       (event: AudioSessionEventPayload) => {
         logVoiceFunnel("native_audio_session", event);
+        lastAudioRouteChangeAtRef.current = Date.now();
         if (
           !isSessionActive ||
           connectionStatus !== "connected" ||
@@ -1028,7 +1054,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           return;
         }
         if (Date.now() - lastMicRecoveryAtRef.current < MIC_RECOVERY_COOLDOWN_MS) return;
-        void restoreMicAfterInterruption();
+        void restoreMicAfterAudioSettles();
       },
     );
     audioSessionListenerRef.current = subscription;
@@ -1038,7 +1064,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
         audioSessionListenerRef.current = null;
       }
     };
-  }, [connectionStatus, isMicLive, isSessionActive, restoreMicAfterInterruption]);
+  }, [connectionStatus, isMicLive, isSessionActive, restoreMicAfterAudioSettles]);
 
   // A connected WebSocket is not proof that iOS is still capturing. PCM callbacks arrive even
   // during silence, so their absence is a reliable, privacy-preserving dead-mic signal.

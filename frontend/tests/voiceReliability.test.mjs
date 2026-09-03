@@ -42,6 +42,17 @@ test("the voice hook rebuilds a connected mic when callbacks stop", () => {
   assert.match(humeHook, /onAudioSessionEvent/);
 });
 
+test("post-playback recovery waits for audio-route churn to settle", () => {
+  assert.match(humeHook, /restoreMicAfterAudioSettles/);
+  assert.match(humeHook, /lastAudioRouteChangeAtRef\.current = Date\.now\(\)/);
+  assert.match(humeHook, /micRouteSettleDelayMs/);
+  const assistantEnd = humeHook.slice(
+    humeHook.indexOf('case "assistant_end"'),
+    humeHook.indexOf('case "error"'),
+  );
+  assert.match(assistantEnd, /restoreMicAfterAudioSettles\(\)\.then/);
+});
+
 test("the first audible response rearms capture before returning to listening", () => {
   assert.match(humeHook, /shouldRearmAfterFirstPlayback/);
   assert.match(humeHook, /assistantAudioChunksSinceEndRef\.current = 0/);
@@ -50,7 +61,7 @@ test("the first audible response rearms capture before returning to listening", 
     humeHook.indexOf('case "error"'),
   );
   assert.match(assistantEnd, /firstPlaybackRearmDoneRef\.current = true/);
-  assert.match(assistantEnd, /restoreMicAfterInterruption\(\)\.then/);
+  assert.match(assistantEnd, /restoreMicAfterAudioSettles\(\)\.then/);
   assert.match(assistantEnd, /microphone_rearmed_after_first_playback/);
 });
 
