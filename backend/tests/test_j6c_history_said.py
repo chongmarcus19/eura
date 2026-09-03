@@ -16,6 +16,11 @@ off m.get("mira"), was correct. C1 is cross-turn by construction, so it could ne
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from controller.session_state import SessionState
 
 
@@ -79,3 +84,71 @@ class TestTheWriterAndTheReaderAgree:
         state.conversation_history.insert(0, {"unexpected": "shape"})
 
         assert _history_said(state) == ["real turn"]
+
+
+class TestC1FiresLiveOnceTheReaderIsFixed:
+    """THE PLAN'S J6c EXIT, driven off the ARCHIVE rather than a fixture.
+
+    C1's arm was reported for two rounds as "does not fire live, fires on the same turn with the
+    observation reconstructed by hand", and filed twice as a handler-lane stamping problem. It was
+    the reader.
+
+    A hand-written fixture would not have proved this -- the first draft of this test invented a
+    plausible overspend sentence and `asserts_it_fits` returned False on it, so the arm stayed
+    silent for a reason that had nothing to do with the defect. These cells replay the REAL
+    archived `find_me_pieces` runs through the REAL writer (`add_to_history`) and the production
+    reader, which is the only construction that could have caught the original bug.
+    """
+
+    RUNS = Path(__file__).resolve().parents[2] / "harness" / "runs"
+
+    def _replay(self, run_dir: Path, *, old_reader: bool) -> list[tuple]:
+        """Drive one archived run turn by turn. `old_reader=True` reproduces the shipped defect."""
+        import services.llm.persona_client as pc
+        from controller.mira_controller import history_said_from
+
+        doc = json.loads((run_dir / "run.json").read_text())
+        state, hers, fired = SessionState(user_id="j6c-c1"), [], []
+        for t in doc.get("turns") or []:
+            said, eura = (t or {}).get("said") or "", ((t or {}).get("eura") or "")
+            hist = [] if old_reader else history_said_from(state.conversation_history)
+            pc.set_turn_observation(verdict=None, said=said, owns=[])
+            pc.set_turn_memory(history_said=hist, her_recent=list(hers), tier1=None)
+            hits = pc.PersonaClient._basket_overspend_impl(eura)
+            if hits:
+                fired.append((t.get("n"), hits[0].get("sum")))
+            state.add_to_history(said, eura, [])
+            hers.append(eura)
+        return fired
+
+    @pytest.fixture(autouse=True)
+    def _c1_on(self, monkeypatch):
+        monkeypatch.setenv("EURA_C1_BASKET_BUDGET", "1")
+
+    def _dirs(self):
+        d = sorted(p for p in self.RUNS.glob("*find_me_pieces*") if (p / "run.json").is_file())
+        if not d:
+            pytest.skip("needs the local archive")
+        return d
+
+    def test_the_arm_fires_on_the_467_and_478_combinations(self):
+        """The plan's exit, named by its numbers. Both are wave cells that reported the arm dark."""
+        sums = {s for d in self._dirs() for _n, s in self._replay(d, old_reader=False)}
+        assert 467.0 in sums, sums
+        assert 478.0 in sums, sums
+
+    def test_the_old_reader_is_what_broke_it(self):
+        """The falsifier's negative half, and the whole defect in one number: every one of these
+        goes silent when `history_said` is the empty list the old reader always returned."""
+        dirs = self._dirs()
+        new = sum(bool(self._replay(d, old_reader=False)) for d in dirs)
+        old = sum(bool(self._replay(d, old_reader=True)) for d in dirs)
+        assert old == 0, f"expected the shipped reader to fire on nothing, got {old}"
+        assert new >= 5, f"expected the fixed reader to fire on at least 5 of {len(dirs)}, got {new}"
+
+    def test_it_fires_on_the_turn_that_states_the_arithmetic(self):
+        """C1 is cross-turn by construction -- the $400 is on T1, the overspend on T5. A
+        within-turn predicate could not reach this and that is why the empty list hid it."""
+        for d in self._dirs():
+            for n, _s in self._replay(d, old_reader=False):
+                assert n and n >= 4, f"{d.name}: fired on T{n}, expected a late turn"
