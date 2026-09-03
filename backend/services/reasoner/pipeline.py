@@ -15,7 +15,7 @@ import asyncio
 import logging
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,6 +23,9 @@ from . import phases
 from .config import (
     AESTHETIC_VOCAB,
     EURA_READ_OCCASION_BLIND,
+    EURA_K1_FIT_IN_READ,
+    EURA_K1_FOCUSED_FIT,
+    EURA_K3_UNSEEN_FIX_GUARD,
     EURA_VISIBILITY_CONTRACT,
     SITUATION_MODEL,
     SITUATION_PROMPT_VERSION,
@@ -794,6 +797,14 @@ class ABResult:
     # _apply_floor_override needs that to route the register off the room's floor rather than THE
     # READ's parallel one. Defaulted for the same callers as `floor`.
     floor_checks: list[Any] = field(default_factory=list)
+    # K12 — the focused fit call's run, carried so ITS COST IS VISIBLE ON THE ARTIFACT. It is a
+    # third vision call that is DEFAULT ON in production, and a paid call whose PhaseRun is never
+    # persisted is a cost nobody can see in a row -- which is the opposite of what every other
+    # stage in this file does.
+    #
+    # LAST, AND THAT IS NOT COSMETIC: ABResult is constructed POSITIONALLY at both call sites, so
+    # a field inserted before floor_checks would silently shift floor_checks into it.
+    fit_read_run: PhaseRun | None = None
 
 
 def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[GarmentRef]:
@@ -834,16 +845,29 @@ _OCCLUDED_REGION_WORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _unseen_pattern(framing: Any) -> "re.Pattern[str] | None":
+    """The words that name a region OBSERVATION could not see, or None when it saw everything.
+
+    SHARED BY BOTH GUARDS ON PURPOSE. drop_unseen_breaks and drop_unseen_fixes have to agree about
+    what "unseen" means; two copies of this would drift and the fix guard would let through exactly
+    what the break guard caught. None is the common case (most cells occlude nothing), and callers
+    must check it rather than calling .search on it.
+    """
+    occluded = {str(r).lower() for r in (getattr(framing, "occluded", None) or [])}
+    words: list[str] = []
+    for region in occluded:
+        words.extend(_OCCLUDED_REGION_WORDS.get(region, (region,)))
+    if not words:
+        return None
+    return re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + r")\w*\b", re.I)
+
+
 def drop_unseen_breaks(verdict: VerdictBlock, perception: PerceptionBlock) -> VerdictBlock:
     """Remove breaks that assert something about a region OBSERVATION could not see."""
     framing = getattr(perception, "framing", None)
     if framing is None:
         return verdict
-    occluded = {str(r).lower() for r in (framing.occluded or [])}
-    words: list[str] = []
-    for region in occluded:
-        words.extend(_OCCLUDED_REGION_WORDS.get(region, (region,)))
-    pattern = re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + r")\w*\b", re.I) if words else None
+    pattern = _unseen_pattern(framing)
 
     kept, dropped = [], []
     for b in verdict.breaks or []:
@@ -865,7 +889,7 @@ def drop_unseen_breaks(verdict: VerdictBlock, perception: PerceptionBlock) -> Ve
             "| occluded=%s full_body_visible=%s",
             len(dropped),
             [b.id for b in dropped],
-            sorted(occluded),
+            sorted({str(r).lower() for r in (framing.occluded or [])}),
             framing.full_body_visible,
         )
         verdict.breaks = kept
@@ -883,6 +907,53 @@ _REGION_HINGE = re.compile(
     re.I,
 )
 _ROOM_HINGE = re.compile(r"\b(venue|formality|occasion|dress code|where he|going|event|setting|room)\w*\b", re.I)
+
+
+def drop_unseen_fixes(fit: FitBlock, perception: PerceptionBlock) -> FitBlock:
+    """P1, THE HALF THAT WAS MISSING. A FIX about a region OBSERVATION could not see is dropped.
+
+    `drop_unseen_breaks` guards `verdict.breaks` and `sanitise_unseen_situation` guards the
+    situation, and between them they were taken to close the visibility contract. They do not.
+    `fit_block.fixes` was never guarded, and THE FIX IS THE THING THAT GETS VOICED --
+    render_advisor_block renders "fixes, RANKED by the brain (voice ONE)" and CHOOSE_RULE says
+    "Voice ONE fix". So the block could say, six lines apart:
+
+        - NOT IN THIS FRAME: footwear. You did not see this. Do not judge it.
+        - fixes, RANKED by the brain (voice ONE):
+          1. Switch to dress shoes -- the one thing between this and a leadership room.
+
+    That is the founders' complaint reproduced exactly: "she should know when she can't see it".
+    Both of them caught it live, on a frame whose observation carried occluded footwear.
+
+    Same posture as drop_unseen_breaks and for the same reasons: it runs at the JOIN rather than as
+    a prompt rule, because a prompt cannot be told not to mention what it was handed; and it is
+    LOGGED rather than silent, because a silent filter is indistinguishable from a stage that never
+    emitted the fix, and only one of those is the contract working.
+    """
+    if not fit.fixes:
+        return fit
+    framing = perception.framing
+    pattern = _unseen_pattern(framing)
+    kept, dropped = [], []
+    for f in fit.fixes:
+        text = f"{f.addresses_break_id} {f.fix}"
+        unseen = (pattern is not None and pattern.search(text) is not None) or (
+            not framing.full_body_visible and _BELOW_FRAME_BREAK.search(text) is not None
+        )
+        (dropped if unseen else kept).append(f)
+    if not dropped:
+        return fit
+    logger.info(
+        "[VISIBILITY_CONTRACT] dropped %d fix(es) about regions OBSERVATION could not see: %s "
+        "| occluded=%s full_body_visible=%s",
+        len(dropped),
+        [f.addresses_break_id or f.fix[:40] for f in dropped],
+        sorted({str(r).lower() for r in (framing.occluded or [])}),
+        framing.full_body_visible,
+    )
+    for i, f in enumerate(kept):
+        f.rank = i + 1
+    return replace(fit, fixes=kept)
 
 
 def sanitise_unseen_situation(situation: SituationBlock, perception: PerceptionBlock) -> SituationBlock:
@@ -1003,13 +1074,36 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         merged = PhaseRun("situation", run.model, run.prompt_version, 0, 0, 0, merged_into="observation+room")
         return perception_d, run, situation_d, merged, floor, floor_checks
 
+    _fit_read_task = asyncio.ensure_future(phases.run_fit_read(image_bytes)) if EURA_K1_FOCUSED_FIT else None
+
+    async def _thread_a():
+        # K1 — ONLY THE READ WAITS FOR THE FIT CALL. Thread B does not, so the critical path is
+        # max(fit + read, thread B) rather than fit + max(read, thread B). Thread B is the pole at
+        # 6-7s against a fit call at p50 2.1s, so the serialisation is between two arms and not
+        # against the pipeline. This is the shape that makes the cost acceptable; it does NOT make
+        # the serialisation go away, and nothing can -- THE READ's prompt is built before a sibling
+        # arm of the same gather has produced anything.
+        # THE KWARG IS ONLY PASSED WHEN THERE IS SOMETHING TO PASS, so flag-off is call-identical to
+        # what this line was before K1 -- which is what a paired arm needs, and which seven existing
+        # tests assert by stubbing run_verdict with its old signature.
+        if not (EURA_K1_FIT_IN_READ and _fit_read_task is not None):
+            return await phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model)
+        fit, _ = await asyncio.shield(_fit_read_task)
+        return await phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model, fit_read=fit)
+
     (
         (verdict_d, verdict_run),
         (perception_d, perception_run, situation_d, situation_run, floor, floor_checks),
     ) = await asyncio.gather(
-        phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
+        _thread_a(),
         _thread_b(),
     )
+    # K12 — the focused fit call, a THIRD arm of the same gather when the flag is on. It is issued
+    # here rather than inside the gather tuple above so the unpacking shape stays fixed whether the
+    # flag is on or off; the await below costs nothing extra because it was started with the others.
+    fit_read_d, fit_read_run = ({}, None)
+    if EURA_K1_FOCUSED_FIT:
+        fit_read_d, fit_read_run = await _fit_read_task
     verdict_d, verdict_run = await _reread_for_subject(
         image_bytes, subject, perception_d, verdict_d, verdict_run, b_know.prompt_text, verdict_model
     )
@@ -1039,6 +1133,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         situation_run,
         floor,
         floor_checks,
+        fit_read_run=fit_read_run,
     )
 
 
@@ -1149,6 +1244,11 @@ async def run_c(
     fit = _map_fit_block(
         fit_d, match_by_id, bool(ab.verdict.breaks), c_know.fired, c_know.considered, c_know.min_score_applied
     )
+    # K3 — the visibility contract's missing half. At the JOIN, beside the other two guards, not in
+    # a prompt: a fix about a region OBSERVATION could not see is the founders' recorded complaint
+    # and the prompt is the thing being handed it.
+    if EURA_K3_UNSEEN_FIX_GUARD:
+        fit = drop_unseen_fixes(fit, ab.perception)
 
     derived = DerivedBlock(disposition=derive_disposition_from_verdict(ab.verdict, ab.situation))
     diet_audit = build_diet_audit(
@@ -1178,7 +1278,9 @@ async def run_c(
         verdict_block=ab.verdict,
         situation_block=ab.situation,
         fit_block=fit,
-        phase_runs=[ab.perception_run, ab.verdict_run, ab.situation_run, fit_run],
+        # fit_read_run is None when EURA_K1_FOCUSED_FIT is off, so it is filtered rather than
+        # emitted as a null row.
+        phase_runs=[r for r in (ab.perception_run, ab.verdict_run, ab.situation_run, ab.fit_read_run, fit_run) if r],
     )
 
 

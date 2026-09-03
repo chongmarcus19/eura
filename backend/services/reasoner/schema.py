@@ -50,7 +50,9 @@ FixSource = Literal["substitute_from_closet", "gap"]
 # INSIDE what he already picked.
 Register = Literal["direct", "steer", "agree"]
 PhrasingTier = Literal["reference", "hedge", "suggest"]
-PhaseName = Literal["perception", "verdict", "situation", "fit"]
+#: K12 adds "fit_read" -- the focused fit call, a third parallel vision phase. Additive: every
+#: persisted artifact predating it carries no such run and parses unchanged.
+PhaseName = Literal["perception", "verdict", "situation", "fit", "fit_read"]
 PhaseScope = Literal["mechanics", "taste", "brand"]
 
 

@@ -403,7 +403,54 @@ def _in_frame_lines(verdict: dict[str, Any]) -> list[str]:
             f"{'them' if len(missing) > 1 else 'it'} — if he asks, say you did not catch "
             f"{'them' if len(missing) > 1 else 'it'} and ask for another look."
         )
+        # K3 — SHE VOLUNTEERS IT INSTEAD OF WAITING TO BE ASKED. The line above is conditional on
+        # HIM asking, and the founders asked for the opposite: "she should know when she can't see
+        # it -- she should ask, hey, I can't see your shoes, what are you wearing." They separately
+        # named that moment as the natural camera invitation.
+        #
+        # Only for a role a fix would depend on, and only with an occasion in play: a role is
+        # load-bearing when there is a room to be right for, and asking about a garment nobody was
+        # going to mention is noise. The ask is a QUESTION ABOUT SOMETHING UNSEEN and must never
+        # read as a reference to something owned -- that is the line between this and Phase I's
+        # invented-garment arm.
+        # Imported at call time, matching this file's own pattern for EURA_COACHING_LEAD below:
+        # the flag is read from os.getenv at config import, so a local import keeps a test's
+        # importlib.reload of the config module visible here without reloading this one.
+        from services.reasoner.config import EURA_K3_UNSEEN_FIX_GUARD, K3_FIX_RELEVANT_ROLES
+
+        if EURA_K3_UNSEEN_FIX_GUARD:
+            relevant = [r for r in missing if str(r).strip().lower() in K3_FIX_RELEVANT_ROLES]
+            if relevant and _occasion_is_stated(verdict):
+                # A stylist says "shoes", not "footwear". The schema role is a slot name, and
+                # reading it out loud is the pipeline-vocabulary leak the persona tail already bans.
+                what = ", ".join(_K3_SPOKEN_ROLE.get(r.strip().lower(), r) for r in relevant[:2])
+                lines.append(
+                    f"  - ASK ABOUT {what.upper()}, BEFORE any fix that would depend on "
+                    f"{'them' if len(relevant) > 1 else 'it'}: say plainly that you cannot see "
+                    f"{'them' if len(relevant) > 1 else 'it'} and ask what he is in — "
+                    f'"I can\'t see your {what}, what are you wearing?" That is a QUESTION about '
+                    "something you did not see, never a guess about something he owns. If he offers "
+                    "to show you, take it — ask for a look at the whole fit."
+                )
     return lines
+
+
+#: role -> what a person calls it. Slot names are internal vocabulary.
+_K3_SPOKEN_ROLE = {"footwear": "shoes", "bottom": "trousers"}
+
+
+def _occasion_is_stated(verdict: dict[str, Any]) -> bool:
+    """Is there a room for a garment to be right or wrong FOR.
+
+    K3 asks only when there is. With no occasion the situation layer writes occasion_fit "on"
+    STRUCTURALLY (there is nothing to be wrong for), so an ask would be about a role nothing was
+    going to depend on.
+    """
+    sit = verdict.get("situation_block")
+    if isinstance(sit, dict) and str(sit.get("for_occasion") or "").strip():
+        return True
+    subj = verdict.get("subject")
+    return bool(isinstance(subj, dict) and str(subj.get("occasion") or "").strip())
 
 
 # WHAT IS NOT HERE, AND WHY IT WAS TAKEN OUT BEFORE IT SHIPPED.
@@ -460,7 +507,17 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
         mechanical.append(f"  - the read: {judgment}")
     carrying = _clean(verdict_block.get("whats_carrying_it"), _LINE_CAP)
     if carrying:
-        mechanical.append(f"  - what is carrying it: {carrying}")
+        # K11 — THE LABEL SAID THE THING THE PROMPT BANS. _PHRASE_SUPPRESSION_TAIL forbids saying a
+        # garment is "carrying" the outfit, and this line handed the coaching model those exact
+        # words on the same turn, attached to an agent-phrased sentence about a garment. Measured
+        # on the 2026-08-14 audit population, AFTER that ban shipped: 29 of 434 turns still made a
+        # garment the agent, and 28 of the 29 were this family -- "the sport coat is doing a lot
+        # for you", "the jacket's carrying this". A prompt cannot win against its own input.
+        #
+        # `compute_lead` in this same module already renders the identical field as "what is
+        # working" (see the NOTHING IS BROKEN arm), so this is not a new framing -- it is the two
+        # renderers agreeing. The FIELD keeps its name; only the words handed to the model change.
+        mechanical.append(f"  - what is working: {carrying}")
     # Cluster R commit B: the MECHANICAL why — the physical cause, not the conclusion. This is the
     # reason `reasoning_moments` used to tell her to compose out of the pieces in front of her; it is
     # now worked out upstream, so that block comes out on a reasoned turn.
@@ -788,7 +845,10 @@ CHOOSE_RULE = (
     "out of the read above — the colour question is answered by the colour line, the 'will I be warm "
     "enough' question by the layering line — and only then, if it still fits, the fix. A fix "
     "delivered at a question it does not answer is a miss even when the fix is right.\n"
-    "- Otherwise lead where the read leads: what is carrying it when nothing is broken, the "
+    # K11, THIRD SITE. Two other places handed the coaching model the words the phrase-suppression
+    # tail forbids -- the advisor's own label, and this line. Same one-word correction, so the read,
+    # the lead and this rule all say "what is working".
+    "- Otherwise lead where the read leads: what is working when nothing is broken, the "
     "top-ranked fix when something is.\n"
     "- Voice ONE fix. Default to the top-ranked one — take a lower-ranked one ONLY if his words "
     "point straight at it.\n"

@@ -37,6 +37,7 @@ from .config import (
     SITUATION_PROMPT_VERSION,
     VERDICT_MODEL,
     VERDICT_PROMPT_VERSION,
+    FIT_READ_PROMPT_VERSION,
     VERDICT_SEES_IMAGE,
 )
 from .prompts import (
@@ -96,6 +97,21 @@ def _parse_json(text: str) -> dict[str, Any]:
     elif cleaned.startswith("```"):
         cleaned = cleaned.replace("```", "").strip()
     return json.loads(cleaned)
+
+
+def _looks_like_an_image(image_bytes: bytes) -> bool:
+    """Does this actually start like a JPEG, PNG or WEBP.
+
+    `_media_type` DEFAULTS to image/jpeg for anything it does not recognise, which is right for a
+    caller that already knows it holds an image and wrong for one deciding whether to send it.
+    """
+    if not image_bytes or len(image_bytes) < 64:
+        return False
+    return (
+        image_bytes[:3] == b"\xff\xd8\xff"
+        or image_bytes[:4] == b"\x89PNG"
+        or (image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP")
+    )
 
 
 def _media_type(image_bytes: bytes) -> str:
@@ -383,6 +399,80 @@ async def call_verdict_llm(
     return verdict_block, run
 
 
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL. One vision question, asked on its own.
+#
+# WHY IT EXISTS. K1 established that the physical fit claim is the only layer of the read that is
+# not reproducible -- 0 of 12 cells, modal agreement 0.49 -- while every categorical field sits at
+# 0.93 to 1.00. Resolution and sampling were both tested and neither is the cause, and the model is
+# demonstrably capable: asked the SAME question on the SAME photo as a standalone closed question it
+# agrees 0.90. Putting that same closed list into the shipping emit contract recovered none of it.
+# The variable is how much else the call is being asked at the same time.
+#
+# MEASURED, n=10 on six photos, against the bundle's 0.80 on the hem:
+#     gpt-4o      one field      0.98   p50 1.5s
+#     gpt-4o      ten fields     0.96   p50 3.7s   p90 11.2s
+#     gpt-4o-mini ten fields     0.97   p50 2.1s   p90  3.8s   <- shipped
+#     sonnet-4.6  ten fields     0.91   p50 2.9s   and twice the cost
+#
+# SO FOCUS IS ABOUT TOPIC, NOT FIELD COUNT -- ten fields hold what one field holds, and that was the
+# open question worth answering before building this. And the cost surprise is worth recording:
+# gpt-4o-mini bills 30,429 prompt tokens against gpt-4o's 2,028 for the same image, an image-token
+# multiplier that almost exactly cancels its lower per-token price. It is 24% cheaper, not free.
+FIT_READ_MODEL = "gpt-4o-mini"
+
+
+async def run_fit_read(image_bytes: bytes, model: str | None = None) -> tuple[dict[str, Any], PhaseRun]:
+    """Phase A2 — how each garment physically sits, and nothing else.
+
+    Sees the image and NOTHING ELSE: no perception, no occasion, no taste. That is the whole design
+    -- every extra thing in the call is what took the same question from 0.96 to 0.80.
+    """
+    from .prompts import FIT_READ_SYSTEM, build_fit_read_prompt
+
+    t0 = time.time()
+    system, user = FIT_READ_SYSTEM, build_fit_read_prompt()
+    prompt_tok = completion_tok = 0
+    parsed: dict[str, Any] = {}
+    # DON'T SPEND A VISION CALL ON SOMETHING THAT IS NOT AN IMAGE. The provider rejects it with a
+    # 400 either way, so this only decides whether the round trip is paid for first. It matters
+    # because this call is DEFAULT ON and additive: it is the one stage whose failure is expected
+    # to be routine rather than exceptional.
+    if not _looks_like_an_image(image_bytes):
+        logger.info("[FIT_READ] no usable image, skipping the call")
+        return {}, PhaseRun(
+            phase="fit_read",
+            model=model or FIT_READ_MODEL,
+            prompt_version=FIT_READ_PROMPT_VERSION,
+            latency_ms=0,
+            tokens_in=0,
+            tokens_out=0,
+        )
+    # NEVER RAISES, AND THE TRANSPORT HALF OF THAT WAS MISSING UNTIL THE TESTS FOUND IT. The first
+    # version wrapped only the JSON parse, so a 400, a timeout or a rate limit on THIS call would
+    # take down the whole turn -- an additive channel failing the thing it was added beside. That
+    # was latent while the flag was off and became a production risk the moment it defaulted on.
+    # Thirteen existing reasoner tests caught it, which is what they are for.
+    try:
+        raw, prompt_tok, completion_tok, _rt, _rc = await _verdict_via_openai(
+            system, user, image_bytes, model or FIT_READ_MODEL
+        )
+        start, end = raw.index("{"), raw.rindex("}") + 1
+        parsed = json.loads(raw[start:end])
+    except (ValueError, json.JSONDecodeError):
+        logger.warning("[FIT_READ] unparseable response, degrading to no fit data")
+    except Exception as e:  # noqa: BLE001 - transport, auth, rate limit, anything
+        logger.warning("[FIT_READ] call failed (%s), degrading to no fit data: %s", type(e).__name__, e)
+    return parsed, PhaseRun(
+        phase="fit_read",
+        model=model or FIT_READ_MODEL,
+        prompt_version=FIT_READ_PROMPT_VERSION,
+        latency_ms=int((time.time() - t0) * 1000),
+        tokens_in=prompt_tok,
+        tokens_out=completion_tok,
+    )
+
+
 async def run_verdict(
     image_bytes: bytes,
     subject: SubjectBlock,
@@ -390,6 +480,7 @@ async def run_verdict(
     mechanics_knowledge_text: str = "",
     model: str | None = None,
     subject_constraint: str = "",
+    fit_read: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """Phase B — Sonnet 4.6, MULTIMODAL. Receives A's perception AND the image (VERDICT_SEES_IMAGE),
     so B is not a text-only judge reasoning over prose (#350). Returns (verdict_block, run).
@@ -399,7 +490,7 @@ async def run_verdict(
     not new infrastructure (#350). If a run must fall back to text-only, set VERDICT_SEES_IMAGE=False
     — the run then records model but no image, flagged as a known limit.
     """
-    system, user = build_verdict_prompt(subject, perception, mechanics_knowledge_text, subject_constraint)
+    system, user = build_verdict_prompt(subject, perception, mechanics_knowledge_text, subject_constraint, fit_read)
     return await call_verdict_llm(system, user, image_bytes, model=model)
 
 

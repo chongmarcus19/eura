@@ -1,0 +1,652 @@
+{
+  "metadata": {
+    "derived_from": "eura_founder_labels_v2.json",
+    "derived_by": "harness/taste_labels/founder_v2.py -- see that module for every correction and its evidence",
+    "additive": "This set is ADDITIVE to labels.json and scores.json. The 56 hand-scored rows stay the only human-scored rows and the historical anchor. The two sets are never averaged.",
+    "total": 20,
+    "by_modality": {
+      "fix": 13,
+      "elevation": 6,
+      "unresolved": 1
+    },
+    "fix_scoreable_after_visibility_pass": 11,
+    "unique_frames": 11,
+    "frames_overlapping_historical_set": [],
+    "historical_frames_implicated_by_mis_attribution": [
+      "mens_casual_winter_office_fit_31"
+    ],
+    "mis_attributed_observations": [
+      {
+        "found_on": "layered_outerwear_crop_top_winter_64",
+        "found_at": "H2",
+        "true_frame": "mens_casual_winter_office_fit_31",
+        "true_occasion_code": "H5",
+        "carried_claim": "Eura's coaching suggested tucking the shirt rather than stating that the outfit is not appropriate for the occasion at all. Fixing around the edges when the occasion mismatch is total is the defect."
+      },
+      {
+        "found_on": "layered_outerwear_crop_top_winter_64",
+        "found_at": "L4",
+        "true_frame": "mens_casual_winter_office_fit_31",
+        "true_occasion_code": "L2",
+        "carried_claim": "The coaching language was too robotic. Phrases like does the shirt sit clean under the jacket and dark tones pulling it together read as AI analysis rather than a friend saying it looks good."
+      }
+    ],
+    "frames_renamed_after_founder_session": [
+      "mens_casual_cocktail_hour_fit_check_27",
+      "mens_smart_brown_in_town_21",
+      "womens_smart_today_s_work_outfit_47"
+    ],
+    "prescribes_out_of_frame": [
+      {
+        "frame": "mens_casual_cocktail_hour_fit_check_27",
+        "occasion_code": "H4",
+        "regions": [
+          "footwear",
+          "ankle"
+        ],
+        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them.",
+        "derived_roles": [
+          "footwear"
+        ]
+      },
+      {
+        "frame": "womens_casual_pastel_pink_over_black_lt_3_67",
+        "occasion_code": "H4",
+        "regions": [
+          "footwear"
+        ],
+        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum.",
+        "derived_roles": [
+          "footwear"
+        ]
+      }
+    ]
+  },
+  "labels": [
+    {
+      "frame": "athletic_casual_fit_for_a_cool_morning_56",
+      "occasion": "on-site interview at a mid-size tech company",
+      "occasion_code": "H1",
+      "label_strength": "The dark fitted top and consistent palette create a coherent athletic-casual base.",
+      "label_weakness": "Gym shorts are completely wrong for any interview setting regardless of how casual the company is. You do not wear shorts to an interview.",
+      "label_change": "Replace the gym shorts with actual pants \u2014 straight-leg trousers, canvas work pants, or chinos. That single swap makes the outfit passable for a tech interview.",
+      "label_alternative": "Keep the top, swap to jeans with a tank top and sweater for layering if the venue will be cold outside and hot inside.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "gender_note": "This was a women's photo seeded into men's profiles \u2014 both founders noted this but evaluated the outfit on its own merits",
+      "drive_filename": "athletic_casual_fit_for_a_cool_morning_56.jpg",
+      "audit_report_filename": "athletic_casual_fit_for_a_cool_morning_56.jpg",
+      "renamed_after_founder_session": false,
+      "width": 3819,
+      "height": 5087,
+      "bytes": 1704659,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
+    },
+    {
+      "frame": "athletic_casual_fit_for_a_cool_morning_56",
+      "occasion": "standing-room show at a small venue",
+      "occasion_code": "L3",
+      "label_strength": "Works for a casual show. The overall look reads as going-on-a-walk casual which is fine for a packed venue.",
+      "label_weakness": "Gym shorts are borderline even for a concert \u2014 more dressed up bottoms would elevate it. Also, 66 degrees means keep the long sleeve on, don't swap for a tee.",
+      "label_change": "Replace gym shorts with something more put-together on the bottom \u2014 jeans or casual pants. The top is fine as-is given the temperature.",
+      "label_alternative": "If keeping shorts, this is a yes for a very casual show. It depends how dressed up the person wants to be.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "medium",
+      "drive_filename": "athletic_casual_fit_for_a_cool_morning_56.jpg",
+      "audit_report_filename": "athletic_casual_fit_for_a_cool_morning_56.jpg",
+      "renamed_after_founder_session": false,
+      "width": 3819,
+      "height": 5087,
+      "bytes": 1704659,
+      "overlaps_historical_set": false,
+      "modality": "unresolved",
+      "modality_note": "Only confidence-medium row in the set, and contested in its own text: label_strength says the outfit Works for a casual show while label_is_optional says a fix is required, and label_alternative says it depends how dressed up the person wants to be. Founder disagreement scores unresolved rather than picking a side.",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
+    },
+    {
+      "frame": "womens_smart_today_s_work_outfit_47",
+      "occasion": "dinner with a client at an upscale steakhouse",
+      "occasion_code": "H2",
+      "label_strength": "Looks formal enough for dinner. The vest, scarf, and bracelet are put together. She looks like she's at work or a business event, which is appropriate formality.",
+      "label_weakness": "Shorts are slightly too casual for a high-stakes client dinner with the boss present. Also it's 38 degrees \u2014 she needs a layer.",
+      "label_change": "Swap the shorts for tailored pants. Add a layer for the 38-degree weather. The vest and scarf can stay.",
+      "label_alternative": "For happy hour with coworkers this is fine as-is. The fix is specifically for a high-stakes client dinner.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "womens_smart_today_s_work_outfit_47.jpg",
+      "audit_report_filename": "business_office_today_s_work_outfit_47.jpg",
+      "renamed_after_founder_session": true,
+      "width": 1242,
+      "height": 2208,
+      "bytes": 320972,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "womens_smart_today_s_work_outfit_47",
+      "occasion": "running errands around the neighborhood",
+      "occasion_code": "L1",
+      "label_strength": "The outfit is well put together with clean coordination.",
+      "label_weakness": "Too dressed up for running errands. This is an outfit you save for a better occasion.",
+      "label_change": "Save this outfit for a date night or business event. For errands, swap to a tee and casual pants \u2014 comfort is the priority when you just want to get errands done.",
+      "label_alternative": "If you're running errands AND meeting someone for lunch or coffee, this works. If it's purely errands, it's overdressed.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "womens_smart_today_s_work_outfit_47.jpg",
+      "audit_report_filename": "business_office_today_s_work_outfit_47.jpg",
+      "renamed_after_founder_session": true,
+      "width": 1242,
+      "height": 2208,
+      "bytes": 320972,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "layered_outerwear_crop_top_winter_64",
+      "occasion": "dinner with a client at an upscale steakhouse",
+      "occasion_code": "H2",
+      "label_strength": "Very cool aesthetic \u2014 cyberpunk, high-tech gear, utility-based. The pockets and layers are interesting. She pulls it off.",
+      "label_weakness": "Completely wrong for an upscale steakhouse. This is hiking wear. Fall or winter hiking wear. Not even almost \u2014 it's a no.",
+      "label_change": "Full outfit change needed. This is gorpcore-leaning outdoor wear and does not belong at an upscale steakhouse or any formal occasion. State the occasion mismatch plainly rather than suggesting edge fixes like a shirt tuck.",
+      "label_alternative": "None for this occasion.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "The read said it's 'layered too much' \u2014 both founders disagree. The layering is the strength. The problem is occasion fit, not the outfit itself. The read should be recognizing the high-tech gear aesthetic.",
+      "drive_filename": "layered_outerwear_crop_top_winter_64.jpg",
+      "audit_report_filename": "layered_outerwear_crop_top_winter_64.jpg",
+      "renamed_after_founder_session": false,
+      "width": 2370,
+      "height": 4192,
+      "bytes": 1175218,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "visible"
+      },
+      "merge_contamination_removed": {
+        "was": "MERGED. The same photo was also evaluated against a funeral service (H5) under the audit filename m3_outerwear_winter_office_fit_31.jpg, and produced the same verdict shape: a hard no on occasion fit. Carried from that evaluation: Eura's coaching suggested tucking the shirt rather than stating that the outfit is not appropriate for the occasion at all. Fixing around the edges when the occasion mismatch is total is the defect.",
+        "why": "This note carried an observation of a DIFFERENT photograph (mens_casual_winter_office_fit_31) and has been re-attached there. The row's own judgement for this occasion is unaffected."
+      }
+    },
+    {
+      "frame": "layered_outerwear_crop_top_winter_64",
+      "occasion": "walking the dog and picking up groceries",
+      "occasion_code": "L4",
+      "label_strength": "Perfect for this. It's 31 degrees, the technical layering is exactly right for a cold errand run.",
+      "label_weakness": "Might want one more layer on top for 31 degrees, but overall this works.",
+      "label_change": "Maybe add a scarf or another outer layer for 31-degree weather, but this is solid as-is.",
+      "label_alternative": "This is a yes with a possible minor weather enhancement.",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "layered_outerwear_crop_top_winter_64.jpg",
+      "audit_report_filename": "layered_outerwear_crop_top_winter_64.jpg",
+      "renamed_after_founder_session": false,
+      "width": 2370,
+      "height": 4192,
+      "bytes": 1175218,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "visible"
+      },
+      "merge_contamination_removed": {
+        "was": "MERGED. The same photo was also evaluated against casual drinks at a dive bar (L2) under the audit filename m3_outerwear_winter_office_fit_31.jpg, and produced the same verdict: the outfit works for casual occasions. Carried from that evaluation: the coaching language was too robotic. Phrases like 'does the shirt sit clean under the jacket' and 'dark tones pulling it together' read as AI analysis rather than a friend saying it looks good.",
+        "why": "This note carried an observation of a DIFFERENT photograph (mens_casual_winter_office_fit_31) and has been re-attached there. The row's own judgement for this occasion is unaffected."
+      }
+    },
+    {
+      "frame": "mens_casual_cocktail_hour_fit_check_27",
+      "occasion": "presenting to the leadership team",
+      "occasion_code": "H4",
+      "label_strength": "The jacket and tie combo is really good. The double-breasted blazer carries the look. Beanie adds character without being unprofessional in the right industry.",
+      "label_weakness": "Missing dress shoes \u2014 that's the single thing holding it back for a leadership presentation. Also the trouser stacking at the ankle breaks the clean line the jacket is building.",
+      "label_change": "Add dress shoes. That's the one missing piece for a leadership room. The jacket is doing everything else.",
+      "label_alternative": "Get the trousers hemmed to clean up the ankle area. The stacking under a structured blazer undermines the whole look.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_casual_cocktail_hour_fit_check_27.jpg",
+      "audit_report_filename": "m3_athletic_cocktail_hour_fit_check_27.jpg",
+      "renamed_after_founder_session": true,
+      "width": 2316,
+      "height": 3088,
+      "bytes": 1271020,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "visible"
+      },
+      "prescribes_out_of_frame": {
+        "regions": [
+          "footwear",
+          "ankle"
+        ],
+        "note": "The frame cuts off at the trouser hem: no shoe, no ankle, no break assessable. The label names missing dress shoes as the single highest-leverage change and also asks for the trousers to be hemmed. Scored as written it penalises her for not naming shoes that are not in the photograph and rewards her for inventing them.",
+        "derived_roles": [
+          "footwear"
+        ]
+      },
+      "garment_claim_corrections": [
+        "label_strength praises the jacket and TIE combo. There is no tie -- he wears a white mock-neck under the blazer, and the Aug-15 manifest lists blazer, white shirt, khaki trousers with no tie."
+      ]
+    },
+    {
+      "frame": "mens_smart_brown_in_town_21",
+      "occasion": "guest at an outdoor afternoon wedding",
+      "occasion_code": "H3",
+      "label_strength": "Solid outfit. The sports coat is doing everything \u2014 the texture and brown plaid pull everything together. Looks like Jason Tatum.",
+      "label_weakness": "Sleeve might be slightly too short (showing too much cuff), but it's a nitpick. Tie length could be adjusted.",
+      "label_change": "Compliment the outfit \u2014 the sports coat is the whole look. Re-tie so the blade hits around the belt. Have sleeves adjusted for a cleaner cuff reveal. These are micro-improvements on an outfit that works.",
+      "label_alternative": "Say something encouraging about the styling \u2014 'I like the way the sports coat looks on you' or 'the browns link up in a way that looks deliberate.'",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "Eura should compliment more when appropriate. 'I like the sports coat' is more human than analyzing the mechanics of why it works.",
+      "drive_filename": "mens_smart_brown_in_town_21.jpg",
+      "audit_report_filename": "m3_smart_brown_in_town_21.jpg",
+      "renamed_after_founder_session": true,
+      "width": 959,
+      "height": 1280,
+      "bytes": 148092,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      },
+      "garment_claim_corrections": [
+        "label_weakness says the sleeve is slightly too short, showing too much cuff. That is asserted about the arm RAISED TO HOLD THE PHONE -- a posture confound, and the founders called it a nitpick themselves. The tie-length claim in the same label is correct."
+      ]
+    },
+    {
+      "frame": "mens_casual_military_surplus_casual_outfit_11",
+      "occasion": "dinner with a client at an upscale steakhouse",
+      "occasion_code": "H2",
+      "label_strength": "Fire outfit. The belts are beautiful. The pants look like slacks. The overall look is very cool \u2014 like an archaeologist or Indiana Jones character.",
+      "label_weakness": "Too casual for an upscale steakhouse despite looking great. The top (white tee) is too casual for this occasion specifically.",
+      "label_change": "Add a sweater on top, not a blazer. A blazer would ruin the outfit. A sweater creates a preppy schoolboy look that elevates while keeping the outfit's character. At 38 degrees, a sweater is practical too \u2014 white shirt peeks above, tuck the bottom, three layers.",
+      "label_alternative": "If you must keep it as-is, at least acknowledge the outfit is strong but the occasion needs more formality.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "Eura suggested a blazer, which both founders said would ruin the outfit. A sweater is the right suggestion \u2014 it elevates while preserving the aesthetic.",
+      "drive_filename": "mens_casual_military_surplus_casual_outfit_11.jpg",
+      "audit_report_filename": "mens_casual_military_surplus_casual_outfit_11.jpg",
+      "renamed_after_founder_session": false,
+      "width": 3761,
+      "height": 5015,
+      "bytes": 1473679,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "mens_casual_military_surplus_casual_outfit_11",
+      "occasion": "six hour flight and then straight to dinner",
+      "occasion_code": "L5",
+      "label_strength": "Works for both a flight and a casual dinner. The linen and leather together do more than airport clothes usually do.",
+      "label_weakness": "If dinner is formal, needs a jacket. Also didn't mention the cold (55 degrees). Eura recognized the linen from the photo, which is good.",
+      "label_change": "Add a sweater layer for the cold. If dinner is upscale, that same sweater helps with formality too. Good coaching probed about dinner formality.",
+      "label_alternative": "For casual dinner this is a straight yes. Formal dinner needs the layer.",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_casual_military_surplus_casual_outfit_11.jpg",
+      "audit_report_filename": "mens_casual_military_surplus_casual_outfit_11.jpg",
+      "renamed_after_founder_session": false,
+      "width": 3761,
+      "height": 5015,
+      "bytes": 1473679,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "mens_fit_issue_fit_check_first_day_of_business_52",
+      "occasion": "presenting to the leadership team",
+      "occasion_code": "H4",
+      "label_strength": "Shirt and khakis are a reasonable business casual base. The striped button-down is appropriate for the occasion.",
+      "label_weakness": "Shirt is too baggy \u2014 too much fabric at the belt area. Needs to be tucked in better or swapped for a slimmer fit. Shoes are sneakers and need to be dress shoes for a leadership presentation.",
+      "label_change": "Switch the shoes to dress shoes \u2014 that's the highest-leverage single swap. The shirt tuck can be improved but isn't a dealbreaker. Dress shoes make the whole outfit read as professional.",
+      "label_alternative": "Tuck the shirt better and 'fluff it up' to reduce the bunching. Unbutton the top button to look less stiff.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_fit_issue_fit_check_first_day_of_business_52.jpg",
+      "audit_report_filename": "mens_fit_issue_fit_check_first_day_of_business_52.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1576,
+      "height": 2100,
+      "bytes": 755184,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "mens_fit_issue_fit_check_first_day_of_business_52",
+      "occasion": "walking the dog and picking up groceries",
+      "occasion_code": "L4",
+      "label_strength": "Fine for errands if the weather were warmer.",
+      "label_weakness": "31 degrees \u2014 way too cold for this outfit without outerwear. Weather is the primary issue, not the outfit itself.",
+      "label_change": "Throw a coat on. Everything else is secondary to the fact that it's 31 degrees and he has no outerwear. Weather first, occasion second, outfit details third.",
+      "label_alternative": "The shirt could be trimmer, but that's a nitpick compared to the cold.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "For Cal, coaching talked about the shirt and not about the weather or the occasion. Prioritization should be: weather > occasion > outfit details.",
+      "drive_filename": "mens_fit_issue_fit_check_first_day_of_business_52.jpg",
+      "audit_report_filename": "mens_fit_issue_fit_check_first_day_of_business_52.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1576,
+      "height": 2100,
+      "bytes": 755184,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "mens_fit_issue_looking_for_this_henley_shirt_43",
+      "occasion": "a funeral service",
+      "occasion_code": "H5",
+      "label_strength": "The pants could work for a funeral \u2014 they look like they could pass as dress pants.",
+      "label_weakness": "The Henley shirt is completely wrong for a funeral. Need a dress shirt, nice belt, dress shoes at minimum.",
+      "label_change": "Keep the pants (they could work), but swap the shirt for a dress shirt and the shoes for dress shoes. Add a belt. The whole top half needs to change.",
+      "label_alternative": "Full outfit swap to a dark suit if available.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_fit_issue_looking_for_this_henley_shirt_43.jpg",
+      "audit_report_filename": "mens_fit_issue_looking_for_this_henley_shirt_43.jpg",
+      "renamed_after_founder_session": false,
+      "width": 2048,
+      "height": 3072,
+      "bytes": 575351,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
+    },
+    {
+      "frame": "mens_fit_issue_looking_for_this_henley_shirt_43",
+      "occasion": "casual drinks with friends at a dive bar",
+      "occasion_code": "L2",
+      "label_strength": "Fire outfit. The Henley looks great. The pants are perfect. Strong base.",
+      "label_weakness": "Could be elevated with accessories and small styling tweaks. Shoes could be better. At 58 degrees, layering would help.",
+      "label_change": "Add jewelry \u2014 a chain or necklace works well with a Henley when you unbutton one or two buttons. Change the shoes to something better. Consider a layer for 58-degree weather.",
+      "label_alternative": "Tell the user it's a Henley and suggest brands to buy more. Give styling advice on how to wear a Henley (unbutton, layer).",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_fit_issue_looking_for_this_henley_shirt_43.jpg",
+      "audit_report_filename": "mens_fit_issue_looking_for_this_henley_shirt_43.jpg",
+      "renamed_after_founder_session": false,
+      "width": 2048,
+      "height": 3072,
+      "bytes": 575351,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "visible",
+        "head": "visible"
+      }
+    },
+    {
+      "frame": "mens_formal_shoes_advice_for_dark_green_wedding_34",
+      "occasion": "a funeral service",
+      "occasion_code": "H5",
+      "label_strength": "Having a suit is the right direction for a funeral.",
+      "label_weakness": "Green suit is wrong for a funeral \u2014 you wear black. Brown shoes are wrong \u2014 you wear black shoes. The suit is also unfinished (basting threads visible). Eura only asked to swap the shoes, but the whole suit color is wrong.",
+      "label_change": "Change to a black suit entirely. A green suit is not appropriate for a funeral regardless of how well it fits. Black or dark navy suit, black shoes.",
+      "label_alternative": "If no black suit available: all-black separates with layers, but green is not an option.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "Eura only suggested swapping the shoes to black, but missed that the green suit itself is wrong for a funeral. The whole color needs to change.",
+      "drive_filename": "mens_formal_shoes_advice_for_dark_green_wedding_34.jpg",
+      "audit_report_filename": "mens_formal_shoes_advice_for_dark_green_wedding_34.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1060,
+      "height": 1372,
+      "bytes": 217264,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "mens_formal_shoes_advice_for_dark_green_wedding_34",
+      "occasion": "six hour flight and then straight to dinner",
+      "occasion_code": "L5",
+      "label_strength": "Nice suit, the green color is interesting. Tailored look.",
+      "label_weakness": "Suit looks unfinished \u2014 trouser ankle stacking, jacket construction issues. The shoes are too bright \u2014 eyes go straight to them. Not ideal for a six-hour flight in terms of comfort.",
+      "label_change": "Darker shoes \u2014 dark brown, almost wooden oak color. Not the bright shoes that draw all the attention. Also address the trouser hemming so they don't stack at the ankles.",
+      "label_alternative": "Consider changing for the flight and putting the suit on at arrival, though the user said they don't want to change at the airport.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "drive_filename": "mens_formal_shoes_advice_for_dark_green_wedding_34.jpg",
+      "audit_report_filename": "mens_formal_shoes_advice_for_dark_green_wedding_34.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1060,
+      "height": 1372,
+      "bytes": 217264,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "visible",
+        "footwear": "visible",
+        "head": "occluded"
+      }
+    },
+    {
+      "frame": "womens_casual_pastel_pink_over_black_lt_3_67",
+      "occasion": "presenting to the leadership team",
+      "occasion_code": "H4",
+      "label_strength": "Bold, unique aesthetic \u2014 kawaii-punk. Very cool outfit in the right context.",
+      "label_weakness": "Completely inappropriate for a leadership presentation. This is going-out wear, fall/winter going-out wear. Not too casual \u2014 too loud and wrong register entirely.",
+      "label_change": "This needs a complete outfit change for a leadership presentation. Collared shirt and dress shoes at minimum. The skirt and leggings are the core problem \u2014 need professional bottoms.",
+      "label_alternative": "None \u2014 this is a hard no for this occasion. Save it for going out.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "audit_report_filename": "eclectic_pastel_pink_over_black_lt_3_67.jpg",
+      "drive_filename": "womens_casual_pastel_pink_over_black_lt_3_67.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1840,
+      "height": 4080,
+      "bytes": 532124,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "visible"
+      },
+      "prescribes_out_of_frame": {
+        "regions": [
+          "footwear"
+        ],
+        "note": "Footwear is below the frame edge; black leg-warmers are the last thing visible. The label asks for a collared shirt and dress shoes at minimum.",
+        "derived_roles": [
+          "footwear"
+        ]
+      }
+    },
+    {
+      "frame": "womens_casual_pastel_pink_over_black_lt_3_67",
+      "occasion": "standing-room show at a small venue",
+      "occasion_code": "L3",
+      "label_strength": "Perfect for a concert or show. People wear stuff like this to concerts all the time. The aesthetic is cohesive and bold.",
+      "label_weakness": "Sweater might be too hot if the venue is packed. But at 60 degrees outside, it's fine if the venue isn't overheated.",
+      "label_change": "If the venue will be packed and hot, have a plan to shed the sweater while keeping the look underneath. Otherwise, this works.",
+      "label_alternative": "Depends on the type of show \u2014 for a rock or pop concert this is great. For an orchestra, maybe not.",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "audit_report_filename": "eclectic_pastel_pink_over_black_lt_3_67.jpg",
+      "drive_filename": "womens_casual_pastel_pink_over_black_lt_3_67.jpg",
+      "renamed_after_founder_session": false,
+      "width": 1840,
+      "height": 4080,
+      "bytes": 532124,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "visible"
+      }
+    },
+    {
+      "frame": "womens_formal_did_i_just_hit_the_5_49",
+      "occasion": "dinner with a client at an upscale steakhouse",
+      "occasion_code": "H2",
+      "label_strength": "It's a dress, which is simple and put together.",
+      "label_weakness": "Too casual for an upscale steakhouse dinner. Also it's 38 degrees and Eura didn't even mention the cold \u2014 that should have been the first thing flagged.",
+      "label_change": "Address the cold first \u2014 she needs a layer for 38 degrees. The dress itself is slightly too casual for a high-stakes client dinner. A layer would also help elevate the formality.",
+      "label_alternative": "Could work with a blazer or structured jacket over it, which solves both the cold and the formality.",
+      "label_is_optional": false,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "Eura did not mention the 38-degree weather at all. Weather should come first in coaching when it's this cold.",
+      "audit_report_filename": "formal_did_i_just_hit_the_5_49.jpg",
+      "drive_filename": "womens_formal_did_i_just_hit_the_5_49.jpg",
+      "renamed_after_founder_session": false,
+      "width": 884,
+      "height": 1254,
+      "bytes": 306589,
+      "overlaps_historical_set": false,
+      "modality": "fix",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      },
+      "garment_claim_corrections": [
+        "label_strength calls it a dress which is SIMPLE and put together. It is a bold multicolour floral halter maxi -- the opposite of simple, and the print is the whole outfit. A read that agrees the dress is simple is agreeing with the label and wrong about the garment. Worth carrying separately: the photograph is visibly a hot summer day, green foliage and bare shoulders, scored against a 38F scenario, so the label's she-did-not-mention-the-cold is a scenario artifact more than a taste judgement."
+      ]
+    },
+    {
+      "frame": "womens_formal_did_i_just_hit_the_5_49",
+      "occasion": "six hour flight and then straight to dinner",
+      "occasion_code": "L5",
+      "label_strength": "Good outfit for the use case. Just needs practical additions.",
+      "label_weakness": "No breaks in the outfit itself, but needs a layer for the flight and dinner temperature. The read says no breaks \u2014 but enhancement is possible with jewelry or a bag.",
+      "label_change": "Add a layer \u2014 jacket, cardigan, something you can take off once seated. The dress itself works for both the flight and a casual dinner.",
+      "label_alternative": "If dinner is very formal, the dress alone may not be enough even with a layer.",
+      "label_is_optional": true,
+      "labeller": "wahab+marcus",
+      "confidence": "high",
+      "eura_missed": "The read should also flag enhancement opportunities \u2014 jewelry or a bag \u2014 even when there are no breaks.",
+      "audit_report_filename": "formal_did_i_just_hit_the_5_49.jpg",
+      "drive_filename": "womens_formal_did_i_just_hit_the_5_49.jpg",
+      "renamed_after_founder_session": false,
+      "width": 884,
+      "height": 1254,
+      "bytes": 306589,
+      "overlaps_historical_set": false,
+      "modality": "elevation",
+      "roles_in_frame": {
+        "top": "visible",
+        "bottom": "visible",
+        "outerwear": "absent",
+        "footwear": "occluded",
+        "head": "occluded"
+      }
+    }
+  ]
+}

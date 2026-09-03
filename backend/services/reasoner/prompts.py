@@ -29,6 +29,9 @@ from .config import (
     AESTHETIC_VOCAB,
     EURA_ELEVATION_ALWAYS,
     EURA_J05_MINOR_RUNG,
+    EURA_K1_FIT_IN_READ,
+    EURA_K2_WEIGHTING,
+    EURA_K1_FIT_RUBRIC,
     EURA_READ_OCCASION_BLIND,
     EURA_RECOGNITION_ALWAYS,
     EURA_REMEDY_LADDER,
@@ -299,6 +302,30 @@ _OBSERVATION_FIELDS = (
         if EURA_J05_MINOR_RUNG
         else ""
     )
+    # K1 — THE HEM ANSWER COMES FROM A CLOSED LIST. Everything above asks for a physical claim in
+    # free prose, and free prose is where the round's whole instability lives: 3 to 6 distinct
+    # answers in ten reps of one unchanging file, 0 of 12 cells reproducible, agreement 0.49. Asked
+    # as a closed question with these exact five rungs, the same model on the same photo at the same
+    # temperature agrees 0.90, perfectly on three frames of five. Two spellings of one answer stop
+    # counting as two answers, which is the whole difference.
+    #
+    # ONLY THE HEM, on purpose. It is the claim three of the four original founder labels turn on
+    # and the one the gate measured, so it is the one with evidence behind its rungs. Widening this
+    # to waist, sleeve and shoulder without measuring each would be inventing four more closed lists
+    # on the strength of one.
+    + (
+        "        //   THE HEM ANSWER IS NOT FREE TEXT. When a trouser or skirt hem is visible,\n"
+        "        //   fit_descriptors MUST contain exactly one of these five, spelled this way:\n"
+        '        //     "hem clear"    - stops above the shoe, no contact, a visible gap\n'
+        '        //     "hem touches"  - just reaches the top of the shoe, no fold\n'
+        '        //     "hem breaks"   - rests on the shoe and forms ONE horizontal fold\n'
+        '        //     "hem stacks"   - rests on the shoe and forms TWO OR MORE folds\n'
+        '        //     "hem unseen"   - the hem is not visible in this frame\n'
+        "        //   Add any other physical observations alongside it in your own words. The hem\n"
+        "        //   rung itself is one of those five and nothing else.\n"
+        if EURA_K1_FIT_RUBRIC
+        else ""
+    )
     + '  "palette": [str],\n'
     '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
     '"full_body_visible": bool}'
@@ -343,11 +370,89 @@ def _render_perception(perception: dict[str, Any]) -> str:
     )
 
 
+def render_fit_read_block(fit_read: dict[str, Any] | None) -> str:
+    """The focused fit call's rungs, as a handrail for THE READ.
+
+    THE POINT IS THAT A RUNG IS NOT A STATUS. THE READ's `fit` mechanic can always be answered
+    `working`, and measured, it almost always is -- 8 of 8 reps naming the right garment and
+    flagging it 0 of 8. "hem stacks" is a fact rather than a judgement, so a stage handed it has to
+    use it or contradict it. That is the whole reason this block exists.
+
+    Empty when there is no fit data, so a failed or disabled fit call renders nothing rather than a
+    placeholder inviting the model to remark on the absence.
+    """
+    if not isinstance(fit_read, dict) or not fit_read:
+        return ""
+    lines = []
+    for role in sorted(fit_read):
+        dims = fit_read[role]
+        if not isinstance(dims, dict):
+            continue
+        seen = [f"{v}" for v in dims.values() if isinstance(v, str) and not v.endswith("unseen")]
+        if seen:
+            lines.append(f"  - {role}: {', '.join(seen)}")
+    if not lines:
+        return ""
+    return (
+        "\nHOW THE GARMENTS PHYSICALLY SIT (a separate, focused read of THIS photo — these are\n"
+        "OBSERVATIONS, not verdicts. Use them. Do not contradict them, and do not answer `working`\n"
+        "for a mechanic these describe without saying why they are fine):\n" + "\n".join(lines) + "\n"
+    )
+
+
+def _BROKEN_RUNG_FOR_WEIGHTING() -> str:
+    """The `broken` rung and its guards, at one of three weightings (K2, board #193).
+
+    `baseline` is the shipped text, unchanged to the character -- a sweep whose control arm is not
+    byte-identical to production measures the rewrite, not the weighting.
+    """
+    physical = (
+        '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
+        "not a question of whether it was deliberate. ONLY these count:\n"
+        "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
+        "or visibly soiled, worn or frayed from contact with the ground\n"
+        "      - visible strain: pulling across a closure, gaping between buttons, seams under "
+        "tension, a fastening that will not sit closed\n"
+        "      - a garment not staying where it is worn without being held in place\n"
+    )
+    if EURA_K2_WEIGHTING == "baseline":
+        return physical + (
+            "    VOLUME, LENGTH AND LOOSENESS ARE CHOICES AND ARE NEVER BROKEN BY THEMSELVES. Wide is not "
+            "broken. Long is not broken. Oversized is not broken. Cropped is not broken. A dropped "
+            "shoulder is not broken. FABRIC THAT MERELY REACHES THE FLOOR IS DRAPE, NOT DAMAGE. What "
+            "makes any of them broken is one of the physical failures above and nothing else: trousers "
+            'that are merely long, or that pool over the shoe, are "minor"; trousers folded under the '
+            'heel are "broken".\n'
+            "    IF YOU FIND YOURSELF WEIGHING WHETHER IT WAS DELIBERATE, IT IS NOT BROKEN. Broken is a "
+            "fact about the fabric, and a fact does not depend on what was intended."
+        )
+    if EURA_K2_WEIGHTING == "moderate":
+        # The REPETITION goes; the STRUCTURE stays. Five separate not-broken sentences become one
+        # naming the same five. Marcus's drape ruling is kept VERBATIM because it is a ruling he
+        # made on a specific photograph, not a hedge.
+        return physical + (
+            "    A deliberate choice is not a failure: wide, long, oversized, cropped and a dropped "
+            "shoulder are none of them broken on their own. FABRIC THAT MERELY REACHES THE FLOOR IS "
+            'DRAPE, NOT DAMAGE. Trousers that pool over the shoe are "minor"; trousers folded under '
+            'the heel are "broken".'
+        )
+    # aggressive: minimal hedging, and the bar itself moves -- `minor` stops being a closed list.
+    return physical + (
+        "    A deliberate wide, long, oversized or cropped cut is not broken by itself, and fabric "
+        "merely reaching the floor is drape.\n"
+        "    AND DO NOT UNDER-CALL. `minor` is not a closed list: if something about how a garment "
+        "sits would make you say it out loud to a friend, it is `minor`, and say what you see. "
+        "Answering `working` on all four mechanics is a strong claim and it is usually wrong on a "
+        "real outfit."
+    )
+
+
 def build_verdict_prompt(
     subject: SubjectBlock,
     perception: dict[str, Any] | None,
     mechanics_knowledge_text: str = "",
     subject_constraint: str = "",
+    fit_read: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the Phase B Sonnet call. B ALSO receives the image (attached by
     phases.run_verdict) — this text is the perception handrail + the emit contract.
@@ -400,10 +505,14 @@ def build_verdict_prompt(
         if subject_constraint.strip()
         else ""
     )
+    # AFTER the perception handrail and BEFORE the emit contract. It is more evidence about the
+    # photo, so it belongs with the other evidence rather than among the instructions.
+    fit_block = render_fit_read_block(fit_read) if EURA_K1_FIT_IN_READ else ""
     user = (
         f"{who}"
         f"{utter}"
         f"{handrail}"
+        f"{fit_block}"
         f"{'' if EURA_READ_OCCASION_BLIND else _occasion_floor_instruction(subject.occasion)}\n"
         f"{knowledge_section}\n"
         "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"
@@ -504,6 +613,14 @@ def build_verdict_prompt(
             "      - trouser hem stacking, pooling or breaking heavily over the shoe; or ending "
             "above the ankle bone when the cut is not cropped\n"
             "      - waist cinched hard enough to gather the fabric, or standing away from the body\n"
+            # BOARD #189/#191 — THE ONE VOCABULARY. The focused fit call emits rungs; this list is
+            # what THE READ grades against; and they did not intersect. NOT ONE of the 47
+            # defect-bearing rungs measured in the sweep mapped onto an item here. Demonstrated on
+            # the frame the founders labelled "shirt is too baggy, too much fabric at the belt
+            # area": once the field-ordering fix made OBSERVATION emit `torso blousing` 6 of 8, THE
+            # READ still answered `fit: working` with no break on 5 of 5 -- CORRECTLY, by its own
+            # criterion, because a shirt gathering over the waistband was not on this list.
+            "      - a tucked shirt gathering a visible roll of excess fabric over the waistband\n"
             "      - sleeve ending past the base of the thumb, or above the wrist bone on a long "
             "sleeve\n"
             "      - a shoulder seam inboard of the shoulder point on a garment otherwise cut close\n"
@@ -515,22 +632,9 @@ def build_verdict_prompt(
             if EURA_J05_MINOR_RUNG
             else ""
         )
-        + '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
-        "not a question of whether it was deliberate. ONLY these count:\n"
-        "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
-        "or visibly soiled, worn or frayed from contact with the ground\n"
-        "      - visible strain: pulling across a closure, gaping between buttons, seams under "
-        "tension, a fastening that will not sit closed\n"
-        "      - a garment not staying where it is worn without being held in place\n"
-        "    VOLUME, LENGTH AND LOOSENESS ARE CHOICES AND ARE NEVER BROKEN BY THEMSELVES. Wide is not "
-        "broken. Long is not broken. Oversized is not broken. Cropped is not broken. A dropped "
-        "shoulder is not broken. FABRIC THAT MERELY REACHES THE FLOOR IS DRAPE, NOT DAMAGE. What "
-        "makes any of them broken is one of the physical failures above and nothing else: trousers "
-        'that are merely long, or that pool over the shoe, are "minor"; trousers folded under the '
-        'heel are "broken".\n'
-        "    IF YOU FIND YOURSELF WEIGHING WHETHER IT WAS DELIBERATE, IT IS NOT BROKEN. Broken is a "
-        "fact about the fabric, and a fact does not depend on what was intended."
+        + _BROKEN_RUNG_FOR_WEIGHTING()
     )
+
     return VERDICT_SYSTEM, user
 
 
@@ -1260,3 +1364,141 @@ def render_taste_identity(taste_identity: Any) -> str:
         return json.dumps(taste_identity, ensure_ascii=False, indent=2)
     except (TypeError, ValueError):
         return str(taste_identity)
+
+
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL's prompt. The rubric is imported from the probe that measured it, so
+# the shipped question and the validated question cannot drift into two different things.
+# ---------------------------------------------------------------------------
+FIT_READ_SYSTEM = (
+    "You report how clothing physically sits on a body. You are not judging whether it looks good, "
+    "whether it suits the occasion, or what the style is. You report only what is visible about the "
+    "way each garment is being worn. If you cannot see something, say so with the UNSEEN rung -- "
+    "that is a correct answer and guessing is not."
+)
+
+#: dimension -> its closed rungs. `hem` is carried verbatim from the K1 probe that measured 0.90 on
+#: it standalone; the rest are built in its shape -- physical, mutually exclusive, and stated as
+#: what you would SEE rather than as a verdict. Every list ends in an UNSEEN rung, because K1 showed
+#: the model takes an explicit not-visible option when offered one and guesses when it is not.
+FIT_READ_DIMENSIONS: dict[str, list[tuple[str, str]]] = {
+    "hem": [
+        ("hem clear", "stops above the shoe, no contact, a visible gap"),
+        ("hem touches", "just reaches the top of the shoe, no fold"),
+        ("hem breaks", "rests on the shoe and forms ONE horizontal fold"),
+        ("hem stacks", "rests on the shoe and forms TWO OR MORE folds"),
+        ("hem unseen", "the hem is not visible in this frame"),
+    ],
+    "waist": [
+        ("waist at natural", "the waistband sits at the narrowest part of the torso"),
+        ("waist below natural", "the waistband sits on the hips, below the natural waist"),
+        ("waist above natural", "the waistband sits above the natural waist"),
+        ("waist gaping", "the waistband stands away from the body with a visible gap"),
+        ("waist straining", "the waistband digs in, with pulling or bunching at the closure"),
+        ("waist unseen", "the waistband is not visible in this frame"),
+    ],
+    "shoulder": [
+        ("shoulder seam on", "the shoulder seam sits on the outer edge of the shoulder"),
+        ("shoulder seam past", "the seam hangs past the shoulder, onto the upper arm"),
+        ("shoulder seam inside", "the seam sits inboard of the shoulder edge, pulling"),
+        ("shoulder dropped by design", "an intentionally dropped shoulder, seam well down the arm"),
+        ("shoulder unseen", "the shoulder seam is not visible in this frame"),
+    ],
+    "sleeve": [
+        ("sleeve at wrist", "the cuff ends at the wrist bone"),
+        ("sleeve above wrist", "the cuff ends short of the wrist, showing forearm"),
+        ("sleeve past wrist", "the cuff covers part of the hand"),
+        ("sleeve rolled", "the sleeve is rolled or pushed up"),
+        ("sleeve unseen", "the sleeve end is not visible in this frame"),
+    ],
+    # K1/board #189 — THE DIMENSION THAT WAS MISSING, and it is why the round's clearest founder
+    # label never reached THE READ. The label on first_day_of_business_52 reads "shirt is too baggy,
+    # too much fabric at the belt area". Traced end to end: OBSERVATION recorded only "sleeves end
+    # at wrist, shoulder seams at shoulder"; the fit call had shoulder, chest, sleeve and length and
+    # NO DIMENSION FOR THE WAIST OF A TOP; and THE READ, told nothing, asserted the opposite --
+    # "the shirt's clean fit and natural waistline create a balanced silhouette".
+    #
+    # THE DIMENSION IS HERE BECAUSE THE DEFECT IS DETECTABLE, AND IT IS NOT YET RELIABLE. Asked in
+    # one prompt shape the same model answers `torso blousing` 8 times out of 8. In the shipped
+    # shape it answers `torso clean` 8 times out of 8. It is NOT field count -- measured, same
+    # system prompt, same rungs, same model and temperature, one photo, n=8 each:
+    #
+    #     1 field   (top.torso alone)      torso clean     8/8   WRONG
+    #     5 fields  (top only)             torso blousing  8/8   RIGHT
+    #     11 fields (the shipped shape)    torso clean     8/8   WRONG
+    #
+    # Not monotonic, so the field-count story I put on the board at #184 does not survive either.
+    # Something about the framing decides it and I have not isolated what. n=8 on ONE photo.
+    #
+    # AND THE THIRD LINE IS THE ONE THAT MATTERS BEYOND THIS FIELD: all three cells are perfectly
+    # self-consistent and two of them are perfectly wrong. AGREEMENT CANNOT TELL RIGHT FROM WRONG,
+    # which is exactly how the sighted read's 0-breaks-in-58 passed every reproducibility check this
+    # round has run. K1's gate metric measures the wrong thing on its own.
+    #
+    # Kept rather than reverted: it costs one field, it was silent before, and it is the only route
+    # to a defect the founders named. It must not be quoted as working until the framing is settled.
+    "torso": [
+        ("torso clean", "the shirt follows the torso, little excess fabric above the waistband"),
+        ("torso blousing", "a visible roll or gather of excess shirt fabric sitting over the waistband"),
+        ("torso straining", "the shirt pulls tight, gaping or strain at the buttons"),
+        ("torso untucked", "the shirt is not tucked in, so there is nothing to judge here"),
+        ("torso unseen", "the waistband area is not visible in this frame"),
+    ],
+    "chest": [
+        ("chest clean", "the fabric lies flat across the chest"),
+        ("chest pulling", "visible strain, gaping between buttons or pulling at a closure"),
+        ("chest loose", "noticeably more fabric than the body, hanging away"),
+        ("chest unseen", "the chest is not visible in this frame"),
+    ],
+    "length": [
+        ("length at hip", "the hem of the garment ends around the hip bone"),
+        ("length above hip", "it ends above the hip"),
+        ("length below hip", "it ends below the hip, onto the thigh"),
+        ("length tucked", "it is tucked in, so its own length cannot be judged"),
+        ("length unseen", "the garment hem is not visible in this frame"),
+    ],
+}
+
+#: role -> the dimensions that apply. FOOTWEAR IS DELIBERATELY ABSENT: fit is not assessable on a
+#: shoe from a full-body frame, and inventing a rung for it would be the guess this design removes.
+#
+# THE ORDER IS LOAD-BEARING AND IT WAS WRONG. Measured on first_day_of_business_52, whose founder
+# label reads "shirt is too baggy, too much fabric at the belt area". SAME eleven fields, SAME rungs,
+# SAME model and temperature, n=8 -- ONLY the order changed:
+#
+#     top first      (torso is field 3)    torso blousing 7/8   RIGHT
+#     bottom first   (torso is field 5)    torso clean    8/8   WRONG   <- what shipped
+#     outerwear first(torso is field 8)    torso clean    8/8   WRONG
+#
+# And within the top block alone: torso FIRST is wrong 8/8, torso THIRD is right 8/8, torso LAST is
+# wrong 8/8. So it is not "earlier is better". WHAT BOTH WINNING CONFIGURATIONS SHARE IS THE
+# ADJACENCY shoulder -> chest -> torso, and all four losing ones break it. The reading that fits
+# every cell: the model needs to have just answered about the shoulder and the chest before it can
+# judge how much fabric is gathered at the waist, because those are the reference points for
+# "excess". Asked cold it has nothing to compare against and answers clean.
+#
+# STATED AS A HYPOTHESIS, NOT A LAW: one photo, one defect, n=8 per cell, six configurations. It is
+# consistent with all six and it is not proven, and it has not been tested on another frame.
+FIT_READ_ROLES: dict[str, list[str]] = {
+    # `top` FIRST, and shoulder/chest/torso adjacent within it. Both are the measured order, not a
+    # preference -- reordering this dict is a behaviour change, not a tidy-up.
+    "top": ["shoulder", "chest", "torso", "sleeve", "length"],
+    "bottom": ["waist", "hem"],
+    "outerwear": ["shoulder", "chest", "sleeve", "length"],
+}
+
+
+def build_fit_read_prompt() -> str:
+    """The focused fit question. No occasion, no taste, no perception -- by design."""
+    blocks = []
+    for role, dims in FIT_READ_ROLES.items():
+        rows = "\n".join(f"  {d}:\n" + "\n".join(f'      "{n}" - {g}' for n, g in FIT_READ_DIMENSIONS[d]) for d in dims)
+        blocks.append(f"{role}:\n{rows}")
+    shape = json.dumps({r: {d: "<one rung>" for d in ds} for r, ds in FIT_READ_ROLES.items()})
+    return (
+        "For each garment listed below, report how it physically sits on the person in this photo.\n"
+        "Every answer must be EXACTLY one of the rungs given for that dimension, spelled that way.\n"
+        "If the garment is not present in the photo, use the UNSEEN rung for all of its dimensions.\n\n"
+        + "\n".join(blocks)
+        + f"\n\nReply with JSON in exactly this shape:\n{shape}"
+    )

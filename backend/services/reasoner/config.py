@@ -244,6 +244,169 @@ EURA_REMEDY_LADDER = os.getenv("EURA_REMEDY_LADDER", "1") == "1"
 # merely reaching the floor is drape, and a deliberate wide leg is not a defect.
 EURA_J05_MINOR_RUNG = os.getenv("EURA_J05_MINOR_RUNG", "0") == "1"
 
+# ---------------------------------------------------------------------------
+# K3 — NO FIX ABOUT A REGION SHE COULD NOT SEE, AND SHE ASKS INSTEAD. Default OFF.
+#
+# THE SUPPRESSION HALF ALREADY SHIPS. EURA_VISIBILITY_CONTRACT (above, default ON) drops any break
+# about an occluded region and clears a bridge about one, in code at the join, with six live
+# readers. `occluded` is real and it is frame-bound rather than noisy: non-empty on 162 of the 607
+# archived artifacts carrying a framing block, footwear x161, across nine distinct frames, four of
+# them at 100%.
+#
+# BUT THE CONTRACT HAS A HOLE, AND IT IS THE HALF THE FOUNDERS ACTUALLY COMPLAINED ABOUT.
+# drop_unseen_breaks guards verdict.breaks and sanitise_unseen_situation guards the situation.
+# NOTHING GUARDED fit_block.fixes -- and the FIX is the thing that gets voiced. Reproduced live:
+# the advisor block emitted "NOT IN THIS FRAME: footwear. You did not see this. Do not judge it."
+# and, six lines later, "fixes, RANKED (voice ONE): 1. Switch to dress shoes." That is the founders'
+# complaint verbatim, and no prompt can fix it, because the prompt is being handed the fix.
+#
+# So this flag does two things. drop_unseen_fixes closes the hole at the join, same posture and
+# same logging as the break guard. And the advisor gains the ask the founders described --
+# "I can't see your shoes, what are you wearing" -- which is also the only naturally motivated
+# camera invitation the product has.
+#
+# MEASURED FIRST, because the ask alone was NOT the gap: on a cell where nothing wanted to
+# prescribe footwear, she already volunteered "Didn't catch your shoes in that frame -- show me?"
+# on 3 of 3 flag-off reps. The ask was already happening. The unguarded fix was not.
+#
+# NARROW ON PURPOSE, because asking about a garment nobody was going to mention is noise. It fires
+# only for a role a fix would actually depend on -- footwear and bottom, never headwear -- and only
+# when an occasion is stated, because a role is only load-bearing when there is a room to be right
+# for. That narrowing is set here in advance rather than after a rate comes back too high.
+#
+# THE THING TO WATCH is Phase I's invention counters. An asked-about garment must not score as an
+# invented one, and arm A must not start firing on the question. The ask is phrased as a question
+# about something unseen, never as a reference to something owned.
+EURA_K3_UNSEEN_FIX_GUARD = os.getenv("EURA_K3_UNSEEN_FIX_GUARD", "0") == "1"
+
+#: Roles a fix plausibly depends on. headwear is deliberately absent.
+K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
+
+# ---------------------------------------------------------------------------
+# K1 — A CLOSED LIST FOR THE ONE CLAIM THE ROUND IS ABOUT. Default OFF.
+#
+# THE GATE SAID THE READ IS NOT REPRODUCIBLE, AND THEN SAID WHY. Measured at n=10 on 6 photos x 2
+# resolution arms with EURA_J05_MINOR_RUNG on: the physical fit claims give 3 to 6 DISTINCT answers
+# in ten reps on every photo, 0 of 12 cells reproducible, mean modal agreement 0.49. Meanwhile every
+# CATEGORICAL field is fine -- mechanics 0.94, breaks 0.94, garment roles 0.93, occluded 0.99,
+# occasion floor 1.00. The model is not unreliable. It is unreliable at exactly the layer the
+# founder labels are written at.
+#
+# THREE CAUSES WERE ON THE LIST AND TWO ARE NOW DEAD, MEASURED RATHER THAN ARGUED:
+#   RESOLUTION. Production sends 1024-max where every probe sends raw, so this was the cheap lever
+#     and it was tested first. No direction: raw vs prod distinct counts were 4/4, 3/5, 6/4, 3/3,
+#     5/5, 6/6, with p50 13.3s against 13.2s. Not the cause.
+#   SAMPLING. Temperature is a hardcoded 0.2 with no seed anywhere in the repo. Forced to 0.0 the
+#     two labelled frames did not improve (4->5 and 5->4); only the unlabelled control went to 1.
+#     Not the cause.
+#   THE RUBRIC. Asked the SAME MODEL, the SAME PHOTO and the SAME temperature, but as a closed
+#     question with a stated criterion -- CLEAR / TOUCHES / BREAK / STACK / UNSEEN, each with its
+#     physical definition -- agreement went from 0.49 to 0.90 across five frames, three of them
+#     perfectly reproducible at 10 of 10. The open prose form of the same question gave up to five
+#     distinct answers in six reps ON THE SAME IMAGE.
+#
+# SO IT IS NOT A CEILING AND IT IS NOT A MIGRATION -- THE MODEL CAN RESOLVE THE HEM. But putting the
+# closed list into the shipping contract DOES NOT TRANSFER, and that is the finding rather than a
+# disappointment. Measured paired at n=10 on the same six frames, scoring the hem rung only:
+#
+#     flag off   modal agreement 0.80, 2 of 6 frames reproducible
+#     flag on    modal agreement 0.75, 2 of 6 frames reproducible
+#
+# Against 0.90 and 3 of 5 for the SAME closed list asked as a standalone question. The list is not
+# what is missing. What differs between the two is that the standalone call asks ONE question and
+# the shipping OBSERVATION call asks about thirty at once, and the physical-claim answer degrades
+# under that load while every categorical field stays fine.
+#
+# THAT POINTS AT A FOCUSED SECOND CALL, not a prompt round and not a model swap -- which is the
+# remedy the action plan attached to its third cause, arriving by a different route than expected.
+# Costing it (one extra vision call on the photo path, against a stage already at p50 13s) is the
+# next piece of work and it is not done here.
+#
+# THE FLAG STAYS OFF, and on this evidence it should. It buys no reproducibility, it lengthens an
+# already-large emit contract, and one frame got materially WORSE under it (paris_fit_23, a stable
+# 10 of 10 flag-off, split 5/4/1 flag-on). It stays in the tree because the paired arms are the
+# evidence for the focused-call design and deleting the flag would delete the ability to re-run them.
+#
+# ONE THING IT DID CHANGE, recorded because it is a real behaviour difference and may be wanted on
+# its own terms: under the list the model far more often answers "hem unseen" rather than guessing
+# (military_surplus 10 of 10, does_this_combination 8 of 10, brown_in_town 9 of 10, against mostly
+# no claim at all or a confident "clear" flag-off). Whether that conservatism is CORRECT is not
+# established here and needs the founder labels to say.
+EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
+
+# ---------------------------------------------------------------------------
+# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. DEFAULT ON, Marcus's call.
+#
+# THE TOPOLOGY, because board #183 assumed one that is not what the code does. THE READ already runs
+# with perception=None -- run_ab gathers run_verdict and thread B side by side, so THE READ has
+# never seen OBSERVATION's output on the shipping path; it works from the image alone. So this call
+# cannot feed THE READ without SERIALISING the two, which would put its latency on the critical
+# path. It is wired as a third arm of the same gather instead, and its output reaches THE TASTE and
+# the advisor block. Critical-path cost is whatever it adds beyond max(READ, thread B), and at a
+# p50 of 2.1s against thread B's 6-7s that is zero.
+#
+# ADDITIVE AND FAILURE-TOLERANT, which is what makes default-ON safe ahead of a wave. run_fit_read
+# never raises: an unparseable response logs and degrades to no fit data, leaving the read exactly
+# what it was before this phase existed. NOTHING CONSUMES ITS OUTPUT YET, so the only thing turning
+# it on can change today is latency and cost.
+#
+# WHAT DEFAULT-ON COSTS, STATED SO IT IS NOT DISCOVERED LATER. About +1.28s at p50 on run_ab
+# (12.52s -> 13.80s, n=9) and nothing at the tail (max 18.74s -> 18.53s). $4.62 per thousand photo
+# turns. No wave has run behind it; the evidence is offline, n=10 on six photos.
+# Disable with EURA_K1_FOCUSED_FIT=0.
+EURA_K1_FOCUSED_FIT = os.getenv("EURA_K1_FOCUSED_FIT", "1") == "1"
+FIT_READ_PROMPT_VERSION = "fitread-1"
+
+# ---------------------------------------------------------------------------
+# K1 — THE FOCUSED FIT DATA REACHES THE READ. Default OFF, independent of EURA_K1_FOCUSED_FIT.
+#
+# WHY, AND IT IS THE ROUND'S REMAINING PROBLEM. K13 measured THE READ naming exactly the right
+# garment and refusing to call it broken: dark_green_wedding_34 named the shoes or the hem on 8 of 8
+# reps and flagged them as a problem on 0 of 8; brown_in_town_21 named the sleeve or tie 6 of 8 and
+# flagged 0 of 8. That is J0.5's working-on-589-of-589, still present after the minor rung. A STATUS
+# can always be answered `working`. A RUNG cannot: "hem stacks" is a fact, and a stage handed it has
+# to either use it or contradict it.
+#
+# IT DOES REQUIRE SERIALISATION AND BOARD #187 EXPECTED IT NOT TO. Its reasoning was that both calls
+# are arms of the same gather and both finish before THE READ's output is consumed downstream. But
+# THE READ IS ITSELF IN THAT GATHER: its prompt is built at the moment the gather starts, when the
+# sibling arm has produced nothing. A stage cannot read a value that does not exist yet, so giving
+# THE READ the fit data means the fit call must COMPLETE FIRST. That is serialisation by definition.
+#
+# THE COST IS SMALL ANYWAY, AND THE IMPLEMENTATION IS WHY. The fit call is still started
+# concurrently; only THE READ waits for it, and thread B does not. So the critical path is
+# max(fit + read, thread B) rather than max(read, thread B), and thread B is the pole -- 6 to 7s
+# against a fit call at p50 2.1s. The serialisation is between two arms, not against the pipeline.
+EURA_K1_FIT_IN_READ = os.getenv("EURA_K1_FIT_IN_READ", "0") == "1"
+
+# ---------------------------------------------------------------------------
+# K2 — THE DO-NOT-OVER-CALL WEIGHTING, AS A SWEEP. Default "baseline" = exactly what ships today.
+#
+# THE MEASURED BOTTLENECK. THE READ's status criterion carries 5 `minor` descriptors and 3 `broken`
+# ones against TEN separate sentences saying do not call this a defect. With the field-order fix and
+# the widened vocabulary in place, OBSERVATION now names the founder's defect 6 of 8 and THE READ
+# still declines to grade it on 5 of 6. That weighting is the remaining gap.
+#
+# IT IS NOT LOOSENED, IT IS SWEPT. The guard exists because #644 made the boundary unreachable from
+# the other side and #654 closed a real over-calling risk that Marcus ruled on personally. Swinging
+# from never-calls-anything to calls-everything trades one failure for its mirror. So three points
+# are measured on the same labels and the tradeoff is reported, and the ruling stays Marcus's.
+#
+#   baseline    what ships. Ten do-not sentences.
+#   moderate    the REPETITION goes, the STRUCTURE stays. "Wide is not broken. Long is not broken.
+#               Oversized is not broken. Cropped is not broken. A dropped shoulder is not broken."
+#               becomes one sentence naming the same five. Marcus's drape ruling is kept verbatim
+#               because it is a ruling, not a hedge.
+#   aggressive  minimal hedging, and the bar itself moves: `minor` becomes anything you would name
+#               out loud rather than anything on a closed list.
+#
+# THE NUMBER THAT DECIDES IT IS NOT THE BREAK RATE. It is the break rate on FIX-modality labels
+# against the FALSE-ALARM rate on ELEVATION-modality labels, where the founders say nothing is
+# wrong. A weighting that raises both equally has bought nothing.
+EURA_K2_WEIGHTING = os.getenv("EURA_K2_WEIGHTING", "baseline")
+if EURA_K2_WEIGHTING not in ("baseline", "moderate", "aggressive"):
+    raise ValueError(f"EURA_K2_WEIGHTING must be baseline|moderate|aggressive, got {EURA_K2_WEIGHTING!r}")
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
@@ -251,6 +414,8 @@ VERDICT_PROMPT_VERSION = (
     + ("+vis" if EURA_VISIBILITY_CONTRACT else "")
     + ("+blind" if EURA_READ_OCCASION_BLIND else "")
     + ("+minor" if EURA_J05_MINOR_RUNG else "")
+    + ("+fitdata" if EURA_K1_FIT_IN_READ else "")
+    + ("" if EURA_K2_WEIGHTING == "baseline" else f"+w:{EURA_K2_WEIGHTING}")
 )  # +P1 visibility, +P4 occasion-blind
 FIT_PROMPT_VERSION = (
     "fit-6"
@@ -264,7 +429,9 @@ SITUATION_PROMPT_VERSION = "situation-4"  # +rule 4b: add-vs-replace, activewear
 # a pre-merge row from a post-merge one — no cache key changes, nothing invalidated, and a run from
 # last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
 # clears it and there is no stale-topology risk there either.
-OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "")  # +P1 room rule 12
+OBSERVATION_ROOM_PROMPT_VERSION = (
+    "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "") + ("+rubric" if EURA_K1_FIT_RUBRIC else "")
+)  # +P1 room rule 12
 # STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
 # is about judgement rather than speed — it never sits on the critical path.
 FLOOR_PROMPT_VERSION = "floor-1"
