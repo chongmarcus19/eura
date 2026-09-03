@@ -29,6 +29,7 @@ from .config import (
     AESTHETIC_VOCAB,
     EURA_ELEVATION_ALWAYS,
     EURA_J05_MINOR_RUNG,
+    EURA_K1_FIT_RUBRIC,
     EURA_READ_OCCASION_BLIND,
     EURA_RECOGNITION_ALWAYS,
     EURA_REMEDY_LADDER,
@@ -297,6 +298,30 @@ _OBSERVATION_FIELDS = (
         "        //   Report what you SEE, never whether it is right -- grading is a later stage's\n"
         "        //   job and rule 1 still holds. [] when the garment is too occluded to tell.\n"
         if EURA_J05_MINOR_RUNG
+        else ""
+    )
+    # K1 — THE HEM ANSWER COMES FROM A CLOSED LIST. Everything above asks for a physical claim in
+    # free prose, and free prose is where the round's whole instability lives: 3 to 6 distinct
+    # answers in ten reps of one unchanging file, 0 of 12 cells reproducible, agreement 0.49. Asked
+    # as a closed question with these exact five rungs, the same model on the same photo at the same
+    # temperature agrees 0.90, perfectly on three frames of five. Two spellings of one answer stop
+    # counting as two answers, which is the whole difference.
+    #
+    # ONLY THE HEM, on purpose. It is the claim three of the four original founder labels turn on
+    # and the one the gate measured, so it is the one with evidence behind its rungs. Widening this
+    # to waist, sleeve and shoulder without measuring each would be inventing four more closed lists
+    # on the strength of one.
+    + (
+        "        //   THE HEM ANSWER IS NOT FREE TEXT. When a trouser or skirt hem is visible,\n"
+        "        //   fit_descriptors MUST contain exactly one of these five, spelled this way:\n"
+        '        //     "hem clear"    - stops above the shoe, no contact, a visible gap\n'
+        '        //     "hem touches"  - just reaches the top of the shoe, no fold\n'
+        '        //     "hem breaks"   - rests on the shoe and forms ONE horizontal fold\n'
+        '        //     "hem stacks"   - rests on the shoe and forms TWO OR MORE folds\n'
+        '        //     "hem unseen"   - the hem is not visible in this frame\n'
+        "        //   Add any other physical observations alongside it in your own words. The hem\n"
+        "        //   rung itself is one of those five and nothing else.\n"
+        if EURA_K1_FIT_RUBRIC
         else ""
     )
     + '  "palette": [str],\n'

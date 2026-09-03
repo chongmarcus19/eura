@@ -193,7 +193,15 @@ async def run(frames, reps, arms, occasion, weather) -> dict:
                         obs_s = read_s = None
                         note = f"STAGE FAILED: {type(e).__name__}: {str(e)[:90]}"
                     projs.append(proj)
-                    reps_out.append({"rep": i + 1, "obs_seconds": obs_s, "read_seconds": read_s, "projection": proj})
+                    reps_out.append(
+                        {
+                            "rep": i + 1,
+                            "obs_seconds": obs_s,
+                            "read_seconds": read_s,
+                            "projection": proj,
+                            "raw_fit_descriptors": raw_fit,
+                        }
+                    )
                     st = "  --   " if obs_s is None else f"obs {obs_s:5.1f}s read {read_s:5.1f}s"
                     print(f"    {stem[:38]:38} {arm:4} rep {i + 1:2}/{reps}  {st}  {note}", flush=True)
                 if len(pvs) > 1:

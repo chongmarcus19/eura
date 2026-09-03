@@ -282,6 +282,58 @@ EURA_K3_UNSEEN_FIX_GUARD = os.getenv("EURA_K3_UNSEEN_FIX_GUARD", "0") == "1"
 #: Roles a fix plausibly depends on. headwear is deliberately absent.
 K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
 
+# ---------------------------------------------------------------------------
+# K1 — A CLOSED LIST FOR THE ONE CLAIM THE ROUND IS ABOUT. Default OFF.
+#
+# THE GATE SAID THE READ IS NOT REPRODUCIBLE, AND THEN SAID WHY. Measured at n=10 on 6 photos x 2
+# resolution arms with EURA_J05_MINOR_RUNG on: the physical fit claims give 3 to 6 DISTINCT answers
+# in ten reps on every photo, 0 of 12 cells reproducible, mean modal agreement 0.49. Meanwhile every
+# CATEGORICAL field is fine -- mechanics 0.94, breaks 0.94, garment roles 0.93, occluded 0.99,
+# occasion floor 1.00. The model is not unreliable. It is unreliable at exactly the layer the
+# founder labels are written at.
+#
+# THREE CAUSES WERE ON THE LIST AND TWO ARE NOW DEAD, MEASURED RATHER THAN ARGUED:
+#   RESOLUTION. Production sends 1024-max where every probe sends raw, so this was the cheap lever
+#     and it was tested first. No direction: raw vs prod distinct counts were 4/4, 3/5, 6/4, 3/3,
+#     5/5, 6/6, with p50 13.3s against 13.2s. Not the cause.
+#   SAMPLING. Temperature is a hardcoded 0.2 with no seed anywhere in the repo. Forced to 0.0 the
+#     two labelled frames did not improve (4->5 and 5->4); only the unlabelled control went to 1.
+#     Not the cause.
+#   THE RUBRIC. Asked the SAME MODEL, the SAME PHOTO and the SAME temperature, but as a closed
+#     question with a stated criterion -- CLEAR / TOUCHES / BREAK / STACK / UNSEEN, each with its
+#     physical definition -- agreement went from 0.49 to 0.90 across five frames, three of them
+#     perfectly reproducible at 10 of 10. The open prose form of the same question gave up to five
+#     distinct answers in six reps ON THE SAME IMAGE.
+#
+# SO IT IS NOT A CEILING AND IT IS NOT A MIGRATION -- THE MODEL CAN RESOLVE THE HEM. But putting the
+# closed list into the shipping contract DOES NOT TRANSFER, and that is the finding rather than a
+# disappointment. Measured paired at n=10 on the same six frames, scoring the hem rung only:
+#
+#     flag off   modal agreement 0.80, 2 of 6 frames reproducible
+#     flag on    modal agreement 0.75, 2 of 6 frames reproducible
+#
+# Against 0.90 and 3 of 5 for the SAME closed list asked as a standalone question. The list is not
+# what is missing. What differs between the two is that the standalone call asks ONE question and
+# the shipping OBSERVATION call asks about thirty at once, and the physical-claim answer degrades
+# under that load while every categorical field stays fine.
+#
+# THAT POINTS AT A FOCUSED SECOND CALL, not a prompt round and not a model swap -- which is the
+# remedy the action plan attached to its third cause, arriving by a different route than expected.
+# Costing it (one extra vision call on the photo path, against a stage already at p50 13s) is the
+# next piece of work and it is not done here.
+#
+# THE FLAG STAYS OFF, and on this evidence it should. It buys no reproducibility, it lengthens an
+# already-large emit contract, and one frame got materially WORSE under it (paris_fit_23, a stable
+# 10 of 10 flag-off, split 5/4/1 flag-on). It stays in the tree because the paired arms are the
+# evidence for the focused-call design and deleting the flag would delete the ability to re-run them.
+#
+# ONE THING IT DID CHANGE, recorded because it is a real behaviour difference and may be wanted on
+# its own terms: under the list the model far more often answers "hem unseen" rather than guessing
+# (military_surplus 10 of 10, does_this_combination 8 of 10, brown_in_town 9 of 10, against mostly
+# no claim at all or a confident "clear" flag-off). Whether that conservatism is CORRECT is not
+# established here and needs the founder labels to say.
+EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
@@ -302,7 +354,9 @@ SITUATION_PROMPT_VERSION = "situation-4"  # +rule 4b: add-vs-replace, activewear
 # a pre-merge row from a post-merge one — no cache key changes, nothing invalidated, and a run from
 # last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
 # clears it and there is no stale-topology risk there either.
-OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "")  # +P1 room rule 12
+OBSERVATION_ROOM_PROMPT_VERSION = (
+    "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "") + ("+rubric" if EURA_K1_FIT_RUBRIC else "")
+)  # +P1 room rule 12
 # STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
 # is about judgement rather than speed — it never sits on the critical path.
 FLOOR_PROMPT_VERSION = "floor-1"
