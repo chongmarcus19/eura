@@ -340,6 +340,13 @@ LEAK_GATE_STATS: dict[str, int] = {
     "unanswered_buy_verdict": 0,
     "unanswered_buy_verdict_survived": 0,
     "unanswered_buy_verdict_regenerated_clean": 0,
+    # C1's SECOND SCOPE — the combination she OFFERED, not the one she settled on. Counted
+    # apart from the retrieval-side allocation because they fail differently: that one hands
+    # the next search too high a ceiling, this one leaves an over-budget pair standing in
+    # speech and then tells him it fits.
+    "basket_overspend": 0,
+    "basket_overspend_survived": 0,
+    "basket_overspend_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -444,6 +451,9 @@ except Exception:  # noqa: BLE001 — same contract as above
 # two-session falsifier (`probes/g1_source4_falsifier.py`) is the proof, and it is why this arm
 # does not ship without `set_turn_memory` populated.
 try:
+    from controller.basket_budget import asserts_it_fits as _asserts_it_fits
+    from controller.basket_budget import overspending_combinations as _overspending
+    from controller.basket_budget import stated_total as _stated_total
     from controller.buy_verdict import verdict_without_an_answer as _verdict_unanswered
     from controller.contradiction import contradictions as _contradictions
     from controller.invention import invented_attributes as _invented_attributes
@@ -462,6 +472,9 @@ except Exception:  # noqa: BLE001 — same contract as above
     _normalize_terms = None  # type: ignore[assignment]
     _contradictions = None  # type: ignore[assignment]
     _verdict_unanswered = None  # type: ignore[assignment]
+    _overspending = None  # type: ignore[assignment]
+    _stated_total = None  # type: ignore[assignment]
+    _asserts_it_fits = None  # type: ignore[assignment]
     _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
 
@@ -486,9 +499,37 @@ def _o2_enabled() -> bool:
 #: C2's flag. Its own, per #162: independent of G2's and O2's.
 _C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
 
+#: C1's flag, shared with the retrieval-side allocation in `chat_handlers`. One flag, because
+#: they are one item: a basket total that is only enforced in one of the two places it is spent
+#: is the scope error #172 found, and shipping half of it behind its own switch would let that
+#: happen again by configuration.
+_C1_FLAG = "EURA_C1_BASKET_BUDGET"
+
 
 def _c2_enabled() -> bool:
     return os.getenv(_C2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _c1_enabled() -> bool:
+    return os.getenv(_C1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _basket_constraint(hits: list) -> str:
+    """Hand back the two prices and the total. The arithmetic is the concrete thing.
+
+    Says nothing about which one to drop -- that is a taste call and it is hers. What she may
+    not do is put both up and then tell him they fit.
+    """
+    hit = hits[0] if hits else {}
+    prices = hit.get("prices") or []
+    slots = hit.get("slots") or []
+    pair = " + ".join(f"${p:g} ({s})" for p, s in zip(prices, slots))
+    return (
+        f"\n\nCRITICAL: The arithmetic does not work. You have offered {pair}, which is "
+        f"${hit.get('sum', 0):g} against his stated ${hit.get('total', 0):g}. "
+        f"Say so plainly: name which combination actually fits, or tell him the pair he is "
+        f"looking at is over. Do not tell him there is budget left when there is not."
+    )
 
 
 def _buy_verdict_constraint(question: str) -> str:
@@ -1461,6 +1502,31 @@ class PersonaClient:
         return _invented_garments(content, evidence_terms=union, garment_nouns=_GATE_GARMENT_NOUNS)
 
     @staticmethod
+    def _basket_overspend_impl(content: str) -> list:
+        """C1's second scope — a combination she has OFFERED that does not fit, asserted as fitting.
+
+        CROSS-TURN BY NATURE, which is why it reads `her_recent`. Both of the wave's instances
+        put the layer price two turns before the boot price, so nothing inside one utterance can
+        see the pair.
+
+        THE FITS-ASSERTION IS REQUIRED and it is not a softener. Showing two options he cannot
+        both afford is a menu, and he still chooses; "either one leaves you enough budget for the
+        layer" is her doing the arithmetic for him and getting it wrong. Only the second is a
+        defect, and gating the first would stop her showing him anything dear.
+        """
+        if _overspending is None or _stated_total is None or _asserts_it_fits is None:
+            return []
+        if not _c1_enabled() or not _asserts_it_fits(content):
+            return []
+        obs = _turn_observation()
+        his = [str(x or "") for x in (obs.get("history_said") or [])] + [str(obs.get("said") or "")]
+        total = _stated_total(his)
+        if total is None:
+            return []
+        hers = [str(x or "") for x in (obs.get("her_recent") or [])] + [content]
+        return _overspending(hers, total=total, his_lines=his)
+
+    @staticmethod
     def _attribute_hits_impl(content: str) -> list:
         """G2 arm C — attributes of HIM she asserted that no source contains.
 
@@ -1637,6 +1703,7 @@ class PersonaClient:
             #: "" when the arm did not fire; otherwise the TRIGGER that fired it.
             invention_arm = ""
             buy_verdict_arm = False
+            basket_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1793,6 +1860,21 @@ class PersonaClient:
                     self.task,
                     _trigger,
                     [str(r.get("garment") or r.get("attribute") or r if isinstance(r, dict) else r) for r in _rows][:3],
+                    content[:160],
+                )
+            elif _basket := self._basket_overspend_impl(content):
+                # C1's SPOKEN half. Ordered directly above C2 because they are the same kind of
+                # wrong -- a commerce verdict delivered on arithmetic she did not do -- and
+                # below the truth arms for the same reason C2 is: this turn is not false about
+                # the world, it is false about a sum.
+                LEAK_GATE_STATS["basket_overspend"] += 1
+                basket_arm = True
+                constraint = _basket_constraint(_basket)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — offered %s against %s | %r",
+                    self.task,
+                    _basket[0].get("sum"),
+                    _basket[0].get("total"),
                     content[:160],
                 )
             elif _c2_question := self._buy_verdict_gap_impl(content):
@@ -1978,6 +2060,15 @@ class PersonaClient:
                     LEAK_GATE_STATS[f"g2_{invention_arm}_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] %s regenerated clean", invention_arm)
                 self._note_cross_arm_untruth(fresh, invention_arm)
+                return fresh
+            if basket_arm:
+                if self._basket_overspend_impl(fresh):
+                    LEAK_GATE_STATS["basket_overspend_survived"] += 1
+                    logger.error("[LEAK_GATE] BASKET OVERSPEND SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["basket_overspend_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] basket overspend regenerated")
+                self._note_cross_arm_untruth(fresh, "basket_overspend")
                 return fresh
             if buy_verdict_arm:
                 if self._buy_verdict_gap_impl(fresh):

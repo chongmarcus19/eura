@@ -2554,6 +2554,10 @@ class CoachScorecard:
     #: Distinct from `spoken_false_ownership` (condition 5), which asks whether a named
     #: garment is IN the closet. This asks whether it exists at all -- family 32.
     invention: Any = None
+    #: C1's SECOND SCOPE. `all_in_budget` grades what RETRIEVAL returned and the wave report
+    #: read the FINAL basket by hand; neither sees a pair she offered across two turns and then
+    #: told him fits. Board #172: "scope the check to every offered combination".
+    basket_overspend: Any = None
     #: G3 — reasons she asserted that trace to no entry, no brand record and no read. The
     #: second half of G1's spine, aimed at the explanation rather than the object. Denominator
     #: is CAUSAL CLAIMS, not turns: she is not wrong to give reasons and a rate over all turns
@@ -3177,6 +3181,7 @@ class CoachScorecard:
             "directness": self.directness.to_dict() if self.directness else None,
             "grounding": self.grounding.to_dict() if self.grounding else None,
             "invention": self.invention,
+            "basket_overspend": self.basket_overspend,
             "mechanism": self.mechanism,
             "intent_adherence": self.intent_adherence.to_dict()
             if self.intent_adherence
@@ -3581,6 +3586,17 @@ class CoachScorecard:
             for _row in (_iv.get("detail_c") or [])[:3]:
                 lines.append(
                     f"                     INVENTED ATTRIBUTE {_row['attribute']} ({_row['why']}): {_row['clause']}"
+                )
+        _bo = self.basket_overspend or {}
+        if _bo.get("stated_total"):
+            lines.append(
+                f"  basket             {_bo.get('combinations_over', 0)} offered combinations over "
+                f"${_bo['stated_total']:g}"
+            )
+            for _row in (_bo.get("detail") or [])[:2]:
+                lines.append(
+                    f"                     OVER ${_row['sum']:g}: "
+                    + " + ".join(f"${_p:g} ({_s})" for _p, _s in zip(_row["prices"], _row["slots"]))
                 )
         # F1 / D3 / F12 — PRINTED, not just serialised. These reached scorecard.json from the
         # day they shipped and never reached the console, so CD read a wave batch and saw no
@@ -4523,6 +4539,24 @@ def score_coach_run(
         }
     except Exception as _e:  # noqa: BLE001
         card.notes.append(f"invention unmeasured: {type(_e).__name__}: {_e}")
+
+    # C1, SECOND SCOPE — every combination she OFFERED, not the one she settled on. INJECTED
+    # from `controller.basket_budget` for the reason `invention` is: production re-rolls on this
+    # predicate and a second copy here is the drift the AST test exists to stop.
+    try:
+        from controller.basket_budget import overspending_combinations, stated_total
+
+        _his = [str(getattr(_t, "said", "") or "") for _t in (getattr(run, "turns", []) or [])]
+        _hers = [str(getattr(_t, "eura", "") or "") for _t in (getattr(run, "turns", []) or [])]
+        _total = stated_total(_his)
+        _over = overspending_combinations(_hers, total=_total, his_lines=_his) if _total else []
+        card.basket_overspend = {
+            "stated_total": _total,
+            "combinations_over": len(_over),
+            "detail": _over,
+        }
+    except Exception as _e:  # noqa: BLE001
+        card.notes.append(f"basket_overspend unmeasured: {type(_e).__name__}: {_e}")
 
     # G3 — INJECTED, like `invention`, and registered for the same reason.
     try:

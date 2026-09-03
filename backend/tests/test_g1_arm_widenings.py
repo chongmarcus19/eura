@@ -50,8 +50,21 @@ NOUNS = frozenset(GARMENT_NOUNS) | frozenset(BARE_MATERIAL_HEADS)
 
 #: rugged_casual's real wardrobe, flattened the way `normalize_terms` flattens it.
 RUGGED = {
-    "burgundy", "pants", "pant", "black", "tee", "tees", "white", "sneaker", "sneakers",
-    "grey", "hoodie", "hoodies", "denim", "jacket", "jackets",
+    "burgundy",
+    "pants",
+    "pant",
+    "black",
+    "tee",
+    "tees",
+    "white",
+    "sneaker",
+    "sneakers",
+    "grey",
+    "hoodie",
+    "hoodies",
+    "denim",
+    "jacket",
+    "jackets",
 }
 
 #: And his stated palette, `gravitates_toward` in the persona file.
@@ -244,12 +257,7 @@ class TestArmCAttributes:
         assert attrs(rows) == ["coloring"]
 
     def test_asking_is_not_asserting(self):
-        assert (
-            invented_attributes(
-                "What's your coloring like?", evidence_terms=RUGGED, garment_nouns=NOUNS
-            )
-            == []
-        )
+        assert invented_attributes("What's your coloring like?", evidence_terms=RUGGED, garment_nouns=NOUNS) == []
 
     def test_tan_is_a_colour_and_not_a_complexion(self):
         """A word in both vocabularies belongs to the one where it cannot be wrong. The archive
@@ -294,9 +302,7 @@ class TestArmCIsReachableInTheGate:
 
     def test_the_gate_returns_the_attribute_trigger(self, g2_on):
         self._observe()
-        trigger = pc.PersonaClient._garment_truth_hits_impl(
-            "That's actually a strong lane for your coloring."
-        )
+        trigger = pc.PersonaClient._garment_truth_hits_impl("That's actually a strong lane for your coloring.")
         assert trigger and trigger[0] == "attribute"
         assert attrs(trigger[1]) == ["coloring"]
 
@@ -309,9 +315,7 @@ class TestArmCIsReachableInTheGate:
         """Invention is the stronger claim and is checked first; a turn that commits both must
         report the garment, whose constraint also quotes the real wardrobe back."""
         self._observe()
-        trigger = pc.PersonaClient._garment_truth_hits_impl(
-            "Your boots with that, and it suits your coloring."
-        )
+        trigger = pc.PersonaClient._garment_truth_hits_impl("Your boots with that, and it suits your coloring.")
         assert trigger[0] == "invention"
 
     def test_an_empty_union_is_inert(self, g2_on):

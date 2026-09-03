@@ -95,6 +95,15 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], str]] = {
         "turn. Null has never meant not-applicable here; a run with no causal claim reports a "
         "zero denominator, which is a measurement.",
     ),
+    "basket_overspend": (
+        (PHOTO, TEXT),
+        "C1's SECOND SCOPE. Injected from controller.basket_budget behind the same except-swallow "
+        "as `invention`, and null here has never meant not-applicable: the dict is written on "
+        "every run, with `stated_total: None` when he named no ceiling. That is a MEASUREMENT -- "
+        "no budget was stated -- and it is different in kind from the field being absent, which "
+        "only ever means the import broke. The wave report's C1 pass was a hand-read of the final "
+        "basket on three runs; this is the instrument that would have said 1 of 3.",
+    ),
     "invention": (
         (PHOTO, TEXT),
         "G1. Injected from controller.invention behind an except-swallow, which is the exact "
@@ -674,6 +683,10 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             "invention",
             # G3 renders its own block and prints the offending claim, for invention's reason.
             "mechanism",
+            # C1's second scope renders its own block and prints the offending combination
+            # with both prices, for the same reason invention prints the clause: "1 combination
+            # over $400" is not readable without knowing WHICH two things she put up.
+            "basket_overspend",
             # W0.3 — `addressing` renders its own block in `CoachScorecard.render`, including
             # the leaking sentences themselves. A count alone would not be readable: the whole
             # finding is WHAT was said and to whom, and a reader who cannot see the sentence
