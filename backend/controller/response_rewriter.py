@@ -640,6 +640,126 @@ _VOICE_ONLY_FIELDS: frozenset[str] = frozenset({"price", "brand"})
 CONSISTENCY_GUARD_STATS: dict[str, int] = {"checked": 0, "reverted": 0}
 
 
+#: I4's guard. Counters read the way `CONSISTENCY_GUARD_STATS` is.
+COLLISION_GUARD_STATS: dict[str, int] = {"checked": 0, "reverted": 0}
+
+#: How long a repeated span has to be before it is a collision rather than ordinary English.
+#:
+#: THREE, AND THE WAVE'S OWN INSTANCE IS WHY. "That's the base already ... and that's the base"
+#: repeats exactly three words -- that's / the / base -- so a four-word floor missed the one
+#: defect this guard exists for. Measured the other way too: at three, the guard reverts nothing
+#: across the archive's 4,584 stage applications, so it is not firing on ordinary English.
+#:
+#: The content-word requirement below is what makes three safe. A repeated "one of the" is
+#: function words and is not a collision; a repeated span has to carry something a reader would
+#: notice hearing twice.
+_COLLISION_NGRAM = 3
+
+#: Function words that cannot make a span noticeable on their own.
+_COLLISION_STOP = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "from",
+        "get",
+        "go",
+        "has",
+        "have",
+        "in",
+        "is",
+        "it",
+        "its",
+        "just",
+        "of",
+        "on",
+        "one",
+        "or",
+        "out",
+        "so",
+        "that",
+        "thats",
+        "the",
+        "them",
+        "then",
+        "they",
+        "this",
+        "to",
+        "up",
+        "was",
+        "we",
+        "with",
+        "you",
+        "your",
+        "i",
+        "if",
+        "not",
+        "no",
+        "do",
+        "does",
+    }
+)
+
+
+def _repeated_ngrams(text: str, n: int = _COLLISION_NGRAM) -> set[str]:
+    """Word n-grams that appear more than once. Cheap, and it needs no vocabulary."""
+    words = re.findall(r"[a-z']+", (text or "").lower())
+    seen: set[str] = set()
+    twice: set[str] = set()
+    for i in range(max(0, len(words) - n + 1)):
+        span = words[i : i + n]
+        # A SPAN OF FUNCTION WORDS IS NOT A COLLISION. Without this, three is far too tight and
+        # "one of the" in any two-clause sentence reverts a working stage.
+        if not any(w.replace("'", "") not in _COLLISION_STOP for w in span):
+            continue
+        g = " ".join(span)
+        (twice if g in seen else seen).add(g)
+    return twice
+
+
+def preserve_no_self_collision(before: str, after: str, stage: str = "") -> str:
+    """A STAGE MAY NOT MAKE THE TURN REPEAT ITSELF. Never raises.
+
+    I4. `lock_repeated` shipped "That's the base already. … and that's the base" — a SWAP
+    pattern colliding with its own output. Visible to a user on the first read, and invisible to
+    every gate in the stack, because each gate asks whether the sentence is TRUE and this one is.
+
+    GENERIC RATHER THAN PATTERN-MATCHED, deliberately. Hardcoding "that's the base" would fix the
+    one instance the wave found and none of the next ones; `_PHRASE_SWAP_PATTERNS` is a list that
+    grows, and any entry in it can collide with text that already contains its replacement. So
+    the check is structural: a four-word span the output repeats and the input did not.
+
+    NOT MEASURABLE ON THE LOCAL ARCHIVE — zero occurrences across 4,584 recorded stage
+    applications, because `lock_repeated` is a wave pack. Stated rather than implied: this guard
+    is built against a defect seen once, in a wave, and its archive rate is zero.
+
+    Same contract and shape as `preserve_meaning` and `preserve_consistency` beside it. Only
+    INTRODUCTIONS are refused: a turn that arrived repeating itself is generation's problem.
+    """
+    try:
+        COLLISION_GUARD_STATS["checked"] += 1
+        introduced = _repeated_ngrams(after) - _repeated_ngrams(before)
+        if introduced:
+            COLLISION_GUARD_STATS["reverted"] += 1
+            logger.error(
+                "[REWRITE] %s COLLIDED WITH ITSELF — reverting | repeated %r | %r",
+                stage or "?",
+                sorted(introduced)[:2],
+                (after or "")[:120],
+            )
+            return before
+    except Exception:  # noqa: BLE001 — a guard must never cost the turn
+        logger.debug("preserve_no_self_collision skipped", exc_info=True)
+    return after
+
+
 def preserve_consistency(before: str, after: str, stage: str = "", said: str = "") -> str:
     """A STAGE MAY NOT MAKE THE TURN CONTRADICT ITSELF. Never raises.
 

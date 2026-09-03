@@ -15,6 +15,7 @@ half is a REVERT rather than a re-roll — the pre-chain text is known good.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -157,3 +158,71 @@ def test_contradictions_reports_which_shape_fired():
     """One trigger for the caller, three shapes underneath, and the label says which."""
     out = contradictions("Nothing. Everything you need is already there. Black shoes are the one gap.", "")
     assert out and out[0].startswith("completeness:")
+
+
+class TestI4TheSelfCollisionGuard:
+    """`lock_repeated` shipped "That's the base already. … and that's the base" — a SWAP pattern
+    colliding with its own output. Visible to a user on the first read and invisible to every
+    gate in the stack, because each gate asks whether the sentence is TRUE and this one is.
+    """
+
+    BEFORE = "That's the base already. Add a belt and you're set."
+    AFTER = "That's the base already. Add a belt and that's the base."
+
+    def test_the_wave_instance_is_reverted(self):
+        assert _rw.preserve_no_self_collision(self.BEFORE, self.AFTER, "swap") == self.BEFORE
+
+    def test_generic_rather_than_pattern_matched(self):
+        """Hardcoding "that's the base" would fix the one instance the wave found and none of
+        the next ones. `_PHRASE_SWAP_PATTERNS` is a list that grows, and any entry can collide
+        with text that already contains its replacement."""
+        before = "Swap the hoodie for the chore coat and you're done."
+        after = "Swap the hoodie for the chore coat and swap the hoodie."
+        assert _rw.preserve_no_self_collision(before, after, "swap") == before
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Dark trousers, a clean flannel, and your sharpest boots for the dinner tonight.",
+            "One of the things I would change is one of the shoes.",
+            "Navy blazer, grey trousers, brown loafers. That works for it.",
+        ],
+    )
+    def test_ordinary_english_is_untouched(self, text):
+        """A three-word floor is only safe because a span of pure function words does not
+        count. "One of the" twice in one sentence must not revert a working stage."""
+        assert _rw.preserve_no_self_collision(text, text, "s") == text
+
+    def test_it_reverts_nothing_across_the_archive(self):
+        """THE FALSE-POSITIVE RATE, measured rather than asserted: 0 of 4,584 recorded stage
+        applications. The guard is built against a defect seen once, in a wave, whose local
+        archive rate is zero — and this is what stops it costing anything meanwhile."""
+        runs = _REPO / "harness" / "runs"
+        if not runs.is_dir():
+            pytest.skip("no local archive")
+        examined = 0
+        fires = []
+        for d in runs.iterdir():
+            rj = d / "run.json"
+            if not rj.exists():
+                continue
+            try:
+                turns = json.load(open(rj)).get("turns") or []
+            except Exception:  # noqa: BLE001
+                continue
+            for t in turns:
+                for st in (t.get("rewrite") or {}).get("stages") or []:
+                    b, a = st.get("before"), st.get("after")
+                    if b is None or a is None:
+                        continue
+                    examined += 1
+                    if _rw.preserve_no_self_collision(b, a, st.get("stage") or "") != a:
+                        fires.append((st.get("stage"), a[:90]))
+        assert examined > 1000, f"only {examined} stage applications — the archive moved"
+        assert not fires, f"the collision guard would revert working stages: {fires[:3]}"
+
+    def test_every_chain_stage_is_guarded(self):
+        src = (_REPO / "backend" / "controller" / "mira_controller.py").read_text()
+        assert src.count("_rw.preserve_no_self_collision(") == src.count("_rw.note_stage("), (
+            "a rewrite stage runs without the collision guard"
+        )

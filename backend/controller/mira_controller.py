@@ -2294,6 +2294,7 @@ class MiraController(
                 final_response = _rw.protect_the_ask(_before, final_response, "trim_incomplete_tail")
                 final_response = _rw.preserve_meaning(_before, final_response, "trim_incomplete_tail", _mod)
                 final_response = _rw.preserve_consistency(_before, final_response, "trim_incomplete_tail", user_input)
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "trim_incomplete_tail")
                 _rw.note_stage("trim_incomplete_tail", _before, final_response)
 
                 _before = final_response
@@ -2306,6 +2307,9 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "rewrite_assertive_conversational", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(
+                    _before, final_response, "rewrite_assertive_conversational"
+                )
                 _rw.note_stage("rewrite_assertive_conversational", _before, final_response)
 
                 # 3b-ii. Pass 5A — deterministic phrase-tic scrub. Prompt-level bans
@@ -2317,6 +2321,7 @@ class MiraController(
                 final_response = _rw.protect_the_ask(_before, final_response, "scrub_phrase_tics")
                 final_response = _rw.preserve_meaning(_before, final_response, "scrub_phrase_tics", _mod)
                 final_response = _rw.preserve_consistency(_before, final_response, "scrub_phrase_tics", user_input)
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "scrub_phrase_tics")
                 _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
@@ -2329,6 +2334,7 @@ class MiraController(
                 final_response = _rw.protect_the_ask(_before, final_response, "reduce_em_dash_density")
                 final_response = _rw.preserve_meaning(_before, final_response, "reduce_em_dash_density", _mod)
                 final_response = _rw.preserve_consistency(_before, final_response, "reduce_em_dash_density", user_input)
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "reduce_em_dash_density")
                 _rw.note_stage("reduce_em_dash_density", _before, final_response)
 
                 # 3b-iii. Pass 5C.3 — defuse premature closure. Post-gen enforcement
@@ -2352,6 +2358,7 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "defuse_premature_closure", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "defuse_premature_closure")
                 _rw.note_stage("defuse_premature_closure", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
@@ -2369,6 +2376,7 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_repeat_farewell", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_farewell")
                 _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
@@ -2386,6 +2394,7 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_repeat_question", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_question")
                 _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
@@ -2400,6 +2409,7 @@ class MiraController(
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_extra_questions", user_input
                 )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_extra_questions")
                 _rw.note_stage("suppress_extra_questions", _before, final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
@@ -2424,6 +2434,7 @@ class MiraController(
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_restatement")
                 final_response = _rw.preserve_meaning(_before, final_response, "suppress_restatement", _mod)
                 final_response = _rw.preserve_consistency(_before, final_response, "suppress_restatement", user_input)
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_restatement")
                 _rw.note_stage("suppress_restatement", _before, final_response)
 
                 # RULING A (board #133) — SCOPING BUYS THE RIGHT TO ANSWER, NOT A SECOND
@@ -2464,6 +2475,9 @@ class MiraController(
                 )
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_redundant_scoped_question", user_input
+                )
+                final_response = _rw.preserve_no_self_collision(
+                    _before, final_response, "suppress_redundant_scoped_question"
                 )
                 _rw.note_stage("suppress_redundant_scoped_question", _before, final_response)
 
