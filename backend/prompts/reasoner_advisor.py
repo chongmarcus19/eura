@@ -460,7 +460,17 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
         mechanical.append(f"  - the read: {judgment}")
     carrying = _clean(verdict_block.get("whats_carrying_it"), _LINE_CAP)
     if carrying:
-        mechanical.append(f"  - what is carrying it: {carrying}")
+        # K11 — THE LABEL SAID THE THING THE PROMPT BANS. _PHRASE_SUPPRESSION_TAIL forbids saying a
+        # garment is "carrying" the outfit, and this line handed the coaching model those exact
+        # words on the same turn, attached to an agent-phrased sentence about a garment. Measured
+        # on the 2026-08-14 audit population, AFTER that ban shipped: 29 of 434 turns still made a
+        # garment the agent, and 28 of the 29 were this family -- "the sport coat is doing a lot
+        # for you", "the jacket's carrying this". A prompt cannot win against its own input.
+        #
+        # `compute_lead` in this same module already renders the identical field as "what is
+        # working" (see the NOTHING IS BROKEN arm), so this is not a new framing -- it is the two
+        # renderers agreeing. The FIELD keeps its name; only the words handed to the model change.
+        mechanical.append(f"  - what is working: {carrying}")
     # Cluster R commit B: the MECHANICAL why — the physical cause, not the conclusion. This is the
     # reason `reasoning_moments` used to tell her to compose out of the pieces in front of her; it is
     # now worked out upstream, so that block comes out on a reasoned turn.
@@ -788,7 +798,10 @@ CHOOSE_RULE = (
     "out of the read above — the colour question is answered by the colour line, the 'will I be warm "
     "enough' question by the layering line — and only then, if it still fits, the fix. A fix "
     "delivered at a question it does not answer is a miss even when the fix is right.\n"
-    "- Otherwise lead where the read leads: what is carrying it when nothing is broken, the "
+    # K11, THIRD SITE. Two other places handed the coaching model the words the phrase-suppression
+    # tail forbids -- the advisor's own label, and this line. Same one-word correction, so the read,
+    # the lead and this rule all say "what is working".
+    "- Otherwise lead where the read leads: what is working when nothing is broken, the "
     "top-ranked fix when something is.\n"
     "- Voice ONE fix. Default to the top-ranked one — take a lower-ranked one ONLY if his words "
     "point straight at it.\n"
