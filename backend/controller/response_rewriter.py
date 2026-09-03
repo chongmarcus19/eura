@@ -3823,6 +3823,98 @@ def _next_ack(prior_keys: set[str]) -> str:
     return _CLOSED_ACKS[0]
 
 
+#: J5 — WHOLE-RESPONSE SEND-OFF REPEATS. Flag `EURA_J5_CLOSURE_ROTATION`, default OFF.
+#:
+#: `repeated_lines` is the largest single gate-failure class two rounds running -- 9 of 46 in the
+#: Phase I W1 wave, 80 of 632 archive-wide -- and `detect_self_repetition` has always FOUND them.
+#: Nothing acted on the finding: `suppress_repeat_farewell` rotates only when `user_closed` is
+#: True and the line is 24 characters or fewer.
+#:
+#: MEASURED BEFORE BUILDING, over 632 archived runs. 112 turns carry a verbatim self-repeat. 63 of
+#: them repeat one sentence among several -- and dropping THOSE is wrong: the repeats are
+#: overwhelmingly ASKS ("What's the dress code on the invite?"), which O1's floor gate exists to
+#: make her ask, and outfit statements, which `answer_licensed` already exempts. Scoping the drop
+#: to closers instead yielded exactly ZERO turns.
+#:
+#: The other 49 are WHOLE-RESPONSE repeats -- the entire turn is a line she already said -- and
+#: that is where the send-offs live: "Take care of yourself Saturday." x10, "Have fun tonight." x6,
+#: "Have a good dinner." x2, "Have fun at brunch." x2. Deleting those is the Phase E failure that
+#: reduced a purchase turn to the single word "Good.", so the answer is ROTATION, which this file
+#: already does for acks.
+#:
+#: TWO THINGS BLOCKED IT AND BOTH ARE NARROW. `user_closed` was False on these turns -- repeating
+#: your own entire turn verbatim is a defect whether or not he has closed -- and "Take care of
+#: yourself Saturday." is 31 characters, over the 24 cap, and `_FAREWELL_RE` does not match it at
+#: all. It is also the worst instance in the corpus: ten of them, and the plan names it because a
+#: repeated send-off in a BEREAVEMENT session is worse than repetitive.
+#:
+#: THE POOL IS SEND-OFFS, NOT `_CLOSED_ACKS`, and that is a register decision. Rotating "Take care
+#: of yourself Saturday." to "Anytime." in a funeral session trades a repetition for a colder
+#: defect. Copy here is DRAFT and wants Marcus's voice sign-off before the flag ships on.
+_SENDOFF_EXTRA_RE = re.compile(r"\btake\s+care\b", re.I)
+
+_SENDOFF_ROTATION = (
+    "Take care of yourself.",
+    "Look after yourself.",
+    "Thinking of you.",
+    "I'm around if you need me.",
+)
+
+
+def _j5_enabled() -> bool:
+    return os.getenv("EURA_J5_CLOSURE_ROTATION", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_sendoff(text: str) -> bool:
+    """A send-off, including the shapes `_FAREWELL_RE` does not carry.
+
+    KEPT SEPARATE FROM `has_farewell` ON PURPOSE. `_FAREWELL_RE` is consumed by
+    `defuse_premature_closure` and by the gate, and widening it in place would change what counts
+    as a premature closure as a side effect of fixing a repetition. Phase I's lesson on
+    `she_asked_the_room` was that replacing a too-narrow list with a too-loose rule is not
+    progress; this adds one shape, measured, rather than loosening the shared one.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    return bool(has_farewell(text) or _SENDOFF_EXTRA_RE.search(text))
+
+
+def _next_sendoff(prior_keys: set[str], current: str) -> str:
+    """First send-off this conversation has not used. Same mechanism as `_next_ack`, and for the
+    same recorded reason: chosen by what has already been said, never by a counter."""
+    for cand in _SENDOFF_ROTATION:
+        if cand.casefold() not in prior_keys and cand.casefold() != (current or "").casefold():
+            return cand
+    return current
+
+
+def suppress_repeat_sendoff(response: str, prior_eura_turns=None) -> str:
+    """J5 — rotate a whole-response send-off this session has already said verbatim.
+
+    WHOLE-RESPONSE ONLY, and that is the safety property. If any sentence in the turn is new, the
+    turn is carrying content and this does not touch it; `protect_the_ask` and `preserve_meaning`
+    would revert such an edit anyway, and a stage that only ever fires where there is nothing to
+    lose cannot cost a turn its answer. Pure; never raises.
+    """
+    if not _j5_enabled() or not response or not isinstance(response, str):
+        return response
+    try:
+        stripped = response.strip()
+        if not stripped or not is_sendoff(stripped):
+            return response
+        prior = [str(t or "").strip() for t in (prior_eura_turns or [])]
+        prior_keys = {t.casefold() for t in prior if t}
+        if stripped.casefold() not in prior_keys:
+            return response
+        cand = _next_sendoff(prior_keys, stripped)
+        if cand.casefold() == stripped.casefold():
+            return response
+        logger.info("[SENDOFF_ROTATED] %r -> %r", stripped, cand)
+        return _guard("suppress_repeat_sendoff", response, cand, ["repeat_sendoff"])
+    except Exception:  # noqa: BLE001 -- a rewrite stage must never cost the turn
+        return response
+
+
 def has_farewell(text: str) -> bool:
     """True if `text` contains a send-off."""
     return bool(text and isinstance(text, str) and _FAREWELL_RE.search(text))

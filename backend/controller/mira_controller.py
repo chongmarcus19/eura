@@ -2419,6 +2419,22 @@ class MiraController(
                 final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_farewell")
                 _rw.note_stage("suppress_repeat_farewell", _before, final_response)
 
+                # J5 — the same send-off, verbatim, as the WHOLE of a later turn. The stage above
+                # cannot reach these: it needs `user_closed`, which was False on every one of
+                # them, and it caps rotation at 24 characters, which "Take care of yourself
+                # Saturday." (31, ten instances, all bereavement) exceeds. Measured over 632 runs:
+                # 49 whole-response verbatim repeats, and the send-offs are 20 of them.
+                _before = final_response
+                final_response = _rw.suppress_repeat_sendoff(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_sendoff")
+                final_response = _rw.preserve_consistency(
+                    _before, final_response, "suppress_repeat_sendoff", user_input
+                )
+                _rw.note_stage("suppress_repeat_sendoff", _before, final_response)
+
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
                 # "What shoes are you working with?" on T3 and again on T4. This is
