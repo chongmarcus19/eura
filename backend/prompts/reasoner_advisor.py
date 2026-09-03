@@ -403,7 +403,54 @@ def _in_frame_lines(verdict: dict[str, Any]) -> list[str]:
             f"{'them' if len(missing) > 1 else 'it'} — if he asks, say you did not catch "
             f"{'them' if len(missing) > 1 else 'it'} and ask for another look."
         )
+        # K3 — SHE VOLUNTEERS IT INSTEAD OF WAITING TO BE ASKED. The line above is conditional on
+        # HIM asking, and the founders asked for the opposite: "she should know when she can't see
+        # it -- she should ask, hey, I can't see your shoes, what are you wearing." They separately
+        # named that moment as the natural camera invitation.
+        #
+        # Only for a role a fix would depend on, and only with an occasion in play: a role is
+        # load-bearing when there is a room to be right for, and asking about a garment nobody was
+        # going to mention is noise. The ask is a QUESTION ABOUT SOMETHING UNSEEN and must never
+        # read as a reference to something owned -- that is the line between this and Phase I's
+        # invented-garment arm.
+        # Imported at call time, matching this file's own pattern for EURA_COACHING_LEAD below:
+        # the flag is read from os.getenv at config import, so a local import keeps a test's
+        # importlib.reload of the config module visible here without reloading this one.
+        from services.reasoner.config import EURA_K3_UNSEEN_FIX_GUARD, K3_FIX_RELEVANT_ROLES
+
+        if EURA_K3_UNSEEN_FIX_GUARD:
+            relevant = [r for r in missing if str(r).strip().lower() in K3_FIX_RELEVANT_ROLES]
+            if relevant and _occasion_is_stated(verdict):
+                # A stylist says "shoes", not "footwear". The schema role is a slot name, and
+                # reading it out loud is the pipeline-vocabulary leak the persona tail already bans.
+                what = ", ".join(_K3_SPOKEN_ROLE.get(r.strip().lower(), r) for r in relevant[:2])
+                lines.append(
+                    f"  - ASK ABOUT {what.upper()}, BEFORE any fix that would depend on "
+                    f"{'them' if len(relevant) > 1 else 'it'}: say plainly that you cannot see "
+                    f"{'them' if len(relevant) > 1 else 'it'} and ask what he is in — "
+                    f'"I can\'t see your {what}, what are you wearing?" That is a QUESTION about '
+                    "something you did not see, never a guess about something he owns. If he offers "
+                    "to show you, take it — ask for a look at the whole fit."
+                )
     return lines
+
+
+#: role -> what a person calls it. Slot names are internal vocabulary.
+_K3_SPOKEN_ROLE = {"footwear": "shoes", "bottom": "trousers"}
+
+
+def _occasion_is_stated(verdict: dict[str, Any]) -> bool:
+    """Is there a room for a garment to be right or wrong FOR.
+
+    K3 asks only when there is. With no occasion the situation layer writes occasion_fit "on"
+    STRUCTURALLY (there is nothing to be wrong for), so an ask would be about a role nothing was
+    going to depend on.
+    """
+    sit = verdict.get("situation_block")
+    if isinstance(sit, dict) and str(sit.get("for_occasion") or "").strip():
+        return True
+    subj = verdict.get("subject")
+    return bool(isinstance(subj, dict) and str(subj.get("occasion") or "").strip())
 
 
 # WHAT IS NOT HERE, AND WHY IT WAS TAKEN OUT BEFORE IT SHIPPED.

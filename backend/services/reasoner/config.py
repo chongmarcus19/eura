@@ -244,6 +244,44 @@ EURA_REMEDY_LADDER = os.getenv("EURA_REMEDY_LADDER", "1") == "1"
 # merely reaching the floor is drape, and a deliberate wide leg is not a defect.
 EURA_J05_MINOR_RUNG = os.getenv("EURA_J05_MINOR_RUNG", "0") == "1"
 
+# ---------------------------------------------------------------------------
+# K3 — NO FIX ABOUT A REGION SHE COULD NOT SEE, AND SHE ASKS INSTEAD. Default OFF.
+#
+# THE SUPPRESSION HALF ALREADY SHIPS. EURA_VISIBILITY_CONTRACT (above, default ON) drops any break
+# about an occluded region and clears a bridge about one, in code at the join, with six live
+# readers. `occluded` is real and it is frame-bound rather than noisy: non-empty on 162 of the 607
+# archived artifacts carrying a framing block, footwear x161, across nine distinct frames, four of
+# them at 100%.
+#
+# BUT THE CONTRACT HAS A HOLE, AND IT IS THE HALF THE FOUNDERS ACTUALLY COMPLAINED ABOUT.
+# drop_unseen_breaks guards verdict.breaks and sanitise_unseen_situation guards the situation.
+# NOTHING GUARDED fit_block.fixes -- and the FIX is the thing that gets voiced. Reproduced live:
+# the advisor block emitted "NOT IN THIS FRAME: footwear. You did not see this. Do not judge it."
+# and, six lines later, "fixes, RANKED (voice ONE): 1. Switch to dress shoes." That is the founders'
+# complaint verbatim, and no prompt can fix it, because the prompt is being handed the fix.
+#
+# So this flag does two things. drop_unseen_fixes closes the hole at the join, same posture and
+# same logging as the break guard. And the advisor gains the ask the founders described --
+# "I can't see your shoes, what are you wearing" -- which is also the only naturally motivated
+# camera invitation the product has.
+#
+# MEASURED FIRST, because the ask alone was NOT the gap: on a cell where nothing wanted to
+# prescribe footwear, she already volunteered "Didn't catch your shoes in that frame -- show me?"
+# on 3 of 3 flag-off reps. The ask was already happening. The unguarded fix was not.
+#
+# NARROW ON PURPOSE, because asking about a garment nobody was going to mention is noise. It fires
+# only for a role a fix would actually depend on -- footwear and bottom, never headwear -- and only
+# when an occasion is stated, because a role is only load-bearing when there is a room to be right
+# for. That narrowing is set here in advance rather than after a rate comes back too high.
+#
+# THE THING TO WATCH is Phase I's invention counters. An asked-about garment must not score as an
+# invented one, and arm A must not start firing on the question. The ask is phrased as a question
+# about something unseen, never as a reference to something owned.
+EURA_K3_UNSEEN_FIX_GUARD = os.getenv("EURA_K3_UNSEEN_FIX_GUARD", "0") == "1"
+
+#: Roles a fix plausibly depends on. headwear is deliberately absent.
+K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
