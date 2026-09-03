@@ -1,7 +1,7 @@
 # Eura — Phase K handoff
 
 **Written:** 2026-09-03 · **Branch:** `phase-k` (24 commits, cut from `main` after Phase J merged)
-**Board:** #180 → #196. **Round report:** `EURA_PHASE_K_REPORT.md` (written mid-round; §2 of this
+**Board:** #180 → #198. **The immediate next work is board #197** — see §9. **Round report:** `EURA_PHASE_K_REPORT.md` (written mid-round; §2 of this
 document supersedes two of its numbers).
 
 Read §1 and §7 before touching anything. §7 is the list of things I got wrong.
@@ -220,7 +220,50 @@ connector is a different thing and was not used.
 
 ---
 
-## 9. What I would do next, in order
+## 9. THE ACTUAL NEXT WORK — board #197, conversation design
+
+**This arrived after the round's perception work closed and it is the immediate queue.** CD's ruling:
+the remaining gap is not perception or judgment, it is conversation design. Six fixes from the Phase I
+Codex UX review, all downstream, none needing a new pipeline stage or model call:
+
+1. **The accessory reflex.** Watches and chains are proposed as a generic completion move regardless
+   of context, including funerals. Remove watch/chain from the generic completion heuristic; an
+   accessory is proposed only when it solves an identifiable problem (scale, balance, dress-code
+   signalling, deliberate expression). *Note the tension to flag before building: board #180 and the
+   original action plan both list "removing the accessory completion heuristic" as REFUSED, pointing
+   at the 76.1% silence finding. #197 asks for a narrower version — remove it from the GENERIC move,
+   not remove the heuristic. Confirm that reading before touching it.*
+2. **The doubt loop.** Doubt after approval must produce a NEW OBSERVATION, not repeated praise plus
+   "what feels off". Target shape is in #197 verbatim.
+3. **Closure repetition.** "Have fun tonight" up to three times; identical bereavement closers on
+   turns 5 and 6. First confirmation restates the outfit briefly; subsequent ones are "you're set",
+   "anytime", or nothing. *Overlaps J5's rotation work (`EURA_J5_CLOSURE_ROTATION`, still OFF) —
+   check what J5 already covers before adding a second mechanism.*
+4. **Low-information users.** Minimal answers ("dunno", "yeah") currently produce narrower versions
+   of the same question. Reduce interaction cost and offer a default instead.
+5. **Multi-occasion state tracking.** Dinner and wedding branches are not kept separate — a garment
+   confirmed for one gets bound to the other. Track active occasion, confirmed garments per
+   occasion, and branch completion.
+6. **Interruption handling.** "ok good, that works" should close the task, not re-open the jacket
+   question.
+
+**Measurement discipline for these, from #197:** run the specific Phase I scenario that demonstrates
+each problem (`doubt_dense_fit`, `monosyllabic`, `lock_repeated`, `bereavement`, `multi_occasion`,
+`interrupts`) at n ≥ 3, before and after. **The measure is whether the specific interaction problem
+is gone, not a blended number.**
+
+**Explicitly out of scope for that work:** the perception pipeline, the weighting, the focused fit
+call, and every Phase K flag. Upstream is done.
+
+**Then one validation wave.** Canary first, all Phase K flags plus the conversation fixes. CD's
+ruling on how it is read: **every transcript read by a human, not scored by a pattern matcher — the
+scorers have been wrong twice this round and the founders are the instrument.** §7 is why.
+
+---
+
+## 10. What I would do next on the Phase K side, in order
+
+
 
 1. **Test the field-order hypothesis on a second frame.** It is the round's most actionable finding
    and it rests on one photo. Cheapest open item by a distance.
