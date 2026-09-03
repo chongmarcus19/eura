@@ -59,6 +59,21 @@ def main() -> int:
 
     db = ClosetDatabase()
 
+    # SAFETY: print WHICH database we are about to operate on. This is a bulk
+    # destructive script and the dry-run counts alone (e.g. "788 users") can look
+    # right against dev, prod, or a founder laptop. Read the host/db from
+    # DATABASE_URL directly rather than trusting the pool's cached string.
+    import os
+    from urllib.parse import urlparse
+
+    _url = os.getenv("DATABASE_URL", "")
+    if _url:
+        _parsed = urlparse(_url)
+        _target = f"{_parsed.hostname or '?'}:{_parsed.port or '?'}/{(_parsed.path or '').lstrip('/') or '?'}"
+    else:
+        _target = f"DB_HOST={os.getenv('DB_HOST', '?')} DB_NAME={os.getenv('DB_NAME', '?')}"
+    print(f"target ............... {_target}")
+
     with db.get_connection() as conn:
         c = conn.cursor()
         total, test_users = _counts(c)
@@ -104,7 +119,7 @@ def main() -> int:
         dependents += n
         if n:
             print(f"  cascades: {table}.{col} ".ljust(46, ".") + f" {n}")
-    print(f"  dependent rows .... {dependents}")
+    print(f"  dependent rows .... {dependents}  (direct FKs; CASCADE will chain further)")
 
     if not args.execute:
         print("\nDRY RUN — nothing deleted. Re-run with --execute to proceed.")
