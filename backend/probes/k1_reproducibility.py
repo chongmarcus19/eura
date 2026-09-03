@@ -253,6 +253,16 @@ def main() -> None:
     ap.add_argument("--minor-rung", default="1", choices=["0", "1"])
     ap.add_argument("--fit-rubric", default="0", choices=["0", "1"], help="K1's closed hem list")
     ap.add_argument(
+        "--read-blind",
+        action="store_true",
+        help=(
+            "Board #183's architecture question: run THE READ WITHOUT THE IMAGE, on OBSERVATION's "
+            "structured output alone. VERDICT_SEES_IMAGE is a module constant read at call time in "
+            "call_verdict_llm, so this is one patch rather than a build -- the seam was already "
+            "there, documented as a fallback nobody had exercised."
+        ),
+    )
+    ap.add_argument(
         "--temperature",
         type=float,
         default=None,
@@ -277,9 +287,13 @@ def main() -> None:
     frames = list(PHASE_J_FRAMES) if a.phase_j_set else a.frames
     if a.temperature is not None:
         _patch_temperature(a.temperature)
+    if a.read_blind:
+        from services.reasoner import phases
+
+        phases.VERDICT_SEES_IMAGE = False
     print(
         f"K1 · frames={len(frames)} reps={a.reps} arms={a.arms} minor_rung={a.minor_rung} "
-        f"fit_rubric={a.fit_rubric} "
+        f"fit_rubric={a.fit_rubric} read_blind={a.read_blind} "
         f"temperature={'default 0.2' if a.temperature is None else a.temperature}"
     )
     res = asyncio.run(run(frames, a.reps, a.arms, a.occasion, a.weather))
@@ -296,6 +310,7 @@ def main() -> None:
                     "weather": a.weather,
                     "EURA_J05_MINOR_RUNG": a.minor_rung,
                     "EURA_K1_FIT_RUBRIC": a.fit_rubric,
+                    "read_blind": a.read_blind,
                 },
                 "cells": res,
             },
