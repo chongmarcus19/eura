@@ -30,6 +30,7 @@ from .config import (
     EURA_ELEVATION_ALWAYS,
     EURA_J05_MINOR_RUNG,
     EURA_K1_FIT_IN_READ,
+    EURA_K2_WEIGHTING,
     EURA_K1_FIT_RUBRIC,
     EURA_READ_OCCASION_BLIND,
     EURA_RECOGNITION_ALWAYS,
@@ -399,6 +400,53 @@ def render_fit_read_block(fit_read: dict[str, Any] | None) -> str:
     )
 
 
+def _BROKEN_RUNG_FOR_WEIGHTING() -> str:
+    """The `broken` rung and its guards, at one of three weightings (K2, board #193).
+
+    `baseline` is the shipped text, unchanged to the character -- a sweep whose control arm is not
+    byte-identical to production measures the rewrite, not the weighting.
+    """
+    physical = (
+        '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
+        "not a question of whether it was deliberate. ONLY these count:\n"
+        "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
+        "or visibly soiled, worn or frayed from contact with the ground\n"
+        "      - visible strain: pulling across a closure, gaping between buttons, seams under "
+        "tension, a fastening that will not sit closed\n"
+        "      - a garment not staying where it is worn without being held in place\n"
+    )
+    if EURA_K2_WEIGHTING == "baseline":
+        return physical + (
+            "    VOLUME, LENGTH AND LOOSENESS ARE CHOICES AND ARE NEVER BROKEN BY THEMSELVES. Wide is not "
+            "broken. Long is not broken. Oversized is not broken. Cropped is not broken. A dropped "
+            "shoulder is not broken. FABRIC THAT MERELY REACHES THE FLOOR IS DRAPE, NOT DAMAGE. What "
+            "makes any of them broken is one of the physical failures above and nothing else: trousers "
+            'that are merely long, or that pool over the shoe, are "minor"; trousers folded under the '
+            'heel are "broken".\n'
+            "    IF YOU FIND YOURSELF WEIGHING WHETHER IT WAS DELIBERATE, IT IS NOT BROKEN. Broken is a "
+            "fact about the fabric, and a fact does not depend on what was intended."
+        )
+    if EURA_K2_WEIGHTING == "moderate":
+        # The REPETITION goes; the STRUCTURE stays. Five separate not-broken sentences become one
+        # naming the same five. Marcus's drape ruling is kept VERBATIM because it is a ruling he
+        # made on a specific photograph, not a hedge.
+        return physical + (
+            "    A deliberate choice is not a failure: wide, long, oversized, cropped and a dropped "
+            "shoulder are none of them broken on their own. FABRIC THAT MERELY REACHES THE FLOOR IS "
+            'DRAPE, NOT DAMAGE. Trousers that pool over the shoe are "minor"; trousers folded under '
+            'the heel are "broken".'
+        )
+    # aggressive: minimal hedging, and the bar itself moves -- `minor` stops being a closed list.
+    return physical + (
+        "    A deliberate wide, long, oversized or cropped cut is not broken by itself, and fabric "
+        "merely reaching the floor is drape.\n"
+        "    AND DO NOT UNDER-CALL. `minor` is not a closed list: if something about how a garment "
+        "sits would make you say it out loud to a friend, it is `minor`, and say what you see. "
+        "Answering `working` on all four mechanics is a strong claim and it is usually wrong on a "
+        "real outfit."
+    )
+
+
 def build_verdict_prompt(
     subject: SubjectBlock,
     perception: dict[str, Any] | None,
@@ -584,22 +632,9 @@ def build_verdict_prompt(
             if EURA_J05_MINOR_RUNG
             else ""
         )
-        + '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
-        "not a question of whether it was deliberate. ONLY these count:\n"
-        "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
-        "or visibly soiled, worn or frayed from contact with the ground\n"
-        "      - visible strain: pulling across a closure, gaping between buttons, seams under "
-        "tension, a fastening that will not sit closed\n"
-        "      - a garment not staying where it is worn without being held in place\n"
-        "    VOLUME, LENGTH AND LOOSENESS ARE CHOICES AND ARE NEVER BROKEN BY THEMSELVES. Wide is not "
-        "broken. Long is not broken. Oversized is not broken. Cropped is not broken. A dropped "
-        "shoulder is not broken. FABRIC THAT MERELY REACHES THE FLOOR IS DRAPE, NOT DAMAGE. What "
-        "makes any of them broken is one of the physical failures above and nothing else: trousers "
-        'that are merely long, or that pool over the shoe, are "minor"; trousers folded under the '
-        'heel are "broken".\n'
-        "    IF YOU FIND YOURSELF WEIGHING WHETHER IT WAS DELIBERATE, IT IS NOT BROKEN. Broken is a "
-        "fact about the fabric, and a fact does not depend on what was intended."
+        + _BROKEN_RUNG_FOR_WEIGHTING()
     )
+
     return VERDICT_SYSTEM, user
 
 

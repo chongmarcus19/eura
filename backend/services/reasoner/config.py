@@ -379,6 +379,34 @@ FIT_READ_PROMPT_VERSION = "fitread-1"
 # against a fit call at p50 2.1s. The serialisation is between two arms, not against the pipeline.
 EURA_K1_FIT_IN_READ = os.getenv("EURA_K1_FIT_IN_READ", "0") == "1"
 
+# ---------------------------------------------------------------------------
+# K2 — THE DO-NOT-OVER-CALL WEIGHTING, AS A SWEEP. Default "baseline" = exactly what ships today.
+#
+# THE MEASURED BOTTLENECK. THE READ's status criterion carries 5 `minor` descriptors and 3 `broken`
+# ones against TEN separate sentences saying do not call this a defect. With the field-order fix and
+# the widened vocabulary in place, OBSERVATION now names the founder's defect 6 of 8 and THE READ
+# still declines to grade it on 5 of 6. That weighting is the remaining gap.
+#
+# IT IS NOT LOOSENED, IT IS SWEPT. The guard exists because #644 made the boundary unreachable from
+# the other side and #654 closed a real over-calling risk that Marcus ruled on personally. Swinging
+# from never-calls-anything to calls-everything trades one failure for its mirror. So three points
+# are measured on the same labels and the tradeoff is reported, and the ruling stays Marcus's.
+#
+#   baseline    what ships. Ten do-not sentences.
+#   moderate    the REPETITION goes, the STRUCTURE stays. "Wide is not broken. Long is not broken.
+#               Oversized is not broken. Cropped is not broken. A dropped shoulder is not broken."
+#               becomes one sentence naming the same five. Marcus's drape ruling is kept verbatim
+#               because it is a ruling, not a hedge.
+#   aggressive  minimal hedging, and the bar itself moves: `minor` becomes anything you would name
+#               out loud rather than anything on a closed list.
+#
+# THE NUMBER THAT DECIDES IT IS NOT THE BREAK RATE. It is the break rate on FIX-modality labels
+# against the FALSE-ALARM rate on ELEVATION-modality labels, where the founders say nothing is
+# wrong. A weighting that raises both equally has bought nothing.
+EURA_K2_WEIGHTING = os.getenv("EURA_K2_WEIGHTING", "baseline")
+if EURA_K2_WEIGHTING not in ("baseline", "moderate", "aggressive"):
+    raise ValueError(f"EURA_K2_WEIGHTING must be baseline|moderate|aggressive, got {EURA_K2_WEIGHTING!r}")
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
@@ -387,6 +415,7 @@ VERDICT_PROMPT_VERSION = (
     + ("+blind" if EURA_READ_OCCASION_BLIND else "")
     + ("+minor" if EURA_J05_MINOR_RUNG else "")
     + ("+fitdata" if EURA_K1_FIT_IN_READ else "")
+    + ("" if EURA_K2_WEIGHTING == "baseline" else f"+w:{EURA_K2_WEIGHTING}")
 )  # +P1 visibility, +P4 occasion-blind
 FIT_PROMPT_VERSION = (
     "fit-6"
