@@ -74,7 +74,9 @@ def s1_on(monkeypatch):
 
 @pytest.fixture
 def s1_off(monkeypatch):
-    monkeypatch.delenv("EURA_S1_VISION_SELECTOR", raising=False)
+    # DEFAULT ON since the close-out, so the off-path needs saying explicitly. Deleting the var
+    # now selects the ON path and this fixture would silently stop meaning "off".
+    monkeypatch.setenv("EURA_S1_VISION_SELECTOR", "off")
 
 
 @pytest.fixture(scope="module")
@@ -133,7 +135,7 @@ class TestTheWireCarriesTheRead:
         """The degenerate path, and the common one. No read -> no vision terms -> today."""
         ctx = {k: v for k, v in PHOTO_TURN.items() if k != "verdict"}
         with_flag = [e.get("rule") for e in select_knowledge(dict(ctx), corpus)]
-        os.environ.pop("EURA_S1_VISION_SELECTOR", None)
+        os.environ["EURA_S1_VISION_SELECTOR"] = "off"
         without = [e.get("rule") for e in select_knowledge(dict(ctx), corpus)]
         assert with_flag == without
 
