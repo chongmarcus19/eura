@@ -19,8 +19,6 @@ from pathlib import Path
 import pytest
 
 from harness.taste_labels.founder_v2 import (
-    CONTESTED,
-    GARMENT_CORRECTIONS,
     HISTORICAL_FRAMES,
     MERGE_CONTAMINATED,
     OUT_OF_FRAME,

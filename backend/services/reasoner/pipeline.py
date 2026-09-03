@@ -797,6 +797,14 @@ class ABResult:
     # _apply_floor_override needs that to route the register off the room's floor rather than THE
     # READ's parallel one. Defaulted for the same callers as `floor`.
     floor_checks: list[Any] = field(default_factory=list)
+    # K12 — the focused fit call's run, carried so ITS COST IS VISIBLE ON THE ARTIFACT. It is a
+    # third vision call that is DEFAULT ON in production, and a paid call whose PhaseRun is never
+    # persisted is a cost nobody can see in a row -- which is the opposite of what every other
+    # stage in this file does.
+    #
+    # LAST, AND THAT IS NOT COSMETIC: ABResult is constructed POSITIONALLY at both call sites, so
+    # a field inserted before floor_checks would silently shift floor_checks into it.
+    fit_read_run: PhaseRun | None = None
 
 
 def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[GarmentRef]:
@@ -1125,6 +1133,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         situation_run,
         floor,
         floor_checks,
+        fit_read_run=fit_read_run,
     )
 
 
@@ -1269,7 +1278,9 @@ async def run_c(
         verdict_block=ab.verdict,
         situation_block=ab.situation,
         fit_block=fit,
-        phase_runs=[ab.perception_run, ab.verdict_run, ab.situation_run, fit_run],
+        # fit_read_run is None when EURA_K1_FOCUSED_FIT is off, so it is filtered rather than
+        # emitted as a null row.
+        phase_runs=[r for r in (ab.perception_run, ab.verdict_run, ab.situation_run, ab.fit_read_run, fit_run) if r],
     )
 
 

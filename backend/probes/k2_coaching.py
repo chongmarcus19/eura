@@ -20,7 +20,6 @@ import argparse
 import asyncio
 import json
 import os
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -48,12 +47,11 @@ async def coach_once(image: bytes, occasion: str, said: str, weather: str) -> tu
     this probe could not: it scored signal loss as topic-in-BLOCK-but-not-in-SPOKEN, which excludes
     cause 1 (the artifact has it and the block drops it) BY CONSTRUCTION. Capturing the artifact
     text as well is what makes cause 1 countable at all."""
+    import controller.eura_persona as persona
     from prompts.reasoner_advisor import CHOOSE_RULE, render_advisor_block
     from services.llm.persona_client import PersonaClient
     from services.reasoner import artifact_to_dict, pipeline
     from services.reasoner.schema import SubjectBlock
-
-    import controller.eura_persona as persona
 
     subject = SubjectBlock(
         subject_type="single", provenance="unknown", occasion=occasion, weather=weather, utterance=said
@@ -126,7 +124,7 @@ async def run(reps: int) -> dict:
                 print(
                     f"  {frame[:34]:34} {code} {row['modality'][:4]} r{i + 1} {mark}{extra} {spoken[:66]}", flush=True
                 )
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 fails += 1
                 print(f"  {frame[:34]:34} {code} r{i + 1} FAILED {type(e).__name__}: {e}", flush=True)
         n = len(rows)

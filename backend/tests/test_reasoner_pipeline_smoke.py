@@ -153,8 +153,19 @@ def test_outfit_photo_assembles_valid_artifact(monkeypatch):
     # derived disposition (unknown occasion, score 9, no breaks) -> yes.
     assert art.derived.disposition == "yes"
 
-    # provenance: 3 phase runs, knowledge counters populated (fire ran over the corpus).
-    assert [r.phase for r in art.phase_runs] == ["perception", "verdict", "situation", "fit"]
+    # provenance: every phase that ran is on the artifact, knowledge counters populated (fire ran
+    # over the corpus).
+    #
+    # K12 ADDS `fit_read` WHEN EURA_K1_FOCUSED_FIT IS ON, which is the default. It is asserted
+    # rather than tolerated: the whole reason that run is carried onto ABResult is so a third vision
+    # call that is default-ON in production cannot be paid for invisibly, and a test that accepted
+    # either shape would let it go missing again.
+    from services.reasoner.config import EURA_K1_FOCUSED_FIT
+
+    expected = ["perception", "verdict", "situation", "fit"]
+    if EURA_K1_FOCUSED_FIT:
+        expected.insert(3, "fit_read")
+    assert [r.phase for r in art.phase_runs] == expected
     assert isinstance(art.verdict_block.knowledge_considered, int)
     assert art.verdict_block.min_score_applied == 0.4
 
