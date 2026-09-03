@@ -28,6 +28,7 @@ from api.routes import hume
 def _isolate(monkeypatch):
     monkeypatch.setattr(hume, "_last_utterance", {})
     monkeypatch.setattr(hume, "_utterance_events", {})
+    monkeypatch.setattr(hume, "_cancelled_utterances", set())
     monkeypatch.setattr(hume, "_RESPONSE_SETTLE_SEC", 0)
 
 
@@ -101,8 +102,8 @@ def test_an_unauthoritative_identity_never_declares_a_revision():
         assert _note("Same words exactly.", 40, user="test-user", source=source) == ""
 
 
-def test_authoritative_sources_are_exactly_token_and_session():
-    assert hume.AUTHORITATIVE_ID_SOURCES == frozenset({"token", "session"})
+def test_authoritative_sources_include_signed_voice_tickets():
+    assert hume.AUTHORITATIVE_ID_SOURCES == frozenset({"token", "ticket", "session"})
 
 
 def test_users_do_not_collide():
@@ -127,7 +128,11 @@ def test_the_detector_never_raises(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_clm_path_records_utterances(monkeypatch):
     """End-to-end through the real generator: two turns, and the store saw both."""
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: (USER, "token"))
+    monkeypatch.setattr(
+        hume,
+        "_resolve_turn_user_id_with_source",
+        lambda token, sid, voice_ticket=None: (USER, "token"),
+    )
     monkeypatch.setattr(hume, "_controllers", {})
     monkeypatch.setattr(hume, "_get_or_create_controller", lambda *a, **k: None)
 
@@ -165,7 +170,11 @@ class _RecordingController:
 @pytest.fixture
 def wired(monkeypatch):
     """A user whose turns run the real generator with the network stubbed out."""
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: (USER, "token"))
+    monkeypatch.setattr(
+        hume,
+        "_resolve_turn_user_id_with_source",
+        lambda token, sid, voice_ticket=None: (USER, "token"),
+    )
     monkeypatch.setattr(hume, "_controllers", {})
     monkeypatch.setattr(hume, "_user_locks", {})
 
@@ -284,7 +293,11 @@ async def test_turns_for_one_user_serialize(monkeypatch):
     Asserted on OVERLAP rather than on ordering: the failure mode is two turns inside
     `process_user_request` at once, mutating the same FSM and history.
     """
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: (USER, "token"))
+    monkeypatch.setattr(
+        hume,
+        "_resolve_turn_user_id_with_source",
+        lambda token, sid, voice_ticket=None: (USER, "token"),
+    )
     monkeypatch.setattr(hume, "_controllers", {})
     monkeypatch.setattr(hume, "_user_locks", {})
 
@@ -323,6 +336,82 @@ async def test_turns_for_one_user_serialize(monkeypatch):
         _spoken(hume.generate_live_response(_messages("a different second thing", 6), "s")),
     )
     assert max_inside == 1, "two turns for one user were inside the controller at once"
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    ("stop", "Stop please.", "cancel that", "never mind", "nevermind", "forget it", "don't bother"),
+)
+def test_explicit_cancel_commands_use_the_fast_lane(utterance):
+    assert hume._is_explicit_cancel(utterance)
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    ("stop showing me skinny jeans", "don't bother with black", "cancel culture", "never mind the price"),
+)
+def test_ordinary_requests_containing_cancel_words_are_not_control_commands(utterance):
+    assert not hume._is_explicit_cancel(utterance)
+
+
+@pytest.mark.asyncio
+async def test_explicit_cancel_acks_immediately_and_silences_inflight_answer(monkeypatch):
+    monkeypatch.setattr(
+        hume,
+        "_resolve_turn_user_id_with_source",
+        lambda token, sid, voice_ticket=None: (USER, "token"),
+    )
+    monkeypatch.setattr(hume, "_controllers", {})
+    monkeypatch.setattr(hume, "_user_locks", {})
+    monkeypatch.setattr(hume, "_RESPONSE_SETTLE_SEC", 0.1)
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(hume, "refresh_ambient_if_stale", _noop)
+    monkeypatch.setattr(hume, "settle_camera_invoke", _noop)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowController(_RecordingController):
+        async def process_user_request(self, user_input, **kwargs):
+            self.asked.append(user_input)
+            started.set()
+            await release.wait()
+            self.state.conversation_history.append({"user": user_input, "mira": "stale answer"})
+            return {"response": "stale answer", "data": None}
+
+    controller = SlowController()
+
+    async def _acquire(*args, **kwargs):
+        return controller, "reused", "test", 0.0
+
+    monkeypatch.setattr(hume, "_acquire_live_controller", _acquire)
+
+    stale_task = asyncio.create_task(
+        _spoken(hume.generate_live_response(_messages("analyze this photo", 4), "s"))
+    )
+    await started.wait()
+
+    cancel_said = await asyncio.wait_for(
+        _spoken(hume.generate_live_response(_messages("stop", 6), "s")), timeout=0.25
+    )
+    release.set()
+    stale_said = await stale_task
+
+    assert cancel_said == "Okay."
+    assert stale_said == ""
+    assert controller.asked == ["analyze this photo"]
+    assert controller.state.conversation_history == []
+
+
+def test_unauthoritative_identity_cannot_cancel_shared_work():
+    hume._last_utterance["shared"] = {"text": "someone else's request", "messages": 4, "at": 1.0}
+    event = hume._utterance_event("shared", "someone else's request")
+
+    assert hume._signal_inflight_cancel("shared", "fallback") is None
+    assert not event.is_set()
 
 
 # ---------------------------------------------------------------------------

@@ -605,7 +605,50 @@ _user_locks: dict = {}
 # the controller's normal 3-7s work already absorbs most revisions, while a fixed multi-second
 # pre-response debounce would make every healthy turn feel broken.
 _utterance_events: dict[tuple[str, str], asyncio.Event] = {}
+# Subset of superseded utterances whose replacement was an explicit user cancellation. The old
+# controller call is allowed to finish safely, but its unspoken history row must be removed too.
+_cancelled_utterances: set[tuple[str, str]] = set()
 _RESPONSE_SETTLE_SEC = 0.4
+
+# A deliberately narrow fast lane. These are complete control commands, not words we hunt for
+# inside an ordinary request ("stop showing me skinny jeans" is styling feedback, not a cancel).
+_EXPLICIT_CANCEL_RE = re.compile(
+    r"^\s*(?:"
+    r"stop(?:\s+(?:talking|speaking|that|it|now|please))?"
+    r"|cancel(?:\s+(?:that|it|please))?"
+    r"|never\s*mind"
+    r"|forget\s+it"
+    r"|(?:do\s+not|don't)\s+bother"
+    r")[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_explicit_cancel(text: str) -> bool:
+    """Whether the whole utterance is a request to stop the current voice turn."""
+    return bool(_EXPLICIT_CANCEL_RE.fullmatch(text or ""))
+
+
+def _signal_inflight_cancel(user_id: str, id_source: str) -> str | None:
+    """Silence this authoritative user's latest CLM answer without cancelling controller work.
+
+    Returns the cancelled utterance text when a live response window existed. Unknown/borrowed
+    identity is fail-closed: it may receive the polite acknowledgement, but it cannot discard work
+    belonging to another person in a shared fallback bucket.
+    """
+    if id_source not in AUTHORITATIVE_ID_SOURCES:
+        return None
+    previous = _last_utterance.get(user_id)
+    previous_text = previous.get("text") if isinstance(previous, dict) else None
+    if not previous_text:
+        return None
+    key = (user_id, previous_text)
+    event = _utterance_events.get(key)
+    if event is None:
+        return None
+    _cancelled_utterances.add(key)
+    event.set()
+    return previous_text
 
 
 def _lock_for(user_id: str):
@@ -781,6 +824,8 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         _user_locks.pop(user_id, None)
         for key in [key for key in _utterance_events if key[0] == user_id]:
             _utterance_events.pop(key, None)
+        for key in [key for key in _cancelled_utterances if key[0] == user_id]:
+            _cancelled_utterances.discard(key)
 
 
 def _get_mira_controller_class():
@@ -1253,6 +1298,35 @@ async def generate_live_response(
 
     user_id, _id_source = _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
 
+    # STOP/CANCEL IS TRANSPORT CONTROL, NOT A COACHING QUESTION. Do this before the controller
+    # acquisition and its per-user lock: the safe compromise is to let stateful work finish in the
+    # background, mark its answer unspoken, and acknowledge immediately. We intentionally do not
+    # cancel `process_user_request` — worker threads and partial FSM/history writes are not
+    # transaction-safe. Arbitrary task replacement remains serialized; this lane is only for a
+    # small set of unmistakable cancellation commands.
+    if _is_explicit_cancel(user_text):
+        cancelled_text = _signal_inflight_cancel(user_id, _id_source)
+        logger.info(
+            "[VOICE_CANCEL] action=acknowledge signalled=%s id_source=%s session=%s",
+            bool(cancelled_text),
+            _id_source,
+            custom_session_id,
+        )
+        _t_first_chunk = time.monotonic()
+        response_text = "Okay."
+        yield make_chunk(response_text)
+        yield make_chunk("", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        _log_turn_latency(
+            session_id=custom_session_id,
+            path="explicit_cancel",
+            t_start=_t_start,
+            t_controller=None,
+            t_first_chunk=_t_first_chunk,
+            words=1,
+        )
+        return
+
     # REVISED-TRANSCRIPT DETECTION.
     #
     # Placed AFTER the greeting strip so the text compared is what the person said, and after
@@ -1503,8 +1577,18 @@ async def generate_live_response(
     if _id_source in AUTHORITATIVE_ID_SOURCES and await _was_superseded_before_speech(
         user_id, user_text
     ):
+        cancel_key = (user_id, user_text)
+        explicitly_cancelled = cancel_key in _cancelled_utterances
+        _cancelled_utterances.discard(cancel_key)
+        if explicitly_cancelled:
+            history = getattr(controller.state, "conversation_history", None) or []
+            if history and history[-1].get("user") == user_text:
+                history.pop()
         logger.info(f"[SUPERSEDE] action=silence_inflight | session={session_id}")
-        turn_record.note(superseded="inflight", response_text=response_text)
+        turn_record.note(
+            superseded="explicit_cancel" if explicitly_cancelled else "inflight",
+            response_text=response_text,
+        )
         _t_first_chunk = time.monotonic()
         yield make_chunk("", finish_reason="stop")
         yield "data: [DONE]\n\n"
