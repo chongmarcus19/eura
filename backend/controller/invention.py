@@ -689,6 +689,7 @@ def invented_provenance(
     *,
     frame_this_turn: bool,
     frame_this_session: bool = False,
+    outfit_established: bool = False,
 ) -> list[dict[str, str]]:
     """Claims to have seen something, on a turn where nothing was seen.
 
@@ -718,10 +719,22 @@ def invented_provenance(
                     "clause": text[max(0, m.start() - 60) : m.end() + 60].strip(),
                 }
             )
-        # THE DEMONSTRATIVE HALF. Same two guards, for the same reasons: a question is her
-        # asking which channel we are on, and the non-visual qualifier is her reading state
-        # she legitimately holds.
-        for m in _DEICTIC_RE.finditer(text):
+        # THE DEMONSTRATIVE HALF, AND IT NEEDS A THIRD GUARD THE PHRASE HALF DOES NOT.
+        #
+        # Found on the O1 re-run, one cell after the widening shipped. `bereavement` r2 T4:
+        # "Watch or a simple chain. THAT NECKLINE'S a bit bare without a tie." There is no
+        # photo -- and he named the whole outfit himself two turns earlier, white oxford
+        # included. She is pointing at the neckline of a shirt HE described, which is ordinary
+        # reference, and the wave's true instance is explicitly the other case: #172 calls A32
+        # "no photo in the run AND NO OUTFIT ESTABLISHED".
+        #
+        # So the demonstrative is a sight claim only when there is nothing it could be pointing
+        # at. The caller owns that question, because it needs the evidence union and this module
+        # deliberately does not assemble one.
+        #
+        # The other two guards still apply: a question is her asking which channel we are on,
+        # and a non-visual qualifier is her reading state she legitimately holds.
+        for m in () if outfit_established else _DEICTIC_RE.finditer(text):
             if any(a <= m.start() < b for a, b in questions):
                 continue
             out.append(

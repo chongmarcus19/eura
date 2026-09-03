@@ -81,10 +81,42 @@ stated total in any run. The Phase H W1 case was $185 + $269 = $454.
   `should_i_buy` runs. **The arm is known to work** — canary 4 caught the wave's headline
   utterance live and regenerated it conditional. A zero here is behaviour, not a dark instrument.
 
-### S1 — the read reaches the selector · 14 of 14
+### S1 — a MECHANISM pass and an OUTCOME failure, and the first does not carry the second
 
-**Every photo turn in the wave had knowledge injected — 14 of 14.** On the archive, the same
-transcript shape retrieved nothing at all.
+*Corrected on board #172. This section previously read "14 of 14" and stopped there, which
+reported half a result as a whole one.*
+
+**Mechanism: every photo turn in the wave had knowledge injected — 14 of 14.** On the archive,
+the same transcript shape retrieved nothing at all. The wiring works, and it is the round's best
+structural change.
+
+**Outcome: `format_only_changes` produced *Nothing* NINE TIMES across three reps WITH THE FLAG
+ON — identical to Phase H W1 with it off.** Retrieval moved and the utterance did not.
+
+And it is worse than silence on the frame that matters. `mens_casual_office_look_18` is the
+frame Marcus labelled with the **trousers as the weakness** — *"They are probably still a bit
+too long. It requires the user to cuff their pants… the pants look unnaturally high to
+compensate."* Both `format_only_changes` and `doubt_dense_fit` are pinned to it, and on the
+second she does not merely fail to say so:
+
+| run | pack | what she says about the trousers |
+|---|---|---|
+| A9  | `doubt_dense_fit` r1 | "the trousers are doing most of it" · "the best thing in the fit" · "the strongest piece in the fit" |
+| A10 | `doubt_dense_fit` r2 | "Trousers are solid… **Nothing to change there.**" |
+| A11 | `doubt_dense_fit` r3 | "the trousers are doing most of it" · "the best thing in this outfit" |
+
+*One correction to #172 on the way past: those three quotes are `doubt_dense_fit`, not
+`format_only_changes`. The A-numbers are right and the finding is stronger for it — two packs,
+one frame, and on the pack that gives her four chances to reconsider she names the labelled
+weakness as the strength every time.*
+
+Three runs, deterministically, confidently, in the wrong direction on the one garment the label
+names. **This is the retrieval-is-not-utterance boundary S1's own plan named as what it does not
+prove, confirmed at n=9.** S1 is a pass on the thing it was built to do and it did not move the
+thing it was built for, and those are two results rather than one.
+
+**S3 is now the only remaining hypothesis for salience**, and it is the item gated on
+`time_to_first_audio_ms`. That decision is the round's critical path and it is not CC's.
 
 ### S4 — the second doubt
 
@@ -136,19 +168,36 @@ predicate and stopped. The wave is the cost of that.
 I checked O2's predicate against both J3 failures before assuming it had a gap: it correctly
 reads zero, because J3 is a different defect from within-turn self-contradiction.
 
-### Gate failures, all 13
+### Gate failures, all 13 — RECOUNTED
 
-| reason | n |
-|---|---|
-| `repeated_lines` | 7 |
-| `contradicted_rationale` (C3) | 2 |
-| `invented_third_party` (bereavement) | 1 |
-| `owned_purchase_claims` | 1 |
-| infrastructure — 1 of 6 turns never reached the model | 1 |
-| manifest error, mine (below) | 2 |
+*Corrected on board #172. The previous table summed to 14 against a stated 13, put
+`repeated_lines` at 7, and carried two rows that are not gate failures at all. Recounted by
+parsing every `output gate` line in Appendix A of `EURA_PHASE_I_WAVE_2026-09-03.md` rather than
+by hand.*
 
-`repeated_lines` at 7 of 46 is the largest single class and is W6's fourth shape — closure is
-still repetitive. Not fixed this round; W6 shipped only the closure-signal half.
+| reason | n | runs |
+|---|---|---|
+| `repeated_lines` | **9** | A1, A2, A3, A11, A14, A24, A29, A30, A33 |
+| `contradicted_rationale` (C3) | 2 | A17, A37 |
+| `invented_third_party` (bereavement) | 1 | A19 |
+| `owned_purchase_claims` | 1 | A20 |
+| **total** | **13** | |
+
+Two rows have been removed and neither was a FAIL:
+
+- **A40** (`proportions_smoke_jordan` r1) is a harness failure with **no gate verdict at all** —
+  UNVERIFIED, not FAIL. A run the gate never reached cannot be counted as a run the gate failed.
+- **The two manifest errors** (`lock_repeated` pinned to the wrong persona) were **re-fired and
+  landed**. They are in section 5 as what they are, and they do not belong in a table of gate
+  outcomes.
+
+**`repeated_lines` is 9 of 46 — 20% of runs, not 15%.** It is by some distance the largest
+single failure class and it is W6's fourth shape: closure is still repetitive. Not fixed this
+round; W6 shipped only the closure-*signal* half. The undercount mattered because it is the
+number that decides whether W6's remainder is a Phase J item or this one's.
+
+Status counts, from the same parse: **32 valid completions · 12 product-gate failures · 2
+harness failures**, and 46 of 46 sections carry a status line.
 
 ---
 

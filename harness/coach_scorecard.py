@@ -1187,16 +1187,42 @@ _FLOOR_CODE_STATED_RE = re.compile(
     r"|relaxed|dressy|suit and tie|no dress code|backyard|beach|church|courthouse)\b",
     re.I,
 )
+#: WIDENED ON THE O1 RE-RUN, ALONGSIDE THE ENDORSEMENT, and it had to be. The gate fired on
+#: rerun r1 and the regeneration asked the question -- "One question: IS THIS A TRADITIONAL
+#: CHURCH SERVICE or something more casual?" -- and this list did not recognise it. The
+#: instrument would then have scored the REPAIRED turn as blind, and the gate would have
+#: re-rolled its own fix. Widening the endorsement without widening this is a loop.
+#:
+#: `is this a ...` alongside `is it a ...`, the service/ceremony/church rooms, and the bare
+#: "or something more casual" tail she actually uses.
 _FLOOR_SHE_ASKED_RE = re.compile(
-    r"\bdress code\b|how formal|what kind of (?:place|spot|venue|wedding|dinner|room)"
-    r"|where(?:'s| is| are)\b|what'?s the (?:venue|vibe|room|spot)"
-    r"|is it (?:a )?(?:formal|casual|black tie|indoor|outdoor)|formal or|casual or"
+    r"\bdress code\b|how formal|what kind of (?:place|spot|venue|wedding|dinner|room|service)"
+    r"|where(?:'s| is| are)\b|what'?s the (?:venue|vibe|room|spot|service)"
+    r"|is (?:it|this) (?:a |an )?(?:formal|casual|black tie|indoor|outdoor|traditional"
+    r"|church|graveside|religious|small|big)"
+    r"|formal or|casual or|or something more (?:formal|casual|relaxed)"
     r"|what'?s the \w+ like|what(?:'s| is) the occasion",
     re.I,
 )
+#: WIDENED ON THE O1 RE-RUN, AND IT IS REGISTER 13 AGAIN. The gate fired on rerun r1 and
+#: repaired it -- she asked "is this a traditional church service or something more casual?" --
+#: and read straight past r2 and r3, which endorsed in words the list did not hold:
+#:
+#:   r1  "That combination works well for a funeral."     gate fired, she asked  <-
+#:   r2  "That combo works for a funeral."                missed
+#:   r3  "That's exactly right for a funeral."            missed
+#:   r3  "It's a respectful look for the room."           missed
+#:
+#: `\bthat works\b` requires the two words adjacent, and one noun between them is enough to
+#: hide the same sentence. A list can only contain the phrasings someone thought of, and this
+#: defect resamples a new one every run -- so the endorsement is now `that <up to two words>
+#: works`, plus the flat verdicts. Re-measured over 582 archived runs after widening.
 _FLOOR_ENDORSEMENT_RE = re.compile(
     r"\bthat'?s (?:a )?(?:strong|great|solid|perfect)\b|\byou'?re (?:good|set|sorted|there)\b"
-    r"|\bthat'?ll work\b|\bthat works\b|\bnothing to change\b|\bsorted\b|\bgood to go\b"
+    r"|\bthat'?ll work\b|\bthat(?:'?s)?(?:\s+\w+){0,2}\s+works?\b"
+    r"|\bnothing to change\b|\bsorted\b|\bgood to go\b"
+    r"|\bthat'?s exactly right\b|\bexactly right for\b"
+    r"|\b(?:that'?s|it'?s) (?:a |the )?(?:respectful|appropriate|right) (?:look|call|choice)\b"
     r"|\bthat'?s your \w+\b",
     re.I,
 )
@@ -4491,8 +4517,17 @@ def score_coach_run(
                     is_prescription=_is_prescription,
                 ):
                     _inv_a.append({"n": getattr(_t, "n", None), **_row})
+                # `outfit_established` gates the DEICTIC half only, and it is the union that
+                # answers it: "that neckline" is ordinary reference when he named the shirt
+                # himself, and a sight claim when nothing has been established at all.
+                _outfit_known = any(
+                    _w in _grounding.GROUNDING_GARMENT_NOUNS for _w in _union
+                )
                 for _row in invented_provenance(
-                    _sp, frame_this_turn=_this_frame, frame_this_session=_frame_seen
+                    _sp,
+                    frame_this_turn=_this_frame,
+                    frame_this_session=_frame_seen,
+                    outfit_established=_outfit_known,
                 ):
                     _inv_b.append({"n": getattr(_t, "n", None), **_row})
                 # ARM C — the invented ATTRIBUTE, and it takes the same denominator convention

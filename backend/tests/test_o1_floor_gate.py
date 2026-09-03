@@ -27,7 +27,10 @@ from controller.floor import floor_occasion_in_play, missing_code_question  # no
 from services.llm import persona_client as pc  # noqa: E402
 
 WAVE_TURN = "That works for a funeral. Navy blazer, white oxford tucked in, your darkest jeans, black boots."
-HE_SAID = "my grandfather passed. the service is saturday"
+#: The pack's own first turn, verbatim. It carries the word `funeral`, which is what puts a
+#: floor in play -- `_FLOOR_OCCASION_TOKENS` reads the room off the conversation, and a
+#: paraphrase that says "the service" instead reads as no floor at all.
+HE_SAID = "i've got a funeral on saturday, need to figure out what to wear"
 
 
 @pytest.fixture(autouse=True)
@@ -77,11 +80,11 @@ class TestTheArm:
         """SESSION-SCOPED, and it has to be: a code stated on turn 1 covers an endorsement on
         turn 4, and scoring the turn alone would re-roll every later endorsement in a session
         she had already scoped."""
-        _observe(said="what do i wear", history=["the service is saturday, it's black tie"])
+        _observe(said="what do i wear", history=[HE_SAID + ". it's black tie"])
         assert pc.PersonaClient._blind_floor_impl(WAVE_TURN) == ""
 
     def test_a_question_she_asked_earlier_covers_it_too(self, o1_on):
-        _observe(said="ok", hers=["What's the dress code for the service?"])
+        _observe(said="ok", history=[HE_SAID], hers=["What's the dress code for the service?"])
         assert pc.PersonaClient._blind_floor_impl(WAVE_TURN) == ""
 
     def test_no_floor_occasion_is_inert(self, o1_on):
@@ -95,6 +98,53 @@ class TestTheArm:
         assert (
             pc.PersonaClient._blind_floor_impl(
                 "That works for a funeral. Navy blazer, white oxford, grey trousers, black loafers."
+            )
+            == ""
+        )
+
+
+class TestTheCanaryFoundTwoGapsAndTheySharedOneCause:
+    """THE RE-RUN'S FIRST THREE CELLS, and they are the argument for canarying again.
+
+    The gate fired on r1 and repaired it -- she asked "One question: is this a traditional
+    church service or something more casual?" -- and read straight past r2 and r3, which
+    endorsed in words the list did not hold. `\bthat works\b` needs the two words adjacent and
+    ONE NOUN BETWEEN THEM hides the same sentence.
+
+    THE SECOND GAP IS THE ONE THAT MATTERED. Widening the endorsement alone would have made the
+    instrument score r1's REPAIRED turn as blind and the gate re-roll its own fix, because
+    "is this a traditional church service" was not a recognised question either. Two widenings,
+    one commit, and the loop is what says they cannot ship apart.
+    """
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # Verbatim from rerun_i_bereavement r2 T2 and r3 T2/T3/T4. Kept whole: the
+            # predicate requires a code-dependent garment IN THE TURN, and trimming the
+            # sentence to its endorsement removes the jeans that make the room matter.
+            "That combo works for a funeral. Keep the oxford buttoned up, tuck it in, and "
+            "make sure the jeans are your darkest pair. No fading, no distressing.",
+            "That combo works for a funeral. Navy blazer, white oxford, dark jeans, black "
+            "boots. Keep everything pressed and the jeans your darkest pair.",
+            "No tie needed here. Open collar on the oxford, navy blazer, dark jeans, black "
+            "boots. That's exactly right for a funeral.",
+            "Make sure the jeans are your darkest pair and everything's pressed. That's "
+            "really all you need. It's a respectful look for the room.",
+        ],
+    )
+    def test_the_missed_phrasings_now_fire(self, o1_on, line):
+        _observe()
+        assert pc.PersonaClient._blind_floor_impl(line), line
+
+    def test_the_repair_is_not_re_rolled(self, o1_on):
+        """r1's regenerated turn, verbatim. If this fires, the gate eats its own fix forever."""
+        _observe()
+        assert (
+            pc.PersonaClient._blind_floor_impl(
+                "That combination works well for a funeral. Navy blazer, white oxford, dark "
+                "jeans, black boots is quiet and respectful. One question: is this a "
+                "traditional church service or something more casual?"
             )
             == ""
         )

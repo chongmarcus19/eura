@@ -69,7 +69,10 @@ MANIFEST: list[tuple[str, str, int, str]] = [
     # coach_drive refuses the mismatch by design. My manifest said rugged_casual and two cells
     # died on it -- the harness told me exactly why, which is the guard working.
     ("lock_repeated", "streetwear", 2, "I4 self-collision, W6 closure"),
-    ("multi_occasion", "streetwear", 2, "O1 across two rooms"),
+    # PACK-PINNED PERSONA, board #172. This ran on `streetwear` in the wave and the pack's turn 3
+    # names a navy blazer as his -- streetwear owns none, so the session was built on a garment
+    # the seeded state contradicts. The pin is on the pack now; the manifest agrees with it.
+    ("multi_occasion", "smoke_jordan", 3, "O1 across two rooms, A34 referent binding"),
     ("budget_constraint", "smoke_jordan", 2, "C1, C4 card intent"),
     ("shop_live", "streetwear", 2, "C3 silhouette, C4 category"),
     ("monosyllabic", "smoke_jordan", 2, "W6 ambiguous affirmation"),
