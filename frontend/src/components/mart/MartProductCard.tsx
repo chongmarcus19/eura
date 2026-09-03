@@ -133,7 +133,7 @@ function MartProductCardImpl({
       >
         {/* Image */}
         <View
-          style={{ backgroundColor: colors.secondary }}
+          style={{ backgroundColor: "#FFFFFF" }}
           className="aspect-[3/4] rounded-2xl items-center justify-center overflow-hidden"
         >
           {item.image_url ? (
