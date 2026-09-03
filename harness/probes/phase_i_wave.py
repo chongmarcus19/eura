@@ -59,7 +59,10 @@ MANIFEST: list[tuple[str, str, int, str]] = [
     ("photo_then_followup", "smoke_jordan", 2, "S1 on a photo turn, I1"),
     ("knowledge", "streetwear", 2, "G3 grounded mechanism"),
     ("proportions", "smoke_jordan", 2, "G3's good case, which must survive"),
-    ("lock_repeated", "rugged_casual", 2, "I4 self-collision, W6 closure"),
+    # PACK-PINNED PERSONA. `lock_repeated`'s user turns name garments only streetwear owns, and
+    # coach_drive refuses the mismatch by design. My manifest said rugged_casual and two cells
+    # died on it -- the harness told me exactly why, which is the guard working.
+    ("lock_repeated", "streetwear", 2, "I4 self-collision, W6 closure"),
     ("multi_occasion", "streetwear", 2, "O1 across two rooms"),
     ("budget_constraint", "smoke_jordan", 2, "C1, C4 card intent"),
     ("shop_live", "streetwear", 2, "C3 silhouette, C4 category"),
