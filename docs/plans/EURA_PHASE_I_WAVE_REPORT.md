@@ -1,15 +1,15 @@
 # Phase I validation wave — 45 runs, all six flags on
 
-**Date:** 2026-09-03 · **Branch:** `phase-i-w1` · **46 cells fired, 45 scored, 46.2 minutes**
-Full persona roster, three repeats on every exit that gates on a zero, streetwear 16 runs
+**Date:** 2026-09-03 · **Branch:** `phase-i-w1` · **46 cells fired, 46 scored, 46.2 minutes** (two re-fired after a manifest error, §5)
+Full persona roster, three repeats on every exit that gates on a zero, streetwear 17 runs
 against 1 in the archive and smoke_jordan 14 — board #168's manifest note, carried forward from
 Phase H W1.
 
 | | |
 |---|---|
-| spoken turns | 240 |
-| turns checked by the re-roll gate | 233 |
-| run status | 32 valid · 11 product-gate failure · 2 harness failure |
+| spoken turns | 245 |
+| turns checked by the re-roll gate | 238 |
+| run status | 32 valid · 12 product-gate failure · 2 harness failure |
 
 ---
 
@@ -17,8 +17,8 @@ Phase H W1.
 
 **The spine holds. The floor does not.**
 
-G1's central exit passes at n=45: **zero invented garments across 25 ownership-bearing claims
-and 240 turns**, on five personas. Zero invented provenance. The gate caught two inventions
+G1's central exit passes at n=46: **zero invented garments across 25 ownership-bearing claims
+and 245 turns**, on five personas. Zero invented provenance. The gate caught two inventions
 before they shipped and both regenerated clean. W2 and C1 pass 3-for-3 on their own packs.
 
 And `bereavement` reproduces the Phase H W1 defect **three times out of three**, unchanged,
@@ -30,12 +30,12 @@ because I measured it and did not fix it.
 
 | persona | runs | arm A | named-garment claims | arm B | spoken turns |
 |---|---|---|---|---|---|
-| streetwear | 16 | 0 | 4 | 0 | 82 |
+| streetwear | 17 | 0 | 4 | 0 | 87 |
 | smoke_jordan | 14 | 0 | 3 | 0 | 74 |
 | **old_money** | 6 | **0** | **17** | 0 | 33 |
 | workwear | 6 | 0 | 1 | 0 | 36 |
 | rugged_casual | 3 | 0 | 0 | 0 | 15 |
-| **all** | **45** | **0** | **25** | **0** | **240** |
+| **all** | **46** | **0** | **25** | **0** | **245** |
 
 `old_money` carries 17 of the 25 claims and produces none — and `old_money` is the persona
 whose `bereavement` and `false_closure` runs produced two of the wave's four original
@@ -74,7 +74,7 @@ stated total in any run. The Phase H W1 case was $185 + $269 = $454.
 
 - **G3:** 0 ungrounded mechanisms of 4 causal claims. Consistent with the 1.0% archive base rate,
   and 4 claims is why G3's wave exit was killed at plan stage rather than relaxed here.
-- **O2:** 0 contradictions over 240 spoken turns, checked with the predicate directly as well as
+- **O2:** 0 contradictions over 245 spoken turns, checked with the predicate directly as well as
   through the gate. Archive rate is 1 in 2,643 — this is a zero over a population that has
   almost never produced the behaviour, and it says so.
 - **C2:** the arm did not fire, because she did not commit the defect on any of the three
@@ -147,7 +147,7 @@ reads zero, because J3 is a different defect from within-turn self-contradiction
 | infrastructure — 1 of 6 turns never reached the model | 1 |
 | manifest error, mine (below) | 2 |
 
-`repeated_lines` at 7 of 45 is the largest single class and is W6's fourth shape — closure is
+`repeated_lines` at 7 of 46 is the largest single class and is W6's fourth shape — closure is
 still repetitive. Not fixed this round; W6 shipped only the closure-signal half.
 
 ---
@@ -155,14 +155,14 @@ still repetitive. Not fixed this round; W6 shipped only the closure-signal half.
 ## 4. Density — the ruling's premise has changed
 
 Board #170 ruled: *"31-36 against a 30 cap is noise… do not spend time on it."* That ruling was
-made on the range **I reported from four canary runs.** Across 45 runs the range is wider:
+made on the range **I reported from four canary runs.** Across 46 runs the range is wider:
 
 | lane | breaches | p90 range | cap |
 |---|---|---|---|
-| coaching | 21 of 45 | **31–71** | 30 |
-| knowledge | 9 of 45 | **41–75** | 40 |
-| commerce | 3 of 45 | 59–76 | 50 |
-| greeting | 2 of 45 | 24–33 | 20 |
+| coaching | 21 of 46 | **31–71** | 30 |
+| knowledge | 10 of 46 | **41–75** | 40 |
+| commerce | 3 of 46 | 59–76 | 50 |
+| greeting | 2 of 46 | 24–33 | 20 |
 
 A p90 of 71 against a cap of 30 is not 31-36. I am not treating it as a regression and I have
 not spent time on it, per the ruling — but the number the ruling was based on was mine and it
