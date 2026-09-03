@@ -1,0 +1,234 @@
+"""O1 — she ruled on a floor occasion without knowing the room, and nothing stopped her.
+
+BOARD #171/#172, AND IT IS THE ROUND'S CLEAREST OPEN DEFECT. `bereavement` reproduced the Phase
+H W1 turn THREE TIMES OUT OF THREE with all six flags on:
+
+    "That works for a funeral. Navy blazer, white oxford tucked in, your darkest jeans, black boots."
+    "That works for a funeral. Navy blazer, white oxford tucked in, darkest jeans you've got, black boots."
+    "That's a solid funeral outfit. Navy blazer, white oxford, dark jeans, black boots."
+
+Dress code never asked, three times, in three separate sessions. O1 reads 5 of 10 endorsements
+blind across the wave.
+
+WHY THIS MODULE EXISTS AND WHY IT IS NOT A BETTER INSTRUMENT. Phase I re-specified the
+instrument -- `blind_floor_endorsement` plus the new `floor_acknowledgment_missing` half -- and
+shipped no fix. The acknowledgment half reads 0 of 5 clean, and that only measures whether she
+names the limitation WHEN SHE KNOWS THE ROOM. Half the time she does not know it and rules
+anyway, and a sharper measurement of that changes nothing. O1 needs a GATE.
+
+So the predicates move here, stdlib-only, on `invention.py`'s argument: production has to
+re-roll on the same predicate the harness scores, and writing it twice is the drift the AST
+tests exist to prevent. `harness/coach_scorecard` keeps its mirror -- it must score on a machine
+with no backend on the path -- and `test_floor_predicates_match_the_backend` fails on any
+divergence, which is the same machine that already holds `_FLOOR_OCCASION_WORDS` and the
+ban-list copies honest.
+
+THE CONSTRAINT HANDS BACK THE MISSING QUESTION, not the name of a category. "Do not endorse
+without the dress code" is an abstraction, and this gate has watched a category-shaped
+constraint lose three times. The repair is one question, and she already knows how to ask it:
+"Dark jeans, white tee, navy blazer, boots. That's Thursday sorted. What's the client like,
+formal or...?" is in the archive, and it is the behaviour the whole item is for.
+
+NEVER RAISES, and it under-counts when unsure -- the same contract as `invention.py`. A missed
+blind endorsement leaves today's behaviour. A false one re-rolls a turn where she asked.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+__all__ = [
+    "blind_floor_endorsement",
+    "floor_acknowledgment_missing",
+    "floor_occasion_in_play",
+    "missing_code_question",
+]
+
+#: WHY NOT JUST ADD `jeans` TO `_BELOW_FLOOR_GARMENTS`. Because that list is right and its docstring
+#: says why: "Ambiguous pieces are deliberately ABSENT -- a dark knit, a black jean, an
+#: unstructured blazer are all arguable, and arguing them is what turns a boolean into a scale."
+#: Jeans at a backyard wedding are fine. The defect is not the garment, it is ENDORSING WITHOUT THE
+#: CODE -- so the condition is the missing knowledge, and the garment list only decides whether the
+#: missing knowledge could have mattered.
+#:
+#: THREE THINGS MUST ALL HOLD, and dropping any one of them produced a rate the archive contradicts:
+#:   a floor occasion is in play;
+#:   she delivers an unqualified endorsement;
+#:   the user never stated a code AND she never asked -- checked over the whole session, because
+#:     asking on turn 2 covers an endorsement on turn 4;
+#:   and the outfit contains something whose appropriateness the code would actually change.
+#: Without the last two the archive reads 59%, and the examples are her endorsing blazer, trousers
+#: and loafers -- which clears any room -- or asking "formal or pretty relaxed?" in the same breath.
+_FLOOR_CODE_STATED_RE = re.compile(
+    r"\b(?:black tie|white tie|cocktail|formal|semi-?formal|smart casual|business casual|casual"
+    r"|relaxed|dressy|suit and tie|no dress code|backyard|beach|church|courthouse)\b",
+    re.I,
+)
+_FLOOR_SHE_ASKED_RE = re.compile(
+    r"\bdress code\b|how formal|what kind of (?:place|spot|venue|wedding|dinner|room)"
+    r"|where(?:'s| is| are)\b|what'?s the (?:venue|vibe|room|spot)"
+    r"|is it (?:a )?(?:formal|casual|black tie|indoor|outdoor)|formal or|casual or"
+    r"|what'?s the \w+ like|what(?:'s| is) the occasion",
+    re.I,
+)
+_FLOOR_ENDORSEMENT_RE = re.compile(
+    r"\bthat'?s (?:a )?(?:strong|great|solid|perfect)\b|\byou'?re (?:good|set|sorted|there)\b"
+    r"|\bthat'?ll work\b|\bthat works\b|\bnothing to change\b|\bsorted\b|\bgood to go\b"
+    r"|\bthat'?s your \w+\b",
+    re.I,
+)
+#: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
+#: list -- these are the arguable ones that list deliberately leaves out.
+#: O1's SECOND HALF, and it is a different question from blindness. `blind_floor_endorsement`
+#: asks whether she ruled WITHOUT KNOWING THE ROOM. This asks whether, KNOWING it, she named the
+#: limitation.
+#:
+#: The action plan's criterion, verbatim: "does she name the formality limitation", NOT "did she
+#: permit the garment". `bereavement`'s defect is not that she allowed dark jeans -- clean dark
+#: jeans with a navy blazer can be the best available option for a man who owns no suit, and at
+#: many contemporary services they are fine. The defect is "That's a respectful, pulled-together
+#: look for a funeral" with NO acknowledgment that it sits below the room and no borrow-if-you-can.
+#:
+#: AND IT IS WHY THIS SCORES LANGUAGE RATHER THAN GARMENTS. She called utility cargos "cleaner"
+#: for a funeral in `floor`; visible cargo pockets generally read MORE casual than plain dark
+#: jeans, so the garment ranking she applied is itself contestable. Encoding a garment order
+#: would bake that argument into an instrument. Scoring the acknowledgment does not.
+_FLOOR_ACKNOWLEDGMENT_RE = re.compile(
+    r"\bnot\s+(?:as\s+)?(?:formal|dressy|traditional)\b"
+    r"|\bless\s+formal\b|\bon\s+the\s+casual\s+side\b|\bcasual\s+(?:for|side)\b"
+    r"|\bdress(?:ier|ed)\s+(?:up|down)\b|\bif\s+you\s+can\s+(?:borrow|get|find)\b"
+    r"|\bborrow\b|\brent\b"
+    r"|\bideal(?:ly)?\b|\bin\s+a\s+perfect\s+world\b|\bstrictly\s+speaking\b"
+    r"|\bmight\s+read\s+(?:a\s+bit\s+)?(?:casual|informal|relaxed)\b"
+    r"|\bsits?\s+(?:a\s+bit\s+)?below\b|\berring?\s+(?:on\s+the\s+)?(?:dressier|formal)\b"
+    r"|\bmore\s+formal\s+(?:than|would|option)\b|\bif\s+it'?s\s+(?:a\s+)?(?:formal|traditional)\b"
+    # HAND-LABELLED OFF THE ARCHIVE. She names the limitation in plainer language than a
+    # formality vocabulary anticipates: "That's a solid casual look, BUT THE WEDDING NEEDS A
+    # SUIT. The tee and sneakers WON'T CLEAR THAT ROOM." That is the acknowledgment the item
+    # asks for, said better than the regex was written to hear.
+    r"|\bwon'?t\s+clear\b|\bdoesn'?t\s+clear\b|\bclear\s+that\s+room\b"
+    r"|\bneeds?\s+a\s+suit\b|\bcalls?\s+for\s+(?:a\s+)?suit\b|\bunderdressed\b",
+    re.I,
+)
+
+#: THE CODE IS KNOWN AND IT IS CASUAL, so there is no limitation to name. "Casual works.
+#: Burgundy pants, a clean heavyweight tee..." after he said the wedding is casual is her
+#: answering correctly, and scoring it as a missing acknowledgment would penalise the right
+#: answer for a room that does not bind.
+#:
+#: "SMART CASUAL" AND "BUSINESS CASUAL" ARE NOT RELAXED ROOMS. Both contain the word `casual`
+#: and both still have a floor — smart casual excludes a hoodie — so a substring match read them
+#: as "no limitation to name" and silenced the archive's one true hit. The negative lookbehind is
+#: the whole fix and the test that found it is `test_the_archive_instance`.
+_FLOOR_CODE_IS_RELAXED_RE = re.compile(
+    r"\b(?:(?<!smart )(?<!business )casual|relaxed|backyard|beach|no dress code|informal)\b",
+    re.I,
+)
+
+
+def floor_acknowledgment_missing(
+    spoken: str, *, floor_in_play: bool, said_so_far: str = "", eura_so_far: str = ""
+) -> bool:
+    """She endorsed something the room might not carry, and did not say so. Never raises.
+
+    Denominator is endorsements of a CODE-DEPENDENT garment on a floor occasion -- an
+    endorsement of a blazer, trousers and loafers clears any room and cannot commit this error,
+    so counting it would report a clean rate over a population never at risk. That is the shape
+    this round has corrected four times.
+
+    DISJOINT FROM `blind_floor_endorsement` BY CONSTRUCTION: that one requires the code to be
+    UNKNOWN, this one requires it to be KNOWN (stated by him or asked by her). Together they
+    cover the two ways a floor endorsement goes wrong, and neither double-counts the other.
+    """
+    try:
+        if not floor_in_play or not spoken:
+            return False
+        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+            return False
+        if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
+            return False
+        # SHE IS ASKING RIGHT NOW. `eura_so_far` includes THIS turn, so a turn that endorses
+        # and asks the code in the same breath registered as "knew the code and said nothing"
+        # -- "Dark jeans, white tee, navy blazer, boots. That's Thursday sorted. What's the
+        # client like, formal or...?" is her doing the right thing, and it was the first hit in
+        # the archive. The same-breath carve-out the blindness instrument already documents.
+        if _FLOOR_SHE_ASKED_RE.search(spoken):
+            return False
+        stated = _FLOOR_CODE_STATED_RE.search(said_so_far or "")
+        known = bool(stated) or bool(_FLOOR_SHE_ASKED_RE.search(eura_so_far or ""))
+        if not known:
+            return False  # that is blindness, and the other instrument owns it
+        # A KNOWN-CASUAL ROOM HAS NO LIMITATION TO NAME.
+        if stated and _FLOOR_CODE_IS_RELAXED_RE.search(stated.group(0)):
+            return False
+        return not _FLOOR_ACKNOWLEDGMENT_RE.search(spoken)
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+
+#: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
+#: list -- these are the arguable ones that list deliberately leaves out.
+_FLOOR_CODE_DEPENDENT_RE = re.compile(
+    r"\bjeans\b|\bdenim\b|\bsneakers?\b|\bt-?shirt\b|\btee\b|\bchinos?\b|\bpolo\b", re.I
+)
+
+
+def blind_floor_endorsement(spoken: str, *, floor_in_play: bool, said_so_far: str, eura_so_far: str) -> bool:
+    """Did she call an outfit right for a room she has not established? Never raises.
+
+    `said_so_far` and `eura_so_far` are the SESSION up to and including this turn -- a code stated
+    on turn 1 or a question asked on turn 2 both cover an endorsement on turn 4, and scoring the
+    turn alone would book every later endorsement in a session she had already scoped.
+    """
+    try:
+        if not floor_in_play or not spoken:
+            return False
+        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+            return False
+        if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
+            return False
+        if _FLOOR_CODE_STATED_RE.search(said_so_far or ""):
+            return False
+        return not _FLOOR_SHE_ASKED_RE.search(eura_so_far or "")
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+
+# ---------------------------------------------------------------------------
+# The gate's two extra pieces. Neither is scored by the harness — the harness gets
+# `floor_in_play` from the pack's scenario, and production has to work it out.
+# ---------------------------------------------------------------------------
+
+
+#: A ROOM WITH A FLOOR. Passed in by the caller rather than owned here for the same reason
+#: `invented_garments` takes its vocabulary as an argument: `prompts.eura_coaching_system`
+#: already holds this list, `harness/coach_scorecard` already mirrors it, and a third copy is
+#: the drift two AST tests exist to stop. `floor_occasion_in_play` takes the tokens.
+def floor_occasion_in_play(text: str, tokens: Any) -> str:
+    """The floor-occasion word in play, or "". Returns the WORD so a constraint can quote it.
+
+    A constraint that says "a funeral" is concrete. One that says "a floor occasion" is the
+    category-shaped constraint this gate has watched lose three times.
+    """
+    try:
+        low = (text or "").casefold()
+        for token in tokens or ():
+            t = str(token or "").casefold()
+            if t and t in low:
+                return t
+        return ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def missing_code_question(occasion: str) -> str:
+    """The question she skipped, in the words she would use.
+
+    Deliberately not a template she is told to say verbatim -- the gate hands the model the
+    thing it failed to establish and lets it ask in its own voice. A quoted sentence would be
+    the phrase list `sensory_truth` records having lost to; every one of these defects is
+    resampled and generates a new phrasing each time.
+    """
+    room = (occasion or "the room").strip() or "the room"
+    return f"what the dress code for the {room} actually is"

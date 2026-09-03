@@ -347,6 +347,12 @@ LEAK_GATE_STATS: dict[str, int] = {
     "basket_overspend": 0,
     "basket_overspend_survived": 0,
     "basket_overspend_regenerated_clean": 0,
+    # O1 — she ruled on a floor occasion without knowing the room. Counted apart from every arm
+    # above because nothing she said is FALSE: the outfit may well be right. What is missing is
+    # the one question that would settle whether it is.
+    "blind_floor_endorsement": 0,
+    "blind_floor_endorsement_survived": 0,
+    "blind_floor_endorsement_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -456,6 +462,10 @@ try:
     from controller.basket_budget import stated_total as _stated_total
     from controller.buy_verdict import verdict_without_an_answer as _verdict_unanswered
     from controller.contradiction import contradictions as _contradictions
+    from controller.floor import blind_floor_endorsement as _blind_floor
+    from controller.floor import floor_occasion_in_play as _floor_in_play
+    from controller.floor import missing_code_question as _missing_code_q
+    from prompts.eura_coaching_system import _FLOOR_OCCASION_TOKENS as _FLOOR_TOKENS
     from controller.invention import invented_attributes as _invented_attributes
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
@@ -471,6 +481,10 @@ except Exception:  # noqa: BLE001 — same contract as above
     _invented_attributes = None  # type: ignore[assignment]
     _normalize_terms = None  # type: ignore[assignment]
     _contradictions = None  # type: ignore[assignment]
+    _blind_floor = None  # type: ignore[assignment]
+    _floor_in_play = None  # type: ignore[assignment]
+    _missing_code_q = None  # type: ignore[assignment]
+    _FLOOR_TOKENS = ()  # type: ignore[assignment]
     _verdict_unanswered = None  # type: ignore[assignment]
     _overspending = None  # type: ignore[assignment]
     _stated_total = None  # type: ignore[assignment]
@@ -505,6 +519,9 @@ _C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
 #: happen again by configuration.
 _C1_FLAG = "EURA_C1_BASKET_BUDGET"
 
+#: O1's flag. Default OFF and independent of every other flag in the round, per #162.
+_O1_FLAG = "EURA_O1_FLOOR_GATE"
+
 
 def _c2_enabled() -> bool:
     return os.getenv(_C2_FLAG, "").lower() in ("1", "true", "yes", "on")
@@ -512,6 +529,25 @@ def _c2_enabled() -> bool:
 
 def _c1_enabled() -> bool:
     return os.getenv(_C1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _o1_enabled() -> bool:
+    return os.getenv(_O1_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _floor_constraint(question: str) -> str:
+    """Hand back the QUESTION she skipped, never the name of the category.
+
+    "Do not endorse without the dress code" is an abstraction and this gate has watched a
+    category-shaped constraint lose three times. She already knows how to do this -- the archive
+    has "That's Thursday sorted. What's the client like, formal or...?" -- so the constraint
+    names the missing fact and lets her ask in her own voice.
+    """
+    return (
+        f"\n\nCRITICAL: You just called that outfit right for the room, and you do not know "
+        f"{question}. Do not rule yet. Give the recommendation if you have one, and ASK -- or "
+        f"say plainly which part of it depends on the answer."
+    )
 
 
 def _basket_constraint(hits: list) -> str:
@@ -1502,6 +1538,31 @@ class PersonaClient:
         return _invented_garments(content, evidence_terms=union, garment_nouns=_GATE_GARMENT_NOUNS)
 
     @staticmethod
+    def _blind_floor_impl(content: str) -> str:
+        """O1 — she endorsed an outfit for a room whose code was never established.
+
+        Returns the QUESTION she skipped, or "". SESSION-SCOPED on both sides, because that is
+        what makes it a defect rather than a turn shape: a code he stated on turn 1 or a
+        question she asked on turn 2 both cover an endorsement on turn 4, and scoring the turn
+        alone would re-roll every later endorsement in a session she had already scoped.
+
+        `eura_so_far` INCLUDES THIS TURN, which is the same-breath carve-out the predicate
+        documents: a turn that endorses and asks the code in one breath is her doing the right
+        thing, and it was the first hit in the archive.
+        """
+        if _blind_floor is None or _floor_in_play is None or not _o1_enabled():
+            return ""
+        obs = _turn_observation()
+        said = " ".join([str(x or "") for x in (obs.get("history_said") or [])] + [str(obs.get("said") or "")])
+        hers = " ".join([str(x or "") for x in (obs.get("her_recent") or [])] + [str(content or "")])
+        occasion = _floor_in_play(f"{said} {hers}", _FLOOR_TOKENS)
+        if not occasion:
+            return ""
+        if not _blind_floor(content, floor_in_play=True, said_so_far=said, eura_so_far=hers):
+            return ""
+        return _missing_code_q(occasion)
+
+    @staticmethod
     def _basket_overspend_impl(content: str) -> list:
         """C1's second scope — a combination she has OFFERED that does not fit, asserted as fitting.
 
@@ -1704,6 +1765,7 @@ class PersonaClient:
             invention_arm = ""
             buy_verdict_arm = False
             basket_arm = False
+            floor_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1860,6 +1922,20 @@ class PersonaClient:
                     self.task,
                     _trigger,
                     [str(r.get("garment") or r.get("attribute") or r if isinstance(r, dict) else r) for r in _rows][:3],
+                    content[:160],
+                )
+            elif _floor_q := self._blind_floor_impl(content):
+                # O1 — ORDERED ABOVE THE COMMERCE ARMS AND BELOW THE TRUTH ARMS. Nothing she
+                # said is false; the outfit may well be right. What is missing is the one
+                # question that would settle whether it is, and a turn that is WRONG outranks a
+                # turn that is unfounded. `bereavement` reproduced this 3 of 3 across two waves.
+                LEAK_GATE_STATS["blind_floor_endorsement"] += 1
+                floor_arm = True
+                constraint = _floor_constraint(_floor_q)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — endorsed without %s | %r",
+                    self.task,
+                    _floor_q,
                     content[:160],
                 )
             elif _basket := self._basket_overspend_impl(content):
@@ -2060,6 +2136,15 @@ class PersonaClient:
                     LEAK_GATE_STATS[f"g2_{invention_arm}_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] %s regenerated clean", invention_arm)
                 self._note_cross_arm_untruth(fresh, invention_arm)
+                return fresh
+            if floor_arm:
+                if self._blind_floor_impl(fresh):
+                    LEAK_GATE_STATS["blind_floor_endorsement_survived"] += 1
+                    logger.error("[LEAK_GATE] BLIND FLOOR ENDORSEMENT SURVIVED | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["blind_floor_endorsement_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] blind floor endorsement regenerated")
+                self._note_cross_arm_untruth(fresh, "blind_floor_endorsement")
                 return fresh
             if basket_arm:
                 if self._basket_overspend_impl(fresh):

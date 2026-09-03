@@ -30,10 +30,15 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
 
-#: All six, on. Verified live in the MCP subprocess rather than assumed: `mcp_client` passes
+#: All SEVEN, on. Verified live in the MCP subprocess rather than assumed: `mcp_client` passes
 #: `env={**os.environ}`, and S1's flag prints `vision_terms=N` on the knowledge_select line,
 #: which is how the canary confirmed it.
+#:
+#: O1's is the seventh and it did not exist when the wave fired. Board #172: "O1 needs a GATE,
+#: not a better instrument" -- `bereavement` reproduced 3 of 3 with the other six on, which is
+#: what a re-specified instrument and no fix buys.
 FLAGS = {
+    "EURA_O1_FLOOR_GATE": "1",
     "EURA_S1_VISION_SELECTOR": "1",
     "EURA_W2_CORRECTION_PREDICATES": "1",
     "EURA_G2_INVENTION_REROLL": "1",

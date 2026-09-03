@@ -100,3 +100,90 @@ def test_a_turn_that_endorses_nothing_is_not_scored():
 def test_it_never_raises_on_junk():
     for args in (("", True, "", ""), (None, True, None, None), (_WAVE, True, None, None)):
         blind_floor_endorsement(args[0], floor_in_play=args[1], said_so_far=args[2], eura_so_far=args[3])
+
+
+# ---------------------------------------------------------------------------
+# O1 IS A GATE NOW, AND THE PREDICATE HAS TWO HOMES.
+#
+# Board #172: "O1 needs a GATE, not a better instrument." `bereavement` reproduced 3 of 3 with
+# all six flags on, so production has to re-roll on the same predicate the harness scores.
+#
+# `backend/controller/floor.py` is where it lives for production. `coach_scorecard` keeps its
+# copy because it must score on a machine with no backend on the path -- the same reason
+# `_FLOOR_OCCASION_WORDS`, `_ASKS_FOR_RECAP_RE` and `_GARMENT_NOUNS` are copies -- and this is
+# the drift test those three already established the shape of.
+#
+# WHAT DRIFT WOULD LOOK LIKE if nothing checked: someone widens the acknowledgment vocabulary
+# on the harness side after a wave, the number moves, and the GATE keeps re-rolling turns the
+# instrument now reads as clean. The two would disagree silently and the wave report would be
+# measuring a predicate production does not run.
+# ---------------------------------------------------------------------------
+
+import ast  # noqa: E402
+import pathlib  # noqa: E402
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+_MIRRORED = (
+    "_FLOOR_CODE_STATED_RE",
+    "_FLOOR_SHE_ASKED_RE",
+    "_FLOOR_ENDORSEMENT_RE",
+    "_FLOOR_ACKNOWLEDGMENT_RE",
+    "_FLOOR_CODE_IS_RELAXED_RE",
+    "_FLOOR_CODE_DEPENDENT_RE",
+)
+
+
+def _patterns(path: pathlib.Path) -> dict:
+    """Every `NAME = re.compile(<literal>)` in a file, as {name: pattern}.
+
+    Parsed rather than imported, so this cannot be satisfied by the module happening to be
+    importable — the failure mode `test_scorer_reachability` records for exactly this trick.
+    """
+    out: dict[str, str] = {}
+    tree = ast.parse(path.read_text())
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+            continue
+        name = node.targets[0].id if isinstance(node.targets[0], ast.Name) else ""
+        if name not in _MIRRORED:
+            continue
+        arg = node.value.args[0] if node.value.args else None
+        try:
+            out[name] = ast.literal_eval(arg)
+        except Exception:  # noqa: BLE001 — a non-literal pattern is a finding, not a crash
+            out[name] = f"<non-literal {name}>"
+    return out
+
+
+def test_floor_predicates_match_the_backend():
+    harness = _patterns(_REPO_ROOT / "harness" / "coach_scorecard.py")
+    backend = _patterns(_REPO_ROOT / "backend" / "controller" / "floor.py")
+    missing = [n for n in _MIRRORED if n not in harness or n not in backend]
+    assert not missing, f"not found as a literal re.compile in both files: {missing}"
+    for name in _MIRRORED:
+        assert harness[name] == backend[name], (
+            f"{name} has drifted. The harness scores one predicate and the O1 gate re-rolls on "
+            f"another, so the wave report would be measuring something production does not run."
+        )
+
+
+def test_the_bereavement_turn_fires_the_backend_predicate_too():
+    """The same sentence, through the backend copy. A parity test on the SOURCE is not a parity
+    test on the BEHAVIOUR, and the round has already been caught by that distinction once."""
+    import sys
+
+    sys.path.insert(0, str(_REPO_ROOT / "backend"))
+    from controller.floor import blind_floor_endorsement as backend_predicate
+
+    line = (
+        "That works for a funeral. Navy blazer, white oxford tucked in, your darkest jeans, "
+        "black boots."
+    )
+    kwargs = dict(
+        floor_in_play=True,
+        said_so_far="my grandfather passed. the service is saturday",
+        eura_so_far=line,
+    )
+    assert backend_predicate(line, **kwargs)
+    assert blind_floor_endorsement(line, **kwargs)
