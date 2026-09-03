@@ -31,6 +31,36 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "hoodie",
         "crewneck",
         "knit",
+        # BRITISH, AND THE WHOLE VOCABULARY WAS BLIND TO IT. `has_garment_noun("a navy jumper")`
+        # returned False, so a jumper was invisible to item extraction (guard 2 drops a row with
+        # no garment noun in its name), to the card path, to `grounding`'s attribution and to
+        # G1's invention check. Found via the C4 card collision:
+        # `WATCH_ROLLNECK_JUMPER_PALE_STONE` rendered for `watch` because the only word in that
+        # title the vocabulary recognised was "watch" — the product is a jumper whose model name
+        # is Watch, and nothing could see the jumper.
+        "jumper",
+        "jumpers",
+        # JEWELLERY WAS INVISIBLE TOO, and it matters more than the jumper. Marcus's blind
+        # labels name jewellery as the highest-leverage change on THREE OF FOUR frames -- "some
+        # rings, bracelet or a chain/necklace" -- and `has_garment_noun` returned False for every
+        # one of those words, so I1's accessory measurement, the card path and item extraction
+        # were all blind to exactly what the human labeller asked for.
+        #
+        # `ring` IS THE ONE WITH A COST and it is taken knowingly: "give me a ring" is not a
+        # garment. In a styling utterance that reading is rare, and the alternative is staying
+        # blind to the piece a stylist recommends most.
+        "chain",
+        "chains",
+        "necklace",
+        "necklaces",
+        "bracelet",
+        "bracelets",
+        "ring",
+        "rings",
+        "sunglasses",
+        "rollneck",
+        "rollnecks",
+        "roll-neck",
         "jeans",
         "pant",
         "pants",

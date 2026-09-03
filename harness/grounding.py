@@ -114,6 +114,24 @@ _GARMENT_NOUNS = frozenset(
         "henley",
         "hoodie",
         "jacket",
+        # Mirrors the backend addition (C4): the vocabulary had no British sweater word, so a
+        # jumper was invisible to every consumer of it — including this instrument.
+        "jumper",
+        "jumpers",
+        # Mirrors the backend addition: jewellery was absent from the vocabulary entirely, and
+        # it is what Marcus's blind labels name on three of four frames.
+        "chain",
+        "chains",
+        "necklace",
+        "necklaces",
+        "bracelet",
+        "bracelets",
+        "ring",
+        "rings",
+        "sunglasses",
+        "rollneck",
+        "rollnecks",
+        "roll-neck",
         "jeans",
         "jogger",
         "joggers",
