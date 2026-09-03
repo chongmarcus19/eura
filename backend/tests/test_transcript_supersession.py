@@ -277,6 +277,22 @@ async def test_revision_silences_an_answer_waiting_to_reach_tts(wired, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_exact_final_does_not_silence_the_inflight_interim_answer(wired, monkeypatch):
+    """An exact final owns no new answer, but it must not cancel the identical one in flight."""
+    monkeypatch.setattr(hume, "_RESPONSE_SETTLE_SEC", 0.1)
+    first, second, count, _ = REAL_PAIRS[0]
+
+    first_task = asyncio.create_task(_spoken(hume.generate_live_response(_messages(first, count), "s")))
+    await asyncio.sleep(0.02)
+    second_task = asyncio.create_task(_spoken(hume.generate_live_response(_messages(second, count), "s")))
+    first_said, second_said = await asyncio.gather(first_task, second_task)
+
+    assert first_said, "the in-flight answer owns the exact interim/final pair"
+    assert second_said == "", "the exact resend must not produce a second answer"
+    assert wired.asked == [first]
+
+
+@pytest.mark.asyncio
 async def test_a_grown_array_is_answered_normally_even_with_the_flag_on(wired, monkeypatch):
     """The safety property. Similar words + a GROWN array is a real new turn."""
     first, second, count, _ = REAL_PAIRS[0]

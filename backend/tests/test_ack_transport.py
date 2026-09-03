@@ -36,6 +36,14 @@ def test_a_substantive_turn_gets_an_ack(intent):
     assert should_ack(intent) is True
 
 
+def test_a_shop_turn_gets_a_visual_only_processing_signal():
+    """Slow narration must move the phone out of listening without adding another spoken beat."""
+    sender, sent = _recorder()
+
+    assert asyncio.run(deliver_ack(sender, "shop_for_item")) is True
+    assert sent == [("processing_started", {"intent": "shop_for_item"})]
+
+
 @pytest.mark.parametrize("intent", ["general_chat", "small_talk", "unclear", "clarification_response"])
 def test_a_trivial_turn_never_gets_an_ack(intent):
     """ "It shouldn't kick in if I'm just saying hi" — the constraint the user set. A filler

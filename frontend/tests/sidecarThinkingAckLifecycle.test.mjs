@@ -24,3 +24,9 @@ test("a confirmed thinking ack owns the loading UI only until speech resumes or 
     /agentState === "speaking" \|\| connectionStatus !== "connected"[\s\S]*?setActiveThinkingAckId\(null\)/,
   );
 });
+
+test("commerce can start the loading UI without playing a second acknowledgement", () => {
+  assert.match(sidecar, /case "processing_started"/);
+  assert.match(sidecar, /audible: false/);
+  assert.match(liveScreen, /if \(!thinkingAck\.audible\) return/);
+});

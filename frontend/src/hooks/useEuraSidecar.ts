@@ -123,7 +123,7 @@ interface UseEuraSidecarReturn {
   /** A search is running and she has already said her bridge line. Null once it terminates. */
   shopPending: ShopPending | null;
   /** Set when the backend says this turn is substantive enough to cover the wait. */
-  thinkingAck: { intent: string; turnId: string; at: number } | null;
+  thinkingAck: { intent: string; turnId: string; at: number; audible: boolean } | null;
   /** One authored line to speak when the cards land, so the payoff is not silent. */
   shopDoneBeat: SpokenBeat | null;
   dismissShopProducts: () => void;
@@ -231,6 +231,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     intent: string;
     turnId: string;
     at: number;
+    audible: boolean;
   } | null>(null);
   const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
@@ -397,6 +398,19 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
             intent: typeof msg.intent === "string" ? msg.intent : "",
             turnId: typeof msg.turn_id === "string" ? msg.turn_id : `legacy:${Date.now()}`,
             at: Date.now(),
+            audible: true,
+          });
+          break;
+        }
+
+        case "processing_started": {
+          // Commerce already owns its spoken bridge/progress lifecycle. This signal changes only
+          // the loading copy and orb, covering warm-search/slow-narration without stacking audio.
+          setThinkingAck({
+            intent: typeof msg.intent === "string" ? msg.intent : "",
+            turnId: typeof msg.turn_id === "string" ? msg.turn_id : `legacy:${Date.now()}`,
+            at: Date.now(),
+            audible: false,
           });
           break;
         }

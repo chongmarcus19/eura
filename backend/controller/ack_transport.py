@@ -57,8 +57,8 @@ voice_logical_turn_id: ContextVar[str | None] = ContextVar("voice_logical_turn_i
 #: `_KNOWLEDGE_INTENTS` is already the codebase's answer to "is this a real styling turn" — it
 #: is the gate `knowledge_selector` uses to decide whether the fashion knowledge layer runs at
 #: all. That is the base signal: semantically it means "substantive", and operationally a turn
-#: that fires the knowledge layer is usually doing enough work to be worth covering. Intentions
-#: with their own spoken lifecycle are excluded below so two valid systems do not stack.
+#: that fires the knowledge layer is usually doing enough work to be worth covering. Intents with
+#: their own spoken lifecycle use a visual-only signal below so two spoken systems do not stack.
 #:
 #: Reaching for a private name across packages is a real smell, and the alternative is worse:
 #: a second hand-maintained list of fashion intents that drifts from the first the week someone
@@ -71,11 +71,10 @@ except Exception:  # pragma: no cover - import shape changed; degrade to no acks
     _SUBSTANTIVE_INTENTS = frozenset()
     logger.warning("ack_transport: could not read the knowledge-intent set — thinking acks are OFF")
 
-# Commerce already owns a spoken lifecycle: the handler returns a search bridge, an unusually
-# long search can add one progress beat, and the finished cards carry Eura's narration. Layering
-# this generic clip on top produced up to four variants of "I'm working on it" for one request.
-# Keep this exception next to the shared allowlist rather than teaching the phone business logic.
-_SELF_ACKNOWLEDGING_INTENTS = frozenset({"shop_for_item"})
+# Commerce already owns a spoken lifecycle, so it must not play the generic bundled clip. It
+# still needs an immediate processing signal: warm retrieval followed by slow narration would
+# otherwise leave the orb saying "listening" for the entire wait.
+_VISUAL_ONLY_INTENTS = frozenset({"shop_for_item"})
 
 
 def should_ack(primary_intent: str | None, *, prior_substantive_turn: bool = True) -> bool:
@@ -105,8 +104,6 @@ def should_ack(primary_intent: str | None, *, prior_substantive_turn: bool = Tru
     """
     del prior_substantive_turn  # see above — the collision guard lives on the phone
     if not primary_intent:
-        return False
-    if primary_intent in _SELF_ACKNOWLEDGING_INTENTS:
         return False
     return primary_intent in _SUBSTANTIVE_INTENTS
 
@@ -140,11 +137,15 @@ async def deliver_ack(
         payload = {"intent": primary_intent or ""}
         if turn_id := voice_logical_turn_id.get():
             payload["turn_id"] = turn_id
-        delivered = await sender("thinking_ack", payload)
+        frame_type = "processing_started" if primary_intent in _VISUAL_ONLY_INTENTS else "thinking_ack"
+        delivered = await sender(frame_type, payload)
     except Exception as e:  # pragma: no cover - transport is injected and faked in tests
         logger.warning(f"[{log_tag}] thinking_ack push failed (non-fatal): {type(e).__name__}: {e}")
         return False
-    logger.info(f"[PIPELINE] stage=thinking_ack | intent={primary_intent} | delivered={delivered}")
+    logger.info(
+        f"[PIPELINE] stage=thinking_ack | intent={primary_intent} | "
+        f"visual_only={primary_intent in _VISUAL_ONLY_INTENTS} | delivered={delivered}"
+    )
     return bool(delivered)
 
 

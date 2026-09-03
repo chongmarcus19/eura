@@ -734,7 +734,9 @@ def _note_utterance(
             f"| messages={previous['messages']}->{message_count} | session={session_id} "
             f"| prev={previous['text'][:60]!r} | curr={user_text[:60]!r}"
         )
-        if same_count:
+        # An exact resend is the same request, so it must not cancel the answer already in
+        # flight. Prefix/similar revisions replace the request and still silence stale speech.
+        if same_count and kind != "exact":
             stale = _utterance_events.get((user_id, previous["text"]))
             if stale is not None:
                 stale.set()

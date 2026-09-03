@@ -904,6 +904,7 @@ export function LiveScreen() {
   // it as a barge-in. That is the same path the session-ready cue uses.
   useEffect(() => {
     if (!thinkingAck) return;
+    if (!thinkingAck.audible) return;
     const ok = canPlayAck({
       agentState,
       isConnected: connectionStatus === "connected",
