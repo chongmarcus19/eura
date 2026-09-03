@@ -315,7 +315,13 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
         summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, should_persist=_policy, **deps)
         cv = summary.get("cv_context")
         if controller is not None and cv is not None:
-            controller.state.set_cv_context(cv)  # stamps the time so coaching can age it out
+            # Ingest is intentionally asynchronous. If another photo arrived while this read was
+            # running, its result must not overwrite the newer frame's empty/fresh context.
+            current_frame = getattr(controller.state, "current_frame", None)
+            if current_frame == frame_bytes:
+                controller.state.set_cv_context(cv)  # stamps the time so coaching can age it out
+            else:
+                logger.info("invocation cv read discarded: user=%s reason=frame_superseded", user_id)
         cv_items = len((cv or {}).get("items", []))
         logger.info("invocation cv read done: user=%s cv_items=%d", user_id, cv_items)
     except Exception:

@@ -639,6 +639,21 @@ async def test_handler_aesthetic_rewrite_reaches_query(monkeypatch):
     assert "rugged utility" not in captured["query"]
 
 
+async def test_handler_normalizes_observed_gorpcore_voice_mistranscription(monkeypatch):
+    '"gorp corps" is the observed ASR spelling and must retain the outdoor query lane.'
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["query"] = query
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    await ChatHandlersMixin._handle_shop_for_item(
+        _fake_self(), {"item": "gorp corps pants"}, "find me some gorp corps pants", {}
+    )
+    assert captured["query"] == "technical hiking pant"
+
+
 async def test_handler_nounless_query_deflects_without_searching(monkeypatch):
     """Board R4 P1: a non-empty but NOUN-LESS query (VAD-truncated "…Can you find me") must
     deflect and never reach SerpAPI — the exact observed leak. Distinct from the empty-query

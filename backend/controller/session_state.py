@@ -778,6 +778,11 @@ class SessionState:
         self.camera_frames_seen += 1
         self.frame_seen_this_turn = True
         self.prewarm_completed_at = None
+        # A visual summary belongs to exactly one photo. Clear it synchronously so the next
+        # coaching turn cannot describe the previous image while this frame's slow ingest is
+        # still running.
+        self.latest_cv_context = None
+        self.cv_context_timestamp = None
         # W1 — a NEW photo has not been looked at yet, so the previous frame's verdict on
         # readability must not survive it. Leaving a stale SUCCESSFUL_OBSERVATION here would
         # license claims about a photo nothing has read, which is the defect one frame later.

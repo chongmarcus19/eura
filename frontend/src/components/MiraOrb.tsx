@@ -421,6 +421,9 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
               width: orbSize,
               height: orbSize,
               borderRadius: orbSize / 2,
+              // Keep evergreen at the edge of every state so this remains recognizably Eura.
+              // Thinking shifts only the inner layer toward plum; a fully purple orb felt like a
+              // different assistant rather than the same assistant doing different work.
               backgroundColor: colors.primary,
             },
             outerGlowStyle,
@@ -437,7 +440,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
               top: 4,
               left: 4,
               borderRadius: (orbSize - 8) / 2,
-              backgroundColor: colors.primary,
+              backgroundColor: state === "thinking" ? colors.cosmicPlum : colors.primary,
             },
             middleRingStyle,
           ]}
@@ -463,7 +466,11 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
           ]}
         >
           <LinearGradient
-            colors={[colors.primary, colors.cosmicPlum]}
+            colors={
+              state === "thinking"
+                ? [colors.cosmicPlum, colors.primary]
+                : [colors.primary, colors.cosmicPlum]
+            }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={{ width: "100%", height: "100%", borderRadius: (orbSize - 16) / 2 }}
@@ -493,7 +500,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
                 height: orbSize,
                 borderRadius: orbSize / 2,
                 borderWidth: 2,
-                borderColor: state === "thinking" ? colors.primary : colors.southernGold,
+                borderColor: state === "thinking" ? colors.cosmicPlum : colors.southernGold,
               },
               rippleStyle,
             ]}

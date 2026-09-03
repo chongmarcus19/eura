@@ -96,8 +96,8 @@ export function PhotoReviewSheet({
                 backgroundColor: colors.primary,
               }}
               accessibilityRole="button"
-              accessibilityLabel="Show Eura this photo"
-              accessibilityHint="Sends the selected photo to Eura so she can react"
+              accessibilityLabel="Show this photo to Eura"
+              accessibilityHint="Shares the photo so Eura can respond when you speak next"
             >
               <Text style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}>
                 Show Eura

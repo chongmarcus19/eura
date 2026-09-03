@@ -29,6 +29,7 @@ public class EuraAudioModule: Module {
     private var audioHubIsPrepared = false
     private var _soundPlayer: SoundPlayer?
     private var lastMeterEventAt: TimeInterval = 0
+    private var audioSessionObservers: [NSObjectProtocol] = []
 
     private static let audioFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16,
@@ -39,6 +40,57 @@ public class EuraAudioModule: Module {
 
     private func handleMicrophoneData(_ data: Data, _: Float) {
         self.sendEvent("onAudioInput", ["base64EncodedAudio": data.base64EncodedString()])
+    }
+
+    private func observeAudioSession() {
+        guard audioSessionObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+
+        audioSessionObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+            let type = AVAudioSession.InterruptionType(rawValue: rawType)
+            self?.sendEvent("onAudioSessionEvent", [
+                "kind": "interruption",
+                "phase": type == .began ? "began" : "ended",
+            ])
+        })
+
+        audioSessionObservers.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+            self?.sendEvent("onAudioSessionEvent", ["kind": "route_change", "reason": reason])
+        })
+
+        audioSessionObservers.append(center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.audioHubIsPrepared = false
+            self?.sendEvent("onAudioSessionEvent", ["kind": "media_services_reset"])
+        })
+
+        audioSessionObservers.append(center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.sendEvent("onAudioSessionEvent", ["kind": "engine_configuration"])
+        })
+    }
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in audioSessionObservers {
+            center.removeObserver(observer)
+        }
     }
 
     private func handleAudioOutput(_ audioOutput: AudioOutput) {
@@ -84,13 +136,14 @@ public class EuraAudioModule: Module {
 
         Constants(["sampleRate": 48000, "isLinear16PCM": true])
 
-        Events("onAudioInput", "onAudioOutputLevel", "onError")
+        Events("onAudioInput", "onAudioOutputLevel", "onAudioSessionEvent", "onError")
 
         AsyncFunction("getPermissions") {
             return try await self.getPermissions()
         }
 
         AsyncFunction("startRecording") {
+            self.observeAudioSession()
             let hasPermission = try await self.getPermissions()
             guard hasPermission else {
                 throw NSError(domain: "AudioModule", code: 2,
@@ -112,6 +165,7 @@ public class EuraAudioModule: Module {
         // still report an input node after iOS has invalidated its underlying audio session, so an
         // "isRecording" check would preserve the broken node instead of repairing it.
         AsyncFunction("restartRecording") {
+            self.observeAudioSession()
             let hasPermission = try await self.getPermissions()
             guard hasPermission else {
                 throw NSError(domain: "AudioModule", code: 2,
@@ -145,6 +199,19 @@ public class EuraAudioModule: Module {
 
         AsyncFunction("stopPlayback") {
             await _soundPlayer?.clearQueue()
+        }
+
+        // A real barge-in should be immediate without ending on a hard sample boundary. Hume's
+        // queue exposes volume, so ramp it down over 100ms, clear the stale response, then restore
+        // full volume for the next turn. Teardown and suppression still use stopPlayback().
+        AsyncFunction("interruptPlayback") {
+            guard let player = self._soundPlayer else { return }
+            for step in stride(from: 4, through: 0, by: -1) {
+                await player.setVolume(Float(step) / 5.0)
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            await player.clearQueue()
+            await player.setVolume(1.0)
         }
 
         AsyncFunction("showMicrophoneModes") {
