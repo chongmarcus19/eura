@@ -1,0 +1,963 @@
+{
+ "stamped_at": "2026-09-03T08:21:09.066017+00:00",
+ "totals": {
+  "mens_casual_winter_office_fit_31": 149,
+  "mens_casual_office_look_18": 119,
+  "mens_fit_issue_after_work_fit_check_47": 85,
+  "mens_casual_does_this_combination_work_09": 83
+ },
+ "total": 436,
+ "runs": {
+  "20260828T211705Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260828T234004Z_coach_smoke_jordan_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T001854Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T004215Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T004836Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T200627Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T200722Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T200816Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260829T234337Z_coach_colour_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260830T004446Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T004601Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T004707Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T004818Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T004922Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T005336Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T005436Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T005540Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T005650Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T005756Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T010226Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260830T010352Z_coach_rugged_casual_live_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260830T010458Z_coach_rugged_casual_live_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T011909Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260830T012153Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260830T013159Z_coach_rugged_casual_live_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260830T013310Z_coach_rugged_casual_live_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T013421Z_coach_rugged_casual_live_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260830T013528Z_coach_rugged_casual_live_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T013636Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260830T013813Z_coach_rugged_casual_live_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260830T013915Z_coach_rugged_casual_live_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T014022Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T014126Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T014234Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T014343Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260830T014521Z_coach_rugged_casual_live_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260831T220815Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T220945Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T221402Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T221833Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260831T221920Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260831T222015Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260831T222140Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260831T222233Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260831T225821Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T225924Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230157Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230301Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230450Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230607Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230752Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260831T230909Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T004551Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T004708Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T004800Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T004824Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T004843Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005046Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005129Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005400Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005550Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005618Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T005729Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T010312Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T010439Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T010608Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T021401Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T021534Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T022018Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T022313Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T022819Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T023014Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T023157Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T023449Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T023910Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T030132Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T030321Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T030639Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T030759Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T030916Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T031034Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T031203Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T031706Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T031824Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T032343Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T032508Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T032634Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T032759Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T032913Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T033039Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T033210Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T033336Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T033952Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T035408Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T035600Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T035901Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T040022Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T040141Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T040311Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T040432Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T040923Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T041033Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T041619Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T041752Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T041916Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T042034Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T042200Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T042319Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T042442Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T042554Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T051539Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T051635Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T051729Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T051820Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T051941Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T052106Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T052229Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T052348Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T052507Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T052622Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T052732Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T052841Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T052955Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T053114Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T053233Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T053355Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T053517Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T053638Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T053746Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T053911Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T054037Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T054507Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T054618Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T054725Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T055335Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T055441Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T060448Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T060610Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T060732Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T060848Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T062629Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T062759Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T062923Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T165631Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T165822Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T165945Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T170109Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T171356Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T171513Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T171638Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T171914Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T172041Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T172205Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T172320Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T172454Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T172648Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_fit_issue_after_work_fit_check_47": 1
+  },
+  "20260901T172821Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T172943Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T173113Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T173504Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T173619Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T173747Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T191318Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T191442Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T191606Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T191724Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T191840Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T192009Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T192329Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T192513Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T192635Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T192814Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193010Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193133Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193446Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193618Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193739Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T193906Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194026Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194153Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194316Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194430Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194547Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T194714Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T195638Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T195804Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T195940Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200112Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200241Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200413Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200540Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200726Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T200849Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T201015Z_coach_rugged_casual_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T213623Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T213937Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T214250Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T214610Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T221604Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T221724Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T221839Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T221956Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T222116Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T222227Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T222341Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T222522Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T222649Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T234436Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T234605Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T234718Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T234830Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T234949Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T235101Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T235212Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T235332Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T235438Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T235556Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260901T235720Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260901T235831Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260901T235951Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T000135Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T000302Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T000432Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T000559Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T000726Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T001018Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T001157Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T001316Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T001432Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T001551Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T001707Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T001820Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T001940Z_coach_rugged_casual_warm": {
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T002057Z_coach_rugged_casual_warm": {
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T030310Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T030750Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T031237Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T031715Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T032226Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T032705Z_coach_rugged_casual_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T053042Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T053141Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T053306Z_coach_no_analysis_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T053551Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T053649Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T053805Z_coach_no_analysis_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "20260902T054048Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1
+  },
+  "20260902T054150Z_coach_no_analysis_warm": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "20260902T054316Z_coach_no_analysis_warm": {
+   "mens_fit_issue_after_work_fit_check_47": 1,
+   "mens_casual_winter_office_fit_31": 1
+  },
+  "closing_i_doubt_dense_fit_workwear_r1": {
+   "mens_casual_office_look_18": 1
+  },
+  "closing_i_format_only_changes_streetwear_r1": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "wave_i_doubt_dense_fit_workwear_r1": {
+   "mens_casual_office_look_18": 1
+  },
+  "wave_i_doubt_dense_fit_workwear_r2": {
+   "mens_casual_office_look_18": 1
+  },
+  "wave_i_doubt_dense_fit_workwear_r3": {
+   "mens_casual_office_look_18": 1
+  },
+  "wave_i_format_only_changes_streetwear_r1": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "wave_i_format_only_changes_streetwear_r2": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  },
+  "wave_i_format_only_changes_streetwear_r3": {
+   "mens_casual_office_look_18": 1,
+   "mens_casual_winter_office_fit_31": 1,
+   "mens_casual_does_this_combination_work_09": 1
+  }
+ },
+ "why": "see population.py -- the assertion protects against a counted run changing or vanishing, not against the archive growing"
+}

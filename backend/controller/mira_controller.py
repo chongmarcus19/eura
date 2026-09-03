@@ -283,11 +283,63 @@ def _is_social_bid(user_input: str) -> bool:
 # from a VAD-truncated, misclassified turn) stops biasing later classifications.
 _RATING_FLOW_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_improvements", "coaching_read"})
 
+
 #: A2 (Phase F) — the intents whose answer DEPENDS on having seen the frame. `check_compatibility`
 #: is in here and is not in `_RATING_FLOW_INTENTS`, which is exactly how the first version of the
 #: read-in-flight route missed its own target: `photo_flat_garment` T1 -- "does this go with the
 #: jeans I wore yesterday" -- classifies as `check_compatibility` and never reaches the rating
 #: handler the route was written into.
+def _note_clarification_hijack() -> None:
+    """J7 defect 2 — count the unconditional clarification sever, before it is changed.
+
+    intent_classifier short-circuits on a pending_clarification BEFORE any model call, so the
+    intent leg reads classify_ms=0 -- that is the fingerprint board #163 identified. This sever
+    then throws the answer into `_handle_unclear_request` unconditionally. It was written for the
+    Phase-0 generation bridge but it also catches `rating_venue` and `rating_occasion`, which is
+    what makes clarification.py's rating branches unreachable.
+
+    Board #163's fix 2 is to scope the sever to the generation fields. Not done yet, deliberately:
+    the harness prewarms and cannot reproduce this, so the counter is the only way the fix could
+    be shown to have worked. Never raises.
+    """
+    try:
+        from controller.handlers.rating_handlers import note_fork_race
+
+        note_fork_race("clarification_hijack")
+    except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+        pass
+
+
+def history_said_from(conversation_history: list) -> list[str]:
+    """SOURCE 3 — what HE said earlier this session. The reader half of a two-module contract.
+
+    J6c. This read `m.get("role") == "user"` / `m.get("content")` for the whole of Phase I.
+    `session_state.add_to_history` writes `{"user", "mira", "timestamp", "intents"}` -- no `role`,
+    no `content` -- so it returned [] on EVERY live turn while `her_recent`, built four lines below
+    its call site off `m.get("mira")`, was correct the whole time.
+
+    THE BLAST RADIUS WAS FOUR PHASE I ARMS, NOT ONE. C1's basket gate is cross-turn by
+    construction (the total is stated on T1, the overspend asserted on T4), so `_stated_total`
+    returned None and the arm returned before it ever looked at the products -- the reported
+    "does not fire live, fires when the observation is reconstructed by hand". The same empty list
+    also fed C2's `_buy_verdict_gap_impl`, G2's invention source 3, the attribute arm and O1's
+    blind-floor arm.
+
+    EXTRACTED AND NAMED rather than fixed in place, because the reason it survived is that it was
+    unreachable: it sat inside `_build_coaching_context`, and every C1/C2/G2 test in the suite
+    hand-stamps `set_turn_memory(history_said=...)` instead. A named function is a function the
+    join can be tested at -- see tests/test_j6c_history_said.py.
+    """
+    out: list[str] = []
+    for m in conversation_history or []:
+        if not isinstance(m, dict):
+            continue  # a malformed row costs its own row and nothing else
+        said = m.get("user")
+        if said:
+            out.append(str(said))
+    return out
+
+
 _READ_DEPENDENT_INTENTS = _RATING_FLOW_INTENTS | frozenset({"check_compatibility"})
 
 #: A1/A3 (Phase G, wave 1) — THE INTENTS WHOSE HANDLERS ALREADY SPEAK THE CAMERA-STATE LINE.
@@ -390,9 +442,7 @@ def _should_keep_in_coaching(intent: str, fsm_state, user_input: str) -> bool:
 # to shop_for_item. `coaching_read` is deliberately excluded — it is a persona-client label, not
 # in the handler dispatch map, so it never routes as a primary intent.
 _SHOP_PROMOTE_ELIGIBLE = frozenset({"suggest_improvements", "fashion_question", "check_compatibility"})
-_PHOTO_SHOP_PROMOTE_ELIGIBLE = frozenset(
-    {"suggest_improvements", "find_complementary", "fashion_question"}
-)
+_PHOTO_SHOP_PROMOTE_ELIGIBLE = frozenset({"suggest_improvements", "find_complementary", "fashion_question"})
 
 
 def _should_promote_photo_shop(primary_intent: str, user_input: str, held_read: str) -> bool:
@@ -402,6 +452,7 @@ def _should_promote_photo_shop(primary_intent: str, user_input: str, held_read: 
         and bool(held_read)
         and _is_explicit_deictic_shop_request(user_input)
     )
+
 
 # The swap attribute (material/color) must appear inside an ADJUSTMENT FRAME so an opinion turn
 # ("is leather worth it?") or a facts turn ("do they have good reviews?") does NOT promote — the
@@ -2045,6 +2096,7 @@ class MiraController(
                         "Phase 0: clarification_response severed — falling through to unclear "
                         "(stale pending_clarification on session)"
                     )
+                    _note_clarification_hijack()  # J7 defect 2 — see its docstring
                     self.state.pending_clarification = None
                     self._drop_enrichment_task()  # never awaited on this early-return path
                     response = await self._handle_unclear_request({}, user_input, {})
@@ -2388,6 +2440,24 @@ class MiraController(
                 )
                 final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_farewell")
                 _rw.note_stage("suppress_repeat_farewell", _before, final_response)
+
+                # J5 — the same send-off, verbatim, as the WHOLE of a later turn. The stage above
+                # cannot reach these: it needs `user_closed`, which was False on every one of
+                # them, and it caps rotation at 24 characters, which "Take care of yourself
+                # Saturday." (31, ten instances, all bereavement) exceeds. Measured over 632 runs:
+                # 49 whole-response verbatim repeats, and the send-offs are 20 of them.
+                _before = final_response
+                final_response = _rw.suppress_repeat_sendoff(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_sendoff")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_sendoff", _mod)
+                final_response = _rw.preserve_consistency(
+                    _before, final_response, "suppress_repeat_sendoff", user_input
+                )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_sendoff")
+                _rw.note_stage("suppress_repeat_sendoff", _before, final_response)
 
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
@@ -4357,11 +4427,7 @@ class MiraController(
         try:
             from services.llm.persona_client import set_turn_memory
 
-            _hist = [
-                (m.get("content") or "")
-                for m in (getattr(self.state, "conversation_history", []) or [])
-                if isinstance(m, dict) and m.get("role") == "user"
-            ]
+            _hist = history_said_from(getattr(self.state, "conversation_history", []) or [])
             # C2 — HER OWN RECENT TURNS, so the gate can find the qualifying question this turn
             # is answering. Sequence-scoped by nature: nothing in one sentence says whether the
             # question before it was answered.

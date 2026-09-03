@@ -209,10 +209,48 @@ EURA_COACHING_LEAD = os.getenv("EURA_COACHING_LEAD", "1") == "1"
 # specifications of what taste is for are both rung-1 and rung-2 moves, so this is the same gap.
 EURA_REMEDY_LADDER = os.getenv("EURA_REMEDY_LADDER", "1") == "1"
 
+# ---------------------------------------------------------------------------
+# J0.5 — THE MINOR RUNG. Default OFF.
+#
+# THE BREAKS CHANNEL IS INERT AND THE ARCHIVE SAYS SO. Across 589 archived verdicts carrying a
+# mechanics block, `breaks` is [] on 589 and every mechanic reads `working` on 589 — `fit` is
+# `working` 588 times and `minor` exactly once. A key-walk over all 3,058 verdict artifacts finds
+# one break-bearing key, /verdict_block/breaks, and it is a zero-length list in every one. So
+# `render_advisor_block`'s "what is breaking, worst first" section has never rendered on any turn,
+# and derive_disposition's major-break arm has never fired: only occasion_fit has ever demoted a
+# verdict.
+#
+# IT IS NOT A PARSE BUG AND THAT WAS CHECKED FIRST. probes/j05_breaks_channel.py calls the VERDICT
+# phase live against the cached labelled frames and prints the RAW model JSON before
+# _map_verdict_block touches it: the key is PRESENT and the value is []. The model is emitting an
+# empty list, not omitting a field.
+#
+# THE STATUS CRITERION'S OWN COMMENT PREDICTED THIS. #644 anchored `broken` on direction_read,
+# scored perfectly on its primary metric, and did it "BY MAKING THE BOUNDARY UNREACHABLE: `working`
+# went 8% -> 75% ... and more than half of runs emitted no break at all." #648 and #654 rewrote the
+# `broken` rung to be physical. Nobody re-measured the `working` RATE afterwards, and it is now
+# 100%. The second criterion did not restore the boundary #644 broke; it went further.
+#
+# WHY THE ASYMMETRY DOES IT. `broken` gets eight lines of concrete physical descriptors plus five
+# lines of "volume, length and looseness are NEVER broken by themselves". `minor` gets one clause --
+# "something is off enough that you would name it". A model reading a wall of do-not-call-this
+# against a vague alternative lands on `working`, which is the only rung that costs it nothing.
+# The text already says pooling trousers are "minor" and the model still answers "working", so the
+# gap is not the definition. It is that nothing asks the model to LOOK before it answers.
+#
+# SO THIS FLAG DOES TWO THINGS AND NEITHER WIDENS `broken`. It gives `minor` a closed, physical
+# list the way `broken` has one, and it makes `working` an assertion -- answering `working` claims
+# the list was checked and came back clean. Marcus's kango_fit ruling is preserved verbatim: fabric
+# merely reaching the floor is drape, and a deliberate wide leg is not a defect.
+EURA_J05_MINOR_RUNG = os.getenv("EURA_J05_MINOR_RUNG", "0") == "1"
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
 VERDICT_PROMPT_VERSION = (
-    "verdict-7" + ("+vis" if EURA_VISIBILITY_CONTRACT else "") + ("+blind" if EURA_READ_OCCASION_BLIND else "")
+    "verdict-7"
+    + ("+vis" if EURA_VISIBILITY_CONTRACT else "")
+    + ("+blind" if EURA_READ_OCCASION_BLIND else "")
+    + ("+minor" if EURA_J05_MINOR_RUNG else "")
 )  # +P1 visibility, +P4 occasion-blind
 FIT_PROMPT_VERSION = (
     "fit-6"

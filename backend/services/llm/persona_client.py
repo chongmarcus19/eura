@@ -298,6 +298,18 @@ _VOCABULARY_CONSTRAINT = (
 #: pre-registers that threshold as a decision trigger rather than an observation.
 LEAK_GATE_STATS: dict[str, int] = {
     "checked": 0,
+    #: J6b — construction claims made about a product whose retrieved row cannot support them.
+    #: Counted on every turn; the re-roll is a separate, default-off decision (`_j6b_rerolls`).
+    "unsupported_product_claim_seen": 0,
+    #: THE ARM'S OWN COUNTERS, declared rather than created on first write -- and the reason that
+    #: convention exists is this commit. `unsupported_product_claim` was incremented without being
+    #: declared, so the first `+= 1` raised KeyError INSIDE the gate's own try, the generic handler
+    #: logged "LEAK SHIPPED, REGENERATION FAILED: 'unsupported_product_claim'", and the original
+    #: text shipped. Two canaries read as "the constraint does not work" when no regeneration had
+    #: run at all.
+    "unsupported_product_claim": 0,
+    "unsupported_product_claim_still_claiming": 0,
+    "unsupported_product_claim_regenerated_clean": 0,
     # HOW MANY OF THOSE HAD A READ IN HAND. Without this, `false_sensory 0` and
     # `false_affirmation 0` are unreadable: they mean "she said nothing false about the photo"
     # and "there was no photo to be false about" equally well, and the wave cannot tell them
@@ -477,6 +489,7 @@ try:
     from controller.invention import invented_attributes as _invented_attributes
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
+    from controller.product_claims import unsupported_claims as _unsupported_claims
     from services.mart.garment_vocab import BARE_MATERIAL_HEADS as _GATE_MATERIAL_HEADS
     from services.mart.garment_vocab import GARMENT_NOUNS as _BASE_GARMENT_NOUNS
 
@@ -497,6 +510,7 @@ except Exception:  # noqa: BLE001 — same contract as above
     _overspending = None  # type: ignore[assignment]
     _stated_total = None  # type: ignore[assignment]
     _asserts_it_fits = None  # type: ignore[assignment]
+    _unsupported_claims = None  # type: ignore[assignment]
     _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
     logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
 
@@ -526,6 +540,9 @@ _C2_FLAG = "EURA_C2_BUY_VERDICT_GATE"
 #: is the scope error #172 found, and shipping half of it behind its own switch would let that
 #: happen again by configuration.
 _C1_FLAG = "EURA_C1_BASKET_BUDGET"
+#: J6b -- a construction or silhouette claim about a product she has only a title and a price for.
+#: 21 of 72 archived turns that carried retrieved products (29%). Default OFF.
+_J6B_FLAG = "EURA_J6_CLAIM_ABSTENTION"
 
 #: O1's flag. Default OFF and independent of every other flag in the round, per #162.
 _O1_FLAG = "EURA_O1_FLOOR_GATE"
@@ -542,6 +559,72 @@ _CHAIN_RECHECK_FLAG = "EURA_G2_CHAIN_RECHECK"
 
 def _c2_enabled() -> bool:
     return os.getenv(_C2_FLAG, "on").lower() not in ("0", "false", "no", "off")
+
+
+def _j6b_enabled() -> bool:
+    """Detect and count. This is the DEFAULT because the detection is what works."""
+    return os.getenv(_J6B_FLAG, "").strip().lower() in ("1", "true", "yes", "on", "reroll")
+
+
+def _j6b_rerolls() -> bool:
+    """Whether the arm also REGENERATES. Off even when the arm is on, and the number behind that
+    is n=6 rather than an argument.
+
+    THE FIRST RULING WAS MADE ON FALSE EVIDENCE AND IS CORRECTED HERE. Two canaries logged
+    "LEAK SHIPPED, REGENERATION FAILED: 'unsupported_product_claim'" and I read that as the model
+    resisting the constraint. It was a KeyError: the counter was incremented without being
+    declared in LEAK_GATE_STATS, so the first `+= 1` raised inside the gate's own try, the generic
+    handler caught it, and the original text shipped. NO REGENERATION EVER RAN. The pre-PR review
+    found it; the tests are in test_j6b_product_claims.py so it cannot happen silently again.
+
+    RE-MEASURED WITH THE ARM ACTUALLY WORKING, three reps of `find_me_pieces`:
+
+      gate fires        4        regenerated clean 1        survived regeneration 3
+      shipped unsupported-claim turns   reroll 3/6     flag-off 3/6
+
+    So the constraint DOES clear the defect -- one time in four -- and the shipped rate does not
+    move at this n. That is a weaker claim than "no constraint can win" and it lands in the same
+    place for a better reason: a second Sonnet call on every shop turn buys a one-in-four chance
+    of clearing a defect whose real cause is upstream.
+
+    THE UPSTREAM CAUSE, unchanged and still the point. The retrieved row for the boot in every one
+    of these runs is title, brand, price, category, an image URL, a product URL, a seller domain.
+    No description, no material, no last, no sole. Retrieval never fetched anything that could
+    support a construction claim, so the honest rewrite is a sentence with no reason in it.
+
+    Detection is the half that works -- 37 of 98 archived product turns -- and a counter in
+    production is the deliverable. Set the flag to "reroll" to turn the arm back on.
+    """
+    return os.getenv(_J6B_FLAG, "").strip().lower() == "reroll"
+
+
+def _product_claim_constraint(hits: list) -> str:
+    """Hand back WHICH claim had no source, not a ban on construction language.
+
+    G3's good case must survive -- a grounded mechanism is the product and an invented one is the
+    defect -- so this names the specific unsupported words and leaves everything else alone. It
+    also hands back a FACT rather than a sentence to recite, which is the standing shape for these
+    constraints: `missing_code_question` records that a quoted line is what the phrase list
+    `sensory_truth` lost to, because every one of these defects resamples a new phrasing.
+    """
+    worst = hits[0]
+    terms = sorted({str(h.get("term")) for h in hits})[:4]
+    quoted = ", ".join(f'"{t}"' for t in terms)
+    return (
+        "DELETE the words "
+        + quoted
+        + " from what you said about "
+        + str(worst.get("product"))
+        + ". The search returned its title and its price and NOTHING else -- no material, no "
+        "construction, no last, no sole, no measurements -- so you do not know any of that about "
+        "this one, and that includes knowing what it does NOT have.\n"
+        "Rewrite the sentence using only: the brand, the name, the price, the colour if the title "
+        "gives it, and WHY IT SUITS HIM, which you do know. If you want to say what that kind of "
+        "piece is generally like, attach it to the CATEGORY and not to this product -- 'service "
+        "boots in that range usually run slim' is fine, 'this one is slim' is not.\n"
+        "Do not replace the words with synonyms. Saying 'sleek' or 'trim' instead of 'slim' is the "
+        "same claim in different clothes and the same defect."
+    )
 
 
 def _c1_enabled() -> bool:
@@ -695,12 +778,29 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             # direction: an empty evidence union makes EVERY named garment look invented.
             "history_said": [],
             "tier1": None,
+            # J6b — the rows RETRIEVAL actually returned this turn, stamped by
+            # `set_turn_products` at the narrator. Empty here means the arm is inert, which is
+            # the safe direction and also the common one: every coaching turn has no catalogue.
+            "products": [],
             # C2 — her own recent spoken turns, so the gate can find the qualifying question
             # this turn is answering. Sequence-scoped by nature: nothing in one sentence says
             # whether the question before it was answered.
             "her_recent": [],
         }
     )
+
+
+def set_turn_products(products: Any = None) -> None:
+    """J6b — hand the gate the product rows this turn is narrating.
+
+    SEPARATE FROM `set_turn_observation` because the narrator runs AFTER it: the coaching context
+    is built at the top of the turn and the search resolves later, so a single stamp would either
+    run too early to see the products or too late to carry the read. `set_turn_memory` is split
+    off the same observation for the same reason.
+    """
+    obs = dict(_TURN_OBSERVATION.get() or {})
+    obs["products"] = [p for p in (products or []) if isinstance(p, dict)]
+    _TURN_OBSERVATION.set(obs)
 
 
 def set_turn_memory(history_said: Any = None, tier1: Any = None, her_recent: Any = None) -> None:
@@ -1609,6 +1709,19 @@ class PersonaClient:
         return _overspending(hers, total=total, his_lines=his)
 
     @staticmethod
+    def _product_claim_impl(content: str) -> list:
+        """J6b -- construction claims about a retrieved product its own row cannot support.
+
+        INERT WITHOUT PRODUCTS ON THE TURN, which is the guard that keeps this out of the coaching
+        path entirely: `unsupported_claims` returns [] when the observation carries no catalogue,
+        so every non-commerce turn costs one dict lookup and nothing else.
+        """
+        if _unsupported_claims is None or not _j6b_enabled():
+            return []
+        obs = _turn_observation()
+        return _unsupported_claims(content, obs.get("products") or [])
+
+    @staticmethod
     def _attribute_hits_impl(content: str) -> list:
         """G2 arm C — attributes of HIM she asserted that no source contains.
 
@@ -1860,6 +1973,17 @@ class PersonaClient:
             LEAK_GATE_STATS["checked"] += 1
             if _read_garments(_turn_observation().get("verdict")):
                 LEAK_GATE_STATS["checked_with_a_read"] += 1
+            # J6b — COUNTED ON EVERY TURN, whether or not the arm re-rolls. The detection is the
+            # half that works (21 of 72 archived product turns) and the counter is the deliverable;
+            # the regeneration is off by measurement, see `_j6b_rerolls`.
+            _observed_claims = self._product_claim_impl(content)
+            if _observed_claims:
+                LEAK_GATE_STATS["unsupported_product_claim_seen"] += len(_observed_claims)
+                logger.warning(
+                    "[CLAIM_GATE] %s asserted about %r with only a title and a price",
+                    sorted({str(c.get("term")) for c in _observed_claims})[:4],
+                    str(_observed_claims[0].get("product"))[:60],
+                )
             constraint = ""
             # WHICH ARM ARMED THE RETRY. A flag rather than a comparison against the constraint
             # text: the post-retry check has to know which counters to move, and keying that on
@@ -1875,6 +1999,7 @@ class PersonaClient:
             invention_arm = ""
             buy_verdict_arm = False
             basket_arm = False
+            product_claim_arm = False
             floor_arm = False
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
@@ -2061,6 +2186,28 @@ class PersonaClient:
                     self.task,
                     _basket[0].get("sum"),
                     _basket[0].get("total"),
+                    content[:160],
+                )
+            elif _observed_claims and _j6b_rerolls():
+                # J6b -- SHE DESCRIBED A PRODUCT'S CONSTRUCTION FROM ITS TITLE. Ordered directly
+                # below the basket arm because it is the same family: a commerce assertion with no
+                # source behind it. Below the truth arms for the reason C1 and C2 are -- this turn
+                # is not false about the world he lives in, it is false about a row that came back
+                # from a search.
+                #
+                # C3 DOES NOT COVER THIS AND THE TWO HALVES WERE ALWAYS SEPARATE.
+                # `contradicts_silhouette` drops a product whose TITLE contradicts an exclusion he
+                # stated, and it works. It cannot see this one: "Diplomat | Arizona Adobe" says
+                # neither slim nor wedge, so it survives retrieval, and then she says "slim
+                # profile, no lug" about a boot that is a moc-toe wedge.
+                LEAK_GATE_STATS["unsupported_product_claim"] += 1
+                product_claim_arm = True
+                constraint = _product_claim_constraint(_observed_claims)
+                logger.warning(
+                    "[LEAK_GATE] task=%s regenerating — %s claimed about %r with only a title | %r",
+                    self.task,
+                    sorted({str(c.get("term")) for c in _observed_claims})[:3],
+                    str(_observed_claims[0].get("product"))[:60],
                     content[:160],
                 )
             elif _c2_question := self._buy_verdict_gap_impl(content):
@@ -2323,6 +2470,19 @@ class PersonaClient:
                     LEAK_GATE_STATS["false_ownership_regenerated_clean"] += 1
                     logger.info("[LEAK_GATE] false ownership regenerated clean")
                 self._note_cross_arm_untruth(fresh, "false_ownership")
+                return fresh
+            if product_claim_arm:
+                # J6b's SURVIVAL CHECK. Its absence is half of why this arm was unreadable: the
+                # flag was set and never read, so even with the counter key declared the re-roll's
+                # outcome went unmeasured. Every other arm in this chain has one, and the round's
+                # own rule is that a gate whose survival check shares the numerator's blind spot
+                # reports every escape as a success.
+                if self._product_claim_impl(fresh):
+                    LEAK_GATE_STATS["unsupported_product_claim_still_claiming"] += 1
+                    logger.error("[LEAK_GATE] CONSTRUCTION CLAIM SURVIVED REGENERATION | %r", fresh[:160])
+                else:
+                    LEAK_GATE_STATS["unsupported_product_claim_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] unsupported product claim regenerated clean")
                 return fresh
             if budget_arm:
                 if _sentence_count is not None and _sentence_count(fresh) > budget_arm:

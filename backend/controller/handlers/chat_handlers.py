@@ -1736,6 +1736,16 @@ class ChatHandlersMixin:
                 voiced_turn = self.fsm.in_session_state.get("read_voiced_turn")
             if not voiced_frame or voiced_frame != frame_hash:
                 logger.info("[REASONER_FOLLOWUP] skipped | reason=read_was_never_voiced_for_this_frame")
+                # J7 defect 3 — a READY, current, unrefused verdict refused because turn 1 never
+                # voiced it. Board #163: "a ready unvoiced read is the best thing to speak, not
+                # the thing to suppress." Counted before the gate is changed from voiced to
+                # superseded-or-refused, so the change has a before number.
+                try:
+                    from controller.handlers.rating_handlers import note_fork_race
+
+                    note_fork_race("read_never_voiced_skip")
+                except Exception:  # noqa: BLE001 — an instrument must never cost the turn
+                    pass
                 return ""
 
             # (2) THIS TURN CONTINUES FROM IT. Before this, the only question asked was "does a
@@ -3565,6 +3575,17 @@ Top colors: {color_summary}.
                 line += f" — secondhand{f' via {src}' if src else ''}"
             lines.append(line)
         picks_summary = "\n".join(lines)
+
+        # J6b — hand the gate the rows this turn is narrating. Stamped HERE rather than in
+        # `_build_coaching_context` because the search resolves after that context is built: a
+        # stamp at the top of the turn would carry an empty catalogue on exactly the async path
+        # this defect lives on. Never costs the turn.
+        try:
+            from services.llm.persona_client import set_turn_products
+
+            set_turn_products(products[:summary_n])
+        except Exception:  # noqa: BLE001 — a gate must never cost the turn
+            logger.debug("J6b: could not stamp products for the claim arm", exc_info=True)
 
         coaching_ctx = await self._build_coaching_context(user_input)
         # R4 Pass 3 (Problem 8): surface modality into the coaching context so the
