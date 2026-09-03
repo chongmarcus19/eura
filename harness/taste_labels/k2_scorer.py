@@ -49,7 +49,8 @@ TOPICS: dict[str, re.Pattern[str]] = {
         re.I,
     ),
     "bottom_swap": re.compile(
-        r"\b(?:trousers?|pants|chinos?|slacks?|jeans)\b[^.!?]{0,30}\b(?:instead|swap|change|rather)\b"
+        r"\bswap (?:in|to|for) [^.!?]{0,20}\b(?:trousers?|pants|chinos?|slacks?|jeans)\b"
+        r"|\b(?:trousers?|pants|chinos?|slacks?|jeans)\b[^.!?]{0,30}\b(?:instead|swap|change|rather)\b"
         r"|\b(?:swap|change|lose|replace)\b[^.!?]{0,30}\b(?:shorts?|skirt)\b"
         r"|\b(?:actual|real|proper)\s+(?:pants|trousers)\b",
         re.I,
@@ -66,10 +67,22 @@ TOPICS: dict[str, re.Pattern[str]] = {
         r"|\b(?:sweater|blazer|jacket)\b[^.!?]{0,20}\b(?:on top|over (?:it|that|this))\b",
         re.I,
     ),
+    # WIDENED AFTER HAND-CHECKING ALL 17 SIGNAL-LOSS EVENTS, and this is a CORRECTION rather than a
+    # number-chase. NINE of the seventeen were scorer FALSE NEGATIVES -- she said the thing plainly
+    # and the pattern could not see it: "shorts won't fly for an interview", "this is under the bar
+    # for a client dinner", "not for a funeral", "this outfit belongs on a weekend, not a site
+    # visit", "shorts are going to be the issue for an on-site interview". The first draft knew only
+    # `too casual`, `wrong for` and `underdressed` -- one register of a judgement people make in
+    # many. Both error directions are re-checked after the change, and the self-detection pass is
+    # re-run, because widening a pattern is exactly how a number gets moved without being earned.
     "occasion_mismatch": re.compile(
         r"\b(?:not (?:right|appropriate|the )|wrong for|does ?n[o']t (?:work|belong|fit)|too casual"
         r"|underdressed|overdressed|save (?:this|it|that)|different (?:outfit|fit)"
-        r"|start over|whole (?:outfit|thing) )\b",
+        r"|start over|whole (?:outfit|thing) )\b"
+        r"|\b(?:wo|would)n[o']t (?:fly|work|cut it|do)\b"
+        r"|\bunder the bar\b|\ba step under\b|\btoo far\b|\bnot for a\b"
+        r"|\bbelongs (?:on|at|in)\b"
+        r"|\b(?:is|are)\s+(?:going to be\s+)?(?:the\s+)?(?:issue|problem)\b[^.!?]{0,34}\bfor (?:an?|the|your)\b",
         re.I,
     ),
     "accessory_add": re.compile(

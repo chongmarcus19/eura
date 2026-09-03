@@ -41,8 +41,13 @@ WOMENSWEAR = {
 }
 
 
-async def coach_once(image: bytes, occasion: str, said: str, weather: str) -> tuple[str, str]:
-    """(spoken, advisor_block). The real path: run_ab, run_c, render_advisor_block, persona LLM."""
+async def coach_once(image: bytes, occasion: str, said: str, weather: str) -> tuple[str, str, str, str]:
+    """(spoken, advisor_block, artifact_text, lead).
+
+    BOARD #195 NEEDS ALL FOUR TO SEPARATE THE THREE CAUSES OF SIGNAL LOSS, and the first version of
+    this probe could not: it scored signal loss as topic-in-BLOCK-but-not-in-SPOKEN, which excludes
+    cause 1 (the artifact has it and the block drops it) BY CONSTRUCTION. Capturing the artifact
+    text as well is what makes cause 1 countable at all."""
     from prompts.reasoner_advisor import CHOOSE_RULE, render_advisor_block
     from services.llm.persona_client import PersonaClient
     from services.reasoner import artifact_to_dict, pipeline
@@ -65,8 +70,12 @@ async def coach_once(image: bytes, occasion: str, said: str, weather: str) -> tu
     )
     d = artifact_to_dict(art)
     block = render_advisor_block(d)
+    artifact_text = json.dumps(d)
+    from prompts.reasoner_advisor import compute_lead
+
+    lead = compute_lead(d) or ""
     if not block:
-        return "", ""
+        return "", "", artifact_text, lead
     user = f"He sent a photo and said: {said!r}\nOccasion: {occasion}\nWeather: {weather}\n\n{block}\n\n{CHOOSE_RULE}"
     system = persona.get_system_prompt(
         "rating", "voice", user_context_block="", coaching_context={"_primary_intent": "rate_outfit"}
@@ -76,7 +85,7 @@ async def coach_once(image: bytes, occasion: str, said: str, weather: str) -> tu
         r = await c.analyze_with_text_async(prompt=user, system_message=system, max_tokens=140, temperature=0.7)
     finally:
         await c.close()
-    return (r.get("response", "") if isinstance(r, dict) else str(r)).strip().strip('"'), block
+    return (r.get("response", "") if isinstance(r, dict) else str(r)).strip().strip('"'), block, artifact_text, lead
 
 
 async def run(reps: int) -> dict:
@@ -89,9 +98,23 @@ async def run(reps: int) -> dict:
         rows, fails = [], 0
         for i in range(reps):
             try:
-                spoken, block = await coach_once(image, row["occasion"], "does this work?", "60F and clear")
+                spoken, block, artifact_text, lead = await coach_once(
+                    image, row["occasion"], "does this work?", "60F and clear"
+                )
                 s = score_turn(spoken, frame, (frame, code), artifact_text=block)
-                rows.append({"spoken": spoken, **s})
+                # CAUSE SEPARATION (board #195). The first version of this probe could not do it:
+                # signal loss was scored as topic-in-BLOCK-but-not-in-SPOKEN, which excludes cause 1
+                # -- the artifact has it and the block drops it -- BY CONSTRUCTION.
+                from harness.taste_labels.k2_scorer import LABEL_TOPICS, topics_named
+
+                wanted = set(LABEL_TOPICS.get((frame, code), ()))
+                in_art = topics_named(artifact_text) & wanted
+                in_blk = topics_named(block) & wanted
+                in_spk = topics_named(spoken) & wanted
+                s["cause_1_artifact_to_block"] = sorted(in_art - in_blk)
+                s["cause_2or3_block_to_spoken"] = sorted(in_blk - in_spk)
+                s["lead"] = lead
+                rows.append({"spoken": spoken, "block": block, **s})
                 mark = "HIT " if s["hit_primary"] else ("~   " if s["hit_any"] else "    ")
                 extra = ""
                 if s["observation_errors"]:
@@ -105,7 +128,7 @@ async def run(reps: int) -> dict:
                 )
             except Exception as e:  # noqa: BLE001
                 fails += 1
-                print(f"  {frame[:34]:34} {code} r{i + 1} FAILED {type(e).__name__}", flush=True)
+                print(f"  {frame[:34]:34} {code} r{i + 1} FAILED {type(e).__name__}: {e}", flush=True)
         n = len(rows)
         cells[f"{frame}::{code}"] = {
             "frame": frame,
@@ -120,6 +143,8 @@ async def run(reps: int) -> dict:
             "observation_errors": sum(1 for r in rows if r["observation_errors"]),
             "judgment_disagreement": sum(r["judgment_disagreement"] for r in rows),
             "signal_loss": sum(1 for r in rows if r["signal_loss"]),
+            "cause_1_turns": sum(1 for r in rows if r.get("cause_1_artifact_to_block")),
+            "cause_2or3_turns": sum(1 for r in rows if r.get("cause_2or3_block_to_spoken")),
             "turns": rows,
         }
     return cells
