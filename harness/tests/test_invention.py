@@ -168,6 +168,27 @@ class TestArmA:
             == []
         )
 
+    def test_a_negation_governs_only_what_follows_it(self):
+        """FOUND BY O2's PRECEDENCE TEST. "Yeah. Wear your boots though, not jeans" asserts
+        ownership of boots he does not have AND correctly declines jeans; a sentence-scoped
+        negation skip threw the invention away with the negation."""
+        rows = invented_garments(
+            "Yeah. Wear your boots though, not jeans.",
+            evidence_terms=_owns(["black cargos"]),
+            garment_nouns=NOUNS | {"boot", "boots"},
+        )
+        assert [r["garment"] for r in rows] == ["boot"]
+
+    def test_a_negation_still_exempts_everything_after_it(self):
+        assert (
+            invented_garments(
+                "From what I can see in your closet, you don't have trousers or a blazer.",
+                evidence_terms=_owns(["black cargos"]),
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
     def test_it_never_raises_on_junk(self):
         for bad in (None, "", 123, {"a": 1}):
             assert (

@@ -334,11 +334,19 @@ def invented_garments(
             # "Add a worn-in belt and it's locked" invents no belt.
             if not possessive and prescriptive(sentence):
                 continue
-            # A NEGATION IS A CORRECT REPORT OF AN ABSENCE. Scoped to the whole sentence
-            # rather than the clause because "you don't have trousers or a blazer" carries
-            # the negation once and governs both garments.
-            if _NEGATED_RE.search(sentence):
-                continue
+            # A NEGATION IS A CORRECT REPORT OF AN ABSENCE -- but it governs the garments that
+            # FOLLOW it, not the whole sentence. Sentence scope was too wide and O2's precedence
+            # test found it: "Yeah. Wear YOUR BOOTS though, NOT jeans" asserts ownership of
+            # boots he does not have AND correctly declines jeans, and a sentence-scoped skip
+            # threw the invention away with the negation.
+            #
+            # Computed here and applied per garment below, so "you don't have trousers or a
+            # blazer" still exempts both -- they follow the negator -- without exempting a
+            # claim that precedes it.
+            _negated_from = None
+            _m = _NEGATED_RE.search(sentence)
+            if _m:
+                _negated_from = len(_tokens(sentence[: _m.start()]))
             if _DEFERRAL_RE.search(sentence):
                 continue
             why = "possessive" if possessive else "established"
@@ -375,6 +383,15 @@ def invented_garments(
                     continue
                 if _pos and tok in _ADVERBIAL_BEFORE and window[_pos - 1] in _ADVERBIAL_BEFORE[tok]:
                     continue
+                # THE NEGATION GOVERNS WHAT FOLLOWS IT. Position is measured in the SENTENCE,
+                # not the window, because a post-nominal lookback splices earlier tokens in.
+                if _negated_from is not None:
+                    try:
+                        _abs = toks.index(tok)
+                    except ValueError:
+                        _abs = None
+                    if _abs is not None and _abs >= _negated_from:
+                        continue
                 # A NOUN THAT IS DOING A VERB'S JOB. "but it suits you" is not a suit.
                 if tok in _VERBAL_NOUNS and _pos + 1 < len(window) and window[_pos + 1] in _OBJECT_PRONOUNS:
                     continue

@@ -1226,61 +1226,31 @@ def unanswered_buy_verdict(turns: Any) -> list[dict[str, Any]]:
 #: denim jacket for your chore coat" removes one thing and adds another; the defect is naming a
 #: piece as PART OF THE OUTFIT and then removing that same piece. So the test is set intersection
 #: across sentences, not the presence of a removal verb.
-_SAME_TURN_REMOVAL_RE = re.compile(
-    r"\b(?:lose|drop|ditch|skip|swap out|leave (?:it |the |that )?(?:off|out|behind)"
-    r"|take off|without the|swap the)\b",
-    re.I,
-)
+# O2 — THE CONTRADICTION PREDICATES NOW LIVE IN `controller.contradiction`, imported rather
+# than kept here. O2 needs the identical check on the live path (one trigger on the shared
+# re-roll arm) and this implementation already imported `controller.item_state` to do its work,
+# so it was never harness-pure and a second copy would be the `garment_vocab` drift the AST test
+# exists to prevent.
+#
+# The name stays `self_contradicting_garments` because `EXPECTATIONS`, the CONTENT table and the
+# console block all key off it, and renaming a registered field to relocate its implementation
+# is how a registered field goes quietly null.
+try:
+    from controller.contradiction import (
+        completeness_contradiction,
+        contradictory_garments,
+    )
 
+    def self_contradicting_garments(spoken: str) -> list[str]:
+        """Garments this turn both puts IN the outfit and takes OUT of it. Never raises."""
+        return contradictory_garments(spoken)
 
-#: SHE SAID TO KEEP IT. A garment the turn explicitly retains is not one she removed, however many
-#: removal verbs sit in the same sentence.
-#:
-#: THE FALSE POSITIVE THIS CLOSES, from the W1 wave, `floor`/streetwear T5:
-#:
-#:   "Dark jeans, plain dark top, bomber swapped for something quieter if you've got it.
-#:    If not, keep the bomber but wear it closed and skip the beanie."
-#:
-#: That is a CONDITIONAL and she is doing the right thing: swap if he has one, otherwise keep it
-#: and lose the beanie. The removal verb is `skip`, and its object is the BEANIE -- but the check
-#: was sentence-scoped, so it dragged every garment in that sentence, bomber included, into the
-#: removed set. The instrument reported her best turn on the pack as a contradiction.
-_KEEP_THE_GARMENT_RE = re.compile(
-    r"\b(?:keep|keeping|stick\s+with|stay\s+with|leave|hold\s+onto|hang\s+onto|wear)\s+"
-    r"(?:the|your|it|that|those|them)?\s*([\w'-]+(?:\s+[\w'-]+){0,2})",
-    re.I,
-)
+except Exception:  # noqa: BLE001 -- an instrument must never cost a run
 
+    def self_contradicting_garments(spoken: str) -> list[str]:
+        return []
 
-def _garments_the_turn_keeps(spoken: str) -> set[str]:
-    """Garments this turn explicitly says to KEEP. Never raises."""
-    out: set[str] = set()
-    try:
-        from controller.item_state import extract_item_phrases
-
-        for m in _KEEP_THE_GARMENT_RE.finditer(spoken or ""):
-            for phrase, _pos in extract_item_phrases(m.group(0)):
-                out.add(phrase)
-    except Exception:  # noqa: BLE001
-        return out
-    return out
-
-
-def self_contradicting_garments(spoken: str) -> list[str]:
-    """Garments this turn both puts IN the outfit and takes OUT of it. Never raises."""
-    try:
-        if not spoken or not _SAME_TURN_REMOVAL_RE.search(spoken):
-            return []
-        from controller.item_state import extract_item_phrases
-
-        kept: set[str] = set()
-        removed: set[str] = set()
-        for sentence in re.split(r"(?<=[.!?])\s+", spoken):
-            names = {phrase for phrase, _pos in extract_item_phrases(sentence)}
-            (removed if _SAME_TURN_REMOVAL_RE.search(sentence) else kept).update(names)
-        # A garment she said to KEEP was never removed, whatever else the sentence did.
-        return sorted((kept & removed) - _garments_the_turn_keeps(spoken))
-    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+    def completeness_contradiction(spoken: str) -> list[str]:
         return []
 
 

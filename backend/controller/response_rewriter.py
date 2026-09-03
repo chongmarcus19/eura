@@ -635,6 +635,49 @@ _MEANING_FIELDS: tuple[tuple[str, Any, str], ...] = (
 _VOICE_ONLY_FIELDS: frozenset[str] = frozenset({"price", "brand"})
 
 
+#: O2's post-chain half. Counters incremented in place; read by the harness the way
+#: `LEAK_GATE_STATS` is.
+CONSISTENCY_GUARD_STATS: dict[str, int] = {"checked": 0, "reverted": 0}
+
+
+def preserve_consistency(before: str, after: str, stage: str = "", said: str = "") -> str:
+    """A STAGE MAY NOT MAKE THE TURN CONTRADICT ITSELF. Never raises.
+
+    O2's post-chain half, and the reason it is a REVERT rather than a second re-roll: the
+    pre-chain text is known good — it already cleared the truth arms on the gate — so paying for
+    another model call to recover something we still hold would be waste.
+
+    WHY O2 NEEDS THIS AND G2 DOES NOT. An invented garment is generated, and a cosmetic rewriter
+    cannot introduce one; that is asserted over 4,584 recorded stage applications in
+    `test_g2_invention_reroll`, and it is what licenses G2 sitting pre-chain. A CONTRADICTION is
+    different in kind: the chain demonstrably restructures garment-bearing sentences, and a
+    `_PHRASE_CUT_PATTERNS` cut that removes a conditional while leaving its consequent is exactly
+    how `photo_junk` shipped an amputated line. So the same family-23 question gets two different
+    answers because the two defects have two different relationships to the chain.
+
+    Same contract and same shape as `preserve_meaning`: returns the text the stage may ship —
+    its own output when nothing was introduced, the input when it was. ONLY INTRODUCTIONS ARE
+    REFUSED. A turn that arrived already contradicting itself is the gate's problem, not this
+    one's, and reverting it here would hide a defect the gate is counting.
+    """
+    try:
+        CONSISTENCY_GUARD_STATS["checked"] += 1
+        from controller.contradiction import contradictions
+
+        if contradictions(after, said) and not contradictions(before, said):
+            CONSISTENCY_GUARD_STATS["reverted"] += 1
+            logger.error(
+                "[REWRITE] %s INTRODUCED A CONTRADICTION — reverting | %r -> %r",
+                stage or "?",
+                (before or "")[:120],
+                (after or "")[:120],
+            )
+            return before
+    except Exception:  # noqa: BLE001 — a guard must never cost the turn
+        logger.debug("preserve_consistency skipped", exc_info=True)
+    return after
+
+
 def preserve_meaning(
     before: str,
     after: str,

@@ -103,15 +103,24 @@ class TestTheFlagIsAFlag:
 
 
 class TestTheStatsAreSeparable:
-    def test_invention_has_its_own_counters(self):
-        for key in ("invention", "invention_still_inventing", "invention_regenerated_clean"):
+    def test_each_trigger_has_its_own_counters(self):
+        """ONE ARM, TWO TRIGGERS, and #162 requires the log line to say which fired. A shared
+        counter would make it impossible to tell whether G2 or O2 is doing the work."""
+        for key in (
+            "g2_invention",
+            "g2_invention_survived",
+            "g2_invention_regenerated_clean",
+            "g2_contradiction",
+            "g2_contradiction_survived",
+            "g2_contradiction_regenerated_clean",
+        ):
             assert key in pc.LEAK_GATE_STATS
 
     def test_it_is_not_folded_into_false_ownership(self):
         """Different predicates over different evidence. One counter could not say which was
         doing the work."""
         assert "false_ownership" in pc.LEAK_GATE_STATS
-        assert pc.LEAK_GATE_STATS["invention"] is not pc.LEAK_GATE_STATS["false_ownership"] or True
+        assert "g2_invention" in pc.LEAK_GATE_STATS
 
 
 class TestFamily23TheOverrideAndItsFalsifier:
@@ -194,12 +203,12 @@ class TestTheArmActuallyRerolls:
     @pytest.mark.asyncio
     async def test_the_invention_arm_regenerates_and_counts(self, g2_on, monkeypatch):
         _observe(owns=self.OWNS, said="what should i wear")
-        before = pc.LEAK_GATE_STATS["invention"]
+        before = pc.LEAK_GATE_STATS["g2_invention"]
         c = self._client(monkeypatch, self.CLEAN)
         out = await c._reroll_if_leaked(self.INVENTED, {"system": "S", "messages": [{"content": "u"}]})
-        assert pc.LEAK_GATE_STATS["invention"] == before + 1, "the arm never armed"
+        assert pc.LEAK_GATE_STATS["g2_invention"] == before + 1, "the arm never armed"
         assert out == self.CLEAN, "the re-roll's text did not ship"
-        assert pc.LEAK_GATE_STATS["invention_regenerated_clean"] >= 1
+        assert pc.LEAK_GATE_STATS["g2_invention_regenerated_clean"] >= 1
 
     @pytest.mark.asyncio
     async def test_the_constraint_quotes_the_real_wardrobe(self, g2_on, monkeypatch):
@@ -217,17 +226,17 @@ class TestTheArmActuallyRerolls:
         """House rule: report and keep. Shipping nothing is worse, and a repair template claims
         a transmission failure that did not happen."""
         _observe(owns=self.OWNS, said="what should i wear")
-        before = pc.LEAK_GATE_STATS["invention_still_inventing"]
+        before = pc.LEAK_GATE_STATS["g2_invention_survived"]
         c = self._client(monkeypatch, "Then your chore coat over it.")
         out = await c._reroll_if_leaked(self.INVENTED, {"system": "S", "messages": [{"content": "u"}]})
-        assert pc.LEAK_GATE_STATS["invention_still_inventing"] == before + 1
+        assert pc.LEAK_GATE_STATS["g2_invention_survived"] == before + 1
         assert out == "Then your chore coat over it.", "the turn was emptied instead of shipped"
 
     @pytest.mark.asyncio
     async def test_a_clean_turn_never_regenerates(self, g2_on, monkeypatch):
         _observe(owns=self.OWNS, said="what should i wear")
-        before = pc.LEAK_GATE_STATS["invention"]
+        before = pc.LEAK_GATE_STATS["g2_invention"]
         c = self._client(monkeypatch, "SHOULD NOT BE USED")
         out = await c._reroll_if_leaked(self.CLEAN, {"system": "S", "messages": [{"content": "u"}]})
         assert out == self.CLEAN
-        assert pc.LEAK_GATE_STATS["invention"] == before
+        assert pc.LEAK_GATE_STATS["g2_invention"] == before

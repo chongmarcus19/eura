@@ -322,9 +322,13 @@ LEAK_GATE_STATS: dict[str, int] = {
     # G2 — the invention arm. Named apart from `false_ownership` because they are different
     # predicates over different evidence, and folding them into one counter would make it
     # impossible to say which one is doing the work.
-    "invention": 0,
-    "invention_still_inventing": 0,
-    "invention_regenerated_clean": 0,
+    "g2_invention": 0,
+    "g2_invention_survived": 0,
+    "g2_invention_regenerated_clean": 0,
+    # O2, on the same arm and counted apart. #162: "make the log line say which fired."
+    "g2_contradiction": 0,
+    "g2_contradiction_survived": 0,
+    "g2_contradiction_regenerated_clean": 0,
     # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
@@ -429,22 +433,44 @@ except Exception:  # noqa: BLE001 — same contract as above
 # two-session falsifier (`probes/g1_source4_falsifier.py`) is the proof, and it is why this arm
 # does not ship without `set_turn_memory` populated.
 try:
+    from controller.contradiction import contradictions as _contradictions
     from controller.invention import invented_garments as _invented_garments
     from controller.invention import normalize_terms as _normalize_terms
     from services.mart.garment_vocab import GARMENT_NOUNS as _GATE_GARMENT_NOUNS
 except Exception:  # noqa: BLE001 — same contract as above
     _invented_garments = None  # type: ignore[assignment]
     _normalize_terms = None  # type: ignore[assignment]
+    _contradictions = None  # type: ignore[assignment]
     _GATE_GARMENT_NOUNS = frozenset()  # type: ignore[assignment]
-    logger.warning("[LEAK_GATE] invention unavailable — G2 gate is OFF")
+    logger.warning("[LEAK_GATE] invention unavailable — G2/O2 gate is OFF")
 
 #: G2's flag. Default OFF, and independent of every other flag in the round: it gates this arm
 #: and nothing else. Read at call time so a test can flip it without a reload.
 _G2_FLAG = "EURA_G2_INVENTION_REROLL"
 
+#: O2's flag. SEPARATE FROM G2's, because #162 requires each flag to gate its trigger
+#: INDEPENDENTLY of every other flag in the round -- they share one arm and one re-roll, and
+#: that is a mechanism decision, not a rollout decision. Either can ship without the other.
+_O2_FLAG = "EURA_O2_CONTRADICTION_REROLL"
+
 
 def _g2_enabled() -> bool:
     return os.getenv(_G2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _o2_enabled() -> bool:
+    return os.getenv(_O2_FLAG, "").lower() in ("1", "true", "yes", "on")
+
+
+def _contradiction_constraint(hits: list) -> str:
+    """Quote the contradiction back. Same pattern as every constraint on this gate: hand the
+    model the concrete thing it did, never the name of the category it belongs to."""
+    what = "; ".join(str(h) for h in hits[:2])
+    return (
+        f"\n\nCRITICAL: That turn contradicts itself — {what}. "
+        f"Pick ONE position and say it once. If the honest answer is that it depends, say what "
+        f"it depends on instead of saying both."
+    )
 
 
 def _invention_constraint(invented: list, available: list) -> str:
@@ -1291,6 +1317,24 @@ class PersonaClient:
             return False
 
     @staticmethod
+    def _garment_truth_hits_impl(content: str):
+        """The arm's two triggers, in order. Returns `(trigger, rows)` or `[]`.
+
+        INVENTION IS CHECKED FIRST because it is the stronger claim: a turn that names a garment
+        he does not have is wrong about the world, and a turn that contradicts itself is wrong
+        about its own position. On a turn where both fire, the invention constraint also quotes
+        the real wardrobe back, so ordering it first costs O2 nothing.
+        """
+        rows = PersonaClient._invention_hits_impl(content)
+        if rows:
+            return ("invention", rows)
+        if _contradictions is not None and _o2_enabled():
+            hits = _contradictions(content, _turn_observation().get("said") or "")
+            if hits:
+                return ("contradiction", hits)
+        return []
+
+    @staticmethod
     def _invention_hits_impl(content: str) -> list:
         """G2 — garments she named as his that exist in NONE of the four sources.
 
@@ -1461,7 +1505,8 @@ class PersonaClient:
             probe_arm = False
             budget_arm = 0
             ownership_arm = False
-            invention_arm = False
+            #: "" when the arm did not fire; otherwise the TRIGGER that fired it.
+            invention_arm = ""
             _leaks = _leaks_in(content) if _leaks_in is not None else []
             if _leaks:
                 LEAK_GATE_STATS["leaked"] += 1
@@ -1588,7 +1633,7 @@ class PersonaClient:
                     self.task,
                     content[:160],
                 )
-            elif _invented := self._invention_hits_impl(content):
+            elif _g2 := self._garment_truth_hits_impl(content):
                 # G2 -- ORDERED IMMEDIATELY ABOVE THE OWNERSHIP ARM, which it strictly dominates
                 # on the overlap. `false_ownership` asks whether a named garment is in the
                 # CLOSET; this asks whether it exists at all, against four sources. On a turn
@@ -1600,13 +1645,22 @@ class PersonaClient:
                 # Below the sensory and affirmation arms on their own argument: a turn that is
                 # wrong about the FRAME is wrong about what she is looking at right now, and
                 # that is more urgent than being wrong about his wardrobe.
-                LEAK_GATE_STATS["invention"] += 1
-                invention_arm = True
-                constraint = _invention_constraint(_invented, _turn_observation().get("owns") or [])
+                # ONE ARM, TWO TRIGGERS, per #162 -- and the log line says WHICH fired,
+                # because "two mechanisms is a wrong plan" and a shared counter would make it
+                # impossible to say whether G2 or O2 is doing the work.
+                _trigger, _rows = _g2
+                invention_arm = _trigger
+                LEAK_GATE_STATS[f"g2_{_trigger}"] += 1
+                constraint = (
+                    _invention_constraint(_rows, _turn_observation().get("owns") or [])
+                    if _trigger == "invention"
+                    else _contradiction_constraint(_rows)
+                )
                 logger.warning(
-                    "[LEAK_GATE] task=%s regenerating — invented %s | %r",
+                    "[LEAK_GATE] task=%s regenerating — trigger=%s %s | %r",
                     self.task,
-                    [r.get("garment") for r in _invented][:3],
+                    _trigger,
+                    [str(r.get("garment") if isinstance(r, dict) else r) for r in _rows][:3],
                     content[:160],
                 )
             elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
@@ -1770,13 +1824,14 @@ class PersonaClient:
                 self._note_cross_arm_untruth(fresh, "false_affirmation")
                 return fresh
             if invention_arm:
-                if self._invention_hits_impl(fresh):
-                    LEAK_GATE_STATS["invention_still_inventing"] += 1
-                    logger.error("[LEAK_GATE] INVENTION SURVIVED REGENERATION | %r", fresh[:160])
+                _still = self._garment_truth_hits_impl(fresh)
+                if _still:
+                    LEAK_GATE_STATS[f"g2_{invention_arm}_survived"] += 1
+                    logger.error("[LEAK_GATE] %s SURVIVED REGENERATION | %r", invention_arm.upper(), fresh[:160])
                 else:
-                    LEAK_GATE_STATS["invention_regenerated_clean"] += 1
-                    logger.info("[LEAK_GATE] invention regenerated clean")
-                self._note_cross_arm_untruth(fresh, "invention")
+                    LEAK_GATE_STATS[f"g2_{invention_arm}_regenerated_clean"] += 1
+                    logger.info("[LEAK_GATE] %s regenerated clean", invention_arm)
+                self._note_cross_arm_untruth(fresh, invention_arm)
                 return fresh
             if ownership_arm:
                 if self._claims_unowned_impl(fresh):
