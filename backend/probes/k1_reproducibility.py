@@ -172,12 +172,24 @@ async def run(frames, reps, arms, occasion, weather) -> dict:
                     try:
                         r = await one_rep(img, occasion, weather)
                         proj = project(r["verdict"], r["observation"])
+                        # RAW, beside the projection. A scorer bug in the projector cost one full
+                        # re-run of this probe: "hem breaks" -- K1's own rubric spelling -- matched
+                        # no fuzzy pattern and scored `unclassified`, so the flag-on arm read as
+                        # having no effect when the projector simply could not see its vocabulary.
+                        # Storing what the model actually said means the next scorer fix is a
+                        # re-score, not another wave of calls.
+                        raw_fit = {
+                            str(g.get("role")): g.get("fit_descriptors")
+                            for g in ((r["observation"] or {}).get("garments") or [])
+                            if isinstance(g, dict)
+                        }
                         obs_s, read_s = r["obs_seconds"], r["read_seconds"]
                         pvs.add(json.dumps(r["prompt_versions"], sort_keys=True))
                         note = f"hem={ {k: v for k, v in proj['fit_claims'].items() if 'hem=' in v} }"
                     except Exception as e:  # noqa: BLE001 - any stage failure is an outcome
                         failures += 1
                         proj = {"STAGE_FAILED": type(e).__name__}
+                        raw_fit = {}
                         obs_s = read_s = None
                         note = f"STAGE FAILED: {type(e).__name__}: {str(e)[:90]}"
                     projs.append(proj)
@@ -204,6 +216,24 @@ async def run(frames, reps, arms, occasion, weather) -> dict:
     return results
 
 
+def _patch_temperature(t: float) -> None:
+    """Force the two vision stages onto a given temperature.
+
+    The value is a HARDCODED LITERAL at the call site (phases.py, in the kwargs dict), not config
+    and not env, so there is nothing to set -- the call has to be intercepted. Patched at
+    `call_openai_adaptive` rather than deeper, because that is the single seam both stages share.
+    """
+    from services.reasoner import phases
+
+    real = phases.call_openai_adaptive
+
+    async def forced(fn, **kw):
+        kw["temperature"] = t
+        return await real(fn, **kw)
+
+    phases.call_openai_adaptive = forced
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", nargs="*", default=list(DEFAULT_FRAMES))
@@ -213,18 +243,37 @@ def main() -> None:
     ap.add_argument("--occasion", default="dinner with friends at a nice restaurant")
     ap.add_argument("--weather", default="55F and clear")
     ap.add_argument("--minor-rung", default="1", choices=["0", "1"])
+    ap.add_argument("--fit-rubric", default="0", choices=["0", "1"], help="K1's closed hem list")
+    ap.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help=(
+            "Override the hardcoded 0.2 on the two vision stages. FORK A LEVER 3, run only after "
+            "the resolution arms came back with no direction. There is no seed anywhere in this "
+            "repo, so 0.0 is the floor available."
+        ),
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
     # BEFORE any reasoner import: every flag is read from os.getenv at import time.
     os.environ["EURA_J05_MINOR_RUNG"] = a.minor_rung
+    os.environ["EURA_K1_FIT_RUBRIC"] = a.fit_rubric
     from dotenv import load_dotenv
 
     load_dotenv(_REPO / "backend" / ".env")
     os.environ["EURA_J05_MINOR_RUNG"] = a.minor_rung  # .env must not win
+    os.environ["EURA_K1_FIT_RUBRIC"] = a.fit_rubric
 
     frames = list(PHASE_J_FRAMES) if a.phase_j_set else a.frames
-    print(f"K1 · frames={len(frames)} reps={a.reps} arms={a.arms} minor_rung={a.minor_rung}")
+    if a.temperature is not None:
+        _patch_temperature(a.temperature)
+    print(
+        f"K1 · frames={len(frames)} reps={a.reps} arms={a.arms} minor_rung={a.minor_rung} "
+        f"fit_rubric={a.fit_rubric} "
+        f"temperature={'default 0.2' if a.temperature is None else a.temperature}"
+    )
     res = asyncio.run(run(frames, a.reps, a.arms, a.occasion, a.weather))
 
     out = Path(a.out)
@@ -238,6 +287,7 @@ def main() -> None:
                     "occasion": a.occasion,
                     "weather": a.weather,
                     "EURA_J05_MINOR_RUNG": a.minor_rung,
+                    "EURA_K1_FIT_RUBRIC": a.fit_rubric,
                 },
                 "cells": res,
             },

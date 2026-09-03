@@ -53,8 +53,26 @@ _REGIONS: dict[str, re.Pattern[str]] = {
     ),
 }
 
+#: THE CLOSED RUNGS, checked FIRST and exactly. K1's rubric asks OBSERVATION to answer with one of
+#: these five spellings, and they must map to one canonical value each before any fuzzy pattern gets
+#: a look.
+#:
+#: THIS WAS A REAL SCORER BUG AND IT COST A MEASUREMENT. The first version had no exact table, so
+#: "hem breaks" -- the rubric's own spelling for a single fold -- matched none of the fuzzy patterns
+#: (breaks_once required "one/once/single/slight/soft" beside the verb) and fell through to
+#: `unclassified`. The flag-on arm therefore scored its own vocabulary as unreadable, and the
+#: rubric read as having no effect when what had happened is that the projector could not see it.
+_HEM_RUNGS: dict[str, str] = {
+    "hem clear": "clear_of_shoe",
+    "hem touches": "touches",
+    "hem breaks": "breaks_once",
+    "hem stacks": "stacks_or_pools",
+    "hem unseen": "not_visible",
+}
+
 #: HEM ASSERTIONS, ordered most specific first. These are the four distinct physical answers
-#: Phase J observed on one unchanging photograph, plus the not-visible escape.
+#: Phase J observed on one unchanging photograph, plus the not-visible escape. Fallback only:
+#: they read FREE PROSE, which is what the flag-off arm emits.
 _HEM_ASSERTIONS: list[tuple[str, re.Pattern[str]]] = [
     (
         "not_visible",
@@ -106,7 +124,15 @@ def _txt(v: Any) -> str:
 
 
 def hem_assertion(text: str) -> str:
-    """The physical claim a hem phrase makes, from a closed list. `none` when it makes none."""
+    """The physical claim a hem phrase makes, from a closed list. `none` when it makes none.
+
+    The exact rungs win over the fuzzy patterns, because under K1's rubric they ARE the answer and
+    a fuzzy match on a neighbouring word would silently re-open the ambiguity the rung closed.
+    """
+    low = text.lower()
+    for rung, canonical in _HEM_RUNGS.items():
+        if rung in low:
+            return canonical
     for name, rx in _HEM_ASSERTIONS:
         if rx.search(text):
             return name
