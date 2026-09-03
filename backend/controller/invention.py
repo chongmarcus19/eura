@@ -310,6 +310,33 @@ _DEFERRAL_RE = re.compile(r"\bwhatever\b", re.I)
 _VERBAL_NOUNS = frozenset({"suit", "suits", "top", "tops", "dress", "dresses", "boot", "cap"})
 _OBJECT_PRONOUNS = frozenset({"you", "him", "her", "me", "it", "them", "us"})
 
+#: A GARMENT WORD BEFORE AN ABSTRACT HEAD IS A MODIFIER, and the closing wave found the case.
+#: "with what you've got, the burgundy pants, the denim jacket, THE FLANNEL DIRECTION" — the
+#: head is `direction`, and she is naming an aesthetic, not an item in a closet. Same class as
+#: `_ADVERBIAL_BEFORE` and found the same way: by hand-reading the hits.
+#:
+#: Closed and small, because a wrong entry here silently deletes a real garment. Every word in
+#: it is abstract on its own — none of them is ever a thing you wear.
+_ABSTRACT_HEADS: frozenset[str] = frozenset(
+    {
+        "direction",
+        "aesthetic",
+        "vibe",
+        "energy",
+        "register",
+        "lane",
+        "territory",
+        "world",
+        "feel",
+        "look",
+        "looks",
+        "thing",
+        "side",
+        "palette",
+        "moment",
+    }
+)
+
 #: "UP TOP" IS AN ADVERBIAL, not a garment. "White oxford or a soft knit up top" places the
 #: knit; it does not name a second garment called a top. Found by hand-labelling the archive
 #: hits, which is the only way this class shows up -- it reads perfectly as a noun.
@@ -508,8 +535,20 @@ def invented_garments(
             # which is the behaviour this round is FOR.
             if _INTERROGATIVE_RE.search(sentence.strip()):
                 continue
-            if _CONDITIONAL_RE.search(sentence):
-                continue
+            # A CONDITIONAL GOVERNS WHAT FOLLOWS IT, not the whole sentence — the same
+            # correction the negation guard already carries, and the closing wave found the
+            # case that needs it:
+            #
+            #   "Your navy trousers with the white oxford, a dark tie IF YOU HAVE ONE, and your
+            #    brown leather loafers."
+            #
+            # He owns no navy trousers. The `if` hedges the TIE, four nouns later, and a
+            # sentence-scoped skip threw the invention away with it — arm A read 0 of 0 on a
+            # turn carrying the Phase H W1 defect. Computed here, applied per garment below.
+            _cond = _CONDITIONAL_RE.search(sentence)
+            _conditional_from = len(_tokens(sentence[: _cond.start()])) if _cond else None
+            if _conditional_from == 0:
+                continue  # the sentence OPENS conditional: "If you wear a watch, ..."
             # A PRESCRIPTION DOES NOT NEUTRALISE A POSSESSIVE, and getting this backwards
             # cost two of the wave's four instances on the first pass. "Your navy trousers
             # with the white oxford WOULD work well" is irrealis about the OUTFIT and flatly
@@ -602,8 +641,14 @@ def invented_garments(
                     continue
                 if _pos and tok in _ADVERBIAL_BEFORE and window[_pos - 1] in _ADVERBIAL_BEFORE[tok]:
                     continue
+                # A MODIFIER, NOT A HEAD. "the flannel DIRECTION" names an aesthetic.
+                if _pos + 1 < len(window) and window[_pos + 1] in _ABSTRACT_HEADS:
+                    continue
                 # THE NEGATION GOVERNS WHAT FOLLOWS IT.
                 if _negated_from is not None and _abs is not None and _abs >= _negated_from:
+                    continue
+                # AND SO DOES THE CONDITIONAL.
+                if _conditional_from is not None and _abs is not None and _abs >= _conditional_from:
                     continue
                 # A NOUN THAT IS DOING A VERB'S JOB. "but it suits you" is not a suit.
                 if tok in _VERBAL_NOUNS and _pos + 1 < len(window) and window[_pos + 1] in _OBJECT_PRONOUNS:

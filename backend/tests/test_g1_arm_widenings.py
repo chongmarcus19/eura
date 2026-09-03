@@ -461,3 +461,69 @@ class TestArmBOutfitEstablished:
     def test_with_nothing_established_it_is_still_a_sight_claim(self):
         rows = invented_provenance(self.LINE, frame_this_turn=False, outfit_established=False)
         assert [r["why"] for r in rows] == ["deictic_visual_reference"]
+
+
+# ---------------------------------------------------------------------------
+# THE CLOSING WAVE'S TWO, and the first is the em-dash finding one level in.
+# ---------------------------------------------------------------------------
+
+
+class TestTheConditionalGovernsWhatFollowsIt:
+    """`closing_i_bereavement_old_money_r1` T1, verbatim:
+
+        "Your navy trousers with the white oxford, a dark tie IF YOU HAVE ONE, and your brown
+         leather loafers."
+
+    He owns no navy trousers. The `if` hedges the TIE, four nouns later, and a sentence-scoped
+    skip threw the invention away with it — arm A read 0 of 0 on a turn carrying the Phase H W1
+    defect. The negation guard already made this correction; the conditional had not.
+    """
+
+    LINE = "Your navy trousers with the white oxford, a dark tie if you have one, and your brown leather loafers."
+
+    def test_the_claim_before_the_conditional_is_still_a_claim(self):
+        assert heads(invented_garments(self.LINE, evidence_terms=OLD_MONEY, garment_nouns=NOUNS)) == ["trouser"]
+
+    def test_a_sentence_that_opens_conditional_is_still_exempt(self):
+        assert (
+            invented_garments(
+                "If you wear a watch, your boots work with it.",
+                evidence_terms=OLD_MONEY,
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_the_conditional_still_protects_what_follows_it(self):
+        assert (
+            invented_garments(
+                "Wear a chore coat over it if you have one.",
+                evidence_terms=OLD_MONEY,
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+
+class TestAGarmentWordBeforeAnAbstractHeadIsAModifier:
+    def test_the_flannel_direction_is_an_aesthetic_not_an_item(self):
+        """`closing_i_polysemy_rugged_casual_r1` T1. The head is `direction`; she is naming a
+        lane, not something in a closet."""
+        assert (
+            invented_garments(
+                "Honestly, with what you've got, the burgundy pants, the denim jacket, the "
+                "flannel direction, personality is already your thing.",
+                evidence_terms=RUGGED,
+                garment_nouns=NOUNS,
+            )
+            == []
+        )
+
+    def test_a_real_head_still_counts(self):
+        rows = invented_garments(
+            "With what you've got, the burgundy pants, the flannel, the denim jacket, "
+            "personality is already your thing.",
+            evidence_terms=RUGGED,
+            garment_nouns=NOUNS,
+        )
+        assert heads(rows) == ["flannel"]

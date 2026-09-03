@@ -35,11 +35,22 @@ from harness.probes.rescore_archive import persona_owns, persona_taste, rebuild 
 #: #172 item 6 re-fires it with the persona pinned, so the two sides are not the same cell and
 #: the report says so rather than lining them up as if they were.
 PACKS = (
+    # #174's re-measurement cells: every exit that was WRONG in W1.
     "polysemy",
     "find_me_pieces",
     "should_i_buy",
     "multi_occasion",
     "bereavement",
+    # #174's regression cells: every exit that PASSED in W1, one rep each. They are not gated
+    # on a zero; they are gated on not having MOVED, and a cell that flips shows it on run one.
+    "correction_palette",
+    "false_closure",
+    "format_only_changes",
+    "doubt_dense_fit",
+    "floor",
+    "budget_constraint",
+    "shop_live",
+    "lock_repeated",
 )
 
 _GATE_ARMS = (
@@ -76,7 +87,7 @@ def _arms_from_log(run_id: str) -> dict[str, int]:
     line is the only artifact that crosses the process boundary.
     """
     out = dict.fromkeys(_GATE_ARMS, 0)
-    for logs in ("phase_i_rerun_logs", "phase_i_wave_logs"):
+    for logs in ("phase_i_closing_logs", "phase_i_rerun_logs", "phase_i_wave_logs"):
         log = _REPO / "evals" / logs / f"{run_id}.log"
         if not log.is_file():
             continue
@@ -115,7 +126,12 @@ def _row(d: Path, cache: dict) -> dict:
 #: PASS 2 IS ITS OWN PREFIX AND ITS OWN COLUMN. The fixes pass 1 FOUND change the gate, so the
 #: two passes did not run on the same code -- folding them into one column would be exactly the
 #: mid-wave comparison board #161 forbids, and would hide which pass moved which number.
-_PREFIXES = (("WAVE ", "wave_i"), ("RERUN", "rerun_i"), ("PASS2", "rerun2_i"))
+_PREFIXES = (
+    ("WAVE ", "wave_i"),
+    ("RERUN", "rerun_i"),
+    ("PASS2", "rerun2_i"),
+    ("CLOSE", "closing_i"),
+)
 
 
 def main(argv=None) -> int:
