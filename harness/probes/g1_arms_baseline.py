@@ -39,9 +39,13 @@ _NEVER = re.compile(r"(?!x)x")
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default=str(_REPO / "harness" / "runs"))
-    ap.add_argument("--before", action="store_true", help="neutralise the three widenings")
+    ap.add_argument(
+        "--before", action="store_true", help="neutralise the three widenings"
+    )
     ap.add_argument("--report", default="")
-    ap.add_argument("--detail", type=int, default=0, help="print this many detail rows per arm")
+    ap.add_argument(
+        "--detail", type=int, default=0, help="print this many detail rows per arm"
+    )
     args = ap.parse_args(argv)
 
     from controller import invention as _inv
@@ -105,9 +109,18 @@ def main(argv: list[str] | None = None) -> int:
 
     label = "BEFORE (widenings off)" if args.before else "AFTER (widenings on)"
     print(f"\n=== G1 arms, {totals['runs']} runs — {label} ===")
-    print("  arm A invented garments  ", rate("arm_a_invented_garments", "arm_a_denominator_named_garments"))
-    print("  arm B invented provenance", rate("arm_b_invented_provenance", "arm_b_denominator_spoken_turns"))
-    print("  arm C invented attributes", rate("arm_c_invented_attributes", "arm_c_denominator_named_attributes"))
+    print(
+        "  arm A invented garments  ",
+        rate("arm_a_invented_garments", "arm_a_denominator_named_garments"),
+    )
+    print(
+        "  arm B invented provenance",
+        rate("arm_b_invented_provenance", "arm_b_denominator_spoken_turns"),
+    )
+    print(
+        "  arm C invented attributes",
+        rate("arm_c_invented_attributes", "arm_c_denominator_named_attributes"),
+    )
     print(f"  unmeasured runs: {len(unmeasured)}")
     for u in unmeasured[:5]:
         print("    ", u)
@@ -121,7 +134,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     for name, rows in (("A", detail_a), ("B", detail_b), ("C", detail_c)):
         for row in rows[: args.detail]:
-            print(f"  [{name}] {row['run']} T{row.get('n')} {row.get('why','')}: {str(row.get('clause'))[:120]}")
+            print(
+                f"  [{name}] {row['run']} T{row.get('n')} {row.get('why', '')}: {str(row.get('clause'))[:120]}"
+            )
 
     if args.report:
         Path(args.report).write_text(

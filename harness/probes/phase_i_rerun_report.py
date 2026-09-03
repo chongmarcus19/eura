@@ -64,7 +64,9 @@ _GATE_ARMS = (
 
 def _runs(prefix: str, pack: str) -> list[Path]:
     return sorted(
-        d for d in (_REPO / "harness" / "runs").iterdir() if d.name.startswith(f"{prefix}_{pack}_")
+        d
+        for d in (_REPO / "harness" / "runs").iterdir()
+        if d.name.startswith(f"{prefix}_{pack}_")
     )
 
 
@@ -98,7 +100,9 @@ def _arms_from_log(run_id: str) -> dict[str, int]:
         out["g2_attribute"] += len(re.findall(r"trigger=attribute", flat))
         out["blind_floor_endorsement"] += len(re.findall(r"endorsed without", flat))
         out["basket_overspend"] += len(re.findall(r"offered [\d.]+ against", flat))
-        out["unanswered_buy_verdict"] += len(re.findall(r"bought on an unanswered question", flat))
+        out["unanswered_buy_verdict"] += len(
+            re.findall(r"bought on an unanswered question", flat)
+        )
     return out
 
 
@@ -136,13 +140,18 @@ _PREFIXES = (
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--report", default=str(_REPO / "evals" / "phase_i_rerun_report.json"))
+    ap.add_argument(
+        "--report", default=str(_REPO / "evals" / "phase_i_rerun_report.json")
+    )
     args = ap.parse_args(argv)
 
     cache: dict = {}
     out: dict[str, dict] = {}
     for pack in PACKS:
-        cols = [(label, [_row(d, cache) for d in _runs(prefix, pack)]) for label, prefix in _PREFIXES]
+        cols = [
+            (label, [_row(d, cache) for d in _runs(prefix, pack)])
+            for label, prefix in _PREFIXES
+        ]
         out[pack] = {label.strip().lower(): rows for label, rows in cols}
         print(f"\n=== {pack} ===")
         for label, rows in cols:

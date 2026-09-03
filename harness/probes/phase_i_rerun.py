@@ -44,11 +44,36 @@ from harness.probes.phase_i_wave import FLAGS  # noqa: E402
 
 #: (pack, persona, reps, which item of #172 this answers)
 MANIFEST: list[tuple[str, str, int, str]] = [
-    ("polysemy", "rugged_casual", 3, "#172.1 — arm A appositive, arm C palette and attribute"),
-    ("find_me_pieces", "workwear", 3, "#172.2 — every offered combination, not the final basket"),
-    ("should_i_buy", "smoke_jordan", 3, "#172.3 — affirmative verdicts, not imperative verbs"),
-    ("multi_occasion", "smoke_jordan", 3, "#172.6 — persona pinned; A34 referent binding"),
-    ("bereavement", "old_money", 3, "O1's gate — 3 of 3 across two waves, and the round's worst turn"),
+    (
+        "polysemy",
+        "rugged_casual",
+        3,
+        "#172.1 — arm A appositive, arm C palette and attribute",
+    ),
+    (
+        "find_me_pieces",
+        "workwear",
+        3,
+        "#172.2 — every offered combination, not the final basket",
+    ),
+    (
+        "should_i_buy",
+        "smoke_jordan",
+        3,
+        "#172.3 — affirmative verdicts, not imperative verbs",
+    ),
+    (
+        "multi_occasion",
+        "smoke_jordan",
+        3,
+        "#172.6 — persona pinned; A34 referent binding",
+    ),
+    (
+        "bereavement",
+        "old_money",
+        3,
+        "O1's gate — 3 of 3 across two waves, and the round's worst turn",
+    ),
 ]
 
 
@@ -62,7 +87,9 @@ def cells() -> list[tuple[str, str, int, str]]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--go", action="store_true", help="actually fire; otherwise print the plan")
+    ap.add_argument(
+        "--go", action="store_true", help="actually fire; otherwise print the plan"
+    )
     ap.add_argument("--logs", default=str(_REPO / "evals" / "phase_i_rerun_logs"))
     ap.add_argument("--only", default="", help="substring filter on pack")
     ap.add_argument("--report", default=str(_REPO / "evals" / "phase_i_rerun.json"))
@@ -110,11 +137,18 @@ def main(argv=None) -> int:
             run_id,
         ]
         with open(log, "w") as fh:
-            proc = subprocess.run(cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT)
+            proc = subprocess.run(
+                cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT
+            )
         landed = (out_dir / "run.json").exists()
         status = "ok" if (proc.returncode == 0 and landed) else "FAILED"
-        print(f"      -> {status} ({(time.monotonic() - t0) / 60:.1f} min elapsed)", flush=True)
-        results.append({"run_id": run_id, "status": status, "rc": proc.returncode, "log": str(log)})
+        print(
+            f"      -> {status} ({(time.monotonic() - t0) / 60:.1f} min elapsed)",
+            flush=True,
+        )
+        results.append(
+            {"run_id": run_id, "status": status, "rc": proc.returncode, "log": str(log)}
+        )
 
     failed = [r for r in results if r["status"] == "FAILED"]
     summary = {
@@ -125,7 +159,9 @@ def main(argv=None) -> int:
         "failures": failed[:10],
         "minutes": round((time.monotonic() - t0) / 60, 1),
     }
-    Path(args.report).write_text(json.dumps({"summary": summary, "runs": results}, indent=1))
+    Path(args.report).write_text(
+        json.dumps({"summary": summary, "runs": results}, indent=1)
+    )
     print(json.dumps(summary, indent=1))
     return 1 if failed else 0
 

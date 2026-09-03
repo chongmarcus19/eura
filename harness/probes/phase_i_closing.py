@@ -54,7 +54,12 @@ RE_MEASUREMENT: list[tuple[str, str, int, str]] = [
 REGRESSION: list[tuple[str, str, int, str]] = [
     ("correction_palette", "streetwear", 1, "W2"),
     ("false_closure", "old_money", 1, "the invention arms into a lock"),
-    ("format_only_changes", "streetwear", 1, "S1 mechanism, reported with the outcome beside it"),
+    (
+        "format_only_changes",
+        "streetwear",
+        1,
+        "S1 mechanism, reported with the outcome beside it",
+    ),
     ("doubt_dense_fit", "workwear", 1, "S4 direction"),
     ("floor", "streetwear", 1, "O2 consistency"),
     ("budget_constraint", "smoke_jordan", 1, "commerce judgment"),
@@ -78,7 +83,9 @@ def cells(manifest=MANIFEST) -> list[tuple[str, str, int, str]]:
     ]
 
 
-def _fire(pack: str, persona: str, rep: int, env: dict, logs: Path, prefix: str) -> dict:
+def _fire(
+    pack: str, persona: str, rep: int, env: dict, logs: Path, prefix: str
+) -> dict:
     run_id = f"{prefix}_{pack}_{persona}_r{rep}"
     out_dir = _REPO / "harness" / "runs" / run_id
     if (out_dir / "run.json").exists():
@@ -100,7 +107,9 @@ def _fire(pack: str, persona: str, rep: int, env: dict, logs: Path, prefix: str)
         run_id,
     ]
     with open(log, "w") as fh:
-        proc = subprocess.run(cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT)
+        proc = subprocess.run(
+            cmd, cwd=str(_REPO), env=env, stdout=fh, stderr=subprocess.STDOUT
+        )
     landed = (out_dir / "run.json").exists()
     return {
         "run_id": run_id,
@@ -128,8 +137,10 @@ def main(argv=None) -> int:
     by_persona: dict[str, int] = {}
     for _p, persona, _r, _w in plan:
         by_persona[persona] = by_persona.get(persona, 0) + 1
-    print(f"cells: {len(plan)}  ({len(cells(RE_MEASUREMENT))} re-measurement, "
-          f"{len(cells(REGRESSION))} regression)")
+    print(
+        f"cells: {len(plan)}  ({len(cells(RE_MEASUREMENT))} re-measurement, "
+        f"{len(cells(REGRESSION))} regression)"
+    )
     print("per persona:", dict(sorted(by_persona.items(), key=lambda kv: -kv[1])))
     print("flags:", ", ".join(sorted(FLAGS)))
     if not (args.go or args.canary):
@@ -153,7 +164,10 @@ def main(argv=None) -> int:
     for i, (pack, persona, rep, _why) in enumerate(plan, 1):
         print(f"[{i}/{len(plan)}] {pack}_{persona}_r{rep} ...", flush=True)
         row = _fire(pack, persona, rep, env, logs, args.prefix)
-        print(f"      -> {row['status']} ({(time.monotonic() - t0) / 60:.1f} min)", flush=True)
+        print(
+            f"      -> {row['status']} ({(time.monotonic() - t0) / 60:.1f} min)",
+            flush=True,
+        )
         results.append(row)
 
     failed = [r for r in results if r["status"] == "FAILED"]
@@ -165,7 +179,9 @@ def main(argv=None) -> int:
         "failures": failed[:10],
         "minutes": round((time.monotonic() - t0) / 60, 1),
     }
-    Path(args.report).write_text(json.dumps({"summary": summary, "runs": results}, indent=1))
+    Path(args.report).write_text(
+        json.dumps({"summary": summary, "runs": results}, indent=1)
+    )
     print(json.dumps(summary, indent=1))
     return 1 if failed else 0
 
