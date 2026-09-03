@@ -3312,9 +3312,15 @@ Top colors: {color_summary}.
                 over_cap=shop_over_cap,
                 gender=gender,
             )
-            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC
+            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC, EURA_SHOP_SEARCH_TIMEOUT
 
-            products = await self.peek_pending_shop(EURA_SHOP_INFLIGHT_AWAIT_SEC)  # non-consuming
+            # Voice has a second delivery channel: after a short peek it can speak a bridge and
+            # push the finished narration/cards over the sidecar. Text has only this HTTP response,
+            # so returning that bridge would terminate the request with no way for the result to
+            # replace it. Wait through the search's existing hard ceiling on text; TypingIndicator
+            # covers the longer request in the app.
+            _peek_timeout = EURA_SHOP_SEARCH_TIMEOUT + 0.5 if self.modality == "text" else EURA_SHOP_INFLIGHT_AWAIT_SEC
+            products = await self.peek_pending_shop(_peek_timeout)  # non-consuming
             # The report is filled in place by the background task, so by the time the peek
             # returns products it is populated. Read from the SLOT, not from session state — the
             # background task cannot know which turn it will land on.
@@ -3368,6 +3374,21 @@ Top colors: {color_summary}.
                     # Narration threw: fall through to the bridge WITHOUT dropping the slot, so the
                     # completed background result is narrated on the next turn via _narrate_pending_shop.
                     logger.warning(f"shop_for_item: inline narration failed, bridging (results kept): {e}")
+            if self.modality == "text":
+                # Text cannot bridge: there is no sidecar to deliver a second response after this
+                # request closes. Preserve any products if only their narration failed; otherwise
+                # the background task has reached its hard timeout or returned no usable products.
+                self._drop_pending_shop()
+                if products:
+                    return {
+                        "response": f"I found a few options for {query}.",
+                        "data": {"products": products, "query": query, "budget_max": budget_max},
+                    }
+                self.state.shop_search_empty = True
+                return {
+                    "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
+                    "data": {"query": query},
+                }
             # Cold query (or inline-narration failure): bridge now; the background task +
             # next-turn _narrate_pending_shop stand.
             #

@@ -51,10 +51,9 @@ logger = logging.getLogger(__name__)
 #:
 #: `_KNOWLEDGE_INTENTS` is already the codebase's answer to "is this a real styling turn" — it
 #: is the gate `knowledge_selector` uses to decide whether the fashion knowledge layer runs at
-#: all. That makes it exactly the right signal twice over: semantically it means "substantive",
-#: and operationally a turn that fires the knowledge layer is a turn doing enough work to be
-#: worth covering. general_chat, small_talk and unclear are absent from it, which is the
-#: "don't do this when I say hi" constraint satisfied for free.
+#: all. That is the base signal: semantically it means "substantive", and operationally a turn
+#: that fires the knowledge layer is usually doing enough work to be worth covering. Intentions
+#: with their own spoken lifecycle are excluded below so two valid systems do not stack.
 #:
 #: Reaching for a private name across packages is a real smell, and the alternative is worse:
 #: a second hand-maintained list of fashion intents that drifts from the first the week someone
@@ -66,6 +65,12 @@ try:
 except Exception:  # pragma: no cover - import shape changed; degrade to no acks, never to noise
     _SUBSTANTIVE_INTENTS = frozenset()
     logger.warning("ack_transport: could not read the knowledge-intent set — thinking acks are OFF")
+
+# Commerce already owns a spoken lifecycle: the handler returns a search bridge, an unusually
+# long search can add one progress beat, and the finished cards carry Eura's narration. Layering
+# this generic clip on top produced up to four variants of "I'm working on it" for one request.
+# Keep this exception next to the shared allowlist rather than teaching the phone business logic.
+_SELF_ACKNOWLEDGING_INTENTS = frozenset({"shop_for_item"})
 
 
 def should_ack(primary_intent: str | None, *, prior_substantive_turn: bool = True) -> bool:
@@ -95,6 +100,8 @@ def should_ack(primary_intent: str | None, *, prior_substantive_turn: bool = Tru
     """
     del prior_substantive_turn  # see above — the collision guard lives on the phone
     if not primary_intent:
+        return False
+    if primary_intent in _SELF_ACKNOWLEDGING_INTENTS:
         return False
     return primary_intent in _SUBSTANTIVE_INTENTS
 

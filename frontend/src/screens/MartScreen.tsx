@@ -5,7 +5,6 @@ import {
   FlatList,
   TouchableOpacity,
   Pressable,
-  RefreshControl,
   Linking,
   Modal,
   ScrollView,
@@ -14,8 +13,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from "react-native";
 import { Image } from "expo-image";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -99,6 +96,7 @@ function getDetailText(item: MartProduct): string {
 // Module scope: a stable identity, and it never needs a closure.
 const martKeyExtractor = (item: MartProduct) => `${item.origin}-${item.product_id}`;
 const martIntroSeenKey = (userId: string) => `martIntroSeen:${userId}`;
+type FetchFeedOptions = { retryBuild?: boolean; silent?: boolean };
 
 export function MartScreen() {
   const { setActiveScreen, martGap, setMartGap } = useSidebar();
@@ -111,14 +109,9 @@ export function MartScreen() {
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
   const displayedDropIdRef = useRef<string | null>(null);
-  // Transient line shown when a refresh returned the drop already on screen. Not an error —
-  // `error` renders the failure state — so it gets its own slot.
-  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [items, setItems] = useState<MartProduct[]>([]);
   const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isPullingToRefresh, setIsPullingToRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // First-drop background build: the backend returns `building: true` with an empty drop
@@ -127,7 +120,7 @@ export function MartScreen() {
   const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const buildAttemptsRef = useRef(0);
   const buildShownAtRef = useRef<number | null>(null);
-  const fetchFeedRef = useRef<(showRefresh?: boolean, retryBuild?: boolean) => void>(() => {});
+  const fetchFeedRef = useRef<(options?: FetchFeedOptions) => void>(() => {});
   const BUILD_POLL_MS = 4000;
   const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
 
@@ -292,9 +285,8 @@ export function MartScreen() {
   // savedItems optimistically (that was what broke undo), so this fetch is what
   // actually removes them from the list.
   const fetchSavedItems = useCallback((): Promise<void> => {
-    // Tab presses, focus restoration, and pull-to-refresh can converge on this
-    // function. Share one request so their loading updates cannot race and flash
-    // the grid between skeleton and content.
+    // Tab presses and focus restoration can converge on this function. Share one request so
+    // their loading updates cannot race and flash the grid between skeleton and content.
     if (savedFetchPromiseRef.current) return savedFetchPromiseRef.current;
 
     const showInitialLoader = !hasLoadedSavedItemsRef.current;
@@ -345,102 +337,76 @@ export function MartScreen() {
     if (needsFirstPrefetch || (regainedFocus && showSaved)) void fetchSavedItems();
   }, [fetchSavedItems, isFocused, showSaved]);
 
-  // The note is a confirmation, not a status — it answers the pull and then gets out of the way.
-  // Cleared on unmount too, so a screen that goes away mid-timer doesn't set state on a dead
-  // component.
-  useEffect(() => {
-    if (!refreshNote) return;
-    const t = setTimeout(() => setRefreshNote(null), 3000);
-    return () => clearTimeout(t);
-  }, [refreshNote]);
-
   // Fetch feed (page 1 or reset)
-  const fetchFeed = useCallback(async (showRefresh = false, retryBuild = false) => {
-    if (showRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setError(null);
-
-    try {
-      const previousDropId = displayedDropIdRef.current;
-      const response = await martService.getFeed(3, 1, retryBuild);
-      // PULL-TO-REFRESH HAS TO SAY SOMETHING. Prod 2026-09-01: four refreshes in four seconds,
-      // every one answered 200 with the same stored drop, and the screen was byte-identical each
-      // time — so the user pulled again, and again. The gesture was a silent no-op.
-      //
-      // We do NOT force a rebuild here. A drop costs a need-generation pass per pull, and the
-      // curated cadence is the point of the feed; regenerating on a gesture would burn that for a
-      // user who is only checking. Naming the state is the honest answer: this IS today's drop.
-      if (
-        showRefresh &&
-        previousDropId &&
-        response.drop_id === previousDropId &&
-        !response.building
-      ) {
-        setRefreshNote("You're up to date — this is today's drop.");
-      } else {
-        setRefreshNote(null);
+  const fetchFeed = useCallback(
+    async ({ retryBuild = false, silent = false }: FetchFeedOptions = {}) => {
+      if (!silent) {
+        setIsLoading(true);
+        setError(null);
       }
-      displayedDropIdRef.current = response.drop_id || null;
-      setFeedData(response);
-      setItems(response.items);
-      setLooks(response.looks ?? []);
-      // Rehydrate the card lock from SERVER truth, on every drop that lands.
-      //
-      // This state used to be local-only, which meant an app restart re-opened every card the
-      // user had already reacted to — and a second tap wrote a SECOND weight into the taste
-      // ledger. The backend now refuses the duplicate write, but without this the card still
-      // renders un-reacted, so the user sees a heart that does nothing. Server truth also
-      // survives a reinstall and follows the user across devices.
-      setReactionsByProductId(response.reactions ?? {});
-      // Bookmarks are not on the feed payload, so ask for them separately rather
-      // than letting the local set drift across a refresh. Called inline rather than
-      // through syncBookmarkIds so fetchFeed keeps its empty dependency array — it is
-      // re-entered from a setTimeout poll and must not be re-created underneath it.
-      martService
-        .getBookmarkIds()
-        .then((ids) => setBookmarkedIds(new Set(ids)))
-        .catch(() => {});
-      pageRef.current = 1;
-      setHasMore(response.has_more);
-      hasMoreRef.current = response.has_more;
 
-      // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
-      setIsBuilding(!!response.building);
-      if (response.build_failed) {
-        buildAttemptsRef.current = 0;
-        setIsBuilding(false);
-        setError(response.message || "Eura couldn't build your drop. Tap Retry to try again.");
-      } else if (response.building) {
-        if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
-          buildAttemptsRef.current += 1;
-          buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
-        } else {
+      try {
+        const response = await martService.getFeed(3, 1, retryBuild);
+        setError(null);
+        displayedDropIdRef.current = response.drop_id || null;
+        setFeedData(response);
+        setItems(response.items);
+        setLooks(response.looks ?? []);
+        // Rehydrate the card lock from SERVER truth, on every drop that lands.
+        //
+        // This state used to be local-only, which meant an app restart re-opened every card the
+        // user had already reacted to — and a second tap wrote a SECOND weight into the taste
+        // ledger. The backend now refuses the duplicate write, but without this the card still
+        // renders un-reacted, so the user sees a heart that does nothing. Server truth also
+        // survives a reinstall and follows the user across devices.
+        setReactionsByProductId(response.reactions ?? {});
+        // Bookmarks are not on the feed payload, so ask for them separately rather
+        // than letting the local set drift across a refresh. Called inline rather than
+        // through syncBookmarkIds so fetchFeed keeps its empty dependency array — it is
+        // re-entered from a setTimeout poll and must not be re-created underneath it.
+        martService
+          .getBookmarkIds()
+          .then((ids) => setBookmarkedIds(new Set(ids)))
+          .catch(() => {});
+        pageRef.current = 1;
+        setHasMore(response.has_more);
+        hasMoreRef.current = response.has_more;
+
+        // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
+        setIsBuilding(!!response.building);
+        if (response.build_failed) {
+          buildAttemptsRef.current = 0;
           setIsBuilding(false);
-          setError("Your drop is taking longer than usual. Pull down to try again.");
+          setError(response.message || "Eura couldn't build your drop. Tap Retry to try again.");
+        } else if (response.building) {
+          if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
+            buildAttemptsRef.current += 1;
+            buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
+          } else {
+            setIsBuilding(false);
+            setError("Your drop is taking longer than usual. Tap Retry to try again.");
+          }
+        } else {
+          buildAttemptsRef.current = 0;
         }
-      } else {
-        buildAttemptsRef.current = 0;
-      }
 
-      // Prefetch first batch of product images so they appear instantly
-      const urls = response.items
-        .slice(0, 10)
-        .map((i) => i.image_url)
-        .filter(Boolean);
-      if (urls.length > 0) {
-        Image.prefetch(urls);
+        // Prefetch first batch of product images so they appear instantly
+        const urls = response.items
+          .slice(0, 10)
+          .map((i) => i.image_url)
+          .filter(Boolean);
+        if (urls.length > 0) {
+          Image.prefetch(urls);
+        }
+      } catch (err: any) {
+        console.error("Error fetching mart feed:", err);
+        if (!silent) setError(err.message || "Failed to load Mart feed");
+      } finally {
+        if (!silent) setIsLoading(false);
       }
-    } catch (err: any) {
-      console.error("Error fetching mart feed:", err);
-      setError(err.message || "Failed to load Mart feed");
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   // Load next page (infinite scroll) — uses refs to avoid stale closures
   const loadNextPage = useCallback(async () => {
@@ -496,13 +462,14 @@ export function MartScreen() {
     };
   }, []);
 
-  // The pager mounts Mart before it is visited. Count only actual focus, and fetch a
-  // promoted edition only after focus is regained so a foreground cannot swap mid-scroll.
+  // The pager mounts Mart before it is visited. Count only actual focus. When focus is regained,
+  // quietly read the stored edition so a cron-built drop promoted on app foreground can appear
+  // without presenting navigation as a user-triggered refresh.
   useEffect(() => {
     const regainedFocus = isFocused && !previousFeedFocusRef.current;
     previousFeedFocusRef.current = isFocused;
     if (isFocused) void martService.recordMartView().catch(() => {});
-    if (regainedFocus) fetchFeed(true);
+    if (regainedFocus) fetchFeed({ silent: true });
   }, [fetchFeed, isFocused]);
 
   // The pager mounts Mart before the user necessarily visits it, so reading the flag is
@@ -901,11 +868,6 @@ export function MartScreen() {
     );
   }, [feedbackSheetProgress, finishFeedbackComposerClose, reduceMotion]);
 
-  const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const isPulling = event.nativeEvent.contentOffset.y < -8;
-    setIsPullingToRefresh((previous) => (previous === isPulling ? previous : isPulling));
-  }, []);
-
   // Buy action
   // Memoised, and not for its own sake: this function is threaded into renderLooks,
   // which is threaded into the list footer. As a plain arrow it got a new identity on
@@ -1128,16 +1090,6 @@ export function MartScreen() {
   const renderHeader = useCallback(
     () => (
       <View>
-        {(isPullingToRefresh || isRefreshing) && (
-          <View
-            pointerEvents="none"
-            style={{ position: "absolute", top: -76, left: 0, right: 0 }}
-            className="items-center"
-          >
-            <HangerLoader size={56} color={colors.primary} accessibilityLabel="Refreshing Mart" />
-          </View>
-        )}
-
         {/* Keep Eura's editorial note visually subordinate to the products. The
             adjacent launcher is the durable entry point for written feedback now
             and Mart-aware voice later, without making the summary a chat bubble. */}
@@ -1192,15 +1144,7 @@ export function MartScreen() {
         )}
       </View>
     ),
-    [
-      feedData,
-      colors,
-      filters,
-      filteredItems.length,
-      items.length,
-      isPullingToRefresh,
-      isRefreshing,
-    ],
+    [feedData, colors, filters, filteredItems.length, items.length],
   );
 
   return (
@@ -1314,16 +1258,6 @@ export function MartScreen() {
         )}
 
         <View style={{ flex: 1 }}>
-          {/* Refreshed onto the same drop. A quiet line, not an error state — the feed below is
-              correct and unchanged, which is exactly what the user could not tell before. */}
-          {refreshNote && !isLoading && !showSaved && (
-            <View className="px-4 pb-2">
-              <Text style={{ color: colors.mutedForeground }} className="text-center text-xs">
-                {refreshNote}
-              </Text>
-            </View>
-          )}
-
           {/* Loading State — also while Eura assembles the first drop in the background */}
           {isBuilding && !showSaved && <FirstMartBuildScreen />}
 
@@ -1337,7 +1271,7 @@ export function MartScreen() {
                 {error}
               </Text>
               <TouchableOpacity
-                onPress={() => fetchFeed(false, true)}
+                onPress={() => fetchFeed({ retryBuild: true })}
                 style={{ backgroundColor: colors.primary }}
                 className="mt-4 px-6 py-3 rounded-full"
               >
@@ -1423,20 +1357,6 @@ export function MartScreen() {
                 windowSize={7}
                 viewabilityConfig={viewabilityConfig}
                 onViewableItemsChanged={onViewableItemsChanged}
-                onScroll={handleFeedScroll}
-                scrollEventThrottle={16}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={isRefreshing}
-                    // retryBuild=false: that flag is for the Retry button after a FAILED build,
-                    // and passing it here also opted the pull out of the page-1 in-flight dedup
-                    // in mart.service (`(page ?? 1) === 1 && !retryBuild`), so four quick pulls
-                    // became four concurrent requests.
-                    onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
-                    tintColor="transparent"
-                    colors={["transparent"]}
-                  />
-                }
               />
             )}
         </View>

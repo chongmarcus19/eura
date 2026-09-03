@@ -97,6 +97,7 @@ export function CameraInvocationSheet({
           ref={cameraRef}
           style={StyleSheet.absoluteFill}
           facing={isFrontCamera ? "front" : "back"}
+          mirror={isFrontCamera}
         />
       )}
 

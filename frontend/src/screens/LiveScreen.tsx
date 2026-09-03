@@ -57,6 +57,7 @@ import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
 import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
+import { VOICE_IMAGE_PROGRESS_STAGES, useProgressText } from "../components/chat/progressStages";
 import type { Message as ChatMessage } from "../services/api/types";
 import type { LiveScreenParams } from "../types/navigation";
 import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
@@ -72,8 +73,8 @@ import {
 import { getVoiceStatus } from "../components/live/voiceStatus";
 import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
 import * as Haptics from "expo-haptics";
-import { ACK_KEYS, EURA_AUDIO } from "../assets/euraAudio";
-import { canPlayAck, nextAckKey } from "../components/live/thinkingAck";
+import { ACK_KEYS, EURA_AUDIO, ackSubtitleForKey } from "../assets/euraAudio";
+import { ackKeysForIntent, canPlayAck, nextAckKey } from "../components/live/thinkingAck";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
 
 /**
@@ -96,6 +97,8 @@ const IDLE_VOICE_PROMPT_FADE_MS = 900;
 // pushing the artifact stage down the screen. Sentences are dropped from the FRONT to stay under
 // it, so this bounds the caption without ever cutting a word.
 const SUBTITLE_MAX_CHARS = 180;
+// Longest active ack is 1.35s. Let its exact caption linger briefly, matching regular subtitles.
+const ACK_SUBTITLE_DURATION_MS = 1_700;
 
 // Sentence boundaries, scanned rather than regexed, because the two things that must NOT split are
 // both things Eura says constantly:
@@ -367,6 +370,7 @@ export function LiveScreen() {
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
+  const previousAgentStateRef = useRef(agentState);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>([]);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const artifactSequenceRef = useRef(0);
@@ -413,6 +417,7 @@ export function LiveScreen() {
     async (photo: InvocationPhoto, cameraSheetWasOpen = false) => {
       setIsShowingEura(true);
       photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
+      let responseQueued = false;
       try {
         const bytes = Uint8Array.from(atob(photo.base64), (c) => c.charCodeAt(0));
 
@@ -438,16 +443,31 @@ export function LiveScreen() {
         }
         if (!sendUserInput(SHOW_EURA_PROMPT)) {
           Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
+        } else {
+          // Keep the progress copy alive through the expensive coaching turn. It is cleared when
+          // Eura starts speaking, not when the much earlier frame acknowledgement arrives.
+          responseQueued = true;
         }
       } catch (err) {
         console.warn("[LiveScreen] Show Eura failed:", err);
         Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
       } finally {
-        setIsShowingEura(false);
+        if (!responseQueued) setIsShowingEura(false);
       }
     },
     [sendInvocationFrame, sendUserInput, settlePhotoContext],
   );
+
+  useEffect(() => {
+    const startedSpeaking =
+      previousAgentStateRef.current !== "speaking" && agentState === "speaking";
+    previousAgentStateRef.current = agentState;
+
+    if (!isShowingEura) return;
+    if (startedSpeaking || connectionStatus !== "connected") {
+      setIsShowingEura(false);
+    }
+  }, [agentState, connectionStatus, isShowingEura]);
 
   // Derived state
   const getOrbState = (): "idle" | "listening" | "thinking" | "speaking" => {
@@ -597,10 +617,15 @@ export function LiveScreen() {
   }, [isSessionActive]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
+  const [ackSubtitle, setAckSubtitle] = useState<string | null>(null);
+  const ackSubtitleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [idleVoicePromptIndex, setIdleVoicePromptIndex] = useState(0);
   const idleVoicePromptOpacity = useSharedValue(1);
   useEffect(() => {
     if (agentState === "speaking" && agentTranscript) {
+      if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+      ackSubtitleTimerRef.current = null;
+      setAckSubtitle(null);
       setVoiceSubtitle(agentTranscript);
       return;
     }
@@ -608,6 +633,13 @@ export function LiveScreen() {
     const timer = setTimeout(() => setVoiceSubtitle(null), 350);
     return () => clearTimeout(timer);
   }, [agentState, agentTranscript, voiceSubtitle]);
+
+  useEffect(
+    () => () => {
+      if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+    },
+    [],
+  );
 
   // Hume's assistant transcript grows for the entire turn. A subtitle should
   // follow the words being spoken, not quietly become a transcript card that
@@ -688,7 +720,8 @@ export function LiveScreen() {
   // Hume's `listening` state only describes its audio turn. Sidecar work can continue after Hume
   // has finished a bridge line and gone back to listening, so pending commerce/outfit work must
   // take precedence or the screen falsely tells the user Eura is waiting for more speech.
-  const { text: voiceStatusText, isProcessing: isVoiceProcessing } = getVoiceStatus({
+  const voiceImageProgressText = useProgressText(VOICE_IMAGE_PROGRESS_STAGES, isShowingEura);
+  const { text: baseVoiceStatusText, isProcessing: isVoiceProcessing } = getVoiceStatus({
     connectionStatus,
     agentState,
     isSessionActive,
@@ -699,6 +732,7 @@ export function LiveScreen() {
     hasShopPending: !!shopPending,
     idlePrompt: IDLE_VOICE_PROMPTS[idleVoicePromptIndex],
   });
+  const voiceStatusText = isShowingEura ? voiceImageProgressText : baseVoiceStatusText;
 
   const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
@@ -781,9 +815,10 @@ export function LiveScreen() {
   }, [userTranscript]);
 
   const spokenBeatForRef = useRef<number>(0);
-  //: Which turn's ack has already played. Keyed on the frame's `at` so a duplicate sidecar
-  //: frame cannot double the sound. An ack is a breath, not a stutter.
+  //: Which ack frame has already played. Revised Hume transcripts can create distinct frames
+  //: for one logical utterance, so the session-level cooldown below is the second guard.
   const ackPlayedForRef = useRef<number | null>(null);
+  const lastAckPlayedAtRef = useRef<number>(0);
   //: Clips used this session, so rotation never repeats until the set is exhausted. One clip
   //: heard six times turns a considered pause into a verbal tic.
   const ackUsedKeysRef = useRef<string[]>([]);
@@ -838,15 +873,27 @@ export function LiveScreen() {
       // dropped on the floor, not queued — same hazard the shop beat guards against.
       audioSuppressed: areBeatsActive,
       alreadyPlayedThisTurn: ackPlayedForRef.current === thinkingAck.at,
+      msSinceLastAck:
+        lastAckPlayedAtRef.current === 0
+          ? Number.POSITIVE_INFINITY
+          : Date.now() - lastAckPlayedAtRef.current,
     });
     if (!ok) return;
-    const key = nextAckKey(ACK_KEYS, ackUsedKeysRef.current);
+    const eligibleKeys = ackKeysForIntent(thinkingAck.intent, ACK_KEYS);
+    const key = nextAckKey(eligibleKeys, ackUsedKeysRef.current);
     if (!key) return;
     const asset = EURA_AUDIO.acks.byKey(key);
     if (asset == null) return;
     ackPlayedForRef.current = thinkingAck.at;
+    lastAckPlayedAtRef.current = Date.now();
     ackUsedKeysRef.current = [...ackUsedKeysRef.current, key];
     if (ackUsedKeysRef.current.length >= ACK_KEYS.length) ackUsedKeysRef.current = [];
+    setAckSubtitle(ackSubtitleForKey(key));
+    if (ackSubtitleTimerRef.current) clearTimeout(ackSubtitleTimerRef.current);
+    ackSubtitleTimerRef.current = setTimeout(() => {
+      ackSubtitleTimerRef.current = null;
+      setAckSubtitle(null);
+    }, ACK_SUBTITLE_DURATION_MS);
     void playBundledPcmWav(asset);
     // agentState is read at fire time and is deliberately not a dependency — the frame arrives
     // once and is acted on once; re-running as she moves through states would replay the clip.
@@ -1579,9 +1626,11 @@ export function LiveScreen() {
                   pointerEvents="none"
                   accessibilityLiveRegion={isIdleVoicePrompt ? "none" : "polite"}
                 >
-                  {(isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle) ? (
+                  {(isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle) ? (
                     <Animated.View
-                      key={isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
+                      key={
+                        isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle
+                      }
                       entering={FadeIn.duration(150)}
                       exiting={FadeOut.duration(120)}
                       style={{
@@ -1600,7 +1649,7 @@ export function LiveScreen() {
                           textAlign: "center",
                         }}
                       >
-                        {isHandoffBeatActive ? beats.subtitle : rollingVoiceSubtitle}
+                        {isHandoffBeatActive ? beats.subtitle : ackSubtitle || rollingVoiceSubtitle}
                       </Text>
                     </Animated.View>
                   ) : !isHandoffBeatActive ? (

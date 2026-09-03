@@ -966,6 +966,21 @@ def _strip_greeting_instruction(text: str) -> str:
     return out.strip()
 
 
+# The phone injects this synthetic user turn when a photo reaches the sidecar. Hume can later
+# prepend that already-consumed turn to the person's real follow-up, exactly as it does with its
+# greeting instruction. If it survives, the classifier sees "take a look" again and starts a
+# second outfit analysis (and a second thinking ack) instead of hearing the follow-up.
+_PHOTO_HANDOFF_PREFIX_RE = re.compile(
+    r"^\s*here\s*(?:—|-)?\s*take\s+a\s+look\s+at\s+this\s*[.!?]+\s+(?=\S)",
+    re.IGNORECASE,
+)
+
+
+def _strip_consumed_photo_handoff(text: str) -> str:
+    """Remove a glued synthetic photo handoff, but preserve the standalone invocation turn."""
+    return _PHOTO_HANDOFF_PREFIX_RE.sub("", text, count=1).strip()
+
+
 def _log_turn_latency(
     *,
     session_id: str | None,
@@ -1206,6 +1221,14 @@ async def generate_live_response(
             f"kept={_deglued[:60]!r}"
         )
         user_text = _deglued
+
+    _without_photo_handoff = _strip_consumed_photo_handoff(user_text)
+    if _without_photo_handoff != user_text:
+        logger.info(
+            f"[PHOTO_HANDOFF_PREFIX] stripped consumed invocation | session={custom_session_id} | "
+            f"kept={_without_photo_handoff[:60]!r}"
+        )
+        user_text = _without_photo_handoff
 
     # Resolve user_id first — token, then sidecar session match, then borrow.
     # See _resolve_turn_user_id for the order and why it matters (SEC-1).
