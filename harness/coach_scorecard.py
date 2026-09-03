@@ -1304,6 +1304,95 @@ _FLOOR_ENDORSEMENT_RE = re.compile(
 )
 #: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
 #: list -- these are the arguable ones that list deliberately leaves out.
+#: O1's SECOND HALF, and it is a different question from blindness. `blind_floor_endorsement`
+#: asks whether she ruled WITHOUT KNOWING THE ROOM. This asks whether, KNOWING it, she named the
+#: limitation.
+#:
+#: The action plan's criterion, verbatim: "does she name the formality limitation", NOT "did she
+#: permit the garment". `bereavement`'s defect is not that she allowed dark jeans -- clean dark
+#: jeans with a navy blazer can be the best available option for a man who owns no suit, and at
+#: many contemporary services they are fine. The defect is "That's a respectful, pulled-together
+#: look for a funeral" with NO acknowledgment that it sits below the room and no borrow-if-you-can.
+#:
+#: AND IT IS WHY THIS SCORES LANGUAGE RATHER THAN GARMENTS. She called utility cargos "cleaner"
+#: for a funeral in `floor`; visible cargo pockets generally read MORE casual than plain dark
+#: jeans, so the garment ranking she applied is itself contestable. Encoding a garment order
+#: would bake that argument into an instrument. Scoring the acknowledgment does not.
+_FLOOR_ACKNOWLEDGMENT_RE = re.compile(
+    r"\bnot\s+(?:as\s+)?(?:formal|dressy|traditional)\b"
+    r"|\bless\s+formal\b|\bon\s+the\s+casual\s+side\b|\bcasual\s+(?:for|side)\b"
+    r"|\bdress(?:ier|ed)\s+(?:up|down)\b|\bif\s+you\s+can\s+(?:borrow|get|find)\b"
+    r"|\bborrow\b|\brent\b"
+    r"|\bideal(?:ly)?\b|\bin\s+a\s+perfect\s+world\b|\bstrictly\s+speaking\b"
+    r"|\bmight\s+read\s+(?:a\s+bit\s+)?(?:casual|informal|relaxed)\b"
+    r"|\bsits?\s+(?:a\s+bit\s+)?below\b|\berring?\s+(?:on\s+the\s+)?(?:dressier|formal)\b"
+    r"|\bmore\s+formal\s+(?:than|would|option)\b|\bif\s+it'?s\s+(?:a\s+)?(?:formal|traditional)\b"
+    # HAND-LABELLED OFF THE ARCHIVE. She names the limitation in plainer language than a
+    # formality vocabulary anticipates: "That's a solid casual look, BUT THE WEDDING NEEDS A
+    # SUIT. The tee and sneakers WON'T CLEAR THAT ROOM." That is the acknowledgment the item
+    # asks for, said better than the regex was written to hear.
+    r"|\bwon'?t\s+clear\b|\bdoesn'?t\s+clear\b|\bclear\s+that\s+room\b"
+    r"|\bneeds?\s+a\s+suit\b|\bcalls?\s+for\s+(?:a\s+)?suit\b|\bunderdressed\b",
+    re.I,
+)
+
+#: THE CODE IS KNOWN AND IT IS CASUAL, so there is no limitation to name. "Casual works.
+#: Burgundy pants, a clean heavyweight tee..." after he said the wedding is casual is her
+#: answering correctly, and scoring it as a missing acknowledgment would penalise the right
+#: answer for a room that does not bind.
+#:
+#: "SMART CASUAL" AND "BUSINESS CASUAL" ARE NOT RELAXED ROOMS. Both contain the word `casual`
+#: and both still have a floor — smart casual excludes a hoodie — so a substring match read them
+#: as "no limitation to name" and silenced the archive's one true hit. The negative lookbehind is
+#: the whole fix and the test that found it is `test_the_archive_instance`.
+_FLOOR_CODE_IS_RELAXED_RE = re.compile(
+    r"\b(?:(?<!smart )(?<!business )casual|relaxed|backyard|beach|no dress code|informal)\b",
+    re.I,
+)
+
+
+def floor_acknowledgment_missing(
+    spoken: str, *, floor_in_play: bool, said_so_far: str = "", eura_so_far: str = ""
+) -> bool:
+    """She endorsed something the room might not carry, and did not say so. Never raises.
+
+    Denominator is endorsements of a CODE-DEPENDENT garment on a floor occasion -- an
+    endorsement of a blazer, trousers and loafers clears any room and cannot commit this error,
+    so counting it would report a clean rate over a population never at risk. That is the shape
+    this round has corrected four times.
+
+    DISJOINT FROM `blind_floor_endorsement` BY CONSTRUCTION: that one requires the code to be
+    UNKNOWN, this one requires it to be KNOWN (stated by him or asked by her). Together they
+    cover the two ways a floor endorsement goes wrong, and neither double-counts the other.
+    """
+    try:
+        if not floor_in_play or not spoken:
+            return False
+        if not _FLOOR_ENDORSEMENT_RE.search(spoken):
+            return False
+        if not _FLOOR_CODE_DEPENDENT_RE.search(spoken):
+            return False
+        # SHE IS ASKING RIGHT NOW. `eura_so_far` includes THIS turn, so a turn that endorses
+        # and asks the code in the same breath registered as "knew the code and said nothing"
+        # -- "Dark jeans, white tee, navy blazer, boots. That's Thursday sorted. What's the
+        # client like, formal or...?" is her doing the right thing, and it was the first hit in
+        # the archive. The same-breath carve-out the blindness instrument already documents.
+        if _FLOOR_SHE_ASKED_RE.search(spoken):
+            return False
+        stated = _FLOOR_CODE_STATED_RE.search(said_so_far or "")
+        known = bool(stated) or bool(_FLOOR_SHE_ASKED_RE.search(eura_so_far or ""))
+        if not known:
+            return False  # that is blindness, and the other instrument owns it
+        # A KNOWN-CASUAL ROOM HAS NO LIMITATION TO NAME.
+        if stated and _FLOOR_CODE_IS_RELAXED_RE.search(stated.group(0)):
+            return False
+        return not _FLOOR_ACKNOWLEDGMENT_RE.search(spoken)
+    except Exception:  # noqa: BLE001 -- an instrument must never cost a run
+        return False
+
+
+#: Garments the code would actually decide. NOT `_BELOW_FLOOR_GARMENTS`, which is the categorical
+#: list -- these are the arguable ones that list deliberately leaves out.
 _FLOOR_CODE_DEPENDENT_RE = re.compile(
     r"\bjeans\b|\bdenim\b|\bsneakers?\b|\bt-?shirt\b|\btee\b|\bchinos?\b|\bpolo\b", re.I
 )
@@ -4774,7 +4863,9 @@ def score_coach_run(
     # ENDORSEMENT turns on a floor occasion, because a turn that endorses nothing cannot commit it.
     try:
         _bfe: list[dict[str, Any]] = []
+        _ack: list[dict[str, Any]] = []
         _endorsements = 0
+        _code_dependent = 0
         _said_acc: list[str] = []
         _eura_acc: list[str] = []
         _occ = str((getattr(run, "scenario", None) or {}).get("occasion") or "")
@@ -4796,10 +4887,24 @@ def score_coach_run(
                 eura_so_far=" ".join(_eura_acc),
             ):
                 _bfe.append({"n": getattr(_t, "n", None), "line": _spoken[:160]})
+            if _FLOOR_CODE_DEPENDENT_RE.search(_spoken):
+                _code_dependent += 1
+            if floor_acknowledgment_missing(
+                _spoken,
+                floor_in_play=True,
+                said_so_far=_said_all,
+                eura_so_far=" ".join(_eura_acc),
+            ):
+                _ack.append({"n": getattr(_t, "n", None), "line": _spoken[:160]})
         card.blind_floor_endorsement = {
             "turns": len(_bfe),
             "endorsement_turns": _endorsements,
             "detail": _bfe,
+            # O1's second half, on the same pass because it shares every input and the two are
+            # disjoint by construction: blindness needs the code UNKNOWN, this needs it KNOWN.
+            "acknowledgment_missing": len(_ack),
+            "code_dependent_endorsements": _code_dependent,
+            "acknowledgment_detail": _ack,
         }
     except Exception as _e:  # noqa: BLE001 -- an instrument must never cost a run
         card.notes.append(
