@@ -365,3 +365,80 @@ class TestTheChainIsRecheckedAfterARegeneration:
         asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
         sent = str(c._client.messages.last_kwargs)
         assert "funeral" in sent and "dress code" in sent
+
+
+class TestTheRecheckNeverCostsTheTurn:
+    """The module's central promise, applied to the code #176 added.
+
+    `_reroll_if_leaked` runs on the live voice path. Every failure mode in the second pass has
+    to degrade to "ship what we already have" — a gate that raises is worse than the defect it
+    was checking for, and these three branches had no test.
+    """
+
+    OWNS = ["cream chinos", "white oxford", "navy polo", "brown loafers"]
+    BOTH = TestTheChainIsRecheckedAfterARegeneration.BOTH
+    STILL_BLIND = TestTheChainIsRecheckedAfterARegeneration.STILL_BLIND
+
+    @pytest.fixture
+    def recheck_on(self, monkeypatch):
+        monkeypatch.setenv("EURA_O1_FLOOR_GATE", "1")
+        monkeypatch.setenv("EURA_G2_INVENTION_REROLL", "1")
+        monkeypatch.setenv("EURA_G2_CHAIN_RECHECK", "1")
+
+    def _observe(self):
+        pc.set_turn_observation(verdict=None, said=HE_SAID, owns=list(self.OWNS))
+        pc.set_turn_memory(history_said=[], her_recent=[], tier1=None)
+
+    @staticmethod
+    def _client_that_fails_the_second_call(first: str):
+        """First regeneration succeeds; the second raises, as a timeout or a 429 would."""
+        c = pc.PersonaClient.__new__(pc.PersonaClient)
+        c.task = "persona_response"
+
+        class _Block:
+            def __init__(self, t):
+                self.text = t
+
+        class _Msgs:
+            calls = 0
+
+            async def create(self, **kw):
+                _Msgs.calls += 1
+                if _Msgs.calls > 1:
+                    raise TimeoutError("upstream said no")
+                return type("R", (), {"content": [_Block(first)]})()
+
+        c._client = type("C", (), {"messages": _Msgs()})()
+        return c
+
+    def test_a_failing_second_call_ships_the_first_regeneration(self, recheck_on):
+        """The turn must survive the retry dying. Without the guard this raises out of
+        `_reroll_if_leaked` and the user gets nothing."""
+        import asyncio
+
+        self._observe()
+        c = self._client_that_fails_the_second_call(self.STILL_BLIND)
+        out = asyncio.run(c._reroll_if_leaked(self.BOTH, {"system": "S", "messages": [{"content": "u"}]}))
+        assert out == self.STILL_BLIND, "a failed second call emptied the turn"
+        assert c._client.messages.calls == 2
+
+    def test_a_detector_that_raises_reports_no_second_defect(self, recheck_on, monkeypatch):
+        """`_second_pass_defect` swallows and returns None. A detector that throws must not be
+        the thing that costs the turn — the same contract every predicate in this round carries."""
+        self._observe()
+        monkeypatch.setattr(
+            pc.PersonaClient,
+            "_blind_floor_impl",
+            staticmethod(lambda _c: (_ for _ in ()).throw(RuntimeError("boom"))),
+        )
+        c = pc.PersonaClient.__new__(pc.PersonaClient)
+        c.task = "persona_response"
+        assert c._second_pass_defect(self.STILL_BLIND) is None
+
+    def test_kwargs_carrying_neither_system_nor_messages_is_inert(self):
+        """`_with_constraint` returns {} when there is nowhere to put the constraint, and both
+        call sites check it. Returning the original kwargs unchanged would silently re-send the
+        same prompt and burn a call for nothing."""
+        assert pc.PersonaClient._with_constraint({}, "\n\nCRITICAL: x") == {}
+        assert pc.PersonaClient._with_constraint({"messages": []}, "\n\nCRITICAL: x") == {}
+        assert "CRITICAL" in str(pc.PersonaClient._with_constraint({"system": "S"}, "\n\nCRITICAL: x"))
