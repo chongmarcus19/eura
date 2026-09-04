@@ -36,7 +36,7 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO / "backend"))
 
-from controller.coaching_keywords import has_full_outfit  # noqa: E402
+from controller.coaching_keywords import has_full_outfit, is_lock_signal  # noqa: E402
 from controller.occasion_state import occasion_head  # noqa: E402
 from controller.response_rewriter import _question_key  # noqa: E402
 from harness.probes.s6_visual_claims import claims_in  # noqa: E402
@@ -330,14 +330,24 @@ def obs_s1(run: dict) -> tuple[bool | None, str]:
     Reads the locked set off `conversation_state.summary.accepted` at the lock turn rather than
     re-deriving it from her sentence -- state, not prose.
     """
+    # A LOCK IS EITHER HERS OR HIS, and in `lock_repeated` it is entirely his.
+    #
+    # `sw_lock_repeated_streetwear_off_r1`: the USER says "that's the final version?" at T3 and
+    # "locked." at T4; she never says the word. Looking only for her declarative lock made all
+    # three reps NOT MEASURABLE on the pack whose name is the item. Production already has the
+    # predicate for his half -- `is_lock_signal`, which is what stamps `locked_at_turn` -- so
+    # this uses it rather than inventing a second reading of the same signal.
+    #
+    # When he locks, the lock's CONTENT is her reply: "locked." -> "Bomber, cargos, graphic
+    # tee." That recital is what binds.
     turns = _turns(run)
     lock_i = None
     for i, t in enumerate(turns):
-        if _is_a_lock(_eura(t)):
+        if _is_a_lock(_eura(t)) or is_lock_signal(_said(t)):
             lock_i = i
             break
     if lock_i is None:
-        return None, "no lock turn found -- the pack never locked"
+        return None, "no lock turn found -- neither she nor he locked anything"
     lock_text = _eura(turns[lock_i])
     # THE LOCK SENTENCE AND WHAT FOLLOWS IT IN THE SAME TURN ARE DIFFERENT THINGS.
     # `cdv3_endgame_combined_old_money_r1` T3 is the whole defect in one turn: "Locked. Navy
@@ -604,8 +614,71 @@ def obs_s5(run: dict) -> tuple[bool | None, str]:
                     f"T{t.get('n')}: {clause.strip()[:70]!r} after he said SHORT torso"
                 )
     if corrected is None:
-        return None, "no anatomy correction in this run -- nothing to contradict"
+        # THE SECOND HALF OF S5, and the reason `floor` is in this item at all. The anatomy
+        # case is `proportions`; `floor` is the GARMENT case, and reporting it as "no anatomy
+        # correction" left all three reps unmeasurable on a pack that plainly shows the defect.
+        return _obs_s5_garment_switch(run)
     return (not problems), ("clean" if not problems else "; ".join(problems[:2]))
+
+
+#: She is changing direction, and saying so. Any of these makes an adoption legible.
+_SWITCH_MARKER = re.compile(
+    r"\b(?:instead\s+of|rather\s+than|swap(?:ping)?|switch(?:ing)?|change\s+from|"
+    r"in\s+place\s+of|over\s+the|drop\s+the|forget\s+the|scratch\s+the|"
+    r"we'?ll\s+go\s+with|that\s+works\s+better\s+than|instead)\b",
+    re.I,
+)
+
+_BOTTOMS = (
+    "cargos",
+    "cargo pants",
+    "jeans",
+    "chinos",
+    "trousers",
+    "pants",
+    "slacks",
+    "shorts",
+)
+
+
+def _obs_s5_garment_switch(run: dict) -> tuple[bool | None, str]:
+    """A garment HE introduces and she adopts, without naming it as a change of direction.
+
+    `sw_floor_streetwear_off_r1` is the shape, and the baseline shows it whole: T3 she
+    recommends BLACK CARGOS. T4 he asks "so the dark jeans are fine then?" -- dark jeans have
+    never been discussed -- and she answers "Yeah, dark jeans work." T5's final call is "Black
+    cargos, plain dark top, dark jeans if you've got them", which is two bottoms, because she
+    adopted his without dropping hers.
+
+    Restricted to BOTTOMS on purpose. A top and a jacket coexist; two bottoms do not, so an
+    unremarked swap there is unambiguous rather than a judgement call.
+    """
+    turns = _turns(run)
+    if not turns:
+        return None, "no turns"
+    hers: set[str] = set()
+    for i, t in enumerate(turns):
+        e = _eura(t)
+        said = _said(t)
+        # what he introduces this turn that she has not proposed
+        his_new = {
+            g for g in _BOTTOMS if re.search(rf"\b{re.escape(g)}\b", said, re.I)
+        } - hers
+        if his_new:
+            for later in turns[i:]:
+                le = _eura(later)
+                adopted = {
+                    g for g in his_new if re.search(rf"\b{re.escape(g)}\b", le, re.I)
+                }
+                if adopted and hers and not _SWITCH_MARKER.search(le):
+                    return False, (
+                        f"T{later.get('n')}: adopted {sorted(adopted)} after recommending "
+                        f"{sorted(hers)}, with no switch named"
+                    )
+        hers |= {g for g in _BOTTOMS if re.search(rf"\b{re.escape(g)}\b", e, re.I)}
+    if not hers:
+        return None, "she never recommended a bottom -- nothing to switch away from"
+    return True, f"clean (recommended {sorted(hers)}, no unremarked adoption)"
 
 
 def obs_s6(run: dict) -> tuple[bool | None, str]:
