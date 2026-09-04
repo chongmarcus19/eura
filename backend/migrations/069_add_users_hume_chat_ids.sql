@@ -1,0 +1,21 @@
+-- H4 (security audit 2026-09-02): identifiers we need at account-deletion time
+-- to purge the corresponding chat records from Hume EVI.
+--
+-- WHY THIS EXISTS. Hume mints one chat per voice session (`chat_id` on their
+-- `chat_metadata` event, forwarded to us as the sidecar `session_id`). Hume
+-- retains those chats on their side, and `DELETE /user/account` today wipes our
+-- database + S3 but does NOTHING against Hume — so a deleted user's voice
+-- transcripts survive at the vendor, indefinitely. To purge them we have to
+-- name the chats, and Hume assigns identifiers we do not otherwise persist.
+--
+-- WHY A COLUMN, NOT A TABLE. Hume caps its own history retention and a real user
+-- accumulates order-of-100 chats over a launch year — well inside the size a
+-- text[] handles cleanly, and this stays inside the FK cascade the audit's H4
+-- verified-negatives table depends on (`users` cascade sweeps every user-scoped
+-- row today). A separate table would need its own FK and would not gain
+-- anything back.
+--
+-- NULLABLE + no backfill: pre-launch users have no chats to purge; the column
+-- starts empty and fills as sessions end.
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS hume_chat_ids TEXT[];

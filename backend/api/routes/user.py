@@ -480,6 +480,25 @@ async def delete_account(current_user: dict = Depends(get_current_user)) -> dict
             f"Eura will remain listed under the user's Apple ID until they remove it by hand."
         )
 
+    # H4 (audit): log any Hume chat_ids we recorded for this user before the
+    # cascade drops the tracking column. Hume account data retention is OFF today
+    # (verified 2026-09-03) so nothing is stored on their side and this list is
+    # diagnostic; the log line is the fail-safe if retention is ever flipped on.
+    # There is no per-chat REST DELETE at Hume — see services/hume/chat_purge.py.
+    try:
+        from services.hume.chat_purge import purge_at_deletion as _hume_purge
+
+        _hume_summary = _hume_purge(db, user_id)
+        logger.info(
+            f"Hume chat trail for user {user_id}: tracked={_hume_summary['tracked']} "
+            f"action={_hume_summary['action']} reason={_hume_summary['reason']}"
+        )
+    except Exception as e:
+        logger.error(
+            f"HUME CHAT TRAIL log FAILED for user {user_id}: {e}. Proceeding with account "
+            f"deletion — Hume account retention is OFF so this is diagnostic only."
+        )
+
     try:
         removed = s3_storage.delete_user_objects(user_id)
         logger.info(f"Deleted {removed} S3 object(s) for user {user_id}")

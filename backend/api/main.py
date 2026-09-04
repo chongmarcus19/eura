@@ -320,6 +320,10 @@ async def lifespan(app: FastAPI):
                 # promotion, and edition-level analytics attribution.
                 "067_daily_mart_refresh.sql",
                 "068_voice_tickets.sql",
+                # H4 (audit): chat identifiers we need to purge from Hume at account-deletion
+                # time. See migration file for the retention rationale. Renumbered 068->069
+                # on rebase — main landed 068_voice_tickets first.
+                "069_add_users_hume_chat_ids.sql",
             ]
 
             with db.get_connection() as conn:
