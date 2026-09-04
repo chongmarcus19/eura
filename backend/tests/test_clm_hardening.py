@@ -224,3 +224,47 @@ async def test_an_empty_turn_short_circuits_before_the_limiter(limiter):
     fake = limiter(limited=False)
     await _drain(hume.generate_live_response([{"role": "user", "content": ""}], "sess-1"))
     assert not fake.calls
+
+
+
+@pytest.mark.asyncio
+async def test_utterance_content_is_not_logged_on_the_clm_door(monkeypatch, caplog):
+    """H3 (audit): the per-turn `Last (role): <content[:100]>` log line at
+    `chat_completions` was writing utterance excerpts to Railway and to
+    backend.log — a place account deletion never touches. This test asserts the
+    replacement logs SHAPE (chars + hash) and does NOT contain the raw content."""
+    import logging
+
+    from fastapi import Request
+
+    monkeypatch.setenv("CLM_API_KEY", "")  # skip auth in tests
+    monkeypatch.setattr(hume, "_is_production", lambda: False)
+
+    async def _receive():
+        import json
+
+        body = {
+            "messages": [{"role": "user", "content": "MY VERY UNIQUE SECRET NAVY BLAZER STORY"}],
+            "custom_session_id": "sess-h3",
+        }
+        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/chat/completions",
+        "headers": [],
+        "query_string": b"",
+    }
+    request = Request(scope, _receive)
+
+    with caplog.at_level(logging.INFO, logger="api.routes.hume"):
+        try:
+            await hume.chat_completions(request)
+        except Exception:
+            pass  # downstream failure is fine — we only care about the door log
+
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "SECRET NAVY BLAZER" not in joined, "utterance content leaked into logs"
+    # Positive assertion: the shape line is present.
+    assert "chars=" in joined and "fp=" in joined, "expected chars=/fp= log line missing"

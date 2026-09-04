@@ -35,6 +35,51 @@ _ab_cache: dict[tuple, tuple[float, Any]] = {}
 _art_cache: dict[tuple, tuple[float, Any]] = {}
 
 
+def _resolve_inspect_user_id(user_id: str) -> str:
+    """H6 (audit): refuse a raw production UUID by default so a typo cannot silently
+    inspect a real user's taste + coaching pipeline.
+
+    `resolve_user_id` accepts EITHER a slug OR a raw UUID (see its docstring). That is
+    the right shape for the seed/write tools that must reach the DB row a slug was
+    already stored under. On the READ side, though, the shape that is dangerous is
+    exactly ONE of the two — a raw UUID: pasting a real user's id returns another
+    person's private state with no signal. A slug — `test_*` or anything else —
+    resolves via uuid5 into a derived id that only exists if someone deliberately
+    seeded that slug, so it cannot address a real user by accident.
+    Refuse UUIDs by default; slugs pass through unchanged. `EURA_MCP_INSPECT_REAL_USER=1`
+    is the intentional escape hatch and logs a warning so the access is auditable.
+    """
+    import logging
+    import os
+    import uuid as _uuid
+
+    from eura_mcp.profiles import resolve_user_id
+
+    def _looks_like_uuid(value: str) -> bool:
+        try:
+            _uuid.UUID(value)
+        except (ValueError, AttributeError, TypeError):
+            return False
+        return True
+
+    if isinstance(user_id, str) and _looks_like_uuid(user_id):
+        if os.getenv("EURA_MCP_INSPECT_REAL_USER", "").strip() == "1":
+            logging.getLogger(__name__).warning(
+                "[H6] board_mcp inspect used on a raw UUID %r (EURA_MCP_INSPECT_REAL_USER=1). "
+                "This can read a real person's taste + coaching pipeline. Only run this intentionally.",
+                user_id,
+            )
+            return resolve_user_id(user_id)
+        raise ValueError(
+            f"board_mcp inspect refuses a raw UUID {user_id!r} by default: pasting a production "
+            f"user's UUID would read their private state. Address a test user by SLUG "
+            f"(e.g. 'test_audit_jordan'), or set EURA_MCP_INSPECT_REAL_USER=1 in the MCP env to "
+            f"intentionally inspect a real user (this will log a warning)."
+        )
+
+    return resolve_user_id(user_id)
+
+
 class AmbiguousImageName(RuntimeError):
     """One name, two different files. Resolution stops rather than picking one.
 
@@ -154,10 +199,9 @@ async def _run_full(
     it means `test_audit_jordan` and its UUID address the SAME cache entry instead of paying for two
     identical ~35s runs and then inviting a comparison between them.
     """
-    from eura_mcp.profiles import resolve_user_id  # lazy: profiles pulls the DB + CV stack
     from services.reasoner import run_c
 
-    user_id = resolve_user_id(user_id)
+    user_id = _resolve_inspect_user_id(user_id)
     key = (hash(image), user_id, occasion, weather, tuple(said or ()), verdict_model, fit_model)
     hit = _art_cache.get(key)
     if hit and time.time() - hit[0] < _CACHE_TTL:
@@ -199,9 +243,7 @@ async def _run_coaching(
     narrator returned its fallback line, which reads like a real (bad) coaching line and would be
     graded as one. That is what this flags, and a true still voids the row.
     """
-    from eura_mcp.profiles import resolve_user_id
-
-    uid = resolve_user_id(user_id)
+    uid = _resolve_inspect_user_id(user_id)
     utterance = (said[-1] if said else "") or ""
     key = (hash(image), uid, occasion, weather, tuple(said or ()), verdict_model, fit_model, utterance, analysis_mode)
     hit = _coach_cache.get(key)

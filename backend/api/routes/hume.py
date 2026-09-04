@@ -816,6 +816,20 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
             f"[PIPELINE] stage=session_end | user={user_id} | distillation failed (non-fatal): {type(e).__name__}: {e}"
         )
     finally:
+        # H4 (audit): remember the Hume chat_id so account deletion can reach it.
+        # `sidecar_session_id` IS Hume's chatId (frontend appends it on the sidecar
+        # URL after chat_metadata arrives). Record even when distillation failed —
+        # the chat exists at the vendor regardless of whether our own session-end
+        # finished successfully. Fully wrapped: chat-tracking must never take down
+        # session-end cleanup, and the record helper is already logger-and-continue.
+        try:
+            from services.hume.chat_purge import record as _record_hume_chat_id
+            from services.storage.closet_db import ClosetDatabase as _CD
+
+            _record_hume_chat_id(_CD(), user_id, sidecar_session_id)
+        except Exception:
+            logger.debug("[H4] hume chat_id record skipped", exc_info=True)
+
         _controllers.pop(user_id, None)
         # Same lifetime as the controller they describe. Both are keyed by user_id and neither
         # had an eviction point, so on a long-running Railway process they would grow one entry
@@ -1108,9 +1122,7 @@ def _log_turn_latency(
         record.note(path=path, words=words, timings=timings)
 
 
-def _resolve_turn_user_id(
-    token: str | None, custom_session_id: str | None, voice_ticket: str | None = None
-) -> str:
+def _resolve_turn_user_id(token: str | None, custom_session_id: str | None, voice_ticket: str | None = None) -> str:
     """The user this CLM turn belongs to. See `_resolve_turn_user_id_with_source` for the order."""
     return _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)[0]
 
@@ -1529,9 +1541,7 @@ async def generate_live_response(
         # `wait_for` bounds the hold at 30s regardless.
         from controller.ack_transport import voice_logical_turn_id
 
-        _logical_turn_token = voice_logical_turn_id.set(
-            f"{custom_session_id or session_id}:{len(messages)}"
-        )
+        _logical_turn_token = voice_logical_turn_id.set(f"{custom_session_id or session_id}:{len(messages)}")
         try:
             async with _lock_for(user_id):
                 # A revision can arrive while the stale request is still inside the controller.
@@ -1576,9 +1586,7 @@ async def generate_live_response(
     # The controller has finished, but Hume may still replace this "final" transcript. If that
     # happened while we were working (or happens in the next 400ms), do not hand stale words to
     # TTS. The replacement request owns the response and removes this exchange from history above.
-    if _id_source in AUTHORITATIVE_ID_SOURCES and await _was_superseded_before_speech(
-        user_id, user_text
-    ):
+    if _id_source in AUTHORITATIVE_ID_SOURCES and await _was_superseded_before_speech(user_id, user_text):
         cancel_key = (user_id, user_text)
         explicitly_cancelled = cancel_key in _cancelled_utterances
         _cancelled_utterances.discard(cancel_key)
@@ -1835,8 +1843,19 @@ async def chat_completions(request: Request):
         f"(pre-fallback, source={session_id_source}), messages: {len(messages)}"
     )
     if messages:
+        # H3 (audit): DO NOT log utterance content. Every voice turn wrote the
+        # first 100 chars of the user's message here, at INFO level, to a
+        # RotatingFileHandler (5 x 50MB, api/main.py:42-45) and to Railway's log
+        # store — persisting rolling conversation excerpts to a place account
+        # deletion never touches. Log the SHAPE of the turn instead: role, char
+        # length, and a short hex hash so repeated identical turns still correlate
+        # against each other in the log stream without preserving what was said.
+        import hashlib as _hashlib
+
         last = messages[-1]
-        logger.info(f"  Last ({last.get('role')}): {last.get('content', '')[:100]}")
+        _last_content = str(last.get("content") or "")
+        _content_fp = _hashlib.sha256(_last_content.encode("utf-8")).hexdigest()[:12] if _last_content else "empty"
+        logger.info(f"  Last ({last.get('role')}): chars={len(_last_content)} fp={_content_fp}")
 
     stream_probe = (
         os.getenv("EURA_HUME_STREAM_PROBE", "").strip().lower() in {"1", "true"}

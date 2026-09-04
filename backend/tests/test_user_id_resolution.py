@@ -61,7 +61,11 @@ def test_a_non_test_slug_is_still_resolved_not_refused():
 def test_inspect_resolves_before_the_cache_key_so_slug_and_uuid_share_one_run(monkeypatch):
     """The reason resolution lives in _run_full and not in the two tools: one fix instead of two,
     and the slug and the UUID address the SAME cache entry instead of paying for two identical
-    ~35s runs and then inviting a comparison between them."""
+    ~35s runs and then inviting a comparison between them.
+
+    H6 (audit): the raw-UUID branch is now gated behind EURA_MCP_INSPECT_REAL_USER=1 to keep a
+    typo from silently reading a real user; the cache-key invariance this test guards is unchanged
+    on either side of that gate. Set the env var for the UUID branch and assert the same property."""
     from board_mcp import pipeline_inspect as pi
 
     calls: list[str] = []
@@ -76,6 +80,7 @@ def test_inspect_resolves_before_the_cache_key_so_slug_and_uuid_share_one_run(mo
     monkeypatch.setattr(pi, "_run_ab", _fake_run_ab)
     monkeypatch.setitem(sys.modules, "services.reasoner", type(sys)("services.reasoner"))
     sys.modules["services.reasoner"].run_c = _fake_run_c
+    monkeypatch.setenv("EURA_MCP_INSPECT_REAL_USER", "1")
     pi._art_cache.clear()
 
     first = asyncio.run(pi._run_full(b"photo-bytes", JORDAN_SLUG, "work", None, None))
@@ -83,3 +88,22 @@ def test_inspect_resolves_before_the_cache_key_so_slug_and_uuid_share_one_run(mo
 
     assert first == second == f"artifact-for-{JORDAN_UUID}"
     assert calls == [JORDAN_UUID], "the second call must be a cache hit, not a second pipeline run"
+
+
+def test_inspect_refuses_a_raw_uuid_by_default(monkeypatch):
+    """H6 (audit): the gate this test guards. A raw UUID without the escape env var is refused,
+    so a founder pasting a real user's id in place of a test slug does not silently return their
+    private taste + coaching state. The mirror of the test above."""
+    import pytest
+
+    from board_mcp import pipeline_inspect as pi
+
+    async def _fake_run_ab(image, occasion, weather, said, verdict_model=None):
+        return ("AB", "SUBJECT")
+
+    monkeypatch.setattr(pi, "_run_ab", _fake_run_ab)
+    monkeypatch.delenv("EURA_MCP_INSPECT_REAL_USER", raising=False)
+    pi._art_cache.clear()
+
+    with pytest.raises(ValueError, match="refuses a raw UUID"):
+        asyncio.run(pi._run_full(b"photo-bytes", JORDAN_UUID, "work", None, None))

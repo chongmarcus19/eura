@@ -39,3 +39,23 @@ migrations/__pycache__/
 ../frontend/
 ../ios/
 ../testing_images/
+
+# Harness, MCP servers, tests, evals, probes, scripts — not needed by the
+# production API and admin-shaped by design. `.mcp.json` at repo root wires them
+# to founder laptops over stdio; they never mount into uvicorn. Keeping them
+# out of the container shrinks the blast radius of any shell reached inside it
+# (audit H5: eura_mcp/profiles.reset runs DELETE FROM users, guarded by a
+# `test_`-prefix + uuid5 derivation — safe, but a toolkit worth not carrying).
+eura_mcp/
+sandbox_mcp/
+board_mcp/
+brand_mcp/
+knowledge_mcp/
+mart_mcp/
+sysmodel_mcp/
+closet_mcp/
+tests/
+evals/
+probes/
+reports/
+build/
