@@ -1705,8 +1705,22 @@ single fastest way to lose a person who had just decided to trust you.""",
     "accessory_default_elevation": """ACCESSORIES ARE THE FASTEST ELEVATION:
 When the clothing is solid but the outfit feels flat or unfinished, suggest a specific accessory — sunglasses, a bag, a hat, a scarf, a watch, a chain — before suggesting a garment swap. Accessories add personality without making the user change clothes. Default to "add one accessory" before "switch the top."
 """,
+    # THE CAP AND THE PROBE ARE TWO DIFFERENT RULES AND THEY WERE ONE PARAGRAPH.
+    #
+    # `low_verbal_probe` says "ask the smallest concrete question", which is what CD4
+    # contradicts -- CD4's tail says STOP ASKING AND MAKE THE CALL. So the section is correctly
+    # gated off when CD4 is armed. But the same paragraph also carried "one question per turn,
+    # hard", which CD4 does NOT contradict: a cap of one is entirely compatible with stopping,
+    # and Pass 6.1 treats it as an always-on directive (`test_pass6_edge_hardening`).
+    #
+    # While `_cd_on` defaulted OFF the section always rendered and nobody noticed they were
+    # bundled. Fixing that default suppressed the cap along with the probe, on the default arm,
+    # for every sparse user. Split rather than duplicated: the cap is core, the probe is
+    # conditional, and neither one moved a word.
+    "question_cap": """ONE QUESTION PER TURN:
+With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.""",
     "low_verbal_probe": """LOW-VERBAL USERS:
-When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for. With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.""",
+When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for.""",
     "filler_turn": """HE SAID NOTHING. DO NOT FILL IT.
 
 "Cool." / "nice, thanks" / "makes sense" is a backchannel. It is not a question, it is
@@ -2783,6 +2797,10 @@ _CORE_SECTIONS = [
     "body_rule",
     "messy_user_resilience",
     "never_does",
+    # THE ONE-QUESTION CAP, split out of `low_verbal_probe` on 2026-09-04. Core because Pass 6.1
+    # treats it as always-on, and because it is compatible with CD4 rather than contradicted by
+    # it: "stop asking" and "at most one if you do" say the same thing from two directions.
+    "question_cap",
     "phrase_suppression",  # Pass 5A.2
 ]
 _CONDITIONAL_SECTIONS = {

@@ -98,3 +98,39 @@ def test_a_reset_clears_both_together(state):
     assert state.turns_elapsed == 7
     state.clear_temporary_state()
     assert state.turns_elapsed == 0
+
+
+# ---------------------------------------------------------------------------------------
+# the regression the fix itself introduced, and the reason it was invisible
+# ---------------------------------------------------------------------------------------
+
+
+def test_a_state_without_the_counter_does_not_silently_disable_observation():
+    """`len(conversation_history)` COULD NOT RAISE. `self.state.turns_elapsed` CAN.
+
+    Both `_observe_user_item_state` and `_observe_eura_item_state` swallow exceptions by design
+    -- "the item pass must never cost the turn" -- so an AttributeError inside them does not
+    surface. It silently disables item-state observation ENTIRELY: no occasion registered, no
+    item stamped, `fsm.occasion` simply None, and nothing raised anywhere.
+
+    That is the same failure family this round exists to fix, introduced by the fix for another
+    one. `test_item_state_wiring` caught it because its test double carries only the two fields
+    those methods used to touch; eight of its tests went from passing to failing at once, all
+    with the same shape -- a mechanism that had gone quiet.
+
+    So the counter is read with `getattr(..., 0)`, the way `camera_frames_seen` is read
+    elsewhere in the same file.
+    """
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+    # Comments stripped first, the way `test_ask_invariant` counts stages -- this file's own
+    # explanation of the defect names the expression and would otherwise count as an instance.
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+    bare = re.findall(r"(?<!getattr\()self\.state\.turns_elapsed\b(?!\s*,)", code)
+    # `_log_raw_session_turn` reads it bare on purpose: it runs after `add_to_history` on a
+    # real SessionState, and its own comment says so. Every OTHER read must be guarded.
+    assert len(bare) <= 1, f"{len(bare)} unguarded reads of turns_elapsed: {bare}"
+    # Five stamp sites plus S7's fallback, which reads the same counter for the same reason.
+    assert code.count('getattr(self.state, "turns_elapsed", 0) + 1') >= 5

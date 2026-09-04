@@ -577,6 +577,68 @@ _FOCUS_RE = re.compile(
 )
 
 
+def addressed_occasion(text: str, states, fallback: str | None = None, anchor: str | None = None) -> str | None:
+    """Which occasion is THIS TURN about? Not which one the FSM says is active.
+
+    S2, and the defect is measurable in the state rather than only in the transcript.
+    `sw_multi_occasion_smoke_jordan_off_r3` T1 says "Two things. Thursday first since it's
+    sooner. Navy blazer, white oxford, dark indigo denim, black Chelseas. That's your
+    Thursday." -- and the registry comes back with the WEDDING marked `proposed`, because
+    `_observe_eura_item_state` marks `fsm.occasion` and the active occasion at T1 was the
+    wedding. Nothing was proposed for the wedding. Five turns later she says "Wedding's still
+    open", which is true of the conversation and contradicts the row.
+
+    `anchor` IS WHAT MAKES THIS WORK, and leaving it out is how the first version failed. A
+    turn can name both: "Two occasions, two different answers. Thursday's easier. Navy blazer,
+    white oxford, dark indigo denim, black Chelseas. For the wedding, I need one thing: is it a
+    daytime ceremony?" -- the wedding is mentioned LAST and the garments belong to Thursday, so
+    a last-mention rule attributes the proposal to the occasion she asked a question about.
+    Pass the proposed garment as the anchor and the occasion mention that most recently
+    PRECEDES it wins, which is how English actually scopes this.
+
+    Without an anchor it falls back to last-mention, which is right for a turn that settles
+    one thing ("Wedding's still open").
+
+    `fallback` is the active occasion, used when she names none -- a bare "Same blazer works"
+    belongs to whatever she was already on.
+
+    Pure; never raises; returns `fallback` when it cannot tell.
+    """
+    try:
+        if not isinstance(text, str) or not text.strip():
+            return fallback
+        low = text.lower()
+        # Where the proposal sits. Only mentions BEFORE it can scope it.
+        limit = len(low)
+        if isinstance(anchor, str) and anchor.strip():
+            head_word = anchor.strip().lower().split()[-1]
+            m = re.search(rf"\b{re.escape(head_word)}\b", low)
+            if m:
+                limit = m.start()
+        best_pos, best_name = -1, None
+        for st in _coerce(states):
+            name = (st.name or "").strip()
+            if not name:
+                continue
+            head = occasion_head(name)
+            tokens = {head} | {
+                w for w in re.findall(r"[a-z]+", name.lower()) if len(w) > 3 and w not in _NOT_DISTINCTIVE
+            }
+            for tok in tokens:
+                if not tok:
+                    continue
+                for m in re.finditer(rf"\b{re.escape(tok)}\b", low):
+                    if m.start() < limit and m.start() > best_pos:
+                        best_pos, best_name = m.start(), name
+        return best_name or fallback
+    except Exception:
+        return fallback
+
+
+#: Words in an occasion name that identify nothing. "next month" is in half of them.
+_NOT_DISTINCTIVE = frozenset({"next", "this", "with", "some", "that", "there", "your", "their"})
+
+
 def focus_target(text: str, states: list[OccasionState]) -> str | None:
     """Which registered occasion the user just steered to, or None."""
     if not isinstance(text, str) or not text.strip():

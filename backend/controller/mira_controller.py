@@ -43,7 +43,13 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
-from controller.s_flags import S3_ONE_ASK, S6_SIGHTED_CLAIMS, S7_TIMEOUT_CARRY, s_on
+from controller.s_flags import (
+    S2_OCCASION_LEDGER,
+    S3_ONE_ASK,
+    S6_SIGHTED_CLAIMS,
+    S7_TIMEOUT_CARRY,
+    s_on,
+)
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
@@ -1694,9 +1700,20 @@ class MiraController(
                     # before that call, including on all four early-return paths, which
                     # return before reaching any of them. So during turn N this reads N-1.
                     #
+                    # READ WITH `getattr`, AND THAT IS NOT DEFENSIVE PROGRAMMING FOR ITS OWN
+                    # SAKE. `len(self.state.conversation_history or [])` could not raise; a bare
+                    # `self.state.turns_elapsed` can, on any state object that does not carry the
+                    # field. Both `_observe_*_item_state` swallow exceptions by design ("the item
+                    # pass must never cost the turn"), so an AttributeError there does not surface
+                    # -- it SILENTLY DISABLES ITEM-STATE OBSERVATION ENTIRELY, and `fsm.occasion`
+                    # simply stays None. Caught by `test_item_state_wiring`, whose test double
+                    # carries only the two fields those methods used to touch, and it is the same
+                    # failure family this round exists to fix: something read what it should not
+                    # and a live mechanism went quiet with nothing raised.
+                    #
                     # DO NOT ADD A SECOND COUNTER. See the note at `session_state.py:370`
                     # from the last person who did before finding `turns_elapsed`.
-                    _turn_no = self.state.turns_elapsed + 1
+                    _turn_no = getattr(self.state, "turns_elapsed", 0) + 1
 
                     # TIME THE TWO LEGS SEPARATELY. The PerfTimer above wraps the whole
                     # gather, so `intent_ms` has ALWAYS included extraction — which is
@@ -1882,7 +1899,7 @@ class MiraController(
                 if self.fsm is not None and is_closure_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("closed_at_turn"):
-                        iss["closed_at_turn"] = self.state.turns_elapsed + 1  # see `_turn_no`
+                        iss["closed_at_turn"] = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
                         logger.info(
                             f"[PIPELINE] stage=closure_detected | session={self.state.session_id} | "
                             f"turn={iss['closed_at_turn']}"
@@ -1916,7 +1933,7 @@ class MiraController(
                 if self.fsm is not None and is_lock_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("locked_at_turn"):
-                        iss["locked_at_turn"] = self.state.turns_elapsed + 1  # see `_turn_no`
+                        iss["locked_at_turn"] = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
                         logger.info(
                             f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
                             f"turn={iss['locked_at_turn']}"
@@ -3474,7 +3491,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = self.state.turns_elapsed + 1  # see `_turn_no`
+            turn = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
 
             # A7 first: a steer ("let's do the dinner first") changes which occasion
             # everything else this turn is about, including the item assignments.
@@ -3621,7 +3638,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = self.state.turns_elapsed + 1  # see `_turn_no`
+            turn = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
             proposed = _items.observe_eura_turn(self._item_states(), response, turn=turn, occasion=self.fsm.occasion)
             # ONLY OVERWRITE ON A NON-EMPTY PROPOSAL. A turn that proposes nothing —
             # a question, an acknowledgment — must not erase what is on the table, or
@@ -3631,7 +3648,24 @@ class MiraController(
             if proposed:
                 iss["eura_proposed_last_turn"] = proposed
             if proposed and self.fsm.occasion:
-                _occasions.mark(iss.get("occasions") or [], self.fsm.occasion, _occasions.PROPOSED, turn=turn)
+                # S2 -- ATTRIBUTE THE PROPOSAL TO THE OCCASION SHE ADDRESSED, not to the one the
+                # FSM happens to have active. `sw_multi_occasion_off_r3` T1 talks about Thursday
+                # and the registry came back with the WEDDING marked `proposed`, because the
+                # active occasion at T1 was the wedding. Nothing was proposed for the wedding,
+                # and five turns later she says "Wedding's still open" -- true of the
+                # conversation, and contradicting the row.
+                _registry = iss.get("occasions") or []
+                _target = self.fsm.occasion
+                if s_on(S2_OCCASION_LEDGER):
+                    # ANCHOR ON THE PROPOSAL ITSELF. A turn can name both occasions -- "Thursday's
+                    # easier. Navy blazer, white oxford ... For the wedding, is it a daytime
+                    # ceremony?" -- and the wedding is mentioned LAST while the garments belong to
+                    # Thursday. Scoping by the occasion that precedes the proposed garment is how
+                    # English actually reads it; last-mention attributed the proposal to the
+                    # occasion she had only asked a question about.
+                    _anchor = next((str(x) for x in (proposed or []) if str(x).strip()), None)
+                    _target = _occasions.addressed_occasion(response, _registry, self.fsm.occasion, anchor=_anchor)
+                _occasions.mark(_registry, _target, _occasions.PROPOSED, turn=turn)
         except Exception as e:  # pragma: no cover - defensive
             logger.debug(f"[ITEM_STATE] eura pass skipped (non-fatal): {e}")
 
