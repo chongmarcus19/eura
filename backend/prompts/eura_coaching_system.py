@@ -2162,20 +2162,25 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
-    "preference_scope": """HE NAMED SPECIFIC THINGS. KEEP THEM SPECIFIC.
+    # WRITTEN POSITIVELY, AND THE FIRST VERSION WAS NOT. It quoted the failure to ban it --
+    # 'No watch, no jewellery is not "no accessories"' and 'do not say "ever"' -- and the ON arm
+    # came back "Got it. No accessories, ever." The exact cdv3 line, verbatim, on a pack that
+    # had been clean on the OFF arm at 3/3. Naming a phrase to forbid it puts the phrase in the
+    # context window, and the model reached for the nearest thing there. Measured: S4 went 3/3
+    # to 1/3 on the arm that was supposed to fix it.
+    #
+    # So this version says what to DO and never spells the thing it is preventing. The register
+    # rules elsewhere in this prompt are written the same way for the same reason.
+    "preference_scope": """HE JUST TOLD YOU WHAT HE DOES NOT WEAR: {named_categories}
 
-He said: {named_categories}
+Use exactly those words back, or no words at all. The list he gave is the whole list -- he
+told you about those and nothing else, and anything he did not name is still open.
 
-Those are the things he named. Not their category, not everything like them. "No watch, no
-jewellery" is not "no accessories" -- a belt is an accessory and he did not mention belts.
-Answering a specific refusal with its superset tells him you rounded him off.
+Answer it in half a sentence and keep going. He does not need to hear that you recorded it; he
+needs the next outfit not to have one in it. That is what tells him you were listening.
 
-AND DO NOT NARRATE THE RECORDING. "Noted." / "I'll remember that" / "Adding that to your
-profile" is filing-cabinet talk. Just honour it and move on -- the proof that you heard him is
-that the next outfit does not have one in it.
-
-Unless he said it is permanent -- "I never wear", "I don't own any" -- treat it as true for
-today, not forever. Do not say "ever" on his behalf.
+Scope it to today unless he told you otherwise. If he said he never wears something, that is
+his word and you can carry it. If he did not, it is about this outfit.
 """,
     "lock_contract": """THIS IS LOCKED. IT IS CLOSED.
 

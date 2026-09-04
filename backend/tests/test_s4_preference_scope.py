@@ -21,7 +21,7 @@ import pytest
 from controller.coaching_keywords import named_categories, widens_scope
 from prompts.eura_coaching_system import build_coaching_prompt
 
-_MARKER = "HE NAMED SPECIFIC THINGS"
+_MARKER = "HE JUST TOLD YOU WHAT HE DOES NOT WEAR"
 
 
 @pytest.mark.parametrize(
@@ -53,7 +53,7 @@ def test_it_does_not_fire_when_he_used_the_superset_himself():
 def test_the_section_names_back_what_he_said():
     p = build_coaching_prompt({"s4_named_categories": ["jewellery", "watch"]})
     assert _MARKER in p
-    assert "He said: jewellery, watch" in p
+    assert "jewellery, watch" in p
 
 
 def test_the_section_is_absent_when_he_named_nothing():
@@ -61,18 +61,30 @@ def test_the_section_is_absent_when_he_named_nothing():
     assert "{named_categories}" not in build_coaching_prompt({})
 
 
-def test_the_section_forbids_narrating_the_recording():
-    """ "Noted. No accessories, ever" is a bad line even when the fact is right."""
-    p = build_coaching_prompt({"s4_named_categories": ["watch"]})
-    assert "DO NOT NARRATE THE RECORDING" in p
-    assert "filing-cabinet talk" in p
-    assert "the next outfit does not have one in it" in p
+def test_the_section_never_spells_the_thing_it_prevents():
+    """THE REGRESSION, AND IT IS THE MOST IMPORTANT TEST IN THIS FILE.
+
+    The first version quoted the failure in order to ban it -- 'No watch, no jewellery is not
+    "no accessories"' and 'do not say "ever"'. The ON arm came back "Got it. No accessories,
+    ever." The exact cdv3 line, verbatim, on a pack that read 3/3 on the OFF arm. Naming a
+    phrase in order to forbid it puts the phrase in the context window, and the model reaches
+    for the nearest thing there. Measured: S4 went 3/3 to 1/3 on the arm meant to fix it.
+
+    So the section says what to DO and never spells what it is preventing.
+    """
+    p = build_coaching_prompt({"s4_named_categories": ["watch", "jewellery"]})
+    section = p[p.index(_MARKER) : p.index(_MARKER) + 900]
+    assert "accessories" not in section.lower()
+    assert '"ever"' not in section.lower()
+    assert "noted" not in section.lower()
 
 
-def test_the_section_forbids_inventing_permanence():
+def test_the_section_still_says_what_to_do():
     p = build_coaching_prompt({"s4_named_categories": ["watch"]})
-    assert 'Do not say "ever" on his behalf' in p
-    assert "I never wear" in p, "the carve-out has to be there or a real durable fact stops persisting"
+    assert "Use exactly those words back" in p
+    assert "the whole list" in p
+    assert "half a sentence" in p, "an answer that grows is its own failure"
+    assert "never wears something" in p, "the durable carve-out, or a real fact stops persisting"
 
 
 @pytest.mark.parametrize("junk", [None, "", 42, [], {"a": 1}])
