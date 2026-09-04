@@ -20,9 +20,15 @@ import { useTheme } from "../theme/ThemeContext";
 // apart the way 1000ms against 1500ms did.
 const LISTENING_CYCLE_MS = 1600;
 
+export const MIRA_ORB_SIZES = {
+  sm: 48,
+  md: 80,
+  lg: 128,
+} as const;
+
 interface MiraOrbProps {
   state?: "idle" | "listening" | "thinking" | "speaking";
-  size?: "sm" | "md" | "lg";
+  size?: keyof typeof MIRA_ORB_SIZES;
   onPress?: () => void;
   audioLevel?: number | SharedValue<number>;
 }
@@ -106,13 +112,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   const outputLevel = typeof audioLevel === "number" ? numericAudioLevel : audioLevel;
   const hasReactiveAudioLevel = typeof audioLevel !== "number";
 
-  const sizes = {
-    sm: 48,
-    md: 80,
-    lg: 128,
-  };
-
-  const orbSize = sizes[size];
+  const orbSize = MIRA_ORB_SIZES[size];
 
   // Pulsation animation based on state
   useEffect(() => {

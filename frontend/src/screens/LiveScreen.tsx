@@ -27,6 +27,7 @@ import Animated, {
   FadeOut,
   FadeOutLeft,
   FadeOutRight,
+  LinearTransition,
   SlideInDown,
   SlideOutDown,
   useAnimatedStyle,
@@ -37,7 +38,7 @@ import Animated, {
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
 import * as ImagePicker from "expo-image-picker";
-import { MiraOrb } from "../components/MiraOrb";
+import { MIRA_ORB_SIZES, MiraOrb } from "../components/MiraOrb";
 import { useTheme } from "../theme/ThemeContext";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
@@ -88,6 +89,8 @@ const IDLE_VOICE_PROMPTS = [
   "Plan what to wear",
 ] as const;
 const IDLE_VOICE_PROMPT_HOLD_MS = 5500;
+const ARTIFACT_ORB_OPEN_MS = 280;
+const ARTIFACT_ORB_CLOSE_MS = 220;
 const IDLE_VOICE_PROMPT_FADE_MS = 900;
 
 // Roughly three lines at 16px on a phone — the height the subtitle may occupy before it starts
@@ -525,6 +528,35 @@ export function LiveScreen() {
     interactionMode === "voice"
       ? (sessionArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? null)
       : null;
+  const hasActiveArtifact = activeArtifact != null;
+  const artifactOrbProgress = useSharedValue(hasActiveArtifact ? 1 : 0);
+
+  useEffect(() => {
+    artifactOrbProgress.value = withTiming(hasActiveArtifact ? 1 : 0, {
+      duration: reduceMotion ? 1 : hasActiveArtifact ? ARTIFACT_ORB_OPEN_MS : ARTIFACT_ORB_CLOSE_MS,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [artifactOrbProgress, hasActiveArtifact, reduceMotion]);
+
+  const artifactOrbStyle = useAnimatedStyle(() => ({
+    // Scale from the top-centre so the orb's upper edge stays coupled to its
+    // animated layout position rather than appearing to sink as it shrinks.
+    transform: [
+      {
+        scale: 1 - (1 - MIRA_ORB_SIZES.md / MIRA_ORB_SIZES.lg) * artifactOrbProgress.value,
+      },
+    ],
+  }));
+
+  const artifactLayoutTransition = useMemo(
+    () =>
+      reduceMotion
+        ? undefined
+        : LinearTransition.duration(
+            hasActiveArtifact ? ARTIFACT_ORB_OPEN_MS : ARTIFACT_ORB_CLOSE_MS,
+          ).easing(Easing.out(Easing.cubic)),
+    [hasActiveArtifact, reduceMotion],
+  );
 
   // Product, reference, and outfit artifacts all contain horizontal scrollers.
   // Disable the surrounding tab pager while one is visible so overscrolling a
@@ -1644,16 +1676,43 @@ export function LiveScreen() {
                       : 28),
                 }}
               >
-                <MiraOrb
-                  state={
-                    isHandoffBeatActive ? (beats.isSpeaking ? "speaking" : "idle") : getOrbState()
-                  }
-                  size={activeArtifact ? "md" : "lg"}
-                  onPress={isHandoffBeatActive ? undefined : handleConnect}
-                  audioLevel={isHandoffBeatActive ? beats.audioLevel : audioLevel}
-                />
+                <Animated.View
+                  layout={artifactLayoutTransition}
+                  style={{
+                    width: MIRA_ORB_SIZES.lg,
+                    // The layout footprint contracts with the visual while the
+                    // rendered orb stays large enough to scale as one intact mark.
+                    height: hasActiveArtifact ? MIRA_ORB_SIZES.md : MIRA_ORB_SIZES.lg,
+                    alignItems: "center",
+                  }}
+                >
+                  <Animated.View
+                    style={[
+                      {
+                        width: MIRA_ORB_SIZES.lg,
+                        height: MIRA_ORB_SIZES.lg,
+                        transformOrigin: "top center",
+                      },
+                      artifactOrbStyle,
+                    ]}
+                  >
+                    <MiraOrb
+                      state={
+                        isHandoffBeatActive
+                          ? beats.isSpeaking
+                            ? "speaking"
+                            : "idle"
+                          : getOrbState()
+                      }
+                      size="lg"
+                      onPress={isHandoffBeatActive ? undefined : handleConnect}
+                      audioLevel={isHandoffBeatActive ? beats.audioLevel : audioLevel}
+                    />
+                  </Animated.View>
+                </Animated.View>
 
-                <View
+                <Animated.View
+                  layout={artifactLayoutTransition}
                   style={{
                     width: "100%",
                     minHeight: activeArtifact ? 66 : 88,
@@ -1776,7 +1835,7 @@ export function LiveScreen() {
                       </Animated.View>
                     </View>
                   ) : null}
-                </View>
+                </Animated.View>
 
                 {outfitLoadingTimedOut && !activeArtifact && (
                   <Animated.View entering={FadeIn} style={{ alignItems: "center", marginTop: 12 }}>
