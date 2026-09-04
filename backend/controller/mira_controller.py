@@ -1679,7 +1679,22 @@ class MiraController(
                     # `return_exceptions=True`: a failed extraction must never take the
                     # turn down with it. `None` from the extractor means "fall back",
                     # and `_observe_user_item_state` runs the deterministic path.
-                    _turn_no = len(self.state.conversation_history or []) + 1
+                    # THE TURN NUMBER IS A COUNTER, NOT A LIST LENGTH. `add_to_history`
+                    # trims `conversation_history` to the last 5, so this read 1, 2, 3, 4,
+                    # 5, 5, 5, 5 ... and every consumer downstream of it silently stopped
+                    # advancing on the fifth turn. `_log_raw_session_turn` hit this first
+                    # (:3710) and shipped the same fix; the state ledger carries turn
+                    # indices and some packs run to eight, so the remaining four sites are
+                    # corrected here rather than one at a time as each defect surfaces.
+                    #
+                    # `+ 1` because `turns_elapsed` increments inside `add_to_history`, at
+                    # the END of the turn (`session_state.py:1010`). Every stamp site runs
+                    # before that call, including on all four early-return paths, which
+                    # return before reaching any of them. So during turn N this reads N-1.
+                    #
+                    # DO NOT ADD A SECOND COUNTER. See the note at `session_state.py:370`
+                    # from the last person who did before finding `turns_elapsed`.
+                    _turn_no = self.state.turns_elapsed + 1
 
                     # TIME THE TWO LEGS SEPARATELY. The PerfTimer above wraps the whole
                     # gather, so `intent_ms` has ALWAYS included extraction — which is
@@ -1865,7 +1880,7 @@ class MiraController(
                 if self.fsm is not None and is_closure_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("closed_at_turn"):
-                        iss["closed_at_turn"] = len(self.state.conversation_history or []) + 1
+                        iss["closed_at_turn"] = self.state.turns_elapsed + 1  # see `_turn_no`
                         logger.info(
                             f"[PIPELINE] stage=closure_detected | session={self.state.session_id} | "
                             f"turn={iss['closed_at_turn']}"
@@ -1899,7 +1914,7 @@ class MiraController(
                 if self.fsm is not None and is_lock_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("locked_at_turn"):
-                        iss["locked_at_turn"] = len(self.state.conversation_history or []) + 1
+                        iss["locked_at_turn"] = self.state.turns_elapsed + 1  # see `_turn_no`
                         logger.info(
                             f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
                             f"turn={iss['locked_at_turn']}"
@@ -3453,7 +3468,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = len(self.state.conversation_history or []) + 1
+            turn = self.state.turns_elapsed + 1  # see `_turn_no`
 
             # A7 first: a steer ("let's do the dinner first") changes which occasion
             # everything else this turn is about, including the item assignments.
@@ -3600,7 +3615,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = len(self.state.conversation_history or []) + 1
+            turn = self.state.turns_elapsed + 1  # see `_turn_no`
             proposed = _items.observe_eura_turn(self._item_states(), response, turn=turn, occasion=self.fsm.occasion)
             # ONLY OVERWRITE ON A NON-EMPTY PROPOSAL. A turn that proposes nothing —
             # a question, an acknowledgment — must not erase what is on the table, or
