@@ -91,7 +91,25 @@ def test_the_section_asks_for_an_echo_and_forbids_the_contradiction():
     p = build_coaching_prompt({"s5_corrections": {"torso": "long"}})
     assert "SAY IT BACK BEFORE YOU ADVISE" in p
     assert "one short clause" in p, "an echo that becomes a paragraph is the falsifier"
-    assert "DO NOT CONTRADICT IT" in p
+    assert "STAY ON IT" in p
+    assert "subordinate" in p, "the slip happens in the reason clause, and the block has to say so"
+
+
+def test_the_section_never_spells_the_sentence_it_prevents():
+    """FOUNDER RULING, board #210, and S4's measurement is the reason.
+
+    The first version quoted "so you don't compress an already short torso" in order to forbid
+    it -- a sentence she has actually said. S4's section did the same thing and took that pack
+    from 3/3 to 1/3, returning its quoted line verbatim. This block measured clean, so it had
+    not bitten; the ruling was that a quoted SENTENCE is a different risk from S1's quoted
+    garment pair. A garment pair is an example. A sentence is a sample.
+    """
+    p = build_coaching_prompt({"s5_corrections": {"torso": "long"}})
+    section = p[p.index("HE HAS TOLD YOU SOMETHING ABOUT HIS BODY") :][:1200]
+    low = section.lower()
+    assert "compress" not in low
+    assert "short torso" not in low
+    assert "already" not in low
 
 
 @pytest.mark.parametrize("junk", [None, "", 42, [], {"a": 1}])

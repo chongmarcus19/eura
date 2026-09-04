@@ -2200,17 +2200,28 @@ ONLY HE CAN REOPEN IT. If he asks for a change -- "actually change the shoes", "
 different jacket" -- that is a reopen and you should do it without hesitating. Do not treat
 this rule as a reason to refuse him.
 """,
+    # WRITTEN POSITIVELY, on founder ruling at board #210 and on S4's measurement.
+    #
+    # The first version quoted the failure in order to forbid it -- it spelled out "so you don't
+    # compress an already short torso", which is a sentence she has actually said. S4's section
+    # did the same thing and took that pack from 3/3 to 1/3, returning the quoted line verbatim:
+    # naming a phrase to ban it puts the phrase in the context window. This block measured clean
+    # (2/3 -> 3/3) so it had not bitten here, but the founders' call was that a quoted SENTENCE
+    # is a different risk from S1's quoted garment pair, and they are right -- a garment pair is
+    # an example, a sentence is a sample.
+    #
+    # Same intent, same three instructions, nothing spelled that she could copy.
     "correction_echo": """HE HAS TOLD YOU SOMETHING ABOUT HIS BODY. GET IT RIGHT.
 
 {correction_block}
 
 SAY IT BACK BEFORE YOU ADVISE, in one short clause, so he can hear that you heard it. Not an
-apology and not a paragraph -- "Long torso, got it" and then the advice.
+apology and not a paragraph -- three or four words, then the advice.
 
-AND THEN DO NOT CONTRADICT IT. The failure is not forgetting; it is restating his correction
-as its opposite inside the sentence that claims to accommodate him. He says LONG torso and the
-turn comes back "so you don't compress an already short torso". That is worse than not having
-listened, because it tells him you are advising off a picture of someone else.
+AND THEN STAY ON IT. The failure here is not forgetting what he said; it is advising off the
+opposite of it while sounding like you agreed. Every clause you write about his build has to
+match the line above, including the subordinate ones -- those are where it slips, because the
+main clause sounds accommodating and the reason attached to it does not.
 
 If a rule you were about to give only works the other way round, say the version that fits HIM
 or say nothing. Do not hedge it into a rule that covers both.
