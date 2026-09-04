@@ -97,8 +97,12 @@ export function LocationStep({ onComplete, onSkip }: LocationStepProps) {
               backgroundColor: colors.secondary,
               color: colors.foreground,
               borderColor: colors.border,
+              height: 48,
+              lineHeight: 20,
+              paddingVertical: 0,
+              textAlignVertical: "center",
             }}
-            className="border rounded-xl px-4 py-3 text-base"
+            className="border rounded-xl px-4 text-base"
           />
 
           {/*
