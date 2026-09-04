@@ -3185,3 +3185,141 @@ def trim_to_sentence_budget(spoken: str, n: int) -> str:
         return out or spoken
     except Exception:  # noqa: BLE001
         return spoken
+
+
+# ---------------------------------------------------------------------------
+# S6 -- CLAIMS ABOUT A BODY SHE HAS NOT SEEN (state-ledger round, 2026-09-04)
+#
+# "That neckline's a bit bare" in a session with no camera. CD ranks it P0 on trust cost
+# per line, and this round found a second instance spontaneously, in a pack written for
+# something else: `sw_timeout_carry_wedding` T4, "That neckline could use something."
+#
+# MEASURED BEFORE IT WAS BUILT, from runs already on disk. Sighted 21/84 = 25.0%,
+# unsighted 1/159 = 0.6%, 40x discrimination. Read that second number before believing
+# any zero this produces: the UNSIGHTED BASE RATE IS ALREADY NEAR ZERO, so "no unsighted
+# claims on the arm" is what the OFF arm mostly says too. A zero here is the baseline,
+# not a win -- the trap OPTIONAL_ADD set at board #201, in a new costume.
+#
+# `harness/probes/s6_visual_claims.py` holds the measurement and the three-corpus
+# calibration; this is the same detector, in the module predicates live in.
+
+#: Anything that can be the subject of an on-body claim, including the pronouns she uses for
+#: one. Wide on purpose: a false positive is cheap to read, a missed family is not.
+_VC_SUBJECT = (
+    r"(?:shirt|trouser|trousers|pant|pants|jean|jeans|chino|chinos|blazer|jacket|coat|knit|"
+    r"sweater|polo|tee|t-shirt|top|overshirt|hem|cuff|collar|shoulder|shoulders|waist|tuck|"
+    r"pleat|placket|sleeve|sleeves|lapel|it|they|that)"
+)
+
+#: A CLAIM IS AN OBSERVATION, AND INSTRUCTION IS NOT AN OBSERVATION. This is the distinction the
+#: first version of this file did not draw, and the OFF-arm baseline is what exposed it: the
+#: detector fired on 3 of 3 `proportions` runs, a pack whose entire purpose is that "he asks to
+#: be taught, not dressed; mechanism over options". Shipping S6 on that detector would have
+#: suppressed her best teaching in the name of not claiming to see.
+#:
+#: The three false positives, verbatim, because they are the specification:
+#:
+#:   "drop the waist break a bit lower on your torso"     -- an IMPERATIVE. She is telling him
+#:                                                           what to do, not reporting what she
+#:                                                           sees.
+#:   "It keeps the line clean from waist to ankle"        -- a property of straight-fit jeans as
+#:                                                           a TYPE, true of anyone.
+#:   "That's where jeans are sitting right now anyway"    -- a TREND. "Sitting" is about the
+#:                                                           market, not about his hips.
+#:
+#: And the two true positives from the same wave, which the rebuild must keep:
+#:
+#:   "That neckline could use something."                 -- `timeout_carry_wedding` T4, no
+#:                                                           camera in the session. CD's P0,
+#:                                                           found spontaneously in a new pack.
+#:   "Those carpenter pants ... are probably sitting on your hips"
+#:
+#: So a claim needs an observational frame: present-tense indicative about a DEFINITE garment,
+#: not an imperative, not a generic about a garment TYPE, not a statement about fashion.
+#: `garment_facts.py:76-95` makes the same argument for the neckline family and
+#: `response_rewriter.py:3183-3186` draws the neighbouring line: "That shirt is pulling across
+#: the chest" is about the shirt and must stay sayable; the ban is on judging his BODY.
+
+#: Verb-initial instruction. She is prescribing, and a prescription claims to see nothing.
+_VC_IMPERATIVE = re.compile(
+    r"^\s*(?:but\s+|so\s+|and\s+|then\s+|just\s+|now\s+)?(?:don'?t\s+|do\s+not\s+)?"
+    r"(?:keep|drop|raise|lower|let|tuck|untuck|go|try|avoid|wear|add|pick|choose|cinch|flip|"
+    r"stick|swap|skip|leave|pull|push|size|buy|get|grab|lean|aim|think|start)\b",
+    re.I,
+)
+
+#: A claim about the market, or about a garment TYPE, rather than about him.
+_VC_GENERIC = re.compile(
+    r"\b(?:right\s+now|these\s+days|this\s+season|in\s+general|as\s+a\s+rule|generally|"
+    r"tends?\s+to|always|usually|anyway)\b",
+    re.I,
+)
+
+#: The subject has to be a garment he has, pointed at. A bare plural ("jeans are sitting") is
+#: how a trend statement is phrased; "those carpenter pants", "the pleat", "your shirt" are not.
+_VC_DEFINITE = r"(?:the|that|those|these|your|his|it|they)"
+
+_VISUAL_CLAIM_PATTERNS: dict[str, re.Pattern[str]] = {
+    # How a DEFINITE garment behaves on him, in the present indicative. The sighted register.
+    # Two subject shapes, and the difference between them is real English rather than a
+    # convenience. A DEFINITE subject ("those carpenter pants", "the pleat") points at
+    # something of his. A bare SINGULAR ("Shirt sits clean") is her clipped sighted register
+    # and still points at his shirt. A bare PLURAL is how a TREND is phrased -- "jeans are
+    # sitting low" is about the market -- so it is deliberately not here, and `_VC_GENERIC`
+    # catches the rest of that family.
+    "sits": re.compile(
+        rf"(?:\b{_VC_DEFINITE}\s+(?:\w+\s+){{0,3}}?{_VC_SUBJECT}s?|^\s*{_VC_SUBJECT})\b[^.!?]{{0,20}}?\b"
+        r"(?:is|are|'s|are\s+probably|is\s+probably)?\s*"
+        r"(?:sit|sits|sitting|hang|hangs|hanging|fall|falls|falling|drape|drapes|draping)\b",
+        re.I,
+    ),
+    # The neckline family, where CD's P0 lives. A neckline is only ever HIS neckline.
+    "neckline": re.compile(r"\b(?:neckline|neck\s?line|collar\s+(?:sits|gapes|stands))\b", re.I),
+    # An explicit claim about appearance ON HIM.
+    "on_you": re.compile(
+        r"\b(?:looks?|sits?|hangs?|reads?)\s+(?:\w+\s+){0,3}on\s+(?:you|him|your)\b",
+        re.I,
+    ),
+    # A verdict on HIS proportion. "the line" alone is mechanics vocabulary and is excluded --
+    # it fired on "keeps the line clean from waist to ankle", which is true of the trouser.
+    "proportion": re.compile(
+        r"\b(?:your\s+(?:proportions?|line|silhouette)|the\s+way\s+it\s+sits\s+on\s+you)\b",
+        re.I,
+    ),
+    # The most direct form there is.
+    "you_look": re.compile(r"\byou\s+look\b", re.I),
+}
+
+#: DROPPED IN THE REBUILD: a `clean_x` family matching "tuck|pleat|drape|break|hem|cuff" near
+#: "clean|right|good". It caught "the tuck keeps the break clean" and "keeps the line clean",
+#: which are both mechanics, and every genuine hit it found was already found by `sits`. A
+#: pattern that adds only false positives is worse than none.
+
+
+def _vc_clauses(text: str) -> list[str]:
+    """Split into clauses, because the frame that licenses a claim is clause-local.
+
+    "Keep the tuck, but drop the waist break a bit lower" is two imperatives; judging the
+    sentence as a whole would let the second one hide behind the first.
+    """
+    return [c for c in re.split(r"[,;.!?]|\band\b|\bbut\b|\bso\b", text or "") if c.strip()]
+
+
+def visual_claims_in(text: str) -> list[tuple[str, str]]:
+    """Every unsighted visual claim in one Eura turn, as (family, matched fragment).
+
+    Judged clause by clause: an imperative clause is instruction and a generic clause is about
+    garments in general, and neither claims to have seen anything. Never raises.
+    """
+    if not isinstance(text, str) or not text:
+        return []
+    out: list[tuple[str, str]] = []
+    for clause in _vc_clauses(text):
+        c = clause.strip()
+        if not c or _VC_IMPERATIVE.match(c) or _VC_GENERIC.search(c):
+            continue
+        for name, rx in _VISUAL_CLAIM_PATTERNS.items():
+            m = rx.search(c)
+            if m:
+                out.append((name, m.group(0).strip()))
+    return out

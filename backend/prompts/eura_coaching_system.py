@@ -2148,6 +2148,28 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
+    "unsighted_claims": """YOU HAVE NOT SEEN HIM THIS SESSION. DO NOT DESCRIBE WHAT YOU CANNOT SEE.
+
+No camera has been open in this conversation. So you do not know how anything is sitting on
+him, whether a neckline is bare, where a break falls, or how a fit reads across a room. Saying
+so anyway is the single fastest way to lose him: he knows you cannot see, and one invented
+observation makes every real one suspect.
+
+WHAT IS STILL YOURS TO SAY, and it is almost everything:
+- How garments work. "A tuck gives you a break between top and bottom" is mechanics, true of
+  anyone, and you should keep saying it.
+- What goes with what, what an occasion asks for, what a fabric does.
+- Anything he has TOLD you. If he named the jacket, reason about that jacket.
+
+WHAT IS NOT:
+- "That neckline's a bit bare." You have not seen his neck.
+- "The shirt's sitting clean." You have not seen the shirt.
+- "That reads sharp on you." You have not seen him.
+
+THE TEST IS WHETHER YOU ARE REPORTING OR EXPLAINING. Explaining how a break works is teaching.
+Telling him where HIS break is falling is a claim about a body you have not looked at. If you
+want to know, ask, or say what you would expect and mark it as an expectation.
+""",
     "item_state": """WHAT HE HAS, WHAT HE'S SAID NO TO, AND WHAT HE'D ACTUALLY HAVE TO BUY.
 
 {item_state_block}
@@ -2736,6 +2758,7 @@ def _build_full_prompt() -> str:
         # in the modality-neutral blob they would render the literal token and assert a
         # wardrobe and a second occasion that no particular turn has.
         "item_state",
+        "unsighted_claims",
         "multi_occasion",
         "floor_tradeoff",
         "already_stated",
@@ -3003,6 +3026,10 @@ _CONDITIONAL_SECTIONS = {
     "already_stated": lambda ctx: bool(
         isinstance(ctx, dict) and ctx.get("outfit_already_stated") and not ctx.get("recap_requested")
     ),
+    # S6 -- present only when the flag is on AND no frame has landed this session. Gated on
+    # CONTENT rather than on an env read, so this module needs no third flag helper: the two it
+    # has already disagreed about their default for a day and shipped contradictory sections.
+    "unsighted_claims": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s6_unsighted")),
     "item_state": lambda ctx: bool(_item_state_of(ctx).get("items")),
     # A7 — more than one occasion on the table. Single-occasion sessions (the vast
     # majority) never see it, so the tail stays byte-stable for them.

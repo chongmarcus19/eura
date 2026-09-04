@@ -43,7 +43,7 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
-from controller.s_flags import S3_ONE_ASK, S7_TIMEOUT_CARRY, s_on
+from controller.s_flags import S3_ONE_ASK, S6_SIGHTED_CLAIMS, S7_TIMEOUT_CARRY, s_on
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
@@ -2837,6 +2837,10 @@ class MiraController(
                 # the ruling. The licence is one-way: no amount of evidence makes a derogatory
                 # claim about his body acceptable, so this one never goes dark beside it.
                 _rw.detect_derogatory_body_claims(final_response)
+                # S6 -- what got past the prompt. Detect only; the behavioural half is the
+                # prompt rule, for the reasons in the detector's own docstring.
+                if s_on(S6_SIGHTED_CLAIMS):
+                    _rw.detect_unsighted_visual_claims(final_response, getattr(self.state, "camera_frames_seen", None))
                 # HUMAN-1's counter, given the reader it needs. The GATE reads
                 # `frame_seen_this_turn` because the ruling is turn-scoped; this is the session
                 # fact — how many times she has seen him — and without a consumer it would be an
@@ -4782,6 +4786,14 @@ class MiraController(
             # S3 -- topics she has asked about and not had answered, with the ask count. Absent
             # when the flag is down, so the prompt gate reads content and never an env var.
             **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
+            # S6 -- she has not seen him THIS SESSION. Absent when the flag is down or when a
+            # frame has landed, so the section gate reads content rather than an env var and
+            # the same key answers "is the rule live" and "does it apply".
+            **(
+                {"s6_unsighted": True}
+                if (s_on(S6_SIGHTED_CLAIMS) and not int(getattr(self.state, "camera_frames_seen", 0) or 0))
+                else {}
+            ),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
