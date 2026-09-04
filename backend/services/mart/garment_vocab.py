@@ -462,17 +462,20 @@ _TOKEN_RE = re.compile(r"[a-z][a-z\-]*")
 # value silently drops the mens/womens SerpAPI prefix (a non-canonical value is WORSE than an
 # unset one, which would fall back to the men-first default). Map every known spelling to the
 # engine's convention; unknown -> "" so the caller applies its own default.
+# NO SINGLE-LETTER KEYS. "m" and "f" used to canonicalize to men/women, and this map is asked
+# about PRODUCT TAGS -- where a bare "M" or "S" is a SIZE, not a gender. No live row hits it
+# today (the only 1-char tags in the index are shoe sizes 5-9 and CJK colour words), which is
+# exactly why it would have gone unnoticed: one brand tagging sizes S/M/L re-genders its whole
+# catalogue silently. Callers that legitimately mean the abbreviation should pass "male"/"female".
 _GENDER_CANON: dict[str, str] = {
     "men": "men",
     "man": "men",
     "male": "men",
-    "m": "men",
     "mens": "men",
     "menswear": "men",
     "women": "women",
     "woman": "women",
     "female": "women",
-    "f": "women",
     "womens": "women",
     "womenswear": "women",
 }
@@ -685,6 +688,21 @@ def detected_color(text: str) -> str:
         if re.search(rf"\b{c}\b", low):
             return c
     return ""
+
+
+def detected_colors(text: str) -> list[str]:
+    """EVERY apparel color word in `text`, deduped, in COLOR_WORDS order. [] if none.
+
+    The plural of `detected_color`, and it exists because a palette is not one colour. Eura opens
+    an aesthetic answer by naming the range -- "deep burgundy, forest green, camel, and black" --
+    and a caller that can only see the first of those has thrown away three quarters of what she
+    said. `detected_color` stays as-is because its callers want a single constraint to put in a
+    query; this is for the callers that want to SCORE against the whole palette.
+    """
+    if not text:
+        return []
+    low = text.lower()
+    return [c for c in COLOR_WORDS if re.search(rf"\b{c}\b", low)]
 
 
 _MODIFIER_WORDS: frozenset[str] = COLOR_MODIFIERS | MATERIAL_MODIFIERS

@@ -31,7 +31,23 @@ logger = logging.getLogger(__name__)
 
 
 def _load_env():
-    """Load environment variables from .env file"""
+    """Load environment variables from .env file — WITHOUT clobbering the real environment.
+
+    `setdefault`, NOT assignment, and the difference is not cosmetic. This used to write
+    `os.environ[key] = value` unconditionally at import, and `methods.rating` is pulled in by
+    `controller.mira_controller` -> `handlers.rating_handlers`, so importing the controller
+    silently overwrote every variable the caller had exported. Nothing could be overridden from
+    the environment once the controller was in the process.
+
+    Found by the coaching harness: a run pointed at a LOCAL Postgres spawned its MCP child with
+    the PROD `DATABASE_URL` from `.env`, and the MCP's own prod-write guard (added in 5592a026
+    after 1,892 test users leaked into the production users table) correctly refused. The guard
+    was right; the environment reaching it was wrong.
+
+    This now matches `utils.config` and every other loader in the codebase, which use
+    `load_dotenv(...)` with its default `override=False`: a `.env` file supplies what the
+    environment has not already said.
+    """
     env_path = backend_path / ".env"
     if env_path.exists():
         with open(env_path) as f:
@@ -39,7 +55,7 @@ def _load_env():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     key, value = line.split("=", 1)
-                    os.environ[key] = value
+                    os.environ.setdefault(key, value)
 
 
 # Load environment on module import

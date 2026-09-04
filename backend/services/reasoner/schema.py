@@ -64,6 +64,12 @@ class ClosetMatch:
     item_id: str | None
     confidence: float  # 0.0-1.0, passed THROUGH to C's phrasing discipline
     match_basis: MatchBasis
+    #: WHAT THE ITEM ACTUALLY IS, for the prompt to render. Optional so every existing
+    #: construction site keeps working, but it is the difference between telling the fit stage
+    #: "matches_garment=top" and telling it which top: without a name the model is handed an
+    #: opaque id and an assertion about it, and has no way to notice the assertion is wrong.
+    #: Defence in depth behind the role gate in `retriever._best_match`.
+    name: str | None = None
 
 
 @dataclass

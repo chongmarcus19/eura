@@ -219,6 +219,27 @@ EURA_SHOP_ENABLED = os.getenv("EURA_SHOP_ENABLED", "on").strip().lower() in (
     "on",
 )
 
+# Does an UNKNOWN-gender product row reach a men-first query?
+#
+# `normalize._extract_gender` now writes 'unknown' rather than guessing 'men' for a store that
+# marks gender on most of its catalogue and sells womenswear (see brand_config for the
+# measurement). That write is strictly more accurate whatever we do here — so the rollback seam
+# is the READ, not the write. Off (the default) is the permissive reading and reproduces the
+# behaviour every query had before: unknown rows are still shown to a men-first profile. On is
+# the strict reading that actually collects the win.
+#
+# THE FLAG EXISTS BECAUSE THE WRITE SIDE CANNOT BE REVERTED CHEAPLY. `gender` is overwritten by
+# the 07:00 UTC sync's UPSERT, so undoing a bad ingest rule means merging a revert AND waiting
+# for (or forcing) another full resync, with wrong strips shipping in between. Flipping an env
+# var is seconds. Measured cost of turning it ON: the men/unisex pool goes 12,416 -> 10,842
+# (-12.7%) and the 605 women's rows currently leaking into it go to 0.
+EURA_GENDER_STRICT = os.getenv("EURA_GENDER_STRICT", "off").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # Voice-path SerpAPI budget for the conversational shop (NOT the global SERPAPI_*
 # defaults, which stay at 15s/2 for the off-voice Mart REST feed + fixture recorder).
 # Read by services/mart/recommend.py and threaded into a voice-scoped SearchService.

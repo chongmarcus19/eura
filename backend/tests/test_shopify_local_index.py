@@ -82,9 +82,88 @@ def test_colors_three_source_union():
 def test_gender_extraction_tag_then_default():
     assert normalize_product(_product(tags=["mens"]), ALEX_MILL)["gender"] == "men"
     assert normalize_product(_product(tags=["womens"]), ALEX_MILL)["gender"] == "women"
-    # no gender tag -> brand default
-    assert normalize_product(_product(tags=["Jackets"]), ALEX_MILL)["gender"] == "men"
+    # NO GENDER EVIDENCE -> depends on whether the STORE's default is worth anything.
+    #
+    # This used to assert "men" for Alex Mill, which is the guess that put four WOMEN'S products
+    # on a men's profile in prod (Alex Mill "Jo Shirt In Cotton Poplin" among them). Alex Mill
+    # marks gender on 92% of its catalogue and sells womenswear, so an unmarked product is a gap
+    # in its data, not a men's product — `distinguishes_gender` says so and the answer is "unknown".
+    assert normalize_product(_product(tags=["Jackets"]), ALEX_MILL)["gender"] == "unknown"
+    # ...and the default still stands where it is the ONLY signal. Stan Ray marks nothing and
+    # sells no womenswear, so distrusting its default would empty a 387-row menswear catalogue to
+    # fix a leak it does not have.
+    assert normalize_product(_product(tags=["Jackets"]), BRANDS_BY_KEY["stan_ray"])["gender"] == "men"
     assert normalize_product(_product(tags=["Tees"]), BRANDS_BY_KEY["sporty_and_rich"])["gender"] == "unisex"
+
+
+def test_gender_tag_evidence_is_not_fooled_by_containment():
+    """`men` is a substring of `women` and `male` is a substring of `female`.
+
+    The tags stores actually write are compound — `womens-wovens`, `Womens_SP23`, `All Women's`,
+    `feed-gender-female` — and none of them reaches `normalize_gender`, which is an exact-match
+    lookup. Broadening it to a plain substring test genders every one of those as MENSWEAR, which
+    is the defect inverted. Pinned because the naive version is the obvious implementation.
+    """
+    for tag in ("womens-wovens", "Womens_SP23", "women's_FA24-1", "All Women's", "feed-gender-female"):
+        assert normalize_product(_product(tags=[tag]), ALEX_MILL)["gender"] == "women", tag
+    for tag in ("mens-shirts-button-up", "men-outerwear-coats-jackets", "menswear"):
+        assert normalize_product(_product(tags=[tag]), ALEX_MILL)["gender"] == "men", tag
+    # A women tag anywhere in the list wins, whatever order it arrives in.
+    assert normalize_product(_product(tags=["mens-sale", "womens-wovens"]), ALEX_MILL)["gender"] == "women"
+    assert normalize_product(_product(tags=["womens-wovens", "mens-sale"]), ALEX_MILL)["gender"] == "women"
+
+
+def test_size_tags_do_not_set_gender():
+    """A bare "M" tag is a SIZE. `normalize_gender` used to canonicalize "m"->men and "f"->women,
+    so one brand tagging sizes S/M/L would have re-gendered its whole catalogue silently. No live
+    row hits this today, which is exactly why it would have gone unnoticed."""
+    assert normalize_product(_product(tags=["S", "M", "L"]), BRANDS_BY_KEY["stan_ray"])["gender"] == "men"
+    assert normalize_product(_product(tags=["F"]), BRANDS_BY_KEY["stan_ray"])["gender"] == "men"
+
+
+def test_colors_are_tokenized_from_every_source():
+    """`_canon_color` is an EXACT membership test, so a multi-word colourway handed to it whole
+    matches nothing. Only the TITLE source used to split on whitespace, and Shopify colourway
+    option values are overwhelmingly multi-word — which is how 3,911 of 12,416 men/unisex rows
+    ended up with an empty `colors` array and the `colors &&` predicate could only see two thirds
+    of the catalogue."""
+    # (3) variant options — the biggest hole. "Vintage Black" is a real colourway shape.
+    row = normalize_product(
+        _product(title="The Aurora", tags=[], options=[{"name": "Color", "values": ["Vintage Black"]}]),
+        STUSSY,
+    )
+    assert "black" in row["colors"]
+    # Hyphens split as well as spaces: `off-white` was dropped by a vocabulary containing `white`.
+    row = normalize_product(
+        _product(title="The Aurora", tags=[], options=[{"name": "Colour", "values": ["Off-White"]}]),
+        STUSSY,
+    )
+    assert "white" in row["colors"]
+    # (1) a COLOUR-KEYED tag is tokenized, in any of the shapes stores write.
+    for tag in ("color-black", "primary color: black", "colour group: black", "colour title : black"):
+        row = normalize_product(_product(title="The Aurora", tags=[tag], options=[]), STUSSY)
+        assert "black" in row["colors"], tag
+    # ...and nothing is guessed. Neither word of "Sea Salt" is a menswear colour.
+    row = normalize_product(
+        _product(title="The Aurora", tags=[], options=[{"name": "Color", "values": ["Sea Salt"]}]), STUSSY
+    )
+    assert row["colors"] == []
+
+
+def test_unkeyed_tags_are_not_tokenized_for_colour():
+    """A tag that merely CONTAINS a colour word is not a statement about this product's colour.
+
+    Measured on the live index, tokenizing every tag reads a colour off 2,762 distinct tag/colour
+    pairs, and the loudest are promo furniture or another product's colourway: `green friday fw24`
+    on a BLUE STRIPED shirt (130 rows), `bf21:women-belt-black` on "Fancy | Burgundy" (109),
+    `related:...-leather-belt-black` on a brandy oxford, `stone island` from a BRAND NAME (55).
+    """
+    for tag in ("green friday fw24", "black-friday-cyber-monday", "bf21:w-boot-brown", "stone island"):
+        row = normalize_product(_product(title="The Aurora", tags=[tag], options=[]), STUSSY)
+        assert row["colors"] == [], f"{tag!r} leaked a colour: {row['colors']}"
+    # A BARE colour tag still counts — that is the whole-string path, and it is unchanged.
+    row = normalize_product(_product(title="The Aurora", tags=["Olive"], options=[]), STUSSY)
+    assert row["colors"] == ["olive"]
 
 
 def test_canonical_category_title_then_umbrella():
@@ -1304,6 +1383,53 @@ def test_below_floor_tags_render_as_not_used(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def test_gender_strict_flag_controls_whether_unknown_is_shown(monkeypatch):
+    """EURA_GENDER_STRICT is the rollback seam for the ingest change, so it has to actually move
+    the predicate. Asserted on the generated SQL rather than on rows: the flag's whole job is to
+    decide which genders the query asks for, and a DB fixture would test the data instead.
+
+    Default OFF is the permissive reading — 'unknown' still reaches a men-first profile, which
+    reproduces the behaviour every caller had before the ingest change. ON is the strict reading
+    that collects the win (605 women's rows out of the men's pool, measured).
+    """
+    import services.shopify.query as q
+
+    captured: list[str] = []
+
+    class _Cursor:
+        def execute(self, sql, params=None):
+            captured.append(sql)
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def cursor(self):
+            return _Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _DB:
+        def get_connection(self):
+            return _Conn()
+
+    monkeypatch.setattr(q, "ClosetDatabase", _DB)
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_GENDER_STRICT", False, raising=False)
+    q.query_local_products(_spec(query="shirt", gender="men"), gender="men")
+    assert "'unknown'" in captured[-1], "flag OFF must keep unknown-gender rows visible"
+
+    monkeypatch.setattr(cfg, "EURA_GENDER_STRICT", True, raising=False)
+    q.query_local_products(_spec(query="shirt", gender="men"), gender="men")
+    assert "'unknown'" not in captured[-1], "flag ON must exclude unknown-gender rows"
+    assert "gender IN (%s, 'unisex')" in captured[-1]
+
+
 def test_title_tokens_narrow_to_a_subtype(local_db):
     from datetime import datetime, timezone
 
@@ -1339,10 +1465,54 @@ def test_title_tokens_narrow_to_a_subtype(local_db):
     assert ids(title_tokens=["  ", ""]) == {"901", "902", "903"}
 
 
+def test_title_tokens_match_words_not_substrings(local_db):
+    """The prod defect: `ILIKE '%very%'` matched "E-VERY-day Oxford" and carded a white oxford
+    shirt under the phrase "very Oxford common room". A substring test cannot tell a word from
+    the middle of one, so the predicate is a regex with a LEFT word boundary.
+
+    The left/right asymmetry is pinned here too, because it is the thing a future tightening
+    would get wrong: `garment_vocab.subtype_token` returns the SINGULAR ("cargo" for "cargos")
+    and catalogue titles are written both ways, so a trailing boundary would silently break the
+    subtype narrowing this filter exists for.
+    """
+    from datetime import datetime, timezone
+
+    from services.shopify.query import query_local_products
+
+    now = datetime.now(timezone.utc)
+    with local_db.get_connection() as conn:
+        cur = conn.cursor()
+        _insert(cur, now, shopify_id=911, category="shirt", title="The Jack in White Everyday Oxford")
+        _insert(cur, now, shopify_id=912, category="shirt", title="Very Nice Shirt")
+        _insert(cur, now, shopify_id=913, category="pant", title="Stan Ray Cargo Pant")
+        _insert(cur, now, shopify_id=914, category="pant", title="Wide Leg CARGOS")
+
+    def ids(category, tokens):
+        return {
+            r["product_url"].rsplit("/", 1)[1]
+            for r in query_local_products(
+                _spec(query=category, gender="men"), gender="men", limit=100000, title_tokens=tokens
+            )
+            if _TEST_STORE.split("//")[1] in r["product_url"]
+        }
+
+    # MID-WORD IS NOT A MATCH. "Everyday" contains "very" and must not answer for it.
+    assert ids("shirt", ["very"]) == {"912"}
+    # PREFIX-OF-A-WORD STILL IS. The singular token has to reach the plural title.
+    assert ids("pant", ["cargo"]) == {"913", "914"}
+
+
 def test_title_tokens_cannot_smuggle_a_like_wildcard(local_db):
-    """Tokens originate in LLM prose. They reach a LIKE, so a stray `%` would match everything
-    and silently widen the filter to a no-op. `_WORD_RE` already restricts them to letters at the
-    call site; this pins the behaviour at the query boundary too."""
+    r"""Tokens originate in LLM prose. A stray metacharacter would match everything and silently
+    widen the filter to a no-op. `_WORD_RE` already restricts them to letters at the call site;
+    this pins the behaviour at the query boundary too.
+
+    THE METACHARACTER CLASS CHANGED WITH THE PREDICATE. Under the old `ILIKE` it was `%` and `_`;
+    under `~*` those two are ordinary literals and the dangerous ones are the regex operators —
+    `.` and `.*` match anything, `(` and `[` can make the pattern invalid, and `\y` / `(?i)` are
+    ARE constructs. The old two are kept (they must stay literal, not become no-ops in reverse)
+    and the new class is added, because a test that pins the previous grammar cannot catch an
+    escaping miss in the current one."""
     from datetime import datetime, timezone
 
     from services.shopify.query import query_local_products
@@ -1360,6 +1530,10 @@ def test_title_tokens_cannot_smuggle_a_like_wildcard(local_db):
     # which is the invisible kind of wrong because it returns more rows rather than fewer.
     assert ours(["%"]) == []
     assert ours(["_"]) == []
+    # The regex class. Each must narrow to nothing rather than match every row, and `(a` / `[a`
+    # must not raise — an invalid pattern reaching Postgres is an exception, not an empty result.
+    for _meta in (".", ".*", "+", "(a", "[a", "\\y", "(?i)a", "^", "$", "a|b"):
+        assert ours([_meta]) == [], f"metacharacter {_meta!r} was not escaped"
     # ...and escaping does not break an ordinary token.
     assert len(ours(["Work"])) == 1
 
