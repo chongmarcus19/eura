@@ -209,8 +209,55 @@ def format_weather(weather) -> str:
 # --------------------------------------------------------------------------- #
 # Low-level writes (raw SQL; %s params; scoped by user_id — repo conventions) #
 # --------------------------------------------------------------------------- #
+def _looks_like_prod_database_url() -> bool:
+    """The DATABASE_URL points at a remote host that isn't localhost.
+
+    Every MCP server in .mcp.json inherits backend/.env, which has DATABASE_URL
+    set to prod — so every sim / send_message / set_profile has been writing
+    `@test.local` rows into the production users table (2018 total rows on
+    2026-09-03 audit, of which 1892 were `@test.local`; ~200/day bleed). This
+    detector returns True for any DATABASE_URL whose host is not local,
+    which is the only signal that reliably distinguishes prod from a founder
+    postgres running on their laptop.
+    """
+    import os
+    from urllib.parse import urlparse
+
+    url = os.getenv("DATABASE_URL", "")
+    if not url:
+        return False
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host not in ("", "localhost", "127.0.0.1", "::1", "host.docker.internal")
+
+
 def _upsert_user_row(cursor, user_uuid: str, slug: str) -> None:
-    """Create the bare users row with an explicit UUID, name/email = slug."""
+    """Create the bare users row with an explicit UUID, name/email = slug.
+
+    REFUSES BY DEFAULT WHEN DATABASE_URL POINTS AT A REMOTE HOST (post-launch
+    guard for the `@test.local` bleed described above). Escape hatch:
+    ``EURA_MCP_ALLOW_PROD_WRITES=1`` — set that when you deliberately need to
+    seed against a non-local DB and know what you're doing. The MCP tools
+    that call this are explicitly test-only (`require_test_slug` upstream),
+    so the escape is rarely appropriate; the point of this refusal is that
+    the previous default silently landed test rows in prod on every run.
+    """
+    import os
+
+    if _looks_like_prod_database_url() and os.getenv("EURA_MCP_ALLOW_PROD_WRITES", "").strip() != "1":
+        from urllib.parse import urlparse
+
+        host = urlparse(os.getenv("DATABASE_URL", "") or "").hostname or "?"
+        raise ProfileError(
+            f"Refusing to seed test user {slug!r} into a non-local database "
+            f"(host={host!r}). This MCP tool used to silently write `@test.local` rows into "
+            f"production — see scripts/cleanup_test_users.py. Point DATABASE_URL at a local "
+            f"Postgres, or set EURA_MCP_ALLOW_PROD_WRITES=1 in this MCP server's env if you "
+            f"really mean it."
+        )
+
     cursor.execute(
         """
         INSERT INTO users (user_id, name, email)
