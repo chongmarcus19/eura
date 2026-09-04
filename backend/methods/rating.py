@@ -24,6 +24,8 @@ CONFIDENCE_THRESHOLD = 0.7  # 70% per-field confidence required
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
+from dotenv import load_dotenv
+
 from api.schemas import normalize_outfit_reasoning
 from services.llm import get_openai_client
 
@@ -31,15 +33,30 @@ logger = logging.getLogger(__name__)
 
 
 def _load_env():
-    """Load environment variables from .env file"""
-    env_path = backend_path / ".env"
-    if env_path.exists():
-        with open(env_path) as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, value = line.split("=", 1)
-                    os.environ[key] = value
+    """Load environment variables from .env -- WITHOUT overriding what is already set.
+
+    THIS USED TO BE A HAND-ROLLED PARSER THAT ASSIGNED `os.environ[key] = value`
+    UNCONDITIONALLY, which is `load_dotenv(override=True)` in disguise and made this
+    module the last writer to win for every variable in `.env`. Because it runs at
+    IMPORT, and `controller/__init__` imports it transitively, merely importing the
+    controller silently replaced anything the caller had exported.
+
+    It cost a harness round to find. The state-ledger wave pointed DATABASE_URL at a
+    local Postgres so a run could not seed test users into production; the value
+    survived `load_dotenv`, survived the subprocess boundary, and was then overwritten
+    here on import -- so the seed guard reported the Railway host and refused, and the
+    obvious readings (the subprocess env, dotenv's default) were all innocent.
+
+    Nothing depended on the override. What it risks is worse than what it did: no wave
+    flag is in `.env` today, so no arm was ever contaminated, but the first
+    `EURA_*` flag written there would have silently beaten every arm the probes set,
+    on both sides of every comparison, with nothing raised.
+
+    `load_dotenv` is what every other loader in this repo uses (`utils/config.py`,
+    `eura_mcp/server.py`, `brand_mcp/server.py`, `api/main.py`) and it defaults to
+    `override=False`, which is the correct precedence: the environment beats the file.
+    """
+    load_dotenv(backend_path / ".env")
 
 
 # Load environment on module import
