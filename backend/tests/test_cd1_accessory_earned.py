@@ -43,7 +43,7 @@ BEAT = "ACCESSORY BEAT"
 @pytest.fixture(autouse=True)
 def _flags_off(monkeypatch):
     for f in (CD1, CD4):
-        monkeypatch.delenv(f, raising=False)
+        monkeypatch.setenv(f, "0")
 
 
 # ---------------------------------------------------------------------------------------

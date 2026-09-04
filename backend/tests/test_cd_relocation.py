@@ -46,8 +46,8 @@ CTX = {"camera_active": False}
 @pytest.fixture(autouse=True)
 def _flags_off(monkeypatch):
     """Every test states its own arm. An inherited flag is how a control arm gets treated."""
-    monkeypatch.delenv(CD1, raising=False)
-    monkeypatch.delenv(CD4, raising=False)
+    monkeypatch.setenv(CD1, "0")
+    monkeypatch.setenv(CD4, "0")
 
 
 # ---------------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ def test_flag_is_read_at_call_time_not_import_time(monkeypatch):
     first = build_coaching_prompt(dict(CTX))
     monkeypatch.setenv(CD1, "1")
     second = build_coaching_prompt(dict(CTX))
-    monkeypatch.delenv(CD1)
+    monkeypatch.setenv(CD1, "0")
     third = build_coaching_prompt(dict(CTX))
     assert ACCESSORY_HEAD in first
     assert ACCESSORY_HEAD not in second

@@ -96,7 +96,7 @@ def _intents(result) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _flag_off(monkeypatch):
-    monkeypatch.delenv(CD6, raising=False)
+    monkeypatch.setenv(CD6, "0")
 
 
 @pytest.mark.parametrize("text", ROUTES_ONLY_WITH_CD6)

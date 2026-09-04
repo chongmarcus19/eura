@@ -47,7 +47,7 @@ DENIM_TOPS = [
 
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
-    monkeypatch.delenv(CD9, raising=False)
+    monkeypatch.setenv(CD9, "0")
     monkeypatch.setenv(CD7, "1")  # CD7 already shipped; CD9 is measured on top of it
 
 

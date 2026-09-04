@@ -33,7 +33,7 @@ CLOSING = "HE IS FINISHED. Take him at his word and let him go."
 
 @pytest.fixture(autouse=True)
 def _flag_off(monkeypatch):
-    monkeypatch.delenv(CD8, raising=False)
+    monkeypatch.setenv(CD8, "0")
 
 
 def _build(params: dict, ctx: dict, flag: str | None) -> str:

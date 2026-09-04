@@ -50,7 +50,7 @@ PACK_EURA = [
 @pytest.fixture(autouse=True)
 def _flags_off(monkeypatch):
     for f in (CD4, CD1):
-        monkeypatch.delenv(f, raising=False)
+        monkeypatch.setenv(f, "0")
 
 
 # ---------------------------------------------------------------------------------------

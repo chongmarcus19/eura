@@ -44,7 +44,7 @@ BIRTHDAY = "a friend's birthday thing tonight"
 @pytest.fixture(autouse=True)
 def _flags_off(monkeypatch):
     for f in (CD3, GUARD, J5):
-        monkeypatch.delenv(f, raising=False)
+        monkeypatch.setenv(f, "0")
 
 
 @pytest.fixture

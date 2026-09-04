@@ -14,9 +14,19 @@ once before the reasoner is imported and once after `load_dotenv`. These are rea
 so a probe, a test or the wave can flip an arm without re-importing the controller, and
 `monkeypatch.setenv` works the way a test author expects.
 
-THE OFF STATE IS THE PRODUCTION STATE. Every flag here defaults OFF, so an un-set environment is
-today's behaviour exactly. `cd_wave` names all seven on BOTH arms -- "0" on the control -- so a
-shell export cannot leak into a baseline.
+DEFAULT ON, AS OF 2026-09-04. They shipped default-OFF because that is what board #197 asked for,
+and because it is what made the before/after measurable -- the control arm has to BE production,
+in the same process on the same tree.
+
+That job is done. All nine are measured, the founder-read wave is clean (28 cells, 0 failures,
+159 turns), and a flag that ships off with nobody owning the switch tends to stay off:
+`EURA_J5_CLOSURE_ROTATION` shipped default-OFF in Phase J and appears nowhere in this repo except
+its own reader, still off. Merged-but-inert is not shipped.
+
+AN EXPLICIT "0" STILL WINS, and that is the property worth keeping. `cd_on` returns True when the
+variable is UNSET and False for "0"/"off"/"no"/"false". So the rollback is one env var, the
+harness's off arm still works -- `cd_wave` names every flag on BOTH arms and forces "0" on the
+control -- and every paired measurement in the round stays reproducible.
 """
 
 from __future__ import annotations
@@ -65,13 +75,25 @@ ALL = (
 
 
 def cd_on(flag: str) -> bool:
-    """Is this CD flag armed right now? Never raises -- an unreadable environment is OFF.
+    """Is this CD flag armed? UNSET means ON. Never raises.
 
-    OFF IS THE SAFE ANSWER and that is deliberate: every one of these flags CHANGES what she
-    says, so a flag that fails open would ship an unmeasured behaviour change to a user on the
-    strength of a bug in the flag reader.
+    THREE STATES, and the middle one is the reason this is not just `not off`:
+
+        unset / empty          -> ON    the shipped behaviour
+        "0" / "off" / "no"     -> OFF   the rollback, and the wave's control arm
+        "1" / "true" / "on"    -> ON    explicit, what the probes set
+
+    A VALUE THAT IS NEITHER IS OFF. A typo'd `EURA_CD3_SENDOFF_REGISTER=treu` lands on today's
+    code with the flag down, rather than on an arm nobody chose. That is the safer of the two
+    wrong answers, and it is why this reads as "unset OR truthy" instead of "not falsy".
+
+    An unreadable environment is ON: at that point the process cannot tell you anything, and the
+    shipped default is the honest fallback.
     """
     try:
-        return os.getenv(flag, "").strip().lower() in _TRUE
+        raw = os.getenv(flag)
+        if raw is None or not raw.strip():
+            return True
+        return raw.strip().lower() in _TRUE
     except Exception:  # a flag read must never cost the turn
-        return False
+        return True

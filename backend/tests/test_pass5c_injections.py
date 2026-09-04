@@ -124,10 +124,19 @@ def test_camera_unlocks_once_accessories_addressed():
     assert p.find("CAMERA OFFER") < p.find("User said:")
 
 
-def test_accessory_copy_is_lane_matched():
-    # Pass 11.2: copy now leads with occasion-appropriate non-jewelry and demotes
-    # jewelry to a lane-matched "fall back" clause. Assert the lane-unique fallback
-    # token so this still verifies the right lane string is selected.
+def test_accessory_copy_is_lane_matched(monkeypatch):
+    """Pass 11.2's lane-unique fallback token, asserted with CD1 explicitly OFF.
+
+    CD1 REMOVES THE CLAUSE THIS TEST PINS, and that is the fix, not a regression: "fall back to a
+    watch or minimal jewelry" IS the generic completion move board #197 asked to condition away,
+    and `test_cd1_accessory_earned.py::test_the_fallback_to_a_watch_is_gone` asserts its absence.
+    CD1 went default-ON on 2026-09-04, so this needs the control arm named explicitly.
+
+    What it still guards is Pass 11.2's actual claim -- that the correct LANE string is selected.
+    `test_the_occasion_led_half_survives` guards the same thing on the CD1 arm, where the
+    occasion-led half of every lane is kept verbatim.
+    """
+    monkeypatch.setenv("EURA_CD1_ACCESSORY_EARNED", "0")
     assert "a watch or minimal jewelry" in _prompt(anchor="classic clean")  # classic
     assert "a chain or rings" in _prompt(anchor="streetwear loud graphic")  # streetwear
     assert "a watch or chain for the evening" in _prompt(anchor="")  # no lane → default

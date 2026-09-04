@@ -296,8 +296,23 @@ _SUGGESTION_RE = re.compile(
 _CLOSURE_RE = re.compile(
     r"(?:^|[.!?,]\s*|\b)"
     r"(?:"
-    r"i(?:'?m|\s+am)\s+(?:all\s+)?(?:good|set|done)"
-    r"|we(?:'?re|\s+are)\s+(?:all\s+)?(?:good|set|done)"
+    # TWO FIXES HERE, BOTH FOUND THE DAY THE FLAGS WENT DEFAULT-ON (2026-09-04), and both were
+    # invisible while CD6 was off because nothing ROUTED on this predicate before it.
+    #
+    # 1. ANCHORED TO THE END OF THE UTTERANCE. "I'm good" / "we're good" is a close; "we're good
+    #    at matching colors" is a sentence about colour that happens to start with one. Unanchored,
+    #    the second matched and the turn was routed to a handler whose job is to say goodbye.
+    #    `_STILL_ASKING_RE` cannot catch it -- there is no question in it. The pre-existing
+    #    general_chat pattern anchored this shape with `$` from the start; this one had drifted.
+    #
+    # 2. THE APOSTROPHE IS REQUIRED. `we'?re` also matches the past tense "were", so "were good"
+    #    read as a close. `test_regex_fast_path` has asserted the apostrophe requirement since
+    #    Pass 2.3 -- it was documenting the OTHER pattern, and this one disagreed with it.
+    #
+    # Marking a session closed off either of these was survivable. Routing on them is not.
+    # Under-firing is this module's stated preferred direction.
+    r"i(?:'?m|\s+am)\s+(?:all\s+)?(?:good|set|done)[.!,]?\s*$"
+    r"|we(?:'re|\s+are)\s+(?:all\s+)?(?:good|set|done)[.!,]?\s*$"
     # Subjectless, which is how people actually close out loud: "yep, all set".
     # Anchored on "all" so a bare "good"/"done" mid-sentence cannot trip it.
     r"|all\s+(?:good|set|done)"

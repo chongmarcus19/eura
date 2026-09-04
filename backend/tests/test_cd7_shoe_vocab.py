@@ -33,7 +33,7 @@ REAL_TURNS = [
 
 @pytest.fixture(autouse=True)
 def _flag_off(monkeypatch):
-    monkeypatch.delenv(CD7, raising=False)
+    monkeypatch.setenv(CD7, "0")
 
 
 @pytest.mark.parametrize("said", REAL_TURNS)
@@ -121,13 +121,30 @@ def test_the_same_outfit_written_chelsea_boots_always_fired(monkeypatch, arm):
     assert _MARK in _prompt("Chelsea boots")
 
 
+#: Top and shoe are named; the BOTTOM is "dark indigo denim". Which flag owns which half.
+_DENIM_AND_CHELSEA_BOOTS = "Navy blazer, white tee, dark indigo denim, black Chelsea boots."
+
+
 @pytest.mark.parametrize("arm", ["0", "1"])
-def test_denim_as_a_bottom_is_still_not_seen(monkeypatch, arm):
-    """NOT A CD7 FAILURE — a THIRD gap, reported to CD at board #203 and deliberately not fixed
-    here. `_BOTTOM_RE` has no "denim", so "dark indigo denim" is not a bottom. It is not folded
-    into CD7 because it is genuinely ambiguous: across 3,814 Eura turns "denim" is a bottom 114
-    times and the head of a TOP ("denim jacket/shirt/overshirt/trucker/chore") 134 times, so a
-    bare `denim` in `_BOTTOM_RE` would misread more tops than it fixes bottoms. Pinned so nobody
-    reads this row as CD7 not working."""
+def test_cd7_alone_does_not_see_denim_as_a_bottom(monkeypatch, arm):
+    """THE DIVISION OF LABOUR, and the history is worth keeping.
+
+    When CD7 shipped, this was a THIRD gap reported to CD at board #203 and deliberately NOT
+    folded in: `_BOTTOM_RE` has no "denim", and across 3,814 Eura turns "denim" is a bottom 114
+    times and the head of a TOP 134 times, so a bare `denim` would misread more tops than it
+    fixed. Board #204 ruled it in once the distribution was measured properly — the 134 are
+    almost all the single phrase "denim jacket", which a lookahead separates cleanly.
+
+    CD9 owns that half now. This asserts CD7 alone still does not, so the two stay separable and
+    nobody reads a denim failure as CD7 not working.
+    """
     monkeypatch.setenv(CD7, arm)
-    assert has_full_outfit("Navy blazer, white tee, dark indigo denim, black Chelsea boots.") is False
+    monkeypatch.setenv("EURA_CD9_DENIM_BOTTOM", "0")
+    assert has_full_outfit(_DENIM_AND_CHELSEA_BOOTS) is False
+
+
+def test_cd7_and_cd9_together_see_the_whole_outfit(monkeypatch):
+    """Both halves armed — the shipped default since 2026-09-04."""
+    monkeypatch.setenv(CD7, "1")
+    monkeypatch.setenv("EURA_CD9_DENIM_BOTTOM", "1")
+    assert has_full_outfit(_DENIM_AND_CHELSEA_BOOTS) is True

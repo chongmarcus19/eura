@@ -124,8 +124,11 @@ NOT_PROBEABLE = frozenset({"EURA_CD5_OCCASION_SCOPED_STATE", "EURA_CD8_CLOSED_TU
 
 @pytest.fixture(autouse=True)
 def _all_flags_off(monkeypatch):
+    """EXPLICITLY "0", not un-set. Since 2026-09-04 an un-set flag is ON, so a fixture that
+    deleted the variable would silently test the ARMED arm and every "this is production"
+    assertion below would be asserting the opposite of its own name."""
     for name in CD_FLAG_NAMES:
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "0")
 
 
 def test_every_flag_is_accounted_for():
@@ -136,13 +139,22 @@ def test_every_flag_is_accounted_for():
 
 
 @pytest.mark.parametrize("name", sorted(CD_FLAG_NAMES))
-def test_every_flag_defaults_off(name):
+def test_every_flag_defaults_on(name, monkeypatch):
+    """THE SHIPPED STATE. Un-set means ON — these are live, not merged-and-inert."""
+    monkeypatch.delenv(name, raising=False)
+    assert cd_on(name) is True
+
+
+@pytest.mark.parametrize("name", sorted(CD_FLAG_NAMES))
+def test_an_explicit_zero_still_turns_it_off(name, monkeypatch):
+    """THE ROLLBACK, and the harness's control arm. One env var, no deploy."""
+    monkeypatch.setenv(name, "0")
     assert cd_on(name) is False
 
 
 @pytest.mark.parametrize("name", sorted(MATRIX))
 def test_all_off_is_production(name):
-    """CLAIM 1. With nothing set, every probe returns what origin/main returns."""
+    """CLAIM 1. With every flag forced to "0", each probe returns what origin/main returns."""
     probe, off_value = MATRIX[name]
     assert probe() == off_value
 
@@ -162,9 +174,30 @@ def test_one_flag_alone_moves_only_its_own_surface(monkeypatch, armed):
             assert actual == off_value, f"{armed} armed and it moved {name}'s surface: {actual!r}"
 
 
-@pytest.mark.parametrize("spelling", ["0", "", "off", "no", "false", "  "])
-def test_a_falsy_spelling_is_production(monkeypatch, spelling):
-    """A flag set to something false-ish must be OFF, not merely 'not the literal 1'."""
+@pytest.mark.parametrize("spelling", ["0", "off", "no", "false", "FALSE", "Off"])
+def test_a_falsy_spelling_turns_it_off(monkeypatch, spelling):
+    """Every spelling a person might reach for when rolling back at 2am."""
+    for name in MATRIX:
+        monkeypatch.setenv(name, spelling)
+    for _name, (probe, off_value) in MATRIX.items():
+        assert probe() == off_value
+
+
+@pytest.mark.parametrize("spelling", ["", "   "])
+def test_an_empty_value_is_unset_and_therefore_on(monkeypatch, spelling):
+    """`EURA_CD3=` in a shell or a Railway field is a variable nobody set a VALUE for, not a
+    deliberate rollback. It reads as un-set, which is ON."""
+    for name in MATRIX:
+        monkeypatch.setenv(name, spelling)
+    for _name, (probe, off_value) in MATRIX.items():
+        assert probe() != off_value
+
+
+@pytest.mark.parametrize("spelling", ["treu", "yeah", "maybe", "ON!"])
+def test_an_unrecognised_value_fails_toward_off(monkeypatch, spelling):
+    """A typo lands on today's code with the flag down, not on an arm nobody chose. That is the
+    safer of the two wrong answers, and it is why `cd_on` reads as "unset OR truthy" rather than
+    "not falsy"."""
     for name in MATRIX:
         monkeypatch.setenv(name, spelling)
     for _name, (probe, off_value) in MATRIX.items():

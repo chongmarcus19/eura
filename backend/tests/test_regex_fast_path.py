@@ -177,13 +177,31 @@ class TestRegexFastPathNegatives:
             "something more casual",  # refine_outfit (flow_aware, but needs active flow)
             "do my blazer and sneakers go together",  # check_compatibility
             "I'm excited for tonight",  # small_talk
-            "thanks",  # handled by classify_chat_type, not regex
+            # "thanks" moved out at CD6 (2026-09-04) — see test_thanks_is_intercepted_earlier.
         ],
     )
     def test_no_match(self, text):
         """These inputs should NOT match any regex pattern when flow is idle/None."""
         result = _try_regex_fast_path(text)
         assert result is None
+
+    def test_thanks_is_intercepted_earlier_than_this_function(self):
+        """ "thanks" DOES match CD6's closure branch, and never reaches it in production.
+
+        `classify_intents` runs `classify_chat_type` (intent_classifier.py:737) BEFORE
+        `_try_regex_fast_path` (:744), and "thanks" classifies as `thanks` there — so the pipeline
+        short-circuits above CD6. This test calls the fast path directly, which the real path
+        never does with this input.
+
+        Kept as an explicit assertion rather than deleted: the ORDERING is the thing that makes
+        it true, and if someone reorders those two calls this fails and says why.
+        """
+        from controller.intent_classifier import classify_chat_type
+
+        assert classify_chat_type("thanks") != "unknown"
+        result = _try_regex_fast_path("thanks")
+        assert result is not None
+        assert result[0]["params"].get("closure_signal") is True
 
     @pytest.mark.skip(reason="Phase 0 — reject_item and wardrobe_analytics routing severed")
     @pytest.mark.parametrize(
