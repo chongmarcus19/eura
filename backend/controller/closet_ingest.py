@@ -43,7 +43,24 @@ def _ingest_enabled() -> bool:
 
 # Strong refs to in-flight ingest tasks so the GC can't cancel a bare create_task() result
 # (mirrors hume.py's _session_end_tasks pattern).
-_ingest_tasks: set = set()
+_ingest_tasks: set[asyncio.Task] = set()
+
+
+async def drain_ingest_tasks() -> None:
+    """Cancel and await all in-flight ingest tasks.
+
+    Called from _finalize_session_end so lingering CV work does not survive
+    disconnect and bill us for frames nobody will see the result of.
+    """
+    if not _ingest_tasks:
+        return
+    pending = list(_ingest_tasks)
+    for t in pending:
+        t.cancel()
+    results = await asyncio.gather(*pending, return_exceptions=True)
+    cancelled = sum(1 for r in results if isinstance(r, asyncio.CancelledError))
+    logger.info("drain_ingest_tasks: %d tasks drained (%d cancelled)", len(pending), cancelled)
+
 
 # Process-cached heavy handles (built once on the first frame, reused after).
 _segmenter = None

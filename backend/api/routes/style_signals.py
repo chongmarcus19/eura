@@ -16,7 +16,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
-from api.auth import get_current_user
+from api.auth import get_current_user, rate_limiter
 from api.models import SIGNAL_CAP_PER_USER, StyleSignalModel
 from services.pinterest.profile_computer import compute_taste_profile
 from services.pinterest.signal_extractor import (
@@ -83,6 +83,12 @@ async def upload_signal(
     """
     user_id = current_user["user_id"]
 
+    if rate_limiter.is_rate_limited(f"signal_upload:{user_id}", 10, 60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many uploads — please wait a moment.",
+        )
+
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()
@@ -96,12 +102,19 @@ async def upload_signal(
             detail=f"You've hit your {SIGNAL_CAP_PER_USER}-signal limit. Remove some to add new ones.",
         )
 
-    # Read image data
+    # Read image data — cap at 10 MB to prevent oversized uploads from
+    # reaching GPT-4V (which bills per image token).
+    _MAX_SIGNAL_IMAGE_BYTES = 10 * 1024 * 1024
     image_data = await file.read()
     if not image_data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Empty file uploaded.",
+        )
+    if len(image_data) > _MAX_SIGNAL_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image too large (max 10 MB).",
         )
 
     # Validate file type

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
 
-from api.auth import get_current_user
+from api.auth import get_current_user, rate_limiter
 
 # Bound as a MODULE (not `from … import build_mart_for_user`) so the name resolves at call
 # time — keeps the factory patchable in tests and avoids a stale binding.
@@ -252,6 +252,16 @@ async def get_feed(
         # whole build again. An explicit UI retry clears the latch and permits exactly one new
         # attempt; the in-flight guard below still deduplicates concurrent taps.
         if retry:
+            if rate_limiter.is_rate_limited(f"mart_retry:{user_id}", 3, 60):
+                return {
+                    "success": True,
+                    "data": build_app_feed_response(
+                        None,
+                        closet_size=closet_size,
+                        build_failed=True,
+                        message="Too many retries — please wait a moment.",
+                    ),
+                }
             _BUILD_FAILURES.discard(user_id)
         elif user_id in _BUILD_FAILURES:
             logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, build_failed=True")

@@ -274,6 +274,29 @@ BINARY_CAMERA_FRAME = 0x01
 BINARY_ADD_TO_CLOSET = 0x02
 BINARY_ADD_TO_CONTEXT = 0x03
 
+# ---------------------------------------------------------------------------
+# Frame bounds — cost/abuse surface audit finding #1 (board #219).
+#
+# handle_binary had NO limiter: a connected client could flood frames as fast
+# as the socket allowed, each one spawning fire-and-forget CV + reasoner work
+# that survives disconnect. These env-var ceilings cap the damage.
+# ---------------------------------------------------------------------------
+
+# Reject any binary message above this size before decoding. A 1080p JPEG is
+# ~300–500 KB; 5 MB is generous for any legitimate camera frame.
+_MAX_FRAME_BYTES = int(os.getenv("EURA_MAX_FRAME_BYTES", str(5 * 1024 * 1024)))
+
+# Per-session frame budget: after this many frames in one sidecar connection,
+# further frames are dropped. The capture window is 2–3 s per invocation;
+# 30 frames per session is well beyond any real usage pattern.
+_SESSION_FRAME_BUDGET = int(os.getenv("EURA_SESSION_FRAME_BUDGET", "30"))
+
+# Per-user in-flight semaphore: only 1 frame may be processing at a time per
+# user. A frame that arrives while one is already running is stale (the user
+# moved, the camera closed) — dropping it is correct behaviour, not degradation.
+_user_frame_locks: dict[str, asyncio.Semaphore] = {}
+_session_frame_counts: dict[str, int] = {}
+
 
 # ---------------------------------------------------------------------------
 # Inbound message handlers (frontend → backend)
@@ -327,13 +350,54 @@ async def handle_binary(session: Session, data: bytes) -> None:
     if len(data) < 2:
         return
 
+    # --- Frame size cap: reject before any decode ---
+    if len(data) > _MAX_FRAME_BYTES:
+        logger.warning(
+            f"[{session.session_id}] Binary frame rejected: {len(data)} bytes exceeds {_MAX_FRAME_BYTES} byte ceiling"
+        )
+        return
+
     msg_type = data[0]
     payload = data[1:]
 
+    if msg_type not in (BINARY_CAMERA_FRAME, BINARY_ADD_TO_CLOSET, BINARY_ADD_TO_CONTEXT):
+        logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
+        return
+
+    # --- Per-session frame budget ---
+    sid = session.session_id
+    count = _session_frame_counts.get(sid, 0) + 1
+    if count > _SESSION_FRAME_BUDGET:
+        logger.warning(f"[{sid}] Frame dropped: session budget exhausted ({_SESSION_FRAME_BUDGET} frames)")
+        return
+    _session_frame_counts[sid] = count
+
+    # --- Per-user in-flight semaphore (capacity 1, drop on contention) ---
+    user_id = session.user_id
+    if user_id:
+        sem = _user_frame_locks.get(user_id)
+        if sem is None:
+            sem = asyncio.Semaphore(1)
+            _user_frame_locks[user_id] = sem
+        if sem.locked():
+            logger.info(f"[{sid}] Frame dropped: another frame in flight for user {user_id}")
+            return
+    else:
+        sem = None
+
+    if sem:
+        await sem.acquire()
+    try:
+        await _process_binary_frame(session, msg_type, payload)
+    finally:
+        if sem:
+            sem.release()
+
+
+async def _process_binary_frame(session: Session, msg_type: int, payload: bytes) -> None:
+    """Inner handler — called under the per-user semaphore."""
     if msg_type == BINARY_CAMERA_FRAME:
         logger.info(f"[{session.session_id}] Camera frame: {len(payload)} bytes")
-        # Fire-and-forget seen-item ingest — no-op unless CLOSET_INGEST_ENABLED (ship-safe).
-        # Lazy import matches the MiraController pattern above (keep hume's import chain light).
         from controller.closet_ingest import spawn_closet_ingest
 
         spawn_closet_ingest(session, payload)
@@ -343,20 +407,11 @@ async def handle_binary(session: Session, data: bytes) -> None:
 
         spawn_closet_ingest(session, payload)
     elif msg_type == BINARY_ADD_TO_CONTEXT:
-        # Explicit-invocation frame ("rate me" / "look at this"): fan the one frame out — set it on
-        # the controller so the rate-me scorer has a photo, and run the CV read to populate
-        # cv_context for the next coaching turn (+ ingest). No-op on the CV half unless
-        # CLOSET_INGEST_ENABLED. See controller/closet_ingest.spawn_invocation_frame.
         logger.info(f"[{session.session_id}] Invocation frame (add to context): {len(payload)} bytes")
         from controller.closet_ingest import spawn_invocation_frame
 
-        # get-or-CREATE: the user may show Eura a photo before they've said a word, and the
-        # controller is otherwise only born on a spoken turn. A plain .get() returns None there and
-        # the frame is dropped on the floor — she'd then answer about a photo she never got.
         controller = (await _acquire_live_controller(session.user_id))[0] if session.user_id else None
         spawn_invocation_frame(session, controller, payload)
-    else:
-        logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +851,13 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
     if any(s.is_connected and s.user_id == user_id for s in sessions._sessions.values()):
         logger.info(f"[PIPELINE] stage=session_end | user={user_id} | skipped=another_live_session")
         return
+
+    # Drain fire-and-forget ingest tasks so lingering CV work does not survive
+    # disconnect and bill us for frames nobody will see the result of.
+    from controller.closet_ingest import drain_ingest_tasks
+
+    await drain_ingest_tasks()
+    _user_frame_locks.pop(user_id, None)
 
     controller = _controllers.get(user_id)
     if controller is None:
@@ -1995,6 +2057,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         end_user_id = session.user_id
         session.websocket = None
         sessions.remove(session_id)
+        _session_frame_counts.pop(session_id, None)
         if end_user_id:
             _task = asyncio.create_task(_finalize_session_end(end_user_id, session_id))
             _session_end_tasks.add(_task)

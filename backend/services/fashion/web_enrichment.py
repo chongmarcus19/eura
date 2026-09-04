@@ -1180,7 +1180,11 @@ async def await_web_enrichment(
     deadline: float = ENRICHMENT_DEADLINE_SEC,
 ) -> SourcedContext | None:
     """Await the enrichment task with the remaining budget. Returns None on
-    timeout/error and cancels the task so it never leaks. Never raises.
+    timeout/error. Never raises.
+
+    NOTE: task.cancel() stops the *await* but NOT the underlying work — the
+    Tavily HTTP call runs via asyncio.to_thread and completes (and bills)
+    regardless. The timeout is a voice-latency bound, not a cost bound.
     """
     if task is None:
         return None
