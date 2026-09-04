@@ -7,7 +7,6 @@ import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
-import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
 import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
 
@@ -66,16 +65,6 @@ export function ProfileScreen() {
     toggleTheme();
   };
 
-  // Get user initials for avatar
-  const getInitials = () => {
-    if (!user?.name) return "U";
-    const parts = user.name.split(" ");
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return parts[0][0].toUpperCase();
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <SafeAreaView edges={["top", "left", "right"]} className="flex-1">
@@ -109,39 +98,19 @@ export function ProfileScreen() {
             />
           }
         >
-          {/* Profile Header */}
-          <View className="relative">
-            <View
-              style={{ backgroundColor: colors.primary, position: "relative", overflow: "hidden" }}
-              className="h-32"
-            >
-              <ConstellationBackdrop variant="profileHero" onSolid />
-            </View>
-            <View className="absolute -bottom-12 left-0 right-0 items-center">
-              <View
-                style={{
-                  backgroundColor: colors.primary,
-                  borderColor: colors.background,
-                }}
-                className="w-24 h-24 rounded-full border-4 items-center justify-center"
-              >
-                <Text
-                  style={{ color: colors.primaryForeground }}
-                  className="text-2xl font-semibold"
-                >
-                  {getInitials()}
+          <View className="px-6 pt-6">
+            {/* Account identity stays compact: it confirms which private account
+                is active without implying a public/social profile. */}
+            <View className="mb-8">
+              <Text style={{ color: colors.foreground }} className="text-xl font-semibold">
+                {user?.name || "Guest User"}
+              </Text>
+              {user?.email ? (
+                <Text style={{ color: colors.mutedForeground }} className="mt-1 text-sm">
+                  {user.email}
                 </Text>
-              </View>
+              ) : null}
             </View>
-          </View>
-
-          <View className="mt-16 px-6">
-            <Text
-              style={{ color: colors.foreground }}
-              className="text-center text-xl font-semibold mb-6"
-            >
-              {user?.name || "Guest User"}
-            </Text>
 
             {/* App Settings */}
             <View className="mb-6">
