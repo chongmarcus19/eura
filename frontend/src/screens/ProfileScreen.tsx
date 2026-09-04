@@ -7,7 +7,6 @@ import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
-import { FeatureFlags } from "../config/featureFlags";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
 import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
@@ -16,7 +15,6 @@ export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
   const { setActiveScreen } = useSidebar();
   const { user, logout, deleteAccount, refreshUser } = useAuth();
-  const [notifications, setNotifications] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
@@ -162,26 +160,6 @@ export function ProfileScreen() {
                   </Text>
                   <Switch value={darkMode} onValueChange={handleDarkModeToggle} />
                 </View>
-                {FeatureFlags.ENABLE_NOTIFICATIONS && (
-                  <View
-                    style={{ backgroundColor: colors.secondary }}
-                    className="flex-row items-center justify-between p-4 rounded-xl"
-                  >
-                    <Text style={{ color: colors.foreground }} className="font-medium">
-                      Notifications
-                    </Text>
-                    <Switch value={notifications} onValueChange={setNotifications} />
-                  </View>
-                )}
-              </View>
-            </View>
-
-            {/* Privacy */}
-            <View className="mb-6">
-              <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
-                Privacy
-              </Text>
-              <View className="gap-2">
                 <TouchableOpacity
                   onPress={handleDeleteAccount}
                   disabled={isDeletingAccount}
