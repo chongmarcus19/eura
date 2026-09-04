@@ -9,6 +9,7 @@ import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
 import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
 import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
+import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -98,7 +99,14 @@ export function ProfileScreen() {
             />
           }
         >
-          <View className="px-6 pt-6">
+          <View
+            style={{ backgroundColor: colors.primary, position: "relative", overflow: "hidden" }}
+            className="h-24"
+          >
+            <ConstellationBackdrop variant="profileHero" onSolid />
+          </View>
+
+          <View className="px-6 pt-5">
             {/* Account identity stays compact: it confirms which private account
                 is active without implying a public/social profile. */}
             <View className="mb-8">
