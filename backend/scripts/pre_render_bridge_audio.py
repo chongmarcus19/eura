@@ -47,6 +47,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(_backend_root / ".env")
 
+from scripts.voice_loudness import normalize_in_place  # noqa: E402
 from services.hume.octave import synthesize_speech  # noqa: E402
 
 logging.basicConfig(
@@ -225,7 +226,14 @@ async def render_one(
         audio = await synthesize_speech(text, description=direction)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(audio)
-    logger.info(f"  WROTE {out_path.relative_to(_project_root)} ({len(audio):,} bytes, {len(text)} chars)")
+    # Level before anyone auditions the take. Octave's output level varies take to
+    # take, so without this the choice between two takes is partly a choice
+    # between two volumes. See scripts/voice_loudness.py.
+    gain = normalize_in_place(out_path)
+    logger.info(
+        f"  WROTE {out_path.relative_to(_project_root)} "
+        f"({out_path.stat().st_size:,} bytes, {len(text)} chars, {gain:+.2f} dB)"
+    )
     return True
 
 
