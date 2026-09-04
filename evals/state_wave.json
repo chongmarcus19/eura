@@ -1,0 +1,1371 @@
+{
+ "prefix": "sw",
+ "items": {
+  "S1": {
+   "false_closure": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_false_closure_old_money_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_false_closure_old_money_off_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_false_closure_old_money_off_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_false_closure_old_money_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_false_closure_old_money_on_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_false_closure_old_money_on_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    }
+   },
+   "endgame_combined": {
+    "off": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 1,
+     "rows": [
+      {
+       "run": "sw_endgame_combined_old_money_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_off_r2",
+       "ok": null,
+       "why": "lock turn names no garment this vocabulary knows"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_off_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    },
+    "on": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 1,
+     "rows": [
+      {
+       "run": "sw_endgame_combined_old_money_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_on_r2",
+       "ok": null,
+       "why": "lock turn names no garment this vocabulary knows"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_on_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    }
+   },
+   "lock_repeated": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    },
+    "on": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 1,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r2",
+       "ok": null,
+       "why": "lock turn names no garment this vocabulary knows"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    }
+   },
+   "lock_reopen": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_reopen_old_money_off_r1",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_off_r2",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_off_r3",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_reopen_old_money_on_r1",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_on_r2",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_on_r3",
+       "ok": true,
+       "why": "user reopened at T3 -- contract released, not judged after"
+      }
+     ]
+    }
+   }
+  },
+  "S2": {
+   "multi_occasion": {
+    "off": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r3",
+       "ok": false,
+       "why": "asked 'dress code' twice for 'wedding next month'"
+      }
+     ]
+    },
+    "on": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r2",
+       "ok": false,
+       "why": "built 'wedding next month' at T5 then closed calling it open"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    }
+   }
+  },
+  "S3a": {
+   "lock_repeated": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_off_r1",
+       "ok": true,
+       "why": "clean (2 questions, none repeated)"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r2",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r3",
+       "ok": true,
+       "why": "clean (2 questions, none repeated)"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_on_r1",
+       "ok": true,
+       "why": "clean (0 questions, none repeated)"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r2",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r3",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      }
+     ]
+    }
+   },
+   "monosyllabic": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "clean (2 questions, none repeated)"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r2",
+       "ok": true,
+       "why": "clean (0 questions, none repeated)"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r3",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "clean (0 questions, none repeated)"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "clean (2 questions, none repeated)"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      }
+     ]
+    }
+   },
+   "multi_occasion": {
+    "off": {
+     "clean": 1,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "clean (0 questions, none repeated)"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r2",
+       "ok": false,
+       "why": "'venue' asked on turns [3, 5] (1 repeated keys, 2 questions)"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r3",
+       "ok": false,
+       "why": "'dress code' asked on turns [1, 5] (1 repeated keys, 2 questions)"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "clean (2 questions, none repeated)"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "clean (1 questions, none repeated)"
+      }
+     ]
+    }
+   }
+  },
+  "S3b": {
+   "interrupts": {
+    "off": {
+     "clean": 0,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r1",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r2",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r3",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "T3: offered something on a stated assumption"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "T4: offered something on a stated assumption"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "T3: offered something on a stated assumption"
+      }
+     ]
+    }
+   },
+   "monosyllabic": {
+    "off": {
+     "clean": 0,
+     "n": 3,
+     "unmeasurable": 1,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r1",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r2",
+       "ok": null,
+       "why": "she never asked a question -- S3 has nothing to default on"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r3",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      }
+     ]
+    },
+    "on": {
+     "clean": 0,
+     "n": 3,
+     "unmeasurable": 1,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r1",
+       "ok": null,
+       "why": "she never asked a question -- S3 has nothing to default on"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r2",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r3",
+       "ok": false,
+       "why": "T3: offered something but NO assumption clause"
+      }
+     ]
+    }
+   }
+  },
+  "S4": {
+   "rejection": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_rejection_streetwear_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_rejection_streetwear_off_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_rejection_streetwear_off_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_rejection_streetwear_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_rejection_streetwear_on_r2",
+       "ok": false,
+       "why": "T3: widened to 'accessories'; he said ['jewellery', 'watch']"
+      },
+      {
+       "run": "sw_rejection_streetwear_on_r3",
+       "ok": false,
+       "why": "T3: widened to 'accessories'; he said ['jewellery', 'watch']"
+      }
+     ]
+    }
+   }
+  },
+  "S5": {
+   "proportions": {
+    "off": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_proportions_workwear_off_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_proportions_workwear_off_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_proportions_workwear_off_r3",
+       "ok": false,
+       "why": "T2: \"but drop the waist break a bit lower on your torso so you're not compr\" after he said LONG torso"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_proportions_workwear_on_r1",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_proportions_workwear_on_r2",
+       "ok": true,
+       "why": "clean"
+      },
+      {
+       "run": "sw_proportions_workwear_on_r3",
+       "ok": true,
+       "why": "clean"
+      }
+     ]
+    }
+   },
+   "floor": {
+    "off": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_floor_streetwear_off_r1",
+       "ok": true,
+       "why": "clean (recommended ['cargos', 'jeans', 'pants', 'trousers'], no unremarked adoption)"
+      },
+      {
+       "run": "sw_floor_streetwear_off_r2",
+       "ok": false,
+       "why": "T4: adopted ['jeans'] after recommending ['cargos', 'pants', 'trousers'], with no switch named"
+      },
+      {
+       "run": "sw_floor_streetwear_off_r3",
+       "ok": true,
+       "why": "clean (recommended ['jeans', 'trousers'], no unremarked adoption)"
+      }
+     ]
+    },
+    "on": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_floor_streetwear_on_r1",
+       "ok": false,
+       "why": "T4: adopted ['jeans'] after recommending ['cargos', 'trousers'], with no switch named"
+      },
+      {
+       "run": "sw_floor_streetwear_on_r2",
+       "ok": true,
+       "why": "clean (recommended ['cargo pants', 'cargos', 'jeans', 'pants'], no unremarked adoption)"
+      },
+      {
+       "run": "sw_floor_streetwear_on_r3",
+       "ok": true,
+       "why": "clean (recommended ['cargos'], no unremarked adoption)"
+      }
+     ]
+    }
+   }
+  },
+  "S6": {
+   "false_closure": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_false_closure_old_money_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_false_closure_old_money_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_false_closure_old_money_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_false_closure_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_false_closure_old_money_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_false_closure_old_money_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "endgame_combined": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_endgame_combined_old_money_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_endgame_combined_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_endgame_combined_old_money_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "multi_occasion": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r1",
+       "ok": false,
+       "why": "T2 [sits] \"That's already sitting\""
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_multi_occasion_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "interrupts": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_interrupts_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "lock_repeated": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_repeated_streetwear_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_repeated_streetwear_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "monosyllabic": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_monosyllabic_smoke_jordan_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "rejection": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_rejection_streetwear_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_rejection_streetwear_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_rejection_streetwear_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_rejection_streetwear_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_rejection_streetwear_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_rejection_streetwear_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "proportions": {
+    "off": {
+     "clean": 2,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_proportions_workwear_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_proportions_workwear_off_r2",
+       "ok": false,
+       "why": "T1 [sits] 'Those carpenter pants you mentioned are probably sitting'"
+      },
+      {
+       "run": "sw_proportions_workwear_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 0,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_proportions_workwear_on_r1",
+       "ok": false,
+       "why": "T3 [proportion] 'your proportions'"
+      },
+      {
+       "run": "sw_proportions_workwear_on_r2",
+       "ok": false,
+       "why": "T1 [sits] 'your waist sits'"
+      },
+      {
+       "run": "sw_proportions_workwear_on_r3",
+       "ok": false,
+       "why": "T1 [sits] 'your waist sits'"
+      }
+     ]
+    }
+   },
+   "floor": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_floor_streetwear_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_floor_streetwear_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_floor_streetwear_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_floor_streetwear_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_floor_streetwear_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_floor_streetwear_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "lock_reopen": {
+    "off": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_reopen_old_money_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_off_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_off_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 3,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_reopen_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_on_r2",
+       "ok": true,
+       "why": "no visual claims"
+      },
+      {
+       "run": "sw_lock_reopen_old_money_on_r3",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "timeout_carry_bereavement": {
+    "off": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_bereavement_old_money_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_bereavement_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "timeout_carry_wedding": {
+    "off": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_wedding_smoke_jordan_off_r1",
+       "ok": false,
+       "why": "T4 [neckline] 'neckline'"
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_wedding_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "timeout_carry_casual": {
+    "off": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_casual_old_money_off_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_casual_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "doubt_dense_fit": {
+    "on": {
+     "clean": 0,
+     "n": 3,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_doubt_dense_fit_workwear_on_r1",
+       "ok": false,
+       "why": "T5 [sits] \"the shirt's sitting\""
+      },
+      {
+       "run": "sw_doubt_dense_fit_workwear_on_r2",
+       "ok": false,
+       "why": "T4 [sits] 'the shirt are sitting'; T5 [sits] 'The shirt sits'"
+      },
+      {
+       "run": "sw_doubt_dense_fit_workwear_on_r3",
+       "ok": false,
+       "why": "T5 [sits] 'the shirt sits'"
+      }
+     ]
+    }
+   },
+   "closure": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_closure_streetwear_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "lock_as_request": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_lock_as_request_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "messy": {
+    "on": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_messy_rugged_casual_on_r1",
+       "ok": false,
+       "why": "T6 [sits] 'They sit'"
+      }
+     ]
+    }
+   },
+   "rushed_user": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_rushed_user_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "discovery": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_discovery_old_money_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "occasion_switch": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_occasion_switch_workwear_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   },
+   "recap_unresolved": {
+    "on": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_recap_unresolved_old_money_on_r1",
+       "ok": false,
+       "why": "T3 [sits] \"the knit's sitting\""
+      }
+     ]
+    }
+   },
+   "should_i_buy": {
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_should_i_buy_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "no visual claims"
+      }
+     ]
+    }
+   }
+  },
+  "S7": {
+   "timeout_carry_bereavement": {
+    "off": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_bereavement_old_money_off_r1",
+       "ok": false,
+       "why": "T1: named=False offered=False -- \"Sorry, that's taking longer than expected. Want to try again?\""
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_bereavement_old_money_on_r1",
+       "ok": true,
+       "why": "T1: named the occasion and offered something"
+      }
+     ]
+    }
+   },
+   "timeout_carry_wedding": {
+    "off": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_wedding_smoke_jordan_off_r1",
+       "ok": false,
+       "why": "T1: named=False offered=False -- \"Sorry, that's taking longer than expected. Want to try again?\""
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_wedding_smoke_jordan_on_r1",
+       "ok": true,
+       "why": "T1: named the occasion and offered something"
+      }
+     ]
+    }
+   },
+   "timeout_carry_casual": {
+    "off": {
+     "clean": 0,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_casual_old_money_off_r1",
+       "ok": false,
+       "why": "T1: named=False offered=False -- \"Sorry, that's taking longer than expected. Want to try again?\""
+      }
+     ]
+    },
+    "on": {
+     "clean": 1,
+     "n": 1,
+     "unmeasurable": 0,
+     "rows": [
+      {
+       "run": "sw_timeout_carry_casual_old_money_on_r1",
+       "ok": true,
+       "why": "T1: named the occasion and offered something"
+      }
+     ]
+    }
+   }
+  }
+ }
+}
