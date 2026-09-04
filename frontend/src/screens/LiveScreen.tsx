@@ -75,10 +75,10 @@ import {
 } from "../components/live/sessionArtifacts";
 import { getVoiceStatus } from "../components/live/voiceStatus";
 import { canSpeakBeat, BEAT_DELAY_MS } from "../components/live/spokenBeat";
-import * as Haptics from "expo-haptics";
 import { ACK_KEYS, EURA_AUDIO, ackSubtitleForKey } from "../assets/euraAudio";
 import { ackKeysForIntent, canPlayAck, nextAckKey } from "../components/live/thinkingAck";
 import { MAIN_TAB_BAR_HEIGHT } from "../navigation/layout";
+import { mediumImpactHaptic, selectionHaptic } from "../utils/haptics";
 
 const IDLE_VOICE_PROMPTS = [
   "Tap Eura to talk",
@@ -1000,15 +1000,7 @@ export function LiveScreen() {
     if (connectCuePlayedForChatRef.current === chatId) return;
 
     connectCuePlayedForChatRef.current = chatId;
-    // Wrapped in try/catch, not just .catch(). If the native module is missing from
-    // the running binary, impactAsync throws SYNCHRONOUSLY — there is no promise to
-    // attach a rejection handler to, and the throw would take the rest of this
-    // effect (the chime) down with it.
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
-    } catch {
-      // No haptics engine on this build or device. The chime still carries the signal.
-    }
+    mediumImpactHaptic();
     // Skip the chime during onboarding and the first session so it cannot collide
     // with authored beat audio or Hume's live greeting. The haptic above is silent
     // and still marks that the microphone is ready.
@@ -1123,17 +1115,24 @@ export function LiveScreen() {
 
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {
+    if (interactionMode !== "text") selectionHaptic();
     setInteractionMode("text");
     if (!hasStartedConversation.current) {
       await startNewConversation();
       hasStartedConversation.current = true;
     }
-  }, [startNewConversation]);
+  }, [interactionMode, startNewConversation]);
 
   const switchToVoiceMode = useCallback(async () => {
+    if (interactionMode !== "voice") selectionHaptic();
     setIsChatCameraOpen(false);
     setInteractionMode("voice");
-  }, []);
+  }, [interactionMode]);
+
+  const handleToggleAudio = useCallback(() => {
+    selectionHaptic();
+    toggleAudio();
+  }, [toggleAudio]);
 
   // --- Text mode chat handlers ---
   const handleChatSend = useCallback(async () => {
@@ -1958,7 +1957,7 @@ export function LiveScreen() {
                     <Images color={colors.foreground} size={22} />
                   </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={toggleAudio}
+                    onPress={handleToggleAudio}
                     style={{
                       width: 48,
                       height: 48,
@@ -2083,7 +2082,7 @@ export function LiveScreen() {
             onClose={handleCloseCamera}
             invitedByEura={invitedByEura}
             isAudioEnabled={isAudioEnabled}
-            onToggleAudio={toggleAudio}
+            onToggleAudio={handleToggleAudio}
           />
         )}
         {interactionMode === "text" && isChatCameraOpen && (

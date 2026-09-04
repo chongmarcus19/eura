@@ -45,7 +45,6 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import * as WebBrowser from "expo-web-browser";
-import * as Haptics from "expo-haptics";
 
 import { Dialog } from "../components/ui/Dialog";
 import { HangerLoader } from "../components/ui/HangerLoader";
@@ -64,6 +63,7 @@ import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 import { MartProductCard } from "../components/mart/MartProductCard";
 import { ProductImageCarousel } from "../components/mart/ProductImageCarousel";
 import { EuraOrbMark } from "../components/MiraOrb";
+import { errorHaptic, lightImpactHaptic, selectionHaptic } from "../utils/haptics";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -320,6 +320,8 @@ export function MartScreen() {
     (targetSaved: boolean) => {
       if (targetSaved === showSaved) return;
 
+      selectionHaptic();
+
       // This is normally already in flight from the focus prefetch below. Keep
       // the call here as a deduplicated fallback for an unusually quick tap.
       if (targetSaved) void fetchSavedItems();
@@ -560,6 +562,7 @@ export function MartScreen() {
     if (bookmarkingIdsRef.current.has(id)) return;
 
     const isBookmarked = bookmarkedIdsRef.current.has(id);
+    selectionHaptic();
     trackEvent(
       isBookmarked ? "unlike" : "like",
       id,
@@ -589,6 +592,7 @@ export function MartScreen() {
       if (isBookmarked) await martService.removeBookmark(id);
       else await martService.addBookmark(item, displayedDropIdRef.current);
     } catch {
+      errorHaptic();
       // Revert on failure
       setBookmarkedIds((prev) => {
         const next = new Set(prev);
@@ -655,6 +659,7 @@ export function MartScreen() {
   const availableBrands = [...new Set(items.map((i) => i.brand))].sort();
 
   const toggleFilter = (type: "categories" | "brands", value: string) => {
+    selectionHaptic();
     setFilters((prev) => {
       const current = prev[type];
       const updated = current.includes(value)
@@ -667,11 +672,7 @@ export function MartScreen() {
   const handleItemPress = useCallback((item: MartProduct) => {
     // A light impact makes the card feel physically responsive without competing
     // with the detail-sheet animation. Haptics remain best-effort on unsupported devices.
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)?.catch(() => {});
-    } catch {
-      // Older native builds may not include the module yet; opening must still proceed.
-    }
+    lightImpactHaptic();
     trackEvent(
       "card_click",
       item.product_id,
@@ -720,6 +721,8 @@ export function MartScreen() {
       const isUndo = existing === signal;
       if (existing && !isUndo) return;
 
+      selectionHaptic();
+
       setFeedbackError(null);
       setReactingIds((previous) => new Set(previous).add(item.product_id));
 
@@ -753,6 +756,7 @@ export function MartScreen() {
           ? await martService.undoSignal(item.product_id)
           : await martService.recordSignal(item.product_id, signal);
         if (response.unresolved) {
+          errorHaptic();
           revert();
           setFeedbackError(
             isUndo
@@ -774,6 +778,7 @@ export function MartScreen() {
           );
         }
       } catch {
+        errorHaptic();
         revert();
         setFeedbackError(
           isUndo

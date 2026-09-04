@@ -24,6 +24,7 @@ import { MAIN_TAB_BAR_HEIGHT } from "./layout";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { resolveRootAuthRoute } from "./rootAuthRoute";
 import { HangerLoader } from "../components/ui/HangerLoader";
+import { selectionHaptic } from "../utils/haptics";
 
 // Import screens
 import { LiveScreen, MartScreen, ProfileScreen, OnboardingScreen } from "../screens";
@@ -213,7 +214,10 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
             target: route.key,
             canPreventDefault: true,
           });
-          if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
+          if (!focused && !event.defaultPrevented) {
+            selectionHaptic();
+            navigation.navigate(route.name);
+          }
         };
 
         return (

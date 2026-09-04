@@ -292,6 +292,10 @@ export function OnboardingScreen() {
         iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
       });
       const signInResult = await GoogleSignin.signIn();
+      // Recent versions of the Google SDK resolve a dismissed sign-in sheet as
+      // `{ type: "cancelled" }` instead of rejecting. That is an expected exit
+      // path, not a missing-token failure, so leave the onboarding screen quiet.
+      if (signInResult.type === "cancelled") return;
       const idToken = signInResult.data?.idToken;
       if (!idToken) {
         Alert.alert("Error", "Could not get Google ID token");

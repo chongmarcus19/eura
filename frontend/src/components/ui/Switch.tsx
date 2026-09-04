@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, View, Animated } from "react-native";
 import { cn } from "../../utils/cn";
+import { selectionHaptic } from "../../utils/haptics";
 
 interface SwitchProps {
   value: boolean;
@@ -28,7 +29,11 @@ export function Switch({ value, onValueChange, disabled = false, className }: Sw
 
   return (
     <Pressable
-      onPress={() => !disabled && onValueChange(!value)}
+      onPress={() => {
+        if (disabled) return;
+        selectionHaptic();
+        onValueChange(!value);
+      }}
       disabled={disabled}
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled }}

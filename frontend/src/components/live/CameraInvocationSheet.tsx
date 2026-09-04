@@ -24,6 +24,7 @@ import { PhotoDisclosure } from "./PhotoDisclosure";
 import { prepareInvocationPhoto, type InvocationPhoto } from "./invocationPhoto";
 import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
+import { errorHaptic, mediumImpactHaptic, selectionHaptic } from "../../utils/haptics";
 
 interface CameraInvocationSheetProps {
   /** Accept the captured photo. Voice shows it to Eura; text mode attaches it to the draft. */
@@ -54,16 +55,19 @@ export function CameraInvocationSheet({
 
   const handleShutter = useCallback(async () => {
     if (!cameraRef.current || isCapturing) return;
+    mediumImpactHaptic();
     setIsCapturing(true);
     setError(null);
     try {
       const shot = await cameraRef.current.takePictureAsync({ skipProcessing: true });
       if (!shot?.uri) {
+        errorHaptic();
         setError("That photo didn't come through. Try again.");
         return;
       }
       setPhoto(await prepareInvocationPhoto(shot.uri, "camera"));
     } catch (err) {
+      errorHaptic();
       console.warn("[CameraInvocation] Capture failed:", err);
       setError("That photo didn't come through. Try again.");
     } finally {
@@ -295,7 +299,10 @@ export function CameraInvocationSheet({
               </TouchableOpacity>
               <View style={{ flex: 1, alignItems: "flex-end" }}>
                 <TouchableOpacity
-                  onPress={() => setIsFrontCamera((prev) => !prev)}
+                  onPress={() => {
+                    selectionHaptic();
+                    setIsFrontCamera((prev) => !prev);
+                  }}
                   style={{
                     width: 48,
                     height: 48,
