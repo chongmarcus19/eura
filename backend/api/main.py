@@ -73,11 +73,19 @@ from api.sentry_env import resolve_sentry_environment
 _sentry_dsn = os.getenv("SENTRY_DSN", "")
 _sentry_env = resolve_sentry_environment()
 if _sentry_dsn:
+    from api.log_redaction import before_send as _sentry_before_send
+
     sentry_sdk.init(
         dsn=_sentry_dsn,
         environment=_sentry_env,
         traces_sample_rate=float(os.getenv("SENTRY_TRACES_RATE", "0.2")),
         send_default_pii=False,
+        # audit K3. send_default_pii=False governs what the SDK ATTACHES (headers,
+        # cookies, user ip); it does nothing about a credential sitting inside an
+        # exception's own message. Sentry builds its event from record.exc_info, which
+        # neither the log filter nor the log formatter ever sees, so this is the only
+        # place that covers it. See api/log_redaction.before_send.
+        before_send=_sentry_before_send,
     )
     logger.info("Sentry error monitoring enabled (environment=%s)", _sentry_env)
 

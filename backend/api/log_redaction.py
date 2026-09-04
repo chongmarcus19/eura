@@ -30,6 +30,15 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?i)\b(clm_key=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(api_key=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(access_token=)[^&\s\"'#?]+"), r"\1<redacted>"),
+    # audit K2. The sidecar URL carries BOTH credentials — useEuraSidecar.ts:165-166
+    # pushes voice_ticket first, then token — so every connect logged a line where the
+    # JWT was redacted and the ticket beside it was not. `token=` does not match it:
+    # the substring inside "voice_ticket=" is "ticket=", and the \b boundary does not
+    # help. A voice ticket is a bearer credential, not a hint — resolve_voice_ticket()
+    # is a bare `SELECT user_id WHERE ticket = %s`, it is the PREFERRED identity on
+    # both the sidecar socket and the CLM door, it is reusable until expiry, and there
+    # is no revocation path. Losing one is losing 30 minutes of that user's session.
+    (re.compile(r"(?i)\b(voice_ticket=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)(authorization:\s*bearer\s+)\S+"), r"\1<redacted>"),
 ]
 
@@ -58,6 +67,78 @@ class RedactSecretsFilter(logging.Filter):
         return True
 
 
+class RedactingFormatter(logging.Formatter):
+    """Wrap another formatter and redact its COMPLETE output — audit K3.
+
+    WHY THE FILTER ABOVE IS NOT ENOUGH. `RedactSecretsFilter` rewrites `record.msg`.
+    It never touches `record.exc_info`, and the traceback is rendered later, here, by
+    the formatter — so `logger.error(..., exc_info=True)` wrote a redacted message
+    followed by an unredacted traceback whose last line is the exception's own str().
+    That matters because `requests` puts the full request URL in an HTTPError message,
+    and SERPAPI_KEY is the one credential in this codebase that travels as a query
+    parameter (search_service.py:129/254, reverse_search.py:215/466). Verified: the
+    message redacted, the traceback line under it leaked the key in full.
+
+    Redacting at the formatter covers message and traceback in one place, because by
+    definition everything a handler writes passes through here.
+
+    WRAPS rather than replaces. uvicorn installs its own access formatter, and that
+    line — the one carrying `?token=` and `?voice_ticket=` — is the whole reason this
+    module exists. Replacing it would reformat the access log; wrapping keeps every
+    formatter's output and only rewrites the text.
+    """
+
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def format(self, record: logging.LogRecord) -> str:
+        formatted = self.inner.format(record)
+        try:
+            return redact(formatted)
+        except Exception:  # same contract as the filter: never break logging
+            return formatted
+
+
+def scrub_event(event: "object", _depth: int = 0) -> "object":
+    """Redact every string in a Sentry event payload — audit K3.
+
+    Sentry does not go through a formatter. sentry_sdk 2.64.0 patches
+    `logging.Logger.callHandlers` and builds its event from `record.exc_info` via
+    `event_from_exception`, which serialises the exception's own str() — a value
+    neither the filter nor the formatter above has ever seen. Starlette's
+    ServerErrorMiddleware also re-raises after `@app.exception_handler(Exception)`
+    runs, so an unhandled exception reaches Sentry's ASGI integration with no logging
+    record involved at all.
+
+    A recursive walk rather than a field list on purpose: it covers exception values,
+    logentry messages, breadcrumbs, and `request.url`/`query_string` without needing
+    to know Sentry's event schema or track it across SDK versions.
+
+    Wire it up as `sentry_sdk.init(before_send=...)`. Fails open, like everything here.
+    """
+    if _depth > 12:  # guard against a pathologically nested payload
+        return event
+    if isinstance(event, str):
+        return redact(event)
+    if isinstance(event, list):
+        return [scrub_event(v, _depth + 1) for v in event]
+    if isinstance(event, tuple):
+        return tuple(scrub_event(v, _depth + 1) for v in event)
+    if isinstance(event, dict):
+        return {k: scrub_event(v, _depth + 1) for k, v in event.items()}
+    return event
+
+
+def before_send(event: dict, hint: "object" = None) -> dict:
+    """`sentry_sdk.init(before_send=...)` hook. Never drops an event, only rewrites it."""
+    try:
+        scrubbed = scrub_event(event)
+        return scrubbed if isinstance(scrubbed, dict) else event
+    except Exception:
+        return event
+
+
 # uvicorn installs its own handlers with propagate=False, so a filter on the root logger
 # alone never sees the access line that leaks. Name them explicitly.
 _TARGET_LOGGERS = ("uvicorn.access", "uvicorn.error", "uvicorn", "")
@@ -78,3 +159,12 @@ def install() -> None:
         for handler in logger.handlers:
             if not any(isinstance(f, RedactSecretsFilter) for f in handler.filters):
                 handler.addFilter(RedactSecretsFilter())
+
+            # audit K3: wrap the handler's formatter so the TRACEBACK is covered too,
+            # not just the message the filter rewrote. Idempotent — install() runs
+            # twice, and double-wrapping would redact already-redacted text (harmless
+            # but a sign the guard is missing, so keep the guard).
+            if not isinstance(handler.formatter, RedactingFormatter):
+                # handler.formatter is None for a handler that never had one set;
+                # logging falls back to a bare Formatter() in that case, so mirror it.
+                handler.setFormatter(RedactingFormatter(handler.formatter or logging.Formatter()))

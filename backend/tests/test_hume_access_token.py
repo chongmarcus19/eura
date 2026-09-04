@@ -170,7 +170,18 @@ def test_a_failed_mint_does_not_poison_the_cache(monkeypatch):
 # --- the HTTP surface -------------------------------------------------------
 
 
-def _call_route(monkeypatch, result, force_refresh=False):
+def _reset_rate_limiter():
+    """The limiter is a module-level singleton with in-process state — audit K5.
+
+    Without this, the first test to exhaust a bucket poisons every later one, and the
+    order-dependence would show up as a flake rather than a failure.
+    """
+    from api.auth import rate_limiter
+
+    rate_limiter._mem_requests.clear()
+
+
+def _call_route(monkeypatch, result, force_refresh=False, user_id="u-1"):
     import asyncio
 
     from api.routes import voice as voice_route
@@ -184,14 +195,27 @@ def _call_route(monkeypatch, result, force_refresh=False):
         return result
 
     monkeypatch.setattr(voice_route, "get_access_token", _get)
-    coro = voice_route.hume_token(force_refresh=force_refresh, current_user={"user_id": "u-1"})
+    # mint_voice_ticket writes to the voice_tickets table. Stubbing it keeps this
+    # file's route tests independent of a live Postgres — they were failing on
+    # `connection refused` outside CI, which is why the K5 limit below had no
+    # runnable coverage until this helper stopped reaching for the database.
+    monkeypatch.setattr(voice_route, "mint_voice_ticket", lambda uid: ("ticket-for-" + uid, 1800))
+    coro = voice_route.hume_token(force_refresh=force_refresh, current_user={"user_id": user_id})
     return asyncio.run(coro), seen
 
 
 def test_route_returns_the_standard_envelope(monkeypatch):
     response, _ = _call_route(monkeypatch, ("tok-1", 1800))
 
-    assert response == {"success": True, "data": {"access_token": "tok-1", "expires_in": 1800}, "error": None}
+    # The voice ticket joined this payload when F2's fix landed; the assertion was
+    # still the pre-ticket strict-equality one and had been failing on a live DB
+    # before it ever got to compare. Assert the envelope contract and the token
+    # fields, not the exact key set — a new field here is additive by design.
+    assert response["success"] is True
+    assert response["error"] is None
+    assert response["data"]["access_token"] == "tok-1"
+    assert response["data"]["expires_in"] == 1800
+    assert response["data"]["voice_ticket"] == "ticket-for-u-1"
 
 
 def test_route_passes_force_refresh_through(monkeypatch):
@@ -209,3 +233,61 @@ def test_route_turns_a_mint_failure_into_503_with_an_error_code(monkeypatch):
     assert exc.value.status_code == 503
     assert exc.value.headers["X-Error-Code"] == "HUME_TOKEN_UNAVAILABLE"
     assert "401" not in exc.value.detail, "upstream detail must not leak to the client"
+
+
+# --- audit K5: the rate limit on the token door ----------------------------
+#
+# READ WHAT THIS DOES NOT DO. The token handed out here is ACCOUNT-scoped and the
+# same cached value for every caller, so this limit does NOT stop an authenticated
+# user from obtaining a credential that runs sessions on our Hume account — one call
+# is enough. It caps the two things that are genuinely per-call: force_refresh, which
+# triggers a real OAuth2 mint against Hume, and scripted hammering of the cached path.
+
+
+def test_the_cached_path_is_capped(monkeypatch):
+    _reset_rate_limiter()
+    from fastapi import HTTPException
+
+    for _ in range(20):
+        _call_route(monkeypatch, ("tok", 1800), user_id="u-cap")
+
+    with pytest.raises(HTTPException) as exc:
+        _call_route(monkeypatch, ("tok", 1800), user_id="u-cap")
+
+    assert exc.value.status_code == 429
+    assert exc.value.headers["X-Error-Code"] == "VOICE_TOKEN_RATE_LIMITED"
+
+
+def test_force_refresh_is_capped_tighter_because_it_costs_a_real_mint(monkeypatch):
+    _reset_rate_limiter()
+    from fastapi import HTTPException
+
+    for _ in range(5):
+        _call_route(monkeypatch, ("tok", 1800), force_refresh=True, user_id="u-refresh")
+
+    with pytest.raises(HTTPException) as exc:
+        _call_route(monkeypatch, ("tok", 1800), force_refresh=True, user_id="u-refresh")
+
+    assert exc.value.status_code == 429
+
+
+def test_the_two_buckets_do_not_share_a_budget(monkeypatch):
+    """Exhausting force_refresh must not lock a user out of the cheap cached path."""
+    _reset_rate_limiter()
+
+    for _ in range(5):
+        _call_route(monkeypatch, ("tok", 1800), force_refresh=True, user_id="u-split")
+
+    response, _ = _call_route(monkeypatch, ("tok", 1800), user_id="u-split")
+    assert response["success"] is True
+
+
+def test_one_user_hitting_the_limit_does_not_limit_another(monkeypatch):
+    """The bucket is keyed by user_id — this is the whole point of a per-user limit."""
+    _reset_rate_limiter()
+
+    for _ in range(20):
+        _call_route(monkeypatch, ("tok", 1800), user_id="u-noisy")
+
+    response, _ = _call_route(monkeypatch, ("tok", 1800), user_id="u-quiet")
+    assert response["success"] is True

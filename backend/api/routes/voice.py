@@ -54,7 +54,36 @@ async def hume_token(force_refresh: bool = False, current_user: dict = Depends(g
         force_refresh: ask for a fresh token even if the cached one looks live.
             The client sets this after Hume rejects a socket, which is the only
             case where our cached expiry is provably wrong.
+
+    RATE LIMITING — audit K5, and read what it does NOT do.
+
+    The token handed out here is ACCOUNT-scoped, not user-scoped, and it is the same
+    cached value for every caller. So a limit on this endpoint does not stop an
+    authenticated user from obtaining a credential that runs sessions on our Hume
+    account — ONE call is enough, and registration is open. Anyone who reads this
+    expecting the limit to close that hole will be wrong.
+
+    What it does do is cap the two things that are actually per-call: `force_refresh`
+    triggers a real OAuth2 mint against Hume, so it is bounded tightly; and scripted
+    hammering of the cached path is bounded loosely. The exposure itself cannot be
+    closed here — it needs either a narrower Hume-side scope (open question with the
+    vendor) or terminating the EVI socket server-side, which would put a hop in front
+    of the most latency-sensitive path in the product.
     """
+    from api.auth import rate_limiter  # lazy: api/auth.py is do-not-modify-without-asking
+
+    user_id_for_limit = current_user["user_id"]
+    limit, window = (5, 60) if force_refresh else (20, 60)
+    bucket = "voice_token_refresh" if force_refresh else "voice_token"
+    is_limited, _, _ = rate_limiter._mem_check(f"{bucket}:{user_id_for_limit}", limit=limit, window_seconds=window)
+    if is_limited:
+        logger.warning("[RATE] hume-token limit hit for user=%s force_refresh=%s", user_id_for_limit, force_refresh)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many voice token requests",
+            headers={"X-Error-Code": "VOICE_TOKEN_RATE_LIMITED"},
+        )
+
     try:
         token, expires_in = get_access_token(force_refresh=force_refresh)
     except HumeTokenError as e:

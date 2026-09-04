@@ -59,3 +59,25 @@ evals/
 probes/
 reports/
 build/
+
+# Secrets and VCS metadata — audit K1.
+#
+# THIS is the .dockerignore that governs the production build. The repo-root
+# .dockerignore excludes .env; this one did not, and Railway's root directory is
+# `backend/` (all three railway.*.json here set `dockerfilePath: "Dockerfile"`
+# with no directory prefix, which only resolves from this directory). Docker
+# reads the .dockerignore at the BUILD CONTEXT root, so the root file is never
+# consulted and its .env line was protection that was not in force.
+#
+# A build sourced from GitHub is unaffected — backend/.env is gitignored and
+# untracked, so a checkout has no .env to copy. A build sourced from a laptop is
+# not: `railway up` and `docker build` apply .dockerignore, NOT .gitignore, and
+# `COPY . .` at Dockerfile:29 would bake DATABASE_URL, JWT_SECRET_KEY and every
+# vendor key into an immutable image layer. Deleting the file in a later layer
+# does not remove it from the image.
+.env
+.env.*
+!.env.example
+.git/
+.gitignore
+.DS_Store

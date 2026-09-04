@@ -144,7 +144,9 @@ TOMORROW_IO_API_KEY = os.getenv("TOMORROW_IO_API_KEY", "")
 # =============================================================================
 # Hume Octave TTS Configuration (bridge voice + pre-rendered audio)
 # =============================================================================
-# Same account key as EXPO_PUBLIC_HUME_API_KEY on the frontend (used by EVI
+# Server-side only. This key is NO LONGER shared with the frontend — EXPO_PUBLIC_*
+# values ship inside the bundle, so the phone now gets a short-lived minted token
+# (services/hume/access_token.py) and this stays in Railway. Used by EVI
 # WebSocket). Required for runtime bridge TTS and one-time audio pre-rendering.
 HUME_API_KEY = os.getenv("HUME_API_KEY", "")
 
