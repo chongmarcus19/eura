@@ -84,6 +84,11 @@ APScheduler>=3.10.0
 bcrypt>=4.1.0
 PyJWT[crypto]>=2.8.0
 google-auth>=2.29.0
+# Transitive of google-auth; pinned explicitly to force the 0.6.4 fix for
+# PYSEC-2026-3455/3456/3457 (BER decoder DoS via crafted OIDs). Reachable on
+# /auth/google when an attacker submits a malformed Google id_token — the ID
+# token path runs pyasn1 to parse the JWT signature material.
+pyasn1>=0.6.4
 
 # Visual QA pipeline (api/routes/visual_qa.py): Drive image upload + Sheets review rows.
 # Twilio signature validation is hand-rolled (stdlib hmac) — no twilio SDK needed.
@@ -103,7 +108,10 @@ python-multipart>=0.0.6
 
 # Voice: Hume EVI (CLM endpoint + WebSocket sidecar in hume/ folder)
 # No backend pip deps needed — Hume SDK is iOS-side only
-aiohttp>=3.10.11
+# Floor raised 2026-09-03 from 3.10.11 -> 3.14.3 for PYSEC-2026-3545 (OOB heap
+# read in the C response parser). Two other 3.14.x aiohttp advisories exist but
+# require server-side aiohttp; we use it only as a client (Tavily / OpenAI SDK).
+aiohttp>=3.14.3
 httpx>=0.27.0
 requests>=2.32.0
 
