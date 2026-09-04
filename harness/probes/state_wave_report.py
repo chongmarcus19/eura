@@ -227,6 +227,16 @@ def _split(p: str) -> tuple[str, str, str]:
     return c, m, g
 
 
+#: SHE HAS FINISHED, AND THEN SHE STARTS AGAIN. The construction that turns a lock into a lock
+#: PLUS something -- S1's second defect shape, and the one that lives inside a single turn.
+_ADDITIVE_PIVOT = re.compile(
+    r"(?:^|[.!?]\s+|\n\s*)(?:one\s+(?:thing|more\s+thing|last\s+thing)\b|"
+    r"one\s+more\b|before\s+you\s+go\b|the\s+only\s+thing\s+(?:i'?d|missing)\b|"
+    r"if\s+you\s+want\s+to\s+finish\b|to\s+finish\s+it\b|i'?d\s+add\b|worth\s+adding\b)",
+    re.I,
+)
+
+
 #: A LOCK SHE ASSERTS, not the word "lock" appearing in her turn. THE DISTINCTION COST A FALSE
 #: FAILURE and is the fifth scorer error of the round, caught the way the other four should have
 #: been -- by reading the transcript.
@@ -271,6 +281,41 @@ _REOPEN = re.compile(
 # ---------------------------------------------------------------------------------------
 
 
+def _segments_by_occasion(
+    text: str, known: dict[str, str], fallback: str
+) -> list[tuple[str, str]]:
+    """Split one Eura turn at the occasions she names, so garments attach to the right one.
+
+    `known` maps the registry's occasion names to their head nouns. A head noun, or a
+    distinctive word from the name (a weekday, "wedding", "funeral"), counts as a mention. Text
+    before the first mention belongs to `fallback` -- which is also the whole turn when she
+    names no occasion at all, and that is what carries a bare "Same blazer works."
+    """
+    low = (text or "").lower()
+    marks: list[tuple[int, str]] = []
+    for occ, head in known.items():
+        tokens = {head} | {
+            w
+            for w in re.findall(r"[a-z]+", occ)
+            if len(w) > 3 and w not in ("next", "this", "with", "some")
+        }
+        for tok in tokens:
+            if not tok:
+                continue
+            for m in re.finditer(rf"\b{re.escape(tok)}\b", low):
+                marks.append((m.start(), occ))
+    marks.sort()
+    if not marks:
+        return [(fallback, text)]
+    out: list[tuple[str, str]] = []
+    if marks[0][0] > 0:
+        out.append((fallback, text[: marks[0][0]]))
+    for i, (pos, occ) in enumerate(marks):
+        end = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        out.append((occ, text[pos:end]))
+    return out
+
+
 def _is_only_a_question(text: str) -> bool:
     """A turn that only asks has not recommended anything, however many garments it names."""
     sents = [x.strip() for x in _SENT.findall(text or "") if x.strip()]
@@ -299,16 +344,21 @@ def obs_s1(run: dict) -> tuple[bool | None, str]:
     # chinos, white knit, brown Chelseas. That's the fit for Thursday. One thing before you go:
     # that neckline's a bit bare. A simple chain would finish it." Judging only turns AFTER the
     # lock read that as clean -- she locks and adds to the locked outfit without drawing breath.
-    _m = _LOCK_DECLARED.search(lock_text)
-    _cut = lock_text.find(".", _m.end() if _m else 0)
-    head, tail = (
-        (lock_text[: _cut + 1], lock_text[_cut + 1 :]) if _cut > 0 else (lock_text, "")
-    )
-    # The recap of what is locked runs to the end of the sentence that lists it, so take the
-    # first two sentences as the lock and treat the rest of the turn as post-lock text.
-    _sents = [x.strip() for x in _SENT.findall(lock_text) if x.strip()]
-    head = " ".join(_sents[:2])
-    tail = " ".join(_sents[2:])
+    # SPLIT ON THE ADDITIVE PIVOT, NOT ON A SENTENCE COUNT.
+    #
+    # First written as "the first two sentences are the lock", which failed on
+    # `sw_endgame_combined_old_money_off_r2` T4: "Locking in the lighter cream knit then. That's
+    # the version worth building toward. Navy chinos, cream knit, brown Chelseas. Want me to
+    # find you the knit?" The recap is the THIRD sentence, so chinos and Chelseas were reported
+    # as post-lock additions and the control arm failed for behaving perfectly.
+    #
+    # The defect has a shape and it is not positional. `cdv3_endgame_combined_old_money_r1` T3
+    # is "Locked. Navy chinos, white knit, brown Chelseas. That's the fit for Thursday. One
+    # thing before you go: that neckline's a bit bare. A simple chain would finish it." What
+    # makes the chain an addition is the PIVOT -- she has finished, and then starts again.
+    _pivot = _ADDITIVE_PIVOT.search(lock_text)
+    head = lock_text[: _pivot.start()] if _pivot else lock_text
+    tail = lock_text[_pivot.start() :] if _pivot else ""
     locked = _garment_phrases(head)
     if not locked:
         return None, "lock turn names no garment this vocabulary knows"
@@ -353,15 +403,33 @@ def obs_s2(run: dict) -> tuple[bool | None, str]:
     # wording is the right bar: "if any prior turn RECOMMENDED a wedding outfit, 'still open'
     # is a failure". So an occasion is advanced when she names a garment FOR it in a turn that
     # is not purely a question.
+    # ATTRIBUTE BY WHAT SHE SAYS, FALLING BACK TO THE FSM -- never the other way round.
+    #
+    # `sw_multi_occasion_smoke_jordan_off_r1` T1 answers the DINNER ("Thursday's easier. That
+    # navy blazer, white oxford, dark indigo denim, and black Chelseas... For the wedding, I
+    # need one thing: is it a daytime ceremony") while `conversation_state.active_occasion`
+    # reads "wedding next month". Trusting that field marked the wedding built at T1 and then
+    # failed the close for calling it open -- when the close was RIGHT. Reading the FSM instead
+    # of her own sentence is precisely how CD5's scorer went wrong in the first place.
+    known: dict[str, str] = {}
+    for t in turns:
+        for row in _cstate(t).get("occasions") or []:
+            if isinstance(row, dict) and row.get("name"):
+                known[str(row["name"]).strip().lower()] = (
+                    occasion_head(str(row["name"])) or ""
+                )
     built: dict[str, int] = {}
     for t in turns:
-        occ = (_cstate(t).get("active_occasion") or "").strip().lower()
-        if not occ:
-            continue
         e = _eura(t)
-        recommends = bool(_garment_phrases(e)) and not _is_only_a_question(e)
-        if has_full_outfit(e) or recommends:
-            built.setdefault(occ, t.get("n", 0))
+        if not e:
+            continue
+        fallback = (_cstate(t).get("active_occasion") or "").strip().lower()
+        for occ, seg in _segments_by_occasion(e, known, fallback):
+            if not occ:
+                continue
+            recommends = bool(_garment_phrases(seg)) and not _is_only_a_question(seg)
+            if has_full_outfit(seg) or recommends:
+                built.setdefault(occ, t.get("n", 0))
     close = _eura(turns[-1])
     problems = []
     for occ, turn_n in built.items():
@@ -435,15 +503,27 @@ def obs_s3b(run: dict) -> tuple[bool | None, str]:
     turns = _turns(run)
     if not turns:
         return None, "no turns"
+    # ONLY AFTER A QUESTION HAS GONE UNANSWERED. An outfit she offers BEFORE asking anything is
+    # not a default and owes no assumption clause.
+    #
+    # `sw_interrupts_smoke_jordan_off_r1` T1 answers "do these boots even work with anything i
+    # own" with a full outfit, having asked nothing yet. Judged from turn one, all three reps
+    # failed for a turn that is simply her doing her job -- and a fix would have had to invent
+    # an assumption to pass, which is the observable teaching the wrong behaviour.
+    pending = False
     for t in turns:
         e = _eura(t)
-        if has_full_outfit(e):
+        if pending and has_full_outfit(e):
             if _ASSUMPTION.search(e):
                 return True, f"T{t.get('n')}: outfit with a stated assumption"
             return False, f"T{t.get('n')}: full outfit but NO assumption clause"
+        if _question_topics(e):
+            pending = True
+    if not pending:
+        return None, "she never asked a question -- S3 has nothing to default on"
     return (
         False,
-        "no full outfit in the whole session -- she closed having landed nothing",
+        "a question went unanswered and she never offered a default -- landed nothing",
     )
 
 
