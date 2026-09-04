@@ -130,8 +130,9 @@ export function ProductImage({
     measuredSource?.url === url ? measuredSource.aspectRatio : sourceAspectRatios.get(url);
   const contentClassification =
     classifiedFit?.url === url ? classifiedFit.fit : imageFitClassifications.get(url);
+  const awaitingClassification = Boolean(smartBackgroundFit && canProxy && !contentClassification);
   const resolvedContentFit =
-    smartBackgroundFit && contentClassification === "editorial"
+    smartBackgroundFit && (!contentClassification || contentClassification === "editorial")
       ? "cover"
       : adaptiveContainerAspectRatio && sourceAspectRatio
         ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)
@@ -156,7 +157,7 @@ export function ProductImage({
         uri: src,
         headers: canProxy ? { Authorization: `Bearer ${token}` } : undefined,
       }}
-      style={style}
+      style={[style, awaitingClassification && { opacity: 0 }]}
       contentFit={resolvedContentFit}
       cachePolicy="memory-disk"
       recyclingKey={url}
@@ -181,7 +182,12 @@ export function ProductImage({
               imageFitClassifications.set(url, fit);
               setClassifiedFit({ url, fit });
             })
-            .catch(() => {});
+            .catch(() => {
+              // Resolve the pending visual state even when an older backend build does
+              // not expose classification yet. The aspect-ratio fallback remains safe.
+              imageFitClassifications.set(url, "unknown");
+              setClassifiedFit({ url, fit: "unknown" });
+            });
         }
         onLoad?.(event);
       }}
