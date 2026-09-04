@@ -1,0 +1,77 @@
+"""Board #197's conversation-design flags. Read at CALL time, never at import.
+
+WHY ONE MODULE AND NOT SEVEN `_xx_enabled()` FUNCTIONS. The repo's idiom is a per-module reader
+(`_j5_enabled`, `_g2_enabled`, `_w2_enabled`, ...) and that is right when one flag is read in one
+place. #197's seven are read from five modules -- `intent_classifier`, `response_rewriter`,
+`eura_persona`, `coaching_keywords` and `prompts.eura_coaching_system` -- and several are read
+from more than one. Seven copies of the same three-line reader in five files is seven things to
+drift, and the round has already paid for a duplicated flag list once (phase_i_wave's FLAGS,
+which phase_j_wave imports rather than restates).
+
+CALL TIME, NOT IMPORT TIME, AND THAT IS THE WHOLE CONTRACT. Every reasoner flag in this repo is
+read at import (handoff section 6), which is why the K probes have to set `os.environ` twice --
+once before the reasoner is imported and once after `load_dotenv`. These are read on every call,
+so a probe, a test or the wave can flip an arm without re-importing the controller, and
+`monkeypatch.setenv` works the way a test author expects.
+
+THE OFF STATE IS THE PRODUCTION STATE. Every flag here defaults OFF, so an un-set environment is
+today's behaviour exactly. `cd_wave` names all seven on BOTH arms -- "0" on the control -- so a
+shell export cannot leak into a baseline.
+"""
+
+from __future__ import annotations
+
+import os
+
+#: Accepted truthy spellings, matching `_j5_enabled` and `_j6b_enabled` so a flag set the way the
+#: last two rounds set theirs keeps working.
+_TRUE = ("1", "true", "yes", "on")
+
+#: #197 item -> flag name. CD2 (doubt loop) was built, measured 0/3 and DROPPED at board #200:
+#: "a real stylist who already approved the outfit holds her ground and keeps coaching. The user
+#: second-guessing is not a defect worth adding 1s of latency to fix."
+#: `BRAND_TOKEN_GUARD` is not one of the six; it is the `_brands_in`
+#: capitalised-token bug the Step 0 diagnosis found under CD5's repeat-ask observable.
+CD1_ACCESSORY_EARNED = "EURA_CD1_ACCESSORY_EARNED"
+CD3_SENDOFF_REGISTER = "EURA_CD3_SENDOFF_REGISTER"
+CD4_LOW_INFO_DEFAULT = "EURA_CD4_LOW_INFO_DEFAULT"
+CD5_OCCASION_SCOPED_STATE = "EURA_CD5_OCCASION_SCOPED_STATE"
+CD5_BRAND_TOKEN_GUARD = "EURA_CD5_BRAND_TOKEN_GUARD"
+CD6_CLOSURE_FAST_PATH = "EURA_CD6_CLOSURE_FAST_PATH"
+
+#: Found by the validation wave, not by #197. `_SHOE_RE` matches "Chelsea boots" and not the bare
+#: plural "Chelseas", so an outfit whose footwear she names that way never reads as complete --
+#: and the 5C.2 camera-offer gate never fires. Board #202: fix it, own flag, own commit.
+CD7_SHOE_VOCAB = "EURA_CD7_SHOE_VOCAB"
+
+#: CD6's second half. The routing is clean and `_handle_general_chat` re-asks anyway.
+CD8_CLOSED_TURN_CLOSES = "EURA_CD8_CLOSED_TURN_CLOSES"
+
+#: The bottom half of the same gate. `_BOTTOM_RE` has no "denim", so "dark indigo denim" is not a
+#: bottom -- which the cdv2 wave showed is the binding constraint on CD4's own cell. Board #204.
+CD9_DENIM_BOTTOM = "EURA_CD9_DENIM_BOTTOM"
+
+ALL = (
+    CD1_ACCESSORY_EARNED,
+    CD3_SENDOFF_REGISTER,
+    CD4_LOW_INFO_DEFAULT,
+    CD5_OCCASION_SCOPED_STATE,
+    CD5_BRAND_TOKEN_GUARD,
+    CD6_CLOSURE_FAST_PATH,
+    CD7_SHOE_VOCAB,
+    CD8_CLOSED_TURN_CLOSES,
+    CD9_DENIM_BOTTOM,
+)
+
+
+def cd_on(flag: str) -> bool:
+    """Is this CD flag armed right now? Never raises -- an unreadable environment is OFF.
+
+    OFF IS THE SAFE ANSWER and that is deliberate: every one of these flags CHANGES what she
+    says, so a flag that fails open would ship an unmeasured behaviour change to a user on the
+    strength of a bug in the flag reader.
+    """
+    try:
+        return os.getenv(flag, "").strip().lower() in _TRUE
+    except Exception:  # a flag read must never cost the turn
+        return False

@@ -2510,7 +2510,7 @@ def render_recap(states: dict[str, ItemState], occasion: str | None = None) -> s
     return f"Locked: {body}."
 
 
-def state_summary(states: dict[str, ItemState]) -> dict:
+def state_summary(states: dict[str, ItemState], occasion: str | None = None) -> dict:
     """The projection the prompt and the harness transcript both read.
 
     Five buckets, because they are five different instructions to the model: what he
@@ -2526,6 +2526,22 @@ def state_summary(states: dict[str, ItemState]) -> dict:
     only `needs_purchase` was rendered — so she could still build the outfit around a
     jacket he had just told her he did not have.
     """
+    # CD5 / #197 item 5 — WHICH OCCASION THIS IS. Without it the wedding branch inherits the
+    # dinner's accepted blazer: `ItemState.occasion` has been stamped on every acceptance since
+    # A6, and `recap_items(states, occasion)` has been the scoped reader since A7, but the
+    # summary the PROMPT reads was the unscoped one. Off by default, so an absent occasion is
+    # exactly today's projection.
+    elsewhere: dict[str, list[str]] = {}
+
+    if occasion:
+        _here = {st.name for st in recap_items(states, occasion)}
+        for st in states.values():
+            other = getattr(st, "occasion", None)
+            if st.name in _here or not other or other == occasion:
+                continue
+            if st in recap_items(states, other):
+                elsewhere.setdefault(other, []).append(st.name)
+
     owned, missing, rejected, buy, unengaged = [], [], [], [], []
     # T1 — the predication axes, each its own line because each is its own
     # instruction. A garment that is owned, kept and boxy produces three facts, and
@@ -2621,7 +2637,15 @@ def state_summary(states: dict[str, ItemState]) -> dict:
         "rejected": rejected,
         "needs_purchase": buy,
         "unengaged": unengaged,
-        "accepted": [st.name for st in recap_items(states)],
+        # CD5 — SCOPED WHEN AN OCCASION IS GIVEN. `recap_items` has taken the argument since A7
+        # ("so a two-occasion session doesn't read the wedding blazer back as part of the
+        # dinner") and nothing passed it here, so the prompt saw one flat list of accepted
+        # garments and the wedding branch inherited the dinner's blazer. Unscoped when no
+        # occasion is given, which is exactly today's projection.
+        "accepted": [st.name for st in recap_items(states, occasion)],
+        # What is settled for a DIFFERENT occasion. Rendered as its own line so she can say "the
+        # blazer is the dinner's" rather than silently treating it as this branch's.
+        "accepted_elsewhere": elsewhere,
         "fit_concerns": fit,
         "condition_issues": condition,
         "wants_replacement": replace,

@@ -33,10 +33,12 @@ import logging
 import os
 import re
 
+from controller.cd_flags import CD1_ACCESSORY_EARNED, CD3_SENDOFF_REGISTER, CD5_BRAND_TOKEN_GUARD, cd_on
 from controller.coaching_keywords import (
     has_accessory_term,
     has_camera_invite,
     has_camera_limitation,
+    has_nothing_needed,
     prescribes_a_change,
 )
 
@@ -610,7 +612,78 @@ def _brands_in(text: str) -> set[str]:
     # branded turn — which is to say on every shop narration, the class of turn most likely to
     # name a brand. Scanning individual tokens makes the comparison invariant to the one thing the
     # rewrite is actually allowed to do, while a genuine deletion still drops its tokens.
-    return {m.lower() for m in re.findall(r"\b[A-Z][A-Za-z]{2,}\b", text or "")}
+    return _capitalised_brand_tokens(text)
+
+
+#: CD5 -- days and months. Capitalised MID-sentence, so the sentence-initial rule below cannot
+#: reach them, and no brand in the graph is named for one. "Take care Saturday." vs "Look after
+#: yourself." differ by exactly this token and nothing else.
+_CALENDAR_TOKENS: frozenset[str] = frozenset(
+    {
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    }
+)
+
+#: A capitalised token that OPENS a sentence -- start of text, or after . ! ? or a newline.
+_SENTENCE_INITIAL_CAP_RE = re.compile(r"(?:^|(?<=[.!?])\s+|(?<=\n))([A-Z][A-Za-z]{2,})")
+
+
+def _capitalised_brand_tokens(text: str) -> set[str]:
+    """Capitalised tokens that could plausibly be a brand name. Pure; never raises.
+
+    CD5 / #197 -- flag `EURA_CD5_BRAND_TOKEN_GUARD`, default OFF. With it off this is the
+    unfiltered scan and behaviour is exactly what shipped.
+
+    THE BUG, and it silently disabled two rewrite stages. The scan is `[A-Z][A-Za-z]{2,}`, so
+    EVERY capitalised word three letters or longer reads as a brand -- including the first word
+    of every sentence. `preserve_meaning` then reverts any stage that deletes a sentence, because
+    deleting one "loses a brand":
+
+        suppress_repeat_question   "Wedding then. What's the dress code on the invite?"
+                                -> "Wedding then."          lost=brand ("what")  REVERTED
+        suppress_repeat_sendoff_cd3 "That's it. Have fun tonight."
+                                -> "That's it."             lost=brand ("have")  REVERTED
+
+    That is why `multi_occasion` asks for the dress code three times with the repeat-question
+    suppressor live and firing: the cut ran, and the guard put it back, every time.
+
+    WHY SENTENCE-INITIAL AND NOT A STOPWORD LIST. A stopword list has to contain "have", "take",
+    "what", "wedding", "dress" -- and the brands the GRAPH does not know include Coach, Guess,
+    Frame, Boss, Everlane and Rails, which are the same kind of word. Measured against the graph:
+    Gap, Theory, Vans, COS, Uniqlo, Levi's and Nike resolve there and never reach this fallback,
+    but Coach, Guess, Frame and Boss do reach it. Excluding them by name would drop real brand
+    protection; excluding them by POSITION does not -- "the Coach bag" is mid-sentence and still
+    counts, while "Coach makes a good bag" is invisible in the before AND the after, so it can
+    produce no false loss either way.
+
+    STILL INVARIANT TO THE CASE CHANGE THIS SCAN WAS BUILT FOR. `reduce_em_dash_density`
+    upper-cases the word after an odd break, which CREATES a sentence start -- so the new capital
+    is excluded on the after side, and on the before side it was lowercase and never counted.
+    That is the 2026-09-01 pairing bug still fixed.
+    """
+    found = {m.lower() for m in re.findall(r"\b[A-Z][A-Za-z]{2,}\b", text or "")}
+    if not cd_on(CD5_BRAND_TOKEN_GUARD):
+        return found
+    initial = {m.lower() for m in _SENTENCE_INITIAL_CAP_RE.findall(text or "")}
+    return found - initial - _CALENDAR_TOKENS
 
 
 def _closing_question(text: str) -> bool:
@@ -3888,6 +3961,242 @@ def _next_sendoff(prior_keys: set[str], current: str) -> str:
     return current
 
 
+#: CD3 / board #197 item 3 -- SENTENCE-LEVEL, VARIANT-TOLERANT, REGISTER-SELECTED. Flag
+#: `EURA_CD3_SENDOFF_REGISTER`, default OFF. J5 below is untouched when it is off.
+#:
+#: TWO GAPS, BOTH MEASURED ON THIS TREE'S OWN RUNS, and J5 reaches neither.
+#:
+#:   wave_j_lock_repeated_streetwear_ON_r1   T3 "...That's it. Go have fun tonight."
+#:                                           T4 "That's it. Have fun tonight."
+#:                                           T5 "Have fun tonight."
+#:     Three send-offs, J5 ARMED. J5 needs the WHOLE response to be byte-identical to a whole
+#:     prior turn, and T3/T4 carry another sentence, so only T5 was even a candidate.
+#:
+#:   wave_j_bereavement_old_money_ON_r1      T5 "Take care of yourself Saturday."
+#:                                           T6 "Anytime. Take care Saturday."
+#:     A VARIANT, not a verbatim. Byte comparison cannot see it.
+#:
+#: THE KEY IS THE FIRST TWO CONTENT WORDS. Checked against every send-off in the local archive
+#: (632 runs): "Have fun tonight." / "at brunch" / "Saturday" / "at dinner Friday" all collapse
+#: to `have fun`; "Take care of yourself Saturday." and "Take care Saturday." both to `take care`;
+#: "Have a good one." / "dinner" / "Thursday" to `have good`. Days, times and occasion nouns are
+#: stop words precisely because they are the part that varies while the move stays the same.
+_SENDOFF_STOP: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "of",
+        "at",
+        "in",
+        "on",
+        "for",
+        "to",
+        "and",
+        "it",
+        "that",
+        "this",
+        "your",
+        "you",
+        "yourself",
+        "himself",
+        "herself",
+        "themselves",
+        "one",
+        "up",
+        "out",
+        "there",
+        "then",
+        "well",
+        "really",
+        "just",
+        "so",
+        "go",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "tonight",
+        "today",
+        "tomorrow",
+        "morning",
+        "afternoon",
+        "evening",
+        "night",
+        "weekend",
+        "dinner",
+        "lunch",
+        "brunch",
+        "drinks",
+        "party",
+        "wedding",
+        "funeral",
+        "service",
+        "meeting",
+        "interview",
+        "date",
+    }
+)
+
+#: POOLS ARE SELECTED BY REGISTER, and that is the decision J5 already wrote down: rotating
+#: "Take care of yourself Saturday." to "Anytime." in a funeral session trades a repetition for a
+#: colder defect. J5's pool is bereavement-only, so widening J5 to every send-off WITHOUT this
+#: would have rotated "Have fun tonight." to "Thinking of you."
+#:
+#: "" IS A REAL OPTION, and #197 asks for it in as many words: "you're set", "anytime", or
+#: NOTHING. An empty candidate drops the send-off sentence and lets the rest of the turn stand.
+#:
+#: SIGNED OFF by Marcus at board #200, as written. The bereavement pool is J5's four, unchanged.
+_SENDOFF_POOLS: dict[str, tuple[str, ...]] = {
+    "bereavement": _SENDOFF_ROTATION,
+    # Signed off by Marcus at board #200, as written.
+    "celebratory": ("You're set.", "Anytime.", "Go enjoy it.", ""),
+    "neutral": ("You're set.", "Anytime.", ""),
+}
+
+#: A session built on something being CELEBRATED. Checked AFTER the bereavement tokens and never
+#: before them: "celebration of life" is a funeral, and a substring match on "celebration" would
+#: hand it the wrong register — which is the one mistake this whole mechanism exists to avoid.
+_CELEBRATORY_TOKENS = (
+    "birthday",
+    "wedding",
+    "party",
+    "anniversary",
+    "graduation",
+    "bachelor",
+    "bachelorette",
+    "engagement",
+    "reception",
+    "night out",
+    "new year",
+)
+
+
+def _sendoff_sentences(text: str) -> list[str]:
+    """Every sentence in `text` that is a send-off. Pure; never raises."""
+    if not text or not isinstance(text, str):
+        return []
+    return [s for s in _QUESTION_SPLIT_RE.split(text.strip()) if s.strip() and is_sendoff(s)]
+
+
+def _sendoff_key(sentence: str) -> str:
+    """The first two content words of a send-off -- the move, with the occasion stripped off."""
+    toks = [t for t in re.findall(r"[a-z']+", (sentence or "").lower()) if t not in _SENDOFF_STOP]
+    return " ".join(toks[:2])
+
+
+def _sendoff_register(occasion: str | None) -> str:
+    """`bereavement` when the session is built on a death, else `neutral`.
+
+    Reuses `_SENSITIVE_OCCASION_TOKENS` -- the J5 vocabulary -- rather than a second list. It is
+    a STRICT SUBSET of the floor tokens on purpose: an interview is high-stakes, a funeral is
+    high-stakes AND about someone else's loss, and only the second earns this pool.
+    """
+    text = (occasion or "").lower()
+    try:
+        from prompts.eura_coaching_system import _SENSITIVE_OCCASION_TOKENS as _tokens
+    except Exception:  # a missing vocabulary must degrade to the safe-but-plain register
+        _tokens = ("funeral", "memorial", "wake", "shiva", "viewing", "burial", "celebration of life")
+    # BEREAVEMENT FIRST, ALWAYS. "celebration of life" carries "celebration", and reading that as
+    # celebratory would send "Go enjoy it." into a funeral session.
+    if any(t in text for t in _tokens):
+        return "bereavement"
+    if any(t in text for t in _CELEBRATORY_TOKENS):
+        return "celebratory"
+    return "neutral"
+
+
+def _next_from_pool(pool: tuple[str, ...], spent_keys: set[str]) -> str | None:
+    """First pool line whose MOVE this conversation has not made. `None` when exhausted.
+
+    KEYED, NOT BYTE-COMPARED, and that is the whole point of the key. Byte comparison rotated
+    "Take care Saturday." to "Take care of yourself." -- a different string, the same sentence,
+    and exactly the defect #197 is about. Both key to `take care`, so the keyed version skips to
+    "Look after yourself."
+
+    Chosen by what has already been SAID, never by a counter -- `_next_ack` records why: the
+    counter version indexed on prior turns containing a farewell, the acks it emitted contained
+    none, so the index never advanced and it returned "Anytime." every time.
+    """
+    for cand in pool:
+        if not cand:
+            return cand  # "" is a legitimate option and has no key
+        if _sendoff_key(cand) not in spent_keys:
+            return cand
+    return None
+
+
+def suppress_repeat_sendoff_cd3(
+    response: str,
+    prior_eura_turns=None,
+    *,
+    user_closed: bool = False,
+    occasion: str | None = None,
+) -> str:
+    """CD3 -- a send-off SENTENCE this conversation has already made, rotated or dropped.
+
+    TWO BRANCHES, AND THE SPLIT IS #197's OWN RULE. "First confirmation restates the outfit
+    briefly; subsequent acknowledgment is one of: you are set, anytime, or nothing."
+
+      user has NOT closed -> DROP the repeat. She should not be sending him off three times
+        while he is still talking; `lock_repeated` T3-T5 is that shape and rotating it would
+        have produced three DIFFERENT send-offs, which is a better-dressed version of the same
+        defect.
+      user HAS closed -> ROTATE within the register. A close earns a goodbye, and the second
+        one has to be a different sentence rather than an absent one.
+
+    THE TURN IS NEVER LEFT EMPTY. If the send-off was the whole turn, it falls back to
+    `_next_ack` -- silence is not an option on the voice path, which is the Phase E failure that
+    reduced a purchase turn to the single word "Good." Pure; never raises.
+    """
+    if not cd_on(CD3_SENDOFF_REGISTER) or not response or not isinstance(response, str):
+        return response
+    try:
+        repeats = _sendoff_sentences(response)
+        if not repeats:
+            return response
+
+        prior = [str(t or "") for t in (prior_eura_turns or [])]
+        prior_sendoffs = [s for t in prior for s in _sendoff_sentences(t)]
+        prior_keys = {_sendoff_key(s) for s in prior_sendoffs}
+        if not prior_keys:
+            return response  # the first send-off of a session is never a repeat
+
+        pool = _SENDOFF_POOLS[_sendoff_register(occasion)]
+        # Spent = every send-off MOVE the session has already made, so a pool entry she reached
+        # for herself is not handed back to her as the rotation.
+        spent = set(prior_keys)
+
+        out, fired = response, []
+        for sentence in repeats:
+            if _sendoff_key(sentence) not in prior_keys:
+                continue
+            replacement = "" if not user_closed else (_next_from_pool(pool, spent) or "")
+            if replacement:
+                spent.add(_sendoff_key(replacement))
+            out = out.replace(sentence, replacement, 1)
+            fired.append(sentence)
+
+        if not fired:
+            return response
+        out = _phrase_cleanup(out)
+        if not out.strip():
+            out = _next_ack({p.strip().casefold() for p in prior})
+        logger.info(
+            "[SENDOFF_CD3] user_closed=%s register=%s repeated=%r -> %r",
+            user_closed,
+            _sendoff_register(occasion),
+            fired,
+            out,
+        )
+        return _guard("suppress_repeat_sendoff_cd3", response, out, ["repeat_sendoff_cd3"])
+    except Exception:  # a rewrite stage must never cost the turn
+        return response
+
+
 def suppress_repeat_sendoff(response: str, prior_eura_turns=None) -> str:
     """J5 — rotate a whole-response send-off this session has already said verbatim.
 
@@ -4087,6 +4396,13 @@ def defuse_premature_closure(
             return response
         prior = " ".join(prior_eura_turns or [])
         accessories_covered = has_accessory_term(prior) or has_accessory_term(response)
+        # CD1 — "it doesn't need anything else" IS the accessory beat, answered. `_ACCESSORY_RE`
+        # names garments (watch, chain, belt) and matches none of that sentence, so without this
+        # CD1's own finished-phrasing reads as "accessories never covered": the send-off gets
+        # swapped to "that's the base" and the close she correctly made is re-opened. CD1 would
+        # manufacture the defect it exists to remove.
+        if cd_on(CD1_ACCESSORY_EARNED):
+            accessories_covered = accessories_covered or has_nothing_needed(prior) or has_nothing_needed(response)
         camera_covered = camera_active or has_camera_invite(prior) or has_camera_invite(response)
         if accessories_covered or camera_covered:
             return response  # the close has earned it

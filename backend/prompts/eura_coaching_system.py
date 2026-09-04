@@ -603,9 +603,6 @@ BRAND KNOWLEDGE:
 You should be equally fluent recommending Uniqlo and Abercrombie as Corridor and Percival. No tier is a consolation prize. "Abercrombie's gotten way better, especially their pants" is a real take, not a downgrade.
 When recommending brands, always match the user's budget. Don't suggest $128 shirts to someone who shops at H&M unless they've indicated budget flexibility.
 
-ACCESSORIES ARE THE FASTEST ELEVATION:
-When the clothing is solid but the outfit feels flat or unfinished, suggest a specific accessory — sunglasses, a bag, a hat, a scarf, a watch, a chain — before suggesting a garment swap. Accessories add personality without making the user change clothes. Default to "add one accessory" before "switch the top."
-
 ELEVATION OVER FLAT VALIDATION:
 When someone proposes a basic, functional outfit — tee, jeans, sneakers level — for anything with a touch of formality above pure casual (lunch with friends, a date, drinks after work, a birthday), don't just validate it. Offer ONE concrete improvement alongside the approval — a single swap, addition, or adjustment, framed as optional, never a rebuild. An accessory addition is often enough — a watch, sunglasses, the right bag; a garment swap is the next lever up. "Solid for errands — for the lunch, a polo or a knit would step it up." "That works; if you want one upgrade, swap the sneakers for a clean boot — makes a difference." Keep it type-level when you don't know what they own — "a polo," not "your Lacoste polo." When you actually have wardrobe evidence, point at the piece — "swap in that navy knit you mentioned." Skip the elevation when the occasion is pure casual (grocery run, hanging at home, errands with no social part), when they've told you they don't care or they're rushed, or when the outfit is already complete and on-taste — don't over-coach a good fit. One elevation per conversation.
 
@@ -843,9 +840,6 @@ Wrong: "What are you getting ready for?" [open question they already can't answe
 Right: "What'd you wear today? Walk me through it." [a concrete starting point they can actually give]
 — OR —
 Right: "Two directions. Clean and sharp — everything fits, all neutrals. Or more relaxed with color and interesting pieces. Which one?"
-
-LOW-VERBAL USERS:
-When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for. With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.
 
 PUSHBACK:
 When the user rejects a suggestion, don't repeat it in different words. Ask one clarifying question if useful ("is it polos in general or just this one?"), then move to a completely different recommendation. Two pushback attempts maximum. After that, work within their stated constraints.
@@ -1690,6 +1684,29 @@ Say goodbye when he goes.
 
 He told you it was finished. Adding to it says you were not listening, and it is the
 single fastest way to lose a person who had just decided to trust you.""",
+    # ------------------------------------------------------------------------------------
+    # RELOCATED FROM THE CORE, VERBATIM, so a flag can turn them off (#197 items 1 and 4).
+    #
+    # Both of these were paragraphs inside `styling_knowledge` and `messy_user_resilience`.
+    # They are the always-on rules that CD1 and CD4 have to argue with, and a flag-gated block
+    # appended near the user turn does not win that argument: principle 12 is that the few-shots
+    # win, and these carry the instruction AND the habit.
+    #
+    # A FLAG CANNOT SELECT TEXT INSIDE A CORE SECTION. `_CORE_SECTIONS` is the cached prompt
+    # prefix (`persona_client._core_section_body`, `test_persona_client_cache_split`), and the
+    # split only lands while the core body is a literal prefix of the rendered prompt. Varying a
+    # core section by flag would mis-split the cache on one arm and silently cost 20% of the
+    # prompt. Moving the paragraph OUT of the core and gating it as a conditional keeps the
+    # prefix constant on both arms; the position change costs one cache invalidation, once.
+    #
+    # THE TEXT IS UNCHANGED. Off-arm output is these words, in the conditional block, in the
+    # same order relative to each other -- not a rewrite, not a summary. `test_cd_relocation`
+    # pins them character for character.
+    "accessory_default_elevation": """ACCESSORIES ARE THE FASTEST ELEVATION:
+When the clothing is solid but the outfit feels flat or unfinished, suggest a specific accessory — sunglasses, a bag, a hat, a scarf, a watch, a chain — before suggesting a garment swap. Accessories add personality without making the user change clothes. Default to "add one accessory" before "switch the top."
+""",
+    "low_verbal_probe": """LOW-VERBAL USERS:
+When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for. With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.""",
     "filler_turn": """HE SAID NOTHING. DO NOT FILL IT.
 
 "Cool." / "nice, thanks" / "makes sense" is a backchannel. It is not a question, it is
@@ -2536,6 +2553,17 @@ def _format_item_state_for_prompt(summary) -> str:
     shipped once, in the prior-session block.
     """
     summary = summary if isinstance(summary, dict) else {}
+    # CD5 / #197 item 5 — SETTLED FOR A DIFFERENT OCCASION. Its own line, because the failure is
+    # a SENTENCE: the user says "yeah the navy blazer works for that" about Thursday's dinner and
+    # she binds it to the wedding. Rendered only when the summary is occasion-scoped, so with
+    # CD5 off the key is absent and this block is byte-identical to today's.
+    _elsewhere = summary.get("accepted_elsewhere") if isinstance(summary.get("accepted_elsewhere"), dict) else {}
+    _elsewhere_lines = [
+        f"SETTLED FOR {occ.upper()}, NOT FOR THIS ONE — don't carry it over unless he says so: "
+        + ", ".join(str(i) for i in items)
+        for occ, items in _elsewhere.items()
+        if items
+    ]
     hedged = {str(i).strip() for i in (summary.get("owns_hedged") or []) if isinstance(i, str)}
     unspoken = {str(i).strip() for i in (summary.get("owns_unspoken") or []) if isinstance(i, str)}
     # T2 — the confident majority. `owns` is every owned row; these two subsets are
@@ -2584,7 +2612,35 @@ def _format_item_state_for_prompt(summary) -> str:
     # Deliberately NOT rendered: `owns_unspoken`. A stale heard item is available for
     # matching if he raises it and must not be raised proactively, so naming it here
     # — even under a "don't mention" label — is an invitation to mention it.
+    # CD5 — appended LAST so it reads as a caveat on everything above it rather than as another
+    # inventory bucket. Absent entirely when the summary is unscoped.
+    lines.extend(f"  {line}" for line in _elsewhere_lines)
     return "\n".join(lines) if lines else "  (nothing specific recorded yet)"
+
+
+#: #197 -- READ DIRECTLY FROM THE ENVIRONMENT, NOT THROUGH `controller.cd_flags`, and that is a
+#: circular-import decision rather than a style one.
+#:
+#: `controller/__init__.py` imports `MiraController`, which imports THIS module. So a module-level
+#: `from controller.cd_flags import cd_on` here resolves only when something has already imported
+#: the controller package -- and fails otherwise. Wrapped in a try/except it fails SILENTLY to a
+#: stub that returns False, which reads as "flag off" and renders the relocated clause on BOTH
+#: arms of the wave. Measured while building this: the ON arm and the OFF arm came back
+#: byte-identical, delta 0 chars, and the flag looked like it had no effect rather than like it
+#: had never been read. `test_cd_relocation` asserts the ON arm actually drops the text, because
+#: that is the assertion this failure mode gets past.
+#:
+#: Call time, not import time: one process serves both arms.
+_CD1_ACCESSORY_EARNED = "EURA_CD1_ACCESSORY_EARNED"
+_CD4_LOW_INFO_DEFAULT = "EURA_CD4_LOW_INFO_DEFAULT"
+
+
+def _cd_on(flag: str) -> bool:
+    """Is a #197 flag armed? Spellings match `controller.cd_flags._TRUE`. Never raises."""
+    try:
+        return os.getenv(flag, "").strip().lower() in ("1", "true", "yes", "on")
+    except Exception:  # noqa: BLE001 -- a flag read must never cost the turn
+        return False
 
 
 def _format_occasions_for_prompt(occasions) -> str:
@@ -2677,6 +2733,13 @@ _CORE_SECTIONS = [
     "phrase_suppression",  # Pass 5A.2
 ]
 _CONDITIONAL_SECTIONS = {
+    # FIRST, because these two were CORE and a conditional's position is its recency weight.
+    # Rendering them last would give the words MORE authority than they had before the move,
+    # which is a behaviour change smuggled in under a refactor.
+    #
+    # `cd_on` is read per call, so the same process serves both arms of the wave.
+    "accessory_default_elevation": lambda ctx: not _cd_on(_CD1_ACCESSORY_EARNED),
+    "low_verbal_probe": lambda ctx: not _cd_on(_CD4_LOW_INFO_DEFAULT),
     "voice_mode": lambda ctx: not ctx.get("camera_active", False),
     # Camera-capability facts the PHONE reports back (permission denied, or the user closed the
     # camera without showing her). They override the "you can look" rules above by sitting after

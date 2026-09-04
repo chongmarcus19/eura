@@ -10,6 +10,7 @@ User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6
 
 import re
 
+from controller.cd_flags import CD1_ACCESSORY_EARNED, CD4_LOW_INFO_DEFAULT, cd_on
 from controller.coaching_keywords import (
     has_accessory_rejection,
     count_vague_garment_mentions,
@@ -634,6 +635,76 @@ def _user_turns(recent: str) -> list[str]:
 # 5C.1 — accessory beat. DRAFT copy (needs Marcus voice review): lane-matched,
 # voice density, scrub-safe (no "you're set/good", no tic phrases). "_default"
 # covers no-confident-lane / womenswear (men-first until Phase F).
+# CD4 / board #197 item 4 — HE IS NOT GOING TO TELL YOU. STOP ASKING AND OFFER ONE.
+#
+# `wave_i_monosyllabic_smoke_jordan_r1`, all six turns: dunno / work / yeah / maybe / sure / ok
+# answered with five questions, each a narrower version of the last, then "Watch or chain. One or
+# the other." prescribed for a neckline nobody has seen. The core prompt's own LOW-VERBAL rule was
+# instructing exactly that ("ask the smallest concrete question instead of an open one"), which is
+# why CD4's first move was to gate that paragraph off rather than argue with it.
+#
+# NO PUNCTUATION RULE. The obvious version of this block ends "no question mark anywhere else in
+# the turn", and that teaches "Tell me what shoes you've got." — a probe without a question mark,
+# which is the same defect scoring clean. The instruction is about what she ASKS FOR, and the
+# observable uses `is_a_bare_probe` / `asks_him_to_supply_the_look` for the same reason.
+#
+# TYPE-LEVEL, because she does not know what he owns. The few-shot is #197's target verbatim.
+#: CD1 / board #197 item 1 — THE FALLBACK CLAUSE IS THE REFLEX.
+#:
+#: Every shipped 5C.1 lane ends "fall back to a chain or rings / a watch or minimal jewelry /
+#: a watch or simple band / a watch or chain". That clause is the generic completion move in one
+#: line: when the read gives her nothing to fix, reach for a wrist. #197 asks for it to go, and
+#: for an accessory to be proposed only when it solves an identifiable problem — scale, visual
+#: balance, dress-code signalling, or deliberate expression.
+#:
+#: THE OCCASION-LED HALF OF EACH LANE IS KEPT VERBATIM. That half IS the conditioning the Phase I
+#: wave report asked for ("conditioning on the read and the occasion"), and it is what keeps her
+#: from going silent on the 76.1% of frames a human labelled as wanting an accessory. Only the
+#: fallback is replaced, and it is replaced with permission to say the outfit is finished — which
+#: `defuse_premature_closure` now honours (see `has_nothing_needed`).
+_CD1_FALLBACK_RE = re.compile(r";\s*fall back to [^.]+\.", re.I)
+
+_CD1_EARNED_CLAUSE = (
+    '. If nothing in the read or the occasion needs one, SAY SO — "it doesn\'t need anything else" '
+    "is a real answer and a good one. A watch or a chain is never the default: propose one only "
+    "when it solves something you can name — scale, visual balance, a dress-code signal, or his "
+    "own expression."
+)
+
+
+def _accessory_check_cd1(text: str) -> str:
+    """The lane directive with the fallback-to-a-watch clause swapped for the earned-it rule."""
+    return _CD1_FALLBACK_RE.sub(_CD1_EARNED_CLAUSE, text or "", count=1)
+
+
+def _is_solemn_occasion(occasion: str | None) -> bool:
+    """Is this session built on a death? Reuses J5's vocabulary rather than a second list."""
+    text = (occasion or "").lower()
+    try:
+        from prompts.eura_coaching_system import _SENSITIVE_OCCASION_TOKENS as _tokens
+    except Exception:
+        _tokens = ("funeral", "memorial", "wake", "shiva", "viewing", "burial", "celebration of life")
+    return any(t in text for t in _tokens)
+
+
+_LOW_INFO_DEFAULT_CD4 = """HE IS GIVING YOU ONE-WORD ANSWERS. STOP ASKING AND MAKE THE CALL.
+
+He has answered two turns running with nothing you can use. Another question — even a smaller,
+more concrete one — costs him something and returns nothing. Asking a third time is not being
+careful, it is making him do your job.
+
+Give him ONE complete default: a top, a bottom and shoes, at type level, for the most likely
+version of what you already know — the occasion, the weather, his lane. One line on why it
+works. Then one sentence that lets him correct you without having to explain himself.
+
+Do not ask him for more information. Do not offer two directions and ask him to pick. Do not
+reach for an accessory — you have not seen him, and a watch is not an answer to silence.
+
+  YOU: "Dark jeans, a clean tee or Oxford, and your simplest jacket. Comfortable enough for a
+       studio, polished enough for an office. If your workplace is dressier, tell me and I'll
+       sharpen it."
+"""
+
 _ACCESSORY_CHECK_5C1 = {
     "streetwear": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses or a cap if they're outside, a crossbody or tote if they're moving around all day, a scarf or beanie if it's cold; fall back to a chain or rings for an evening out. ONE ask, one or two categories, then move on. If they pass, close.",
     "classic": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses and a leather bag for daytime out, a texture-matched scarf or gloves if it's cold, a cap for casual outdoors; fall back to a watch or minimal jewelry for dinner or formal. ONE ask, one or two categories, then move on. If they pass, close.",
@@ -915,6 +986,32 @@ def get_system_prompt(
             # again on the next turn. A session-lifetime suppression would read the ruling as
             # banning the beat, which it explicitly does not.
             _doubt_5c1 = expresses_doubt((coaching_context or {}).get("transcript") or "")
+            # CD4 — two consecutive-ish low-information turns. Read here so the accessory gate
+            # below can suppress on it: "Watch or chain. One or the other." to a user who has
+            # said "dunno / yeah / maybe" is the accessory reflex at its worst, prescribed for a
+            # neckline nobody has seen.
+            _low_info_streak = int((coaching_context or {}).get("low_info_streak") or 0)
+            _low_info_cd4 = cd_on(CD4_LOW_INFO_DEFAULT) and _low_info_streak >= 2
+            _fire_cd4 = _low_info_cd4 and not _closed_5c1 and not _locked_5c1
+            # CD1 / board #197 item 1 — TWO MORE SUPPRESSORS, both of them contexts where an
+            # accessory is not a styling move but a reflex.
+            #
+            # SOLEMN. #197 names it: "watches and chains are proposed as a generic completion
+            # move regardless of context, including funerals." Keyed on the same
+            # `_SENSITIVE_OCCASION_TOKENS` J5 uses -- a strict subset of the floor tokens,
+            # because an interview is high-stakes and a funeral is high-stakes AND about
+            # someone else's loss.
+            #
+            # LOW-INFO. "Watch or chain. One or the other." was T5 of the monosyllabic pack,
+            # prescribed for a neckline nobody has seen, to a user who had said nothing.
+            #
+            # NOT A REMOVAL. `EURA_PHASE_I_WAVE_REPORT.md` refused removing the heuristic and
+            # named the correct fix in the same breath -- "conditioning on the read and the
+            # occasion" -- because I1 measured her SILENT on 76.1% of frames a human labelled
+            # as wanting an accessory. These are conditions, and the OPTIONAL_ADD register rate
+            # is reported beside them as the falsifier.
+            _solemn_cd1 = cd_on(CD1_ACCESSORY_EARNED) and _is_solemn_occasion((coaching_context or {}).get("occasion"))
+            _suppress_cd1 = _solemn_cd1 or (cd_on(CD1_ACCESSORY_EARNED) and _low_info_streak >= 2)
             _fire_5c1 = (
                 not _fired_12_1
                 and len(_eura_turns(_recent)) >= 3
@@ -923,7 +1020,19 @@ def get_system_prompt(
                 and not _closed_5c1
                 and not _locked_5c1
                 and not _doubt_5c1
+                and not _suppress_cd1
             )
+            if _suppress_cd1:
+                try:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).info(
+                        "[ACCESSORY_5C1] suppressed by CD1 | solemn=%s low_info=%d",
+                        _solemn_cd1,
+                        _low_info_streak,
+                    )
+                except Exception:
+                    pass  # instrumentation must never break prompt assembly
             if _closed_5c1 or _acc_rejected or _locked_5c1:
                 # Module-local import, matching the idiom the rest of this file uses.
                 # There is no module-level `logger` here — assuming one raised NameError
@@ -959,6 +1068,18 @@ def get_system_prompt(
                 )
             ):
                 prompt = prompt.replace("User said:", _CAMERA_OFFER_5C2 + "\n\n" + "User said:", 1)
+            # CD4 — the low-information default. Injected LAST inside this block, so it lands
+            # nearest the user turn and outranks the accessory beat on a turn where both would
+            # fire. `_fire_5c1` already excludes it (see `_low_info_cd4` in the gate above), so
+            # in practice they are mutually exclusive; the ordering is belt and braces.
+            if _fire_cd4:
+                prompt = prompt.replace("User said:", _LOW_INFO_DEFAULT_CD4 + "\n\n" + "User said:", 1)
+                try:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).info("[LOW_INFO_CD4] fired streak=%d", _low_info_streak)
+                except Exception:
+                    pass  # instrumentation must never break prompt assembly
             # 5C.1 — accessory beat: 3+ Eura turns deep, accessories not yet raised
             # by either speaker. Lane-matched; closest to the marker (fires first).
             if _fire_5c1:
@@ -970,6 +1091,8 @@ def get_system_prompt(
                     (coaching_context or {}).get("weather"),
                     (coaching_context or {}).get("occasion"),
                 )
+                if cd_on(CD1_ACCESSORY_EARNED):
+                    _acc_text = _accessory_check_cd1(_acc_text)
                 prompt = prompt.replace("User said:", _acc_text + "\n\n" + "User said:", 1)
         # Pass 16.1 — cold-weather layer guarantee on the OPENING proposal. Independent of
         # the 5C depth-cap block above: gated on _prior_substantive_turn (the first
@@ -1151,7 +1274,19 @@ def get_system_prompt(
         # send-off) always-on. Pass 5C (2026-06-18) replaced 1C.2 (camera invite) with
         # a conditional per-turn injection near the user turn (above); its gated tail
         # was removed.
-        prompt = f"{prompt}\n\n---\n\n{_CLOSING_SIGNAL}"
+        _closing = _CLOSING_SIGNAL
+        if cd_on(CD1_ACCESSORY_EARNED):
+            # CD1 — `_CLOSING_SIGNAL` redefines "finished" as AFTER the accessory beat, which is
+            # exactly what makes the beat a completion SLOT rather than a judgement: she cannot
+            # send him off until she has asked about a wrist. With CD1 armed, an outfit the read
+            # has nothing to add to IS finished and she may say so — and
+            # `defuse_premature_closure` honours the phrasing via `has_nothing_needed`.
+            _closing = _closing + (
+                "\nDo (when the read gives you nothing an accessory would solve): say the fit is "
+                'finished — "it doesn\'t need anything else" — and send them off. A beat you have '
+                "nothing to fill is not a beat."
+            )
+        prompt = f"{prompt}\n\n---\n\n{_closing}"
         # 2026-06-18: Pass 5A-tail — activation reminders for the cached-prefix 5A
         # sections (taste few-shots / phrase suppression / default diversity), which
         # sit at 37-60% depth where Haiku under-attends. Restated condensed here at

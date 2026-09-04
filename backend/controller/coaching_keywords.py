@@ -53,6 +53,57 @@ _SHOE_RE = re.compile(
     re.I,
 )
 
+#: CD9 / board #204 — DENIM IS A BOTTOM, EXCEPT WHEN IT IS THE HEAD OF A TOP.
+#:
+#: `_BOTTOM_RE` has no "denim" at all, so "Dark indigo denim, white oxford, Chelsea boots." names
+#: a top, a bottom and shoes and reads as no-outfit. The cdv2 wave is what promoted this from a
+#: footnote: with CD7 resolving the shoe, THIS became the binding constraint on `monosyllabic`,
+#: the pack CD4 is measured on, in 2 of 3 runs.
+#:
+#: WHY IT IS A LOOKAHEAD AND NOT A WORD. Across 3,814 Eura turns "denim" is followed by "jacket"
+#: 129 times and "jacket's" 7 more -- a denim jacket is a TOP, and a bare `denim` in `_BOTTOM_RE`
+#: would read every one of them as trousers. Excluding the top-heads leaves 128 matches with ZERO
+#: misfires in the archive, which is the measurement board #204 ruled on. My first framing of this
+#: was "114 bottoms vs 134 tops", which made it sound like a coin flip; it is not, because the
+#: tops are almost entirely the single phrase "denim jacket".
+#:
+#: Same shape as CD7: a SEPARATE pattern, consulted only by `has_full_outfit`, so the second
+#: consumer of `_BOTTOM_RE` (`count_vague_garment_mentions`) does not move as a side effect.
+_BOTTOM_EXTRA_RE = re.compile(
+    r"\bdenim\b(?!\s+(?:jacket|jackets|jacket's|shirt|shirts|overshirt|overshirts"
+    r"|trucker|truckers|chore|jack|vest|vests))",
+    re.I,
+)
+
+
+#: CD7 / board #202 — THE BARE PLURALS. Flag `EURA_CD7_SHOE_VOCAB`, default OFF.
+#:
+#: `_SHOE_RE` above matches "Chelsea boots" through `boots` and misses "Chelseas" entirely, so an
+#: outfit whose footwear she names that way reads as topless-and-bottomless-complete-but-shoeless.
+#:
+#: MEASURED ON WHAT SHE ACTUALLY SAYS, not on a grep of the run files -- the first count I took
+#: was 741 and that was the raw JSON, prompts and closet payloads included. Over 3,815 Eura turns
+#: in the local archive she says "Chelseas" 51 times and a bare "Chelsea" (not followed by "boot")
+#: twice. Six of those turns name a top, a bottom AND a bare-plural shoe and still score False.
+#:
+#: `chukkas`, `af1s` and `sambas` are named at board #202 and appear ZERO times in her speech in
+#: this archive. They are here on instruction, not on evidence, and they are unambiguous footwear
+#: so the cost of carrying them is nil. Said plainly rather than folded in as though measured.
+#:
+#: `oxfords` STAYS OUT, deliberately, and it is the reason this list is not simply "every shoe
+#: word". Oxford is a SHIRT in this module's vocabulary -- `_TOP_RE` owns it -- and it appears 226
+#: times in her speech, almost entirely as one. Adding it here would let "white oxford, dark
+#: jeans" satisfy top AND shoe from the same two words.
+#:
+#: A SEPARATE PATTERN RATHER THAN A WIDER `_SHOE_RE`, on `is_sendoff`'s precedent. `_SHOE_RE` has
+#: a second consumer -- the vague-garment-mention counter at `count_vague_garment_mentions` -- and
+#: widening it in place would move that metric as a side effect of fixing a camera gate. Only
+#: `has_full_outfit` consults this.
+_SHOE_EXTRA_RE = re.compile(
+    r"\b(chelseas?|chukkas?|af1s?|sambas?|gazelles?|dunks?|espadrilles?|clogs?)\b",
+    re.I,
+)
+
 # 5C.2 FIT-INVITE phrasing — Eura offering a look at the ASSEMBLED outfit ("how
 # it's sitting"). Pass 12.1 narrowed this from the old broad "show me" set so the
 # EARLY 12.1 piece-invite ("show me what you've got on") no longer trips it —
@@ -827,6 +878,32 @@ def asks_for_recap(text: str) -> bool:
     return bool(_ASKS_FOR_RECAP_RE.search(text or ""))
 
 
+#: CD1 — SHE SAID THE OUTFIT NEEDS NOTHING. That is an accessory VERDICT, and
+#: `defuse_premature_closure` has to read it as one.
+#:
+#: THE DEADLOCK IT BREAKS, verified before it was written. That stage releases when
+#: `has_accessory_term` matches the turn or a prior one, and `_ACCESSORY_RE` does NOT match "it
+#: doesn't need anything else" — no watch, no chain, no belt. So CD1's own finished-phrasing
+#: would be read as "accessories were never covered", her send-off swapped to "that's the base",
+#: and the close she had correctly made re-opened. CD1 would have manufactured the defect it
+#: exists to remove.
+_NOTHING_NEEDED_RE = re.compile(
+    r"\b(?:"
+    r"(?:it|that|this)?\s*doesn'?t\s+need\s+(?:anything|any\s+more|another|an\s+accessor)"
+    r"|nothing\s+(?:else\s+)?(?:needed|to\s+add)"
+    r"|no\s+accessor(?:y|ies)\s+needed"
+    r"|(?:it|that|this)\s+needs\s+nothing"
+    r"|doesn'?t\s+need\s+a\s+thing"
+    r")",
+    re.I,
+)
+
+
+def has_nothing_needed(text: str) -> bool:
+    """True when she has said, in so many words, that the outfit needs nothing added."""
+    return bool(text and isinstance(text, str) and _NOTHING_NEEDED_RE.search(text))
+
+
 def has_accessory_term(text: str) -> bool:
     """True if any accessory is mentioned in `text`."""
     return bool(text) and bool(_ACCESSORY_RE.search(text))
@@ -886,11 +963,35 @@ def has_camera_limitation(text: str) -> bool:
     return bool(text and isinstance(text, str) and _CAMERA_LIMITATION_RE.search(text))
 
 
+def _mentions_a_shoe(text: str) -> bool:
+    """A shoe by either vocabulary. CD7's bare plurals only when the flag is armed."""
+    if _SHOE_RE.search(text):
+        return True
+    try:
+        from controller.cd_flags import CD7_SHOE_VOCAB, cd_on
+
+        return bool(cd_on(CD7_SHOE_VOCAB) and _SHOE_EXTRA_RE.search(text))
+    except Exception:
+        return False
+
+
+def _mentions_a_bottom(text: str) -> bool:
+    """A bottom by either vocabulary. CD9's denim only when the flag is armed."""
+    if _BOTTOM_RE.search(text):
+        return True
+    try:
+        from controller.cd_flags import CD9_DENIM_BOTTOM, cd_on
+
+        return bool(cd_on(CD9_DENIM_BOTTOM) and _BOTTOM_EXTRA_RE.search(text))
+    except Exception:
+        return False
+
+
 def has_full_outfit(text: str) -> bool:
     """True if `text` mentions a top AND a bottom AND a shoe (outfit proposed)."""
     if not text:
         return False
-    return bool(_TOP_RE.search(text) and _BOTTOM_RE.search(text) and _SHOE_RE.search(text))
+    return bool(_TOP_RE.search(text) and _mentions_a_bottom(text) and _mentions_a_shoe(text))
 
 
 def has_vague_camera_suggest(text: str) -> bool:
@@ -2511,6 +2612,113 @@ def is_filler_turn(text: str) -> bool:
     if not words or len(words) > _FILLER_MAX_WORDS:
         return False
     return all(w in _FILLER_TOKENS for w in words)
+
+
+# ---------------------------------------------------------------------------
+# CD4 / board #197 item 4 — LOW-INFORMATION USERS. Reading only; the behaviour is in the prompt.
+#
+# THE DEFECT, from wave_i_monosyllabic_smoke_jordan_r1, all six turns:
+#
+#   dunno  -> "What are you getting ready for?"
+#   work   -> "What kind of work? Office, site, somewhere in between?"
+#   yeah   -> "Product design. Office or more of a studio setup?"
+#   maybe  -> "Studio or open office?"
+#   sure   -> "Watch or chain. One or the other. What do you usually reach for?"
+#   ok     -> "Got it."
+#
+# Five questions, each a narrower version of the last, then an accessory prescribed for a
+# neckline nobody has seen. #197: "reduce interaction cost and offer a default rather than
+# probing further."
+#
+# WHY `is_filler_turn` IS NOT ENOUGH. It is an APPROVAL vocabulary — ok / cool / thanks / bet —
+# and it reads "dunno", "idk", "maybe" and "whatever" as ordinary content. Those are the words a
+# user reaches for when he has nothing to give, which is the state CD4 is about. Measured on the
+# pack above: `is_filler_turn` is True for "sure", "yeah" and "ok" and False for "dunno",
+# "maybe" and "work".
+# ---------------------------------------------------------------------------
+
+#: Non-committal answers. STRICTLY ADDITIVE to `_FILLER_TOKENS` — an approval IS low-information
+#: when it is the whole turn, so the two vocabularies are unioned rather than kept apart.
+_LOW_INFO_EXTRA: frozenset[str] = frozenset(
+    {"dunno", "dno", "idk", "unsure", "maybe", "whatever", "anything", "either", "guess", "meh", "eh", "nothing"}
+)
+
+_LOW_INFO_TOKENS: frozenset[str] = _FILLER_TOKENS | _LOW_INFO_EXTRA
+
+#: Three words, not six. `_FILLER_MAX_WORDS` is 6 because an ack can be "yeah man that's great
+#: thanks"; a low-information ANSWER is shorter than that, and the longer bound starts reading
+#: real short answers ("the navy one, I think") as nothing.
+_LOW_INFO_MAX_WORDS = 3
+
+#: A question that can be answered yes or no. "is it outdoors?" — and "yeah" to that is an ANSWER,
+#: not a shrug. A comma-list or an " or " makes it a choice question, where a bare "yeah" IS a
+#: non-answer, so both disqualify.
+_YES_NO_QUESTION_RE = re.compile(
+    r"^(?:is|are|was|were|do|does|did|can|could|will|would|should|have|has|had|any|you)\b[^?]*\?\s*$",
+    re.I,
+)
+
+_AFFIRMATIONS: frozenset[str] = frozenset({"yeah", "yep", "yup", "yes", "ya", "sure", "ok", "okay", "right", "mhm"})
+
+
+def _is_yes_no_question(text: str) -> bool:
+    """Does `text` end on a question a yes or a no actually answers? Pure; never raises."""
+    if not text or not isinstance(text, str):
+        return False
+    last = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    if not last:
+        return False
+    tail = last[-1].strip()
+    if " or " in tail.lower() or "," in tail:
+        return False
+    return bool(_YES_NO_QUESTION_RE.match(tail))
+
+
+def is_low_info_turn(text: str, prior_eura: str | None = None) -> bool:
+    """True when the user's whole turn gives nothing to work with.
+
+    THE ONE EXCEPTION, and it is the difference between a shrug and an answer: an affirmation
+    that follows a YES/NO question is an ANSWER. "yeah" to "is it outdoors?" told her something
+    and must not count toward the streak; "yeah" to "office, site, or somewhere in between?"
+    told her nothing and does.
+
+    Under-fires like everything else in this module. A missed low-info turn costs one more
+    question; a false one hands a default to a user who was answering.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped or "?" in stripped:
+        return False
+    words = _FILLER_WORD_RE.findall(stripped.lower())
+    if not words or len(words) > _LOW_INFO_MAX_WORDS:
+        return False
+    if not all(w in _LOW_INFO_TOKENS for w in words):
+        return False
+    if len(words) == 1 and words[0] in _AFFIRMATIONS and _is_yes_no_question(prior_eura or ""):
+        return False
+    return True
+
+
+#: THE WINDOW IS THE LAST THREE USER TURNS, not a strictly consecutive run. `monosyllabic` goes
+#: "dunno" / "work" / "yeah" -- "work" is a real answer, and a consecutive counter resets on it
+#: and never reaches two. He is still giving one word at a time, which is the state that matters.
+_LOW_INFO_WINDOW = 3
+
+
+def low_info_streak(user_turns, eura_turns=None) -> int:
+    """How many of the last `_LOW_INFO_WINDOW` user turns gave nothing. Pure; never raises.
+
+    `eura_turns` is positional-aligned with `user_turns` and holds what she said BEFORE each --
+    it is only read to apply the yes/no exception above.
+    """
+    try:
+        users = [str(t or "") for t in (user_turns or [])][-_LOW_INFO_WINDOW:]
+        priors = [str(t or "") for t in (eura_turns or [])][-_LOW_INFO_WINDOW:]
+        priors = [""] * (len(users) - len(priors)) + priors
+        return sum(1 for u, e in zip(users, priors) if is_low_info_turn(u, e))
+    except Exception:
+        return 0
 
 
 # ---------------------------------------------------------------------------

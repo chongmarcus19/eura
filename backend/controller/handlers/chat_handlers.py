@@ -1952,6 +1952,8 @@ class ChatHandlersMixin:
             return {"response": quick_responses[chat_type], "data": None}
 
         # For thanks, confirmations, and unknown - use LLM for natural response
+        from controller.cd_flags import CD8_CLOSED_TURN_CLOSES as _CD8_CLOSED_TURN_CLOSES
+        from controller.cd_flags import cd_on as _cd_on
         from controller.eura_persona import get_system_prompt
 
         coaching_ctx = await self._build_coaching_context(user_input)
@@ -1964,19 +1966,47 @@ class ChatHandlersMixin:
         # (d2): if she has a held read for the outfit he is wearing, hand it over. A follow-up like
         # "why not?" lands here, and answering it from nothing is where confabulation starts.
         _held_read = self._fork_followup_context(coaching_ctx)
-        user_msg = (
-            f'The user just said: "{user_input[:2000]}"\n'
-            f"{_held_read}\n"
-            "Respond naturally and briefly (1 sentence max).\n"
-            "- If they're asking about themselves (their name, who they are, "
-            "what you remember about them): answer from the known_facts block "
-            "in your coaching context. Only say you don't know if known_facts "
-            "is genuinely empty for that field.\n"
-            "- If they're saying thanks: acknowledge warmly\n"
-            "- If they're confirming (yes, ok, sure): acknowledge and ask what's next\n"
-            "- Otherwise: respond and keep it fashion-related if relevant\n\n"
-            "Your response (1 sentence only):"
-        )
+        # CD8 / board #202 — CD6's SECOND HALF, and the line that was undoing the first one.
+        #
+        # CD6 closed the Pass 2.3 classifier gap: "ok good. that works" now routes here as
+        # `general_chat` in 3 of 3. The validation wave then found she re-asks about the jacket
+        # anyway in 2 of 3 -- because the instruction below says, in as many words:
+        #
+        #     "- If they're confirming (yes, ok, sure): acknowledge and ASK WHAT'S NEXT"
+        #
+        # A closure IS a confirmation by that description, so the handler was being told to
+        # re-open the task on exactly the turn CD6 had just routed here to close it. Routing the
+        # turn to the right handler and then instructing that handler to re-ask is a fix that
+        # cancels itself, which is what the wave measured.
+        _closed_cd8 = bool(params.get("closure_signal")) or bool((coaching_ctx or {}).get("user_closed"))
+        if _cd_on(_CD8_CLOSED_TURN_CLOSES) and _closed_cd8:
+            user_msg = (
+                f'The user just said: "{user_input[:2000]}"\n'
+                f"{_held_read}\n"
+                "HE IS FINISHED. Take him at his word and let him go.\n"
+                "- Do NOT ask what's next. Do NOT ask anything at all.\n"
+                "- Do NOT restate the outfit, add a piece, or find one more thing to fix.\n"
+                "- If you have already sent him off this session, do not send him off again — "
+                "acknowledge in a word and stop.\n"
+                "- Otherwise: one short, warm send-off — a few WORDS, not a single one. "
+                '"Have a good one." / "Enjoy it." / "You\'re set." A bare "Go." is not warm, '
+                "it is a dismissal.\n\n"
+                "Your response (a few words, no question):"
+            )
+        else:
+            user_msg = (
+                f'The user just said: "{user_input[:2000]}"\n'
+                f"{_held_read}\n"
+                "Respond naturally and briefly (1 sentence max).\n"
+                "- If they're asking about themselves (their name, who they are, "
+                "what you remember about them): answer from the known_facts block "
+                "in your coaching context. Only say you don't know if known_facts "
+                "is genuinely empty for that field.\n"
+                "- If they're saying thanks: acknowledge warmly\n"
+                "- If they're confirming (yes, ok, sure): acknowledge and ask what's next\n"
+                "- Otherwise: respond and keep it fashion-related if relevant\n\n"
+                "Your response (1 sentence only):"
+            )
 
         try:
             result = await self.persona_llm.analyze_with_text_async(

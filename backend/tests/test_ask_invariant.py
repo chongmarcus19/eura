@@ -76,7 +76,7 @@ class TestItDoesNotBlockLegitimateEdits:
 
 
 class TestTheChainCanAttributeItsOwnEdits:
-    def test_all_eleven_stages_are_instrumented(self):
+    def test_all_twelve_stages_are_instrumented(self):
         """Two of nine called `_guard`. Counted at the CALL SITES, so a stage added later is
         instrumented by the line that calls it rather than by remembering to instrument itself
         — which is the failure that produced the two-of-nine.
@@ -91,14 +91,22 @@ class TestTheChainCanAttributeItsOwnEdits:
         instance, and caps rotation at 24 characters, which "Take care of yourself Saturday."
         (31, ten instances, all bereavement) exceeds. This test is the decision the docstring
         above says it should be: the stage was added, so the count moved, deliberately.
+
+        TWELVE SINCE BOARD #197: `suppress_repeat_sendoff_cd3` joined after J5's stage, and this
+        assertion is what made adding it a decision rather than a side effect -- it failed on the
+        pre-PR pass and sent me back to check the new stage carried the full guard chain. J5 is
+        WHOLE-RESPONSE and byte-identical; CD3 is sentence-level and variant-tolerant, which is
+        what the two measured shapes needed ("That\'s it. Have fun tonight." three times, and
+        "Take care of yourself Saturday." -> "Take care Saturday."). Both keep their own flag so
+        they stay independently bisectable.
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        assert code.count("_rw.note_stage(") == 11, code.count("_rw.note_stage(")
+        assert code.count("_rw.note_stage(") == 12, code.count("_rw.note_stage(")
 
     def test_every_instrumented_stage_also_enforces_the_invariant(self):
-        """Ten chain stages (nine, plus Phase J's `suppress_repeat_sendoff`), and the named
-        sites outside the chain.
+        """Twelve chain stages (nine, plus Phase J's `suppress_repeat_sendoff`, plus board
+        #197's `suppress_repeat_sendoff_cd3`), and the named sites outside the chain.
 
         The tenth is J7's `cut_camera_invite` in `_take_camera_marker`, and it is where the
         board #8 repair line actually lost its second half — downstream of the chain, so the
@@ -120,7 +128,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         )
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
-        assert code.count("_rw.protect_the_ask(") == 11 + outside
+        assert code.count("_rw.protect_the_ask(") == 12 + outside
 
     def test_the_guard_runs_before_the_stage_is_recorded(self):
         """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.

@@ -42,7 +42,9 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # F401 silenced explicitly rather than removed (per task constraint: "Don't
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
+from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
 from controller.coaching_keywords import (
+    low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
     cut_camera_invite,
     strip_camera_invocation,
@@ -1786,11 +1788,28 @@ class MiraController(
                 # in a coaching state, so without this exemption the remap would always fire and
                 # pull the turn into the coaching handler instead.
                 _is_purchase = bool(intents and intents[0].get("params", {}).get("product_purchase_intent"))
+                # CD6 — THE THIRD FORCE-ROUTED PARAM, and the wave is what found it. CD6 routes a
+                # closure to general_chat at the fast path and it WORKED: `regex_fast_path ->
+                # general_chat` on T5 of all three on-arm `interrupts` runs. Then this remap put
+                # it straight back to fashion_question, into the coaching handler, which is what
+                # re-opens the jacket question -- so the treatment arm scored identically to the
+                # control on the routing half.
+                #
+                # `_is_clean_close` was supposed to spare it and cannot: it is a thanks/goodbye
+                # vocabulary, and measured here it reads "thanks, appreciate it" True but
+                # "ok good. that works" and "that's both of them" FALSE. That is the Pass 2.3 gap
+                # one level down -- the same endorsement shape W6 widened `_CLOSURE_RE` for.
+                #
+                # Exempted exactly like the two above, which are force-routed to general_chat for
+                # their own reasons and carry their own param for this. A turn the classifier has
+                # positively identified as a close must not be pulled back into coaching.
+                _is_closure = bool(intents and intents[0].get("params", {}).get("closure_signal"))
                 if (
                     self.fsm
                     and intents
                     and not _is_offer_confirm
                     and not _is_purchase
+                    and not _is_closure
                     and _should_keep_in_coaching(intents[0]["intent"], self.fsm.state, user_input)
                 ):
                     logger.info(
@@ -2459,6 +2478,30 @@ class MiraController(
                 final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_sendoff")
                 _rw.note_stage("suppress_repeat_sendoff", _before, final_response)
 
+                # CD3 / #197 item 3 -- the same send-off MOVE, sentence-level and variant-tolerant.
+                # J5 above cannot reach either measured shape: it needs the WHOLE response to be
+                # byte-identical to a whole prior turn, so `lock_repeated`'s "That's it. Have fun
+                # tonight." was never a candidate, and `bereavement`'s "Take care Saturday." is a
+                # variant of "Take care of yourself Saturday." rather than a repeat of it.
+                #
+                # Runs AFTER J5 so the two are independently bisectable, and takes `user_closed`
+                # because #197 splits on it: while he is still talking a repeated send-off is
+                # DROPPED, and once he has closed it is ROTATED within the register.
+                _before = final_response
+                final_response = _rw.suppress_repeat_sendoff_cd3(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    user_closed=_user_closed,
+                    occasion=(self.fsm.occasion if self.fsm else None),
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_sendoff_cd3")
+                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_sendoff_cd3", _mod)
+                final_response = _rw.preserve_consistency(
+                    _before, final_response, "suppress_repeat_sendoff_cd3", user_input
+                )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_sendoff_cd3")
+                _rw.note_stage("suppress_repeat_sendoff_cd3", _before, final_response)
+
                 # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
                 # ask, one rephrase max") did not hold it: the rejection pack asks
                 # "What shoes are you working with?" on T3 and again on T4. This is
@@ -2470,7 +2513,22 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
                 final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
-                final_response = _rw.preserve_meaning(_before, final_response, "suppress_repeat_question", _mod)
+                # CD5 — THE SECOND GUARD THAT WAS REVERTING THIS STAGE. Cutting a repeated ask
+                # loses `closing_question` by definition, so `preserve_meaning` put it straight
+                # back on every turn where the repeat WAS the turn's only question -- which is
+                # every turn in `multi_occasion` that asks for the dress code again. The
+                # precedent is already in this file: `suppress_redundant_scoped_question` passes
+                # `allow_loss=("closing_question", "brand")` at line 2581 for exactly this, and
+                # `preserve_meaning`'s own docstring names it as the reason `allow_loss` exists.
+                # A waived loss is still LOGGED, so a waiver firing where it should not is
+                # visible rather than invisible.
+                final_response = _rw.preserve_meaning(
+                    _before,
+                    final_response,
+                    "suppress_repeat_question",
+                    _mod,
+                    allow_loss=(("closing_question",) if cd_on(CD5_BRAND_TOKEN_GUARD) else ()),
+                )
                 final_response = _rw.preserve_consistency(
                     _before, final_response, "suppress_repeat_question", user_input
                 )
@@ -4614,6 +4672,15 @@ class MiraController(
             # session state, because it is a property of THIS turn and nothing about it
             # carries forward: the turn after "cool" may be a real question.
             "filler_turn": _is_filler_turn(user_input or ""),
+            # CD4 / #197 item 4 — how many of the last three user turns gave nothing to work
+            # with. Read off history plus THIS utterance, because the turn being built is the
+            # one that has to stop asking. Drives the CD4 default block and suppresses CD1's
+            # accessory beat: "Watch or chain. One or the other." was prescribed to a user who
+            # had said "dunno / work / yeah / maybe".
+            "low_info_streak": _low_info_streak(
+                [h.get("user", "") for h in (self.state.conversation_history or [])] + [user_input or ""],
+                [h.get("mira", "") for h in (self.state.conversation_history or [])],
+            ),
             # GOAL 4 — a purchase verdict is being asked for. Both arms of it.
             "purchase_question": _is_purchase_question(user_input or ""),
             "post_purchase_doubt": _is_post_purchase_doubt(user_input or ""),
@@ -4655,7 +4722,15 @@ class MiraController(
             # not the raw map: the prompt needs four labelled lines, and handing the model
             # eleven fields per garment is how a state block becomes a paragraph again.
             # `items` is the gate's presence signal.
-            "item_state": _items.state_summary(self._item_states()) | {"items": list(self._item_states().keys())},
+            # CD5 / #197 item 5 — SCOPED TO THE ACTIVE OCCASION. `ItemState.occasion` has been
+            # stamped on every acceptance since A6 and `recap_items(states, occasion)` has been
+            # the scoped reader since A7; the summary the PROMPT reads was the unscoped one, so
+            # the wedding branch inherited the dinner's confirmed blazer. Off by default.
+            "item_state": _items.state_summary(
+                self._item_states(),
+                (self.fsm.occasion if (self.fsm and cd_on(CD5_OCCASION_SCOPED_STATE)) else None),
+            )
+            | {"items": list(self._item_states().keys())},
             # A7 — every occasion the session has raised, each with its status. The
             # `occasion` key above stays the ACTIVE one; this is the one that was
             # missing, and its absence is why a second occasion could only be dropped.

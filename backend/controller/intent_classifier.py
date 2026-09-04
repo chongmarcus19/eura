@@ -15,7 +15,8 @@ from pathlib import Path
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from controller.coaching_keywords import is_shop_adjustment
+from controller.cd_flags import CD6_CLOSURE_FAST_PATH, cd_on
+from controller.coaching_keywords import is_closure_signal, is_shop_adjustment
 from services.llm import OpenAIClient
 from services.observability import turn_record
 from utils.prompt_guard import sanitize_for_prompt
@@ -572,6 +573,30 @@ def _try_regex_fast_path(
     # AFTER the purchase intercept above, deliberately: "how do I buy the cheaper one" carries a
     # budget cue AND purchase intent, and it is a purchase. Gated on products_shown, so a bare
     # "something more relaxed" with nothing on screen is still a coaching turn.
+    # CD6 / board #197 item 6 -- "ok good, that works" MUST CLOSE THE TASK, and this is the
+    # Pass 2.3 classifier gap finally closed at the seam that was always named for it.
+    #
+    # THE TWO CLOSING REGEXES DISAGREED. `_REGEX_INTENTS["general_chat"]` carries its own closing
+    # pattern, and it needs "I'm/we're + good/set/done" or a bare "that works". W6 widened
+    # `_CLOSURE_RE` for the acknowledgment+endorsement shape ("ok good", "cool, that works") and
+    # `mira_controller` has been setting `closed_at_turn` off it ever since -- but the ROUTING
+    # decision never read it. So the signal arrived, the state was set, and the turn still went
+    # to the LLM, which reads "that works" as an outfit reference, routes `analyze_outfit`, and
+    # the blind-coach handler hands the model "ask what they're wearing"
+    # (rating_handlers.py:595-610). Measured on the canary, verbatim: T5 "ok good. that works"
+    # -> fashion_question -> "Good. So which jacket were you going to tell me about?"
+    #
+    # CALLING `is_closure_signal` RATHER THAN ADDING A THIRD REGEX. A third pattern is a third
+    # thing to drift, and this one comes with W6's vetoes already attached: `_STILL_ASKING_RE`,
+    # `_TAG_CONFIRM_RE` and the whole lock family. Checked against the routing set: "locked." is
+    # a LOCK not a close and stays out, a bare "cool" is filler and stays out, and "ok good, but
+    # what about the shoes" stays out.
+    #
+    # AFTER the shop guards above, deliberately. A closure during a live search still needs its
+    # bridge params, and `shop_pending`/`shop_offer_pending` own that turn.
+    if cd_on(CD6_CLOSURE_FAST_PATH) and is_closure_signal(text):
+        return [{"intent": "general_chat", "params": {"closure_signal": True}, "priority": 1}]
+
     if products_shown and is_shop_adjustment(text):
         return [
             {
