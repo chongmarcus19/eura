@@ -204,9 +204,28 @@ async def test_an_unnamed_brand_query_is_untouched(monkeypatch, catalog_row, mak
     """No brand named -> no seller question to ask. Most shop turns take this path."""
     rows = [
         catalog_row(tier=2, seller_domain="somestore.com", source="Some Store", title="Grey Flannel Shirt"),
-        catalog_row(tier=2, seller_domain="otherstore.com", source="Other Store", title="Blue Oxford Shirt"),
+        catalog_row(tier=2, seller_domain="otherstore.com", source="Other Store", title="Blue Flannel Shirt"),
     ]
     _install(monkeypatch, [make_product(r) for r in rows])
 
     cards = await rec.recommend_products("flannel shirts", resolve_links=False)
     assert len(cards) == 2
+
+
+def test_the_flag_defaults_on_and_the_default_is_the_thing_under_test():
+    """THE DEFAULT IS THE PRODUCT DECISION, and nothing else in this file can see it.
+
+    `_install` forces `EURA_SHOP_SELLER_FIDELITY` True for every behavioural case above, so the
+    whole suite stays green whichever way the default falls — which is exactly how the flip could
+    be reverted by a refactor, a merge, or an `.env` line without one test going red.
+
+    It defaults ON (2026-09-04) because `EURA_SHOP_BRAND_UNREACHABLE` is live in prod: that flag
+    returns zero cards and says "I can't get you Zara right now" when nothing verifies as the
+    named brand, but `_brand_match` verifies on brand + source + TITLE, so a resale row titled
+    "Zara Men's Wide Leg Trouser" passes and suppresses the honest verdict. Seller fidelity is
+    what rejects it. Read from the raw env expression rather than the imported module attribute,
+    so a stray env var in the developer's shell cannot make this pass for the wrong reason.
+    """
+    import os
+
+    assert os.getenv("EURA_SHOP_SELLER_FIDELITY", "1").strip().lower() in ("1", "true", "yes", "on")

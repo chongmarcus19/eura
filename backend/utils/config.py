@@ -953,8 +953,23 @@ EURA_SOCIAL_MODE = os.getenv("EURA_SOCIAL_MODE", "").strip().lower() in ("1", "t
 #
 # Three tiers, not a boolean (services/mart/first_party.seller_tier): a boolean "the seller must BE
 # the brand" would reject an SSENSE-sold Our Legacy shirt to stop Goodwill. Ranks always, drops
-# resale only when the pool still has picks without it. Default OFF.
-EURA_SHOP_SELLER_FIDELITY = os.getenv("EURA_SHOP_SELLER_FIDELITY", "").strip().lower() in ("1", "true", "yes", "on")
+# resale only when the pool still has picks without it.
+#
+# DEFAULT ON as of 2026-09-04, and it is EURA_SHOP_BRAND_UNREACHABLE being live in prod that
+# forces it. That flag returns zero cards and says "I can't get you Zara right now" when NOT ONE
+# product verifies as the named brand — but the verification underneath it is `_brand_match`,
+# which reads brand + source + TITLE. A tier-2 resale row titled "Zara Men's Wide Leg Trouser"
+# from `wear-forward.myshopify.com` therefore VERIFIES, which both keeps the wrong-brand product
+# and suppresses the unreachable verdict that would have told the user the truth (the hazard
+# `recommend._brand_match` names in its own docstring). `seller_tier` classifies that exact row
+# `unverified_or_resale` and drops it — but only with this on, so the honest verdict was gated
+# behind a flag while the thing that needs it was not.
+#
+# Sequenced deliberately after the brand-restore fix on the same day: that fix stops the brand
+# being dropped from the query, so `_named_query_brands` is non-empty far more often and this
+# whole block went from rarely reached to routinely reached. More traffic through a check whose
+# accept is too loose is a reason to tighten it, not to leave it.
+EURA_SHOP_SELLER_FIDELITY = os.getenv("EURA_SHOP_SELLER_FIDELITY", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 # EURA_SHOP_MEASUREMENT_REPORT (Phase 6): verify a stated measurement, or say you could not.

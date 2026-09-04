@@ -1447,6 +1447,112 @@ def _accountable_terms(prior: str) -> str:
     return first_garment_noun(prior) or prior
 
 
+# THE BRAND IS THE FIRST THING THE EXTRACTION THROWS AWAY (prod 2026-09-04, 18:22:12).
+#
+#     USER:  "Can you find me some pants from zara?"
+#     SEARCH: pants
+#     EURA:  "Quick heads-up, none of these actually came from Zara..."
+#
+# The classifier's `item` param is specified as "the garment phrase" and gpt-4o-mini honours that
+# literally, so a brand the user said out loud arrives as `pants`. Nothing downstream re-adds it:
+# `_clean_shop_query` cannot restore a word that never reached it, and `reinject_modifiers` only
+# knows colours and materials.
+#
+# FOUR SEPARATE BRAND MECHANISMS THEN READ THE QUERY AND FIND NOTHING, which is why one dropped
+# token loses the whole feature and not just some ranking nuance:
+#
+#   recommend._named_shop_brands   -> no first-party shop steer
+#   recommend._named_query_brands  -> no brand filter, no `brand_unreachable` verdict
+#   first_party.needs_open_web     -> THE ONE THAT MATTERS HERE. Zara has no Shopify shop GID, so
+#                                     the need routes Branch A to the UNGATED tier-2 call, which
+#                                     is never thin — it returned 14 rows of other people's
+#                                     storefronts and the need failed CONFIDENTLY. The open-web
+#                                     widening that exists for exactly this brand never fired.
+#   first_party.rank_first_party_first -> nothing to rank toward
+#
+# Reproduced at the retriever with the prod row shape: query `pants` -> tier2_served_branch_a, no
+# SerpAPI call, zara.com unreachable; query `zara pants` -> branch_a_no_first_party ->
+# branch_a_first_party_backfilled, zara.com ranked first. The mechanism was correct all along and
+# was being handed a query with the brand already removed.
+#
+# THE PIVOT BRANCH ALREADY DOES THIS AND ONLY ON A FOLLOW-UP TURN. `_maybe_adjust_prior_query`
+# prepends a named brand to the PRIOR query ("something from zara" -> "Zara wide leg trousers"),
+# which is why the second turn of a hunt works and the first turn does not. This is that same
+# rule, applied where a fresh request builds its query.
+#
+# NARROW AND EXPLICIT rather than reusing `shop_correction._NEGATORS`: that list is tuned for
+# aesthetics ("less", "away from"), and widening it there would change the carried-aesthetic
+# verdict on turns that have nothing to do with brands.
+_BRAND_EXCLUSION_RE = re.compile(
+    r"\b(?:not|no|non|isn'?t|aren'?t|don'?t|do\s+not|doesn'?t|never|avoid|skip|hate|dislike"
+    r"|instead\s+of|other\s+than|besides|except|but\s+not|anything\s+but|rather\s+than|away\s+from"
+    r"|sick\s+of|tired\s+of)\b",
+    re.IGNORECASE,
+)
+_BRAND_EXCLUSION_WINDOW_WORDS = 4
+
+
+def _brand_is_excluded(utterance: str, record: dict) -> bool:
+    """Is the brand named as the thing to AVOID? "anything but zara", "not uniqlo".
+
+    Same short-window discipline as `shop_correction._negated_at`, and for the same reason: a
+    sentence-wide scope reads "I don't want fast fashion, find me zara" as a rejection of Zara.
+    The window is placed on the SURFACE FORM the utterance actually used, so an alias match
+    ("h and m") is scoped as accurately as the display name.
+    """
+    low = (utterance or "").lower()
+    forms = [str(record.get("full_name") or ""), str(record.get("brand") or "")]
+    forms += [str(a or "") for a in (record.get("aliases") or [])]
+    idx = -1
+    for form in forms:
+        needle = form.strip().lower()
+        if not needle:
+            continue
+        # WORD-BOUNDED, never `str.find`. H&M slugs to "hm" in both `brand` and `full_name`, and
+        # `first_party.named_brands` records what a bare substring test does with that: `_slug(
+        # "richmondgoods.com")` contains "hm". A spurious hit would place the negation window at
+        # the wrong offset and could read an unrelated "not" as a rejection of the brand.
+        hit = re.search(rf"\b{re.escape(needle)}\b", low)
+        if hit and (idx < 0 or hit.start() < idx):
+            idx = hit.start()
+    if idx < 0:
+        return False
+    window = " ".join(low[:idx].split()[-_BRAND_EXCLUSION_WINDOW_WORDS:])
+    return bool(_BRAND_EXCLUSION_RE.search(window))
+
+
+def _reinject_brand(query: str, utterance: str) -> str:
+    """Restore a brand the utterance named but the extracted query dropped.
+
+    No-op — byte-identical to today — unless the injection is unambiguous:
+      - the query is empty (the deflect gates own that case), or
+      - the query ALREADY names a brand (the extraction kept it, or the pivot branch put it
+        there; a second one would be two brands answering one question), or
+      - the utterance names none, which is most turns, or
+      - the one it names is named to be avoided.
+
+    PREPENDED, not appended, so `_cap_query_words` cannot clip the brand off the end of a query
+    that is already at the word limit — and because "Zara wide leg trousers" is the order the
+    pivot branch and every retailer search box already use.
+    """
+    if not query or not utterance:
+        return query
+    if _detect_shop_brand(query):
+        return query
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        hits = get_brand_graph().detect_brands_in_text(utterance, max_brands=1)
+    except Exception:  # a graph failure must never break a shop turn
+        return query
+    record = (hits or [{}])[0]
+    name = str(record.get("full_name") or "").strip()
+    if not name or _brand_is_excluded(utterance, record):
+        return query
+    logger.info("shop_for_item: brand %r restored to query %r (extraction dropped it)", name, query)
+    return _cap_query_words(f"{name} {query}")
+
+
 def _detect_shop_brand(text: str) -> str:
     """The brand-graph name the utterance names, or "". Never raises.
 
@@ -3342,6 +3448,13 @@ Top colors: {color_summary}.
         # rejection itself. Bounded by the same freshness predicate as everything else here.
         _aesthetic_src = _carried_aesthetic(self.state, user_input)
         query = apply_aesthetic_vocab(query, _aesthetic_src)
+
+        # A NAMED BRAND SURVIVES THE EXTRACTION. Runs AFTER the aesthetic rewrite (which
+        # substitutes garment vocabulary and would otherwise be handed a brand token to translate)
+        # and after every gate above, so a brand can never make a noun-less utterance look
+        # searchable — it only ever restores a word to a query that was already going to search.
+        # See `_reinject_brand` for the prod turn this is for.
+        query = _reinject_brand(query, user_input)
 
         # Budget ceiling (board #25 Fix A / board #4 Fix B / board #8): upstream
         # (process_user_request) parses EVERY turn and persists any stated budget to

@@ -120,6 +120,15 @@ async def test_shop_source_quality_independent_of_taste_reorder(monkeypatch):
 # --- R4 P5: low-credibility source demotion ------------------------------------------
 # LOW_CREDIBILITY_SOURCES (MensUSA, CALI Clothing, Temu, ...) sink BELOW recognized-source
 # products. A demote, never a drop — a lone low-credibility result is still shown.
+#
+# EVERY FIXTURE BELOW IS THE GARMENT ITS QUERY ASKS FOR, and that is load-bearing rather than
+# tidy. These cases used to pit a MensUSA BLAZER against a Nordstrom FIELD JACKET on the query
+# "blazer", which passes only while EURA_SHOP_CONSTRAINT_ENFORCEMENT is off — with it on (and it
+# IS on in prod) the subtype partition correctly leads with the item that is actually a blazer,
+# and the assertion inverts. That inversion was the constraint stage working, not the demote
+# breaking, but it meant these tests silently stopped guarding anything under the configuration
+# production actually runs. Keeping category coherent isolates the variable under test — source
+# credibility — so each case now pins the same behaviour with the flag on or off.
 
 
 def test_is_low_credibility_matching_semantics():
@@ -137,7 +146,7 @@ async def test_shop_demotes_low_credibility_below_recognized(monkeypatch):
     # Low-credibility source listed FIRST must end up LAST, below a recognized-source product.
     products = [
         _prod("Aldous Two Button Blazer", "Aldous", source="MensUSA"),  # low-credibility, input-first
-        _prod("Bratton Field Jacket", "Bratton", source="Nordstrom"),  # recognized
+        _prod("Bratton Peak Lapel Blazer", "Bratton", source="Nordstrom"),  # recognized
     ]
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
@@ -155,7 +164,7 @@ async def test_shop_demotes_shein_below_recognized_after_value_move(monkeypatch)
     # 'value' (un-demoted), Nordstrom would no longer lead — this pins the moved item's behavior.
     products = [
         _prod("Aldous Two Button Blazer", "Aldous", source="Shein"),  # low-credibility, input-first
-        _prod("Bratton Field Jacket", "Bratton", source="Nordstrom"),  # recognized
+        _prod("Bratton Peak Lapel Blazer", "Bratton", source="Nordstrom"),  # recognized
     ]
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
@@ -181,9 +190,9 @@ async def test_shop_legit_small_brand_not_demoted(monkeypatch):
     # Flint and Tinder / Thursday Boot Co. are NOT in the low-credibility set — order preserved
     # relative to a recognized retailer (no spurious demotion).
     products = [
-        _prod("Flint and Tinder Waxed Trucker", "Flint and Tinder", source="huckberry.com"),
-        _prod("Thursday Captain Boot", "Thursday Boot Company", source="thursdayboots.com"),
-        _prod("Generic Slim Chino", "Generic", source="Nordstrom"),
+        _prod("Flint and Tinder Waxed Trucker Jacket", "Flint and Tinder", source="huckberry.com"),
+        _prod("Thursday Waxed Chore Jacket", "Thursday Boot Company", source="thursdayboots.com"),
+        _prod("Generic Waxed Trucker Jacket", "Generic", source="Nordstrom"),
     ]
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
@@ -200,8 +209,8 @@ async def test_shop_demotion_holds_after_taste_reorder(monkeypatch):
     # product (Filson via MensUSA), the credibility demote runs LAST and sinks it below the
     # off-taste recognized product.
     products = [
-        _prod("Filson Mackinaw Cruiser", "Filson", source="MensUSA"),  # on-taste but low-credibility
-        _prod("Dockers Signature Chino", "Dockers", source="Nordstrom"),  # off-taste, recognized
+        _prod("Filson Mackinaw Cruiser Jacket", "Filson", source="MensUSA"),  # on-taste but low-credibility
+        _prod("Dockers Signature Field Jacket", "Dockers", source="Nordstrom"),  # off-taste, recognized
     ]
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
     monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
