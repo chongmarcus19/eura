@@ -352,6 +352,7 @@ async def send_message(
     verdict_photo: str | None = None,
     fail_vision: bool = False,
     fail_fork: bool = False,
+    fail_timeout: bool = False,
     photo_folder: str | None = None,
     camera_mode: bool = False,
 ) -> dict:
@@ -463,6 +464,25 @@ async def send_message(
     # The coaching turn can print to stdout; keep it off the MCP protocol stream.
     with contextlib.redirect_stdout(sys.stderr):
         controller = _send_pool().get(user_uuid, modality)
+
+        # S7 -- INJECTED HANDLER TIMEOUT, armed for THIS TURN ONLY.
+        #
+        # Three of 28 runs in the shipping wave lost their opening turn to a real timeout, two
+        # of them a funeral request, and the canned fallback discards what the user said and
+        # asks them to start over. A fix for that cannot be measured without a timeout on
+        # demand: there is no env override on `_HANDLER_TIMEOUTS`, and waiting for a natural
+        # one is neither reliable nor affordable.
+        #
+        # `_execute_handler` reads this, shortens ITS OWN clock to 0.05s and clears the flag,
+        # so the real handler is dispatched, the real `asyncio.wait_for` raises the real
+        # `TimeoutError`, and the real fallback path runs. Only the clock is fake -- the
+        # `fail_vision` rule, where the injected failure is raised at the same call the genuine
+        # one raises from.
+        #
+        # ONE TURN, not the session: the point of S7 is that turn 2 is normal and the user
+        # never restates anything, so a flag that stayed armed would test the opposite.
+        if fail_timeout:
+            controller._inject_timeout = True
 
         # INJECTED FORK FAILURE (Phase F, W1.6). The sibling of `fail_vision`, and it exists for
         # the one repair template no run in this workstream has ever selected:

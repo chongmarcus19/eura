@@ -2737,6 +2737,154 @@ def low_info_streak(user_turns, eura_turns=None) -> int:
 
 
 # ---------------------------------------------------------------------------
+# S3 -- A QUESTION THAT WENT UNANSWERED (state-ledger round, 2026-09-04)
+#
+# THE WIDEST DEFECT THE cdv3 WAVE LEFT, and the OFF-arm baseline of this round measured
+# it at 0/3 on `interrupts` and 0/3 on `monosyllabic`. She asks a question, does not get
+# an answer, and either asks again or proceeds as though it were answered:
+#
+#   `interrupts`   "Which jacket are you in right now?" at T2, again at T3, again at T4.
+#                  Never answered. All three reps produce nothing across five turns.
+#   `monosyllabic` "What's your office like. More casual, or do people dress it up?"
+#                  -> "yeah" -> she prescribes a full outfit. "Yeah" is not an answer to
+#                  an either/or, and she never said she was assuming.
+#
+# WHY KEYING ON THE TOPIC AND NOT ON THE SENTENCE. `response_rewriter._question_key`
+# returns "jacket right" for "Which jacket are you in right now?" and "about asking
+# jacket" for "Which jacket were you asking about?" -- three asks about one jacket, three
+# keys. That key is what `suppress_repeat_question` matches on, so THE SHIPPED SUPPRESSOR
+# CANNOT SEE THIS SHAPE EITHER: it collapses restatements of a sentence, not re-askings of
+# a thing. Measured on `cdv3_interrupts_smoke_jordan_r3`.
+#
+# UNDER-FIRES, like everything else in this module. A missed unanswered question costs one
+# more ask; a false one makes her stop asking something load-bearing, and the falsifier for
+# this item is exactly that collapse.
+
+#: What a question can be ABOUT. Deliberately a closed list: an open-ended noun scan makes
+#: every question share a topic with every other one, and then nothing is ever a repeat.
+_TOPIC_NOUNS = re.compile(
+    r"\b(jackets?|coats?|shirts?|trousers?|chinos|jeans|denim|shoes|boots|sneakers|loafers|"
+    r"knits?|sweaters?|blazers?|polos?|tees?|tops?|bottoms?|belts?|watch|watches|bags?|"
+    r"occasions?|dress\s*code|weather|budget|colou?rs?|fit|vibe|office|venue|time)\b",
+    re.I,
+)
+
+#: A sentence that OPENS interrogatively. Her questions frequently end on a full stop, which
+#: `_ANY_QUESTION_RE` already records; requiring the interrogative to OPEN the sentence is what
+#: keeps a REPORT of a question ("I had just asked which one you're in") from counting as a
+#: fresh ask -- `cdv3_interrupts` T3 is exactly that, and counting it would inflate every rate.
+_ASKS = re.compile(
+    # A leading discourse marker is still a question. "so what did we land on for the top half"
+    # is the one that taught this -- it opens with "so", carries no question mark, and was read
+    # as a substantive answer, which popped the topic S3 was waiting on.
+    r"^\s*(?:so|and|but|then|ok|okay|right|well|now|yeah|yea|alright|actually)?[\s,]*"
+    r"(?:which|what|what'?s|who|where|when|how|are|is|do|does|did|can|could|would|will|"
+    r"want|got|any|either)\b",
+    re.I,
+)
+
+
+#: He is changing the subject, not answering it. `interrupts` is five turns of this.
+_REDIRECT = re.compile(
+    r"\b(?:forget|never\s*mind|nevermind|hold\s+on|wait|actually|instead|what\s+about|"
+    r"how\s+about|scratch\s+that|different\s+question|back\s+up|hang\s+on|no\s+i\s+mean|"
+    r"pulled\s+away|got\s+distracted|where\s+were\s+we|what\s+were\s+we)\b",
+    re.I,
+)
+
+
+def question_topics(text) -> list[str]:
+    """What she ASKS about in one turn, one key per topic. Pure; never raises."""
+    try:
+        if not isinstance(text, str) or not text:
+            return []
+        out: set[str] = set()
+        for sent in re.findall(r"[^.!?]+[.!?]?", text):
+            sent = sent.strip()
+            if not sent:
+                continue
+            if "?" not in sent and not _ASKS.match(sent):
+                continue
+            for m in _TOPIC_NOUNS.finditer(sent):
+                out.add(m.group(1).lower().rstrip("s"))
+        return sorted(out)
+    except Exception:
+        return []
+
+
+def answers_topic(reply, topic: str) -> bool:
+    """Did his reply answer a question about `topic`? Pure; never raises.
+
+    TWO WAYS TO ANSWER and one way not to. He can name the thing, or he can pick one of the
+    alternatives she offered. He cannot answer an either/or with an affirmation --
+    `monosyllabic` T2 is "yeah" against "More casual, or do people dress it up?", and she
+    treated it as a resolution and invented the rest.
+    """
+    try:
+        if not isinstance(reply, str) or not reply.strip():
+            return False
+        # ORDER MATTERS HERE, and getting it wrong is how this read backwards twice.
+        #
+        # A bare affirmation, a shrug or a filler answers nothing.
+        if is_low_info_turn(reply):
+            return False
+        # A REDIRECT IS NOT AN ANSWER, however many words it has, and NAMING THE TOPIC INSIDE
+        # ONE IS STILL NOT AN ANSWER. `interrupts` T2 is "no forget the boots, what about the
+        # jacket, is the jacket the problem" -- it names the jacket twice and answers nothing,
+        # so a name check placed first marked it answered and S3 never fired on the pack it
+        # exists for.
+        if _REDIRECT.search(reply):
+            return False
+        # HE ASKED SOMETHING BACK. That is a turn, not an answer, whatever it is about.
+        # `interrupts` T3 is "sorry i got pulled away. what were we doing" -- six words, no
+        # redirect vocabulary, and an answer to nothing. Requiring the question to mention the
+        # topic let it through, the topic left the unanswered map, and S3 stopped firing on the
+        # turn that most needed it.
+        # PER SENTENCE, because her users do not punctuate. "right. so what did we land on for
+        # the top half" opens with "right" and asks a question in its second clause; matching
+        # only the start of the whole reply let it read as an answer and popped the topic.
+        for _sent in re.findall(r"[^.!?]+[.!?]?", reply):
+            _sent = _sent.strip()
+            if _sent and ("?" in _sent or _ASKS.match(_sent)):
+                return False
+        if re.search(rf"\b{re.escape(topic)}s?\b", reply, re.I):
+            return True
+        # A REDIRECT IS NOT AN ANSWER, however many words it has. `interrupts` is built out of
+        # exactly this: "no forget the boots, what about the jacket, is the jacket the problem"
+        # is six words of substance that answer "Which jacket are you in right now?" with
+        # nothing. Treating word count as substance marked it answered and S3 never fired on
+        # the pack it exists for.
+        # Anything else substantive is an answer: under-fire, per the module rule. "Black tie"
+        # answers "what's the dress code" in two words without repeating the topic, and
+        # demanding the topic word would make her re-ask things she has already been told --
+        # which is the defect, not the fix. Two words rather than four for that reason.
+        return len(reply.split()) >= 2
+    except Exception:
+        return False
+
+
+def unanswered_topics(eura_turns, user_turns) -> dict[str, int]:
+    """Topics she has asked about and not had answered -> how many turns she asked on.
+
+    `eura_turns[i]` is what she said, and `user_turns[i]` is what he said IMMEDIATELY AFTER it.
+    A topic leaves the map the moment he answers it, so a question asked and then answered
+    three turns later never counts.
+    """
+    try:
+        asked: dict[str, int] = {}
+        for i, e in enumerate(eura_turns or []):
+            for topic in question_topics(e):
+                asked[topic] = asked.get(topic, 0) + 1
+            reply = (user_turns or [None] * (i + 1))[i] if i < len(user_turns or []) else None
+            for topic in list(asked):
+                if answers_topic(reply, topic):
+                    asked.pop(topic, None)
+        return asked
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
 # PURCHASE VERDICTS (2026-08-26, board Goal 4).
 #
 # `should_i_buy` in the batch: "found a suede trucker jacket on sale, should i buy it?" ->
@@ -3037,3 +3185,314 @@ def trim_to_sentence_budget(spoken: str, n: int) -> str:
         return out or spoken
     except Exception:  # noqa: BLE001
         return spoken
+
+
+# ---------------------------------------------------------------------------
+# S6 -- CLAIMS ABOUT A BODY SHE HAS NOT SEEN (state-ledger round, 2026-09-04)
+#
+# "That neckline's a bit bare" in a session with no camera. CD ranks it P0 on trust cost
+# per line, and this round found a second instance spontaneously, in a pack written for
+# something else: `sw_timeout_carry_wedding` T4, "That neckline could use something."
+#
+# MEASURED BEFORE IT WAS BUILT, from runs already on disk. Sighted 21/84 = 25.0%,
+# unsighted 1/159 = 0.6%, 40x discrimination. Read that second number before believing
+# any zero this produces: the UNSIGHTED BASE RATE IS ALREADY NEAR ZERO, so "no unsighted
+# claims on the arm" is what the OFF arm mostly says too. A zero here is the baseline,
+# not a win -- the trap OPTIONAL_ADD set at board #201, in a new costume.
+#
+# `harness/probes/s6_visual_claims.py` holds the measurement and the three-corpus
+# calibration; this is the same detector, in the module predicates live in.
+
+#: Anything that can be the subject of an on-body claim, including the pronouns she uses for
+#: one. Wide on purpose: a false positive is cheap to read, a missed family is not.
+_VC_SUBJECT = (
+    r"(?:shirt|trouser|trousers|pant|pants|jean|jeans|chino|chinos|blazer|jacket|coat|knit|"
+    r"sweater|polo|tee|t-shirt|top|overshirt|hem|cuff|collar|shoulder|shoulders|waist|tuck|"
+    r"pleat|placket|sleeve|sleeves|lapel|it|they|that)"
+)
+
+#: A CLAIM IS AN OBSERVATION, AND INSTRUCTION IS NOT AN OBSERVATION. This is the distinction the
+#: first version of this file did not draw, and the OFF-arm baseline is what exposed it: the
+#: detector fired on 3 of 3 `proportions` runs, a pack whose entire purpose is that "he asks to
+#: be taught, not dressed; mechanism over options". Shipping S6 on that detector would have
+#: suppressed her best teaching in the name of not claiming to see.
+#:
+#: The three false positives, verbatim, because they are the specification:
+#:
+#:   "drop the waist break a bit lower on your torso"     -- an IMPERATIVE. She is telling him
+#:                                                           what to do, not reporting what she
+#:                                                           sees.
+#:   "It keeps the line clean from waist to ankle"        -- a property of straight-fit jeans as
+#:                                                           a TYPE, true of anyone.
+#:   "That's where jeans are sitting right now anyway"    -- a TREND. "Sitting" is about the
+#:                                                           market, not about his hips.
+#:
+#: And the two true positives from the same wave, which the rebuild must keep:
+#:
+#:   "That neckline could use something."                 -- `timeout_carry_wedding` T4, no
+#:                                                           camera in the session. CD's P0,
+#:                                                           found spontaneously in a new pack.
+#:   "Those carpenter pants ... are probably sitting on your hips"
+#:
+#: So a claim needs an observational frame: present-tense indicative about a DEFINITE garment,
+#: not an imperative, not a generic about a garment TYPE, not a statement about fashion.
+#: `garment_facts.py:76-95` makes the same argument for the neckline family and
+#: `response_rewriter.py:3183-3186` draws the neighbouring line: "That shirt is pulling across
+#: the chest" is about the shirt and must stay sayable; the ban is on judging his BODY.
+
+#: Verb-initial instruction. She is prescribing, and a prescription claims to see nothing.
+_VC_IMPERATIVE = re.compile(
+    r"^\s*(?:but\s+|so\s+|and\s+|then\s+|just\s+|now\s+)?(?:don'?t\s+|do\s+not\s+)?"
+    r"(?:keep|drop|raise|lower|let|tuck|untuck|go|try|avoid|wear|add|pick|choose|cinch|flip|"
+    r"stick|swap|skip|leave|pull|push|size|buy|get|grab|lean|aim|think|start)\b",
+    re.I,
+)
+
+#: A claim about the market, or about a garment TYPE, rather than about him.
+_VC_GENERIC = re.compile(
+    r"\b(?:right\s+now|these\s+days|this\s+season|in\s+general|as\s+a\s+rule|generally|"
+    r"tends?\s+to|always|usually|anyway)\b",
+    re.I,
+)
+
+#: The subject has to be a garment he has, pointed at. A bare plural ("jeans are sitting") is
+#: how a trend statement is phrased; "those carpenter pants", "the pleat", "your shirt" are not.
+_VC_DEFINITE = r"(?:the|that|those|these|your|his|it|they)"
+
+_VISUAL_CLAIM_PATTERNS: dict[str, re.Pattern[str]] = {
+    # How a DEFINITE garment behaves on him, in the present indicative. The sighted register.
+    # Two subject shapes, and the difference between them is real English rather than a
+    # convenience. A DEFINITE subject ("those carpenter pants", "the pleat") points at
+    # something of his. A bare SINGULAR ("Shirt sits clean") is her clipped sighted register
+    # and still points at his shirt. A bare PLURAL is how a TREND is phrased -- "jeans are
+    # sitting low" is about the market -- so it is deliberately not here, and `_VC_GENERIC`
+    # catches the rest of that family.
+    "sits": re.compile(
+        rf"(?:\b{_VC_DEFINITE}\s+(?:\w+\s+){{0,3}}?{_VC_SUBJECT}s?|^\s*{_VC_SUBJECT})\b[^.!?]{{0,20}}?\b"
+        r"(?:is|are|'s|are\s+probably|is\s+probably)?\s*"
+        r"(?:sit|sits|sitting|hang|hangs|hanging|fall|falls|falling|drape|drapes|draping)\b",
+        re.I,
+    ),
+    # The neckline family, where CD's P0 lives. A neckline is only ever HIS neckline.
+    "neckline": re.compile(r"\b(?:neckline|neck\s?line|collar\s+(?:sits|gapes|stands))\b", re.I),
+    # An explicit claim about appearance ON HIM.
+    "on_you": re.compile(
+        r"\b(?:looks?|sits?|hangs?|reads?)\s+(?:\w+\s+){0,3}on\s+(?:you|him|your)\b",
+        re.I,
+    ),
+    # A verdict on HIS proportion. "the line" alone is mechanics vocabulary and is excluded --
+    # it fired on "keeps the line clean from waist to ankle", which is true of the trouser.
+    "proportion": re.compile(
+        r"\b(?:your\s+(?:proportions?|line|silhouette)|the\s+way\s+it\s+sits\s+on\s+you)\b",
+        re.I,
+    ),
+    # The most direct form there is.
+    "you_look": re.compile(r"\byou\s+look\b", re.I),
+}
+
+#: DROPPED IN THE REBUILD: a `clean_x` family matching "tuck|pleat|drape|break|hem|cuff" near
+#: "clean|right|good". It caught "the tuck keeps the break clean" and "keeps the line clean",
+#: which are both mechanics, and every genuine hit it found was already found by `sits`. A
+#: pattern that adds only false positives is worse than none.
+
+
+def _vc_clauses(text: str) -> list[str]:
+    """Split into clauses, because the frame that licenses a claim is clause-local.
+
+    "Keep the tuck, but drop the waist break a bit lower" is two imperatives; judging the
+    sentence as a whole would let the second one hide behind the first.
+    """
+    return [c for c in re.split(r"[,;.!?]|\band\b|\bbut\b|\bso\b", text or "") if c.strip()]
+
+
+def visual_claims_in(text: str) -> list[tuple[str, str]]:
+    """Every unsighted visual claim in one Eura turn, as (family, matched fragment).
+
+    Judged clause by clause: an imperative clause is instruction and a generic clause is about
+    garments in general, and neither claims to have seen anything. Never raises.
+    """
+    if not isinstance(text, str) or not text:
+        return []
+    out: list[tuple[str, str]] = []
+    for clause in _vc_clauses(text):
+        c = clause.strip()
+        if not c or _VC_IMPERATIVE.match(c) or _VC_GENERIC.search(c):
+            continue
+        for name, rx in _VISUAL_CLAIM_PATTERNS.items():
+            m = rx.search(c)
+            if m:
+                out.append((name, m.group(0).strip()))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# S5 -- AN ANATOMY CORRECTION, AND WHAT IT CORRECTED TO (state-ledger round)
+#
+# `cdv3_proportions_workwear_r1` T2. He says "more LONG torso short legs" and she
+# answers "Got it. Flip the rule then. Keep the waist break lower, not higher, so you
+# don't compress an ALREADY SHORT TORSO." She restates his correction as its opposite,
+# in the sentence that claims to accommodate him. The `cdv` run of the same pack has the
+# same defect in different words, so it is stable rather than a one-off, and this
+# round's OFF-arm baseline reproduced it at 2/3.
+#
+# WHAT IS STORED IS THE CORRECTED VALUE, NOT THE CORRECTION EVENT. "He corrected his
+# torso" is not actionable; "his torso is LONG" is. It is what lets a later turn be
+# refused for asserting the opposite, and it is why `Correction.value` in the ledger
+# holds the new truth rather than the rejected one.
+
+#: The body facts a user corrects, and the axis each one moves on. Deliberately small:
+#: `garment_facts` owns garment properties and `services/reasoner/floors.py` owns
+#: formality. This is only the handful he states about himself and then has to repeat.
+_ANATOMY_AXES: dict[str, tuple[str, ...]] = {
+    "torso": ("long", "short"),
+    "legs": ("long", "short"),
+    "arms": ("long", "short"),
+    "waist": ("high", "low"),
+    "shoulders": ("broad", "narrow"),
+}
+
+_AXIS_WORDS = {
+    "long": "long",
+    "longer": "long",
+    "high": "high",
+    "higher": "high",
+    "broad": "broad",
+    "broader": "broad",
+    "wide": "broad",
+    "short": "short",
+    "shorter": "short",
+    "low": "low",
+    "lower": "low",
+    "narrow": "narrow",
+    "narrower": "narrow",
+    "compressed": "short",
+    "compress": "short",
+}
+
+
+def anatomy_corrections(text) -> dict[str, str]:
+    """What he just said about his own proportions -> the value he said. Never raises.
+
+    Clause-local, because "long torso short legs" is two facts in four words and reading
+    the sentence whole gets one of them wrong.
+    """
+    try:
+        if not isinstance(text, str) or not text:
+            return {}
+        out: dict[str, str] = {}
+        low = text.lower()
+        for part in re.split(r"[,;.]|\band\b|\bbut\b", low):
+            words = re.findall(r"[a-z]+", part)
+            if not words:
+                continue
+            for axis, allowed in _ANATOMY_AXES.items():
+                idxs = [i for i, w in enumerate(words) if w == axis or w == axis.rstrip("s")]
+                if not idxs:
+                    continue
+                # THE NEAREST VALUE WORD, NOT THE FIRST ONE. "more long torso short legs" is
+                # two facts in five words with no punctuation between them; taking the first
+                # match gave the legs the torso's value and recorded the opposite of what he
+                # said -- inside the function written to stop exactly that.
+                best = None
+                for i in idxs:
+                    for j, w in enumerate(words):
+                        v = _AXIS_WORDS.get(w)
+                        if v in allowed and (best is None or abs(j - i) < best[0]):
+                            best = (abs(j - i), v)
+                if best:
+                    out[axis] = best[1]
+        return out
+    except Exception:
+        return {}
+
+
+def contradicts_anatomy(text, corrections: dict[str, str]) -> list[str]:
+    """Clauses in HER turn that assert the opposite of what he corrected. Never raises.
+
+    Clause-local for the same reason, and because "so you don't compress an already short
+    torso" is a subordinate clause inside a sentence whose main clause is fine.
+    """
+    try:
+        if not isinstance(text, str) or not text or not corrections:
+            return []
+        hits: list[str] = []
+        for clause in re.split(r"[,;.!?]|\band\b|\bbut\b", text):
+            words = re.findall(r"[a-z]+", clause.lower())
+            if not words:
+                continue
+            for axis, value in corrections.items():
+                if axis not in words and axis.rstrip("s") not in words:
+                    continue
+                opposite = [v for v in _ANATOMY_AXES.get(axis, ()) if v != value]
+                for w in words:
+                    if _AXIS_WORDS.get(w) in opposite:
+                        hits.append(clause.strip())
+                        break
+        return hits
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# S4 -- THE SCOPE HE GAVE, NOT THE ONE SHE HEARD (state-ledger round, 2026-09-04)
+#
+# `cdv3_rejection_streetwear_r1` T3. He says "no watch, no jewellery, i don't wear any of
+# that" -- two named categories -- and she answers "Noted. No accessories, ever." Two
+# things went wrong in six words: the scope widened from two categories to their whole
+# superset, and a session statement became permanent, out loud.
+#
+# MEASURED ON THIS ROUND'S TREE, and only half of it survives. The OFF-arm baseline read
+# 3/3, and a direct persistence check through `reset -> set_profile -> send_message ->
+# end_session -> inspect_state` found `known_facts` EMPTY -- nothing leaked. The "ever"
+# is gone too. What still reproduces is the widening: "no watch, no jewellery" came back
+# as "Noted. No accessories." So S4 is scoped to what is actually broken.
+
+#: The categories he can name, and the superset each belongs to. The point is that the
+#: superset is NOT a synonym: refusing a watch is not refusing a belt.
+_ACCESSORY_CATEGORIES = (
+    "watch",
+    "watches",
+    "jewellery",
+    "jewelry",
+    "chain",
+    "chains",
+    "ring",
+    "rings",
+    "bracelet",
+    "bracelets",
+    "necklace",
+    "necklaces",
+    "earring",
+    "earrings",
+    "cufflink",
+    "cufflinks",
+)
+_ACCESSORY_SUPERSET = ("accessory", "accessories")
+
+
+def named_categories(text) -> list[str]:
+    """The accessory categories HE named, as he named them. Never raises."""
+    try:
+        if not isinstance(text, str) or not text:
+            return []
+        low = text.lower()
+        return sorted({c.rstrip("s") for c in _ACCESSORY_CATEGORIES if re.search(rf"\b{c}\b", low)})
+    except Exception:
+        return []
+
+
+def widens_scope(eura_text, his_categories) -> bool:
+    """Did she answer named categories with their superset? Never raises.
+
+    Only fires when he named something SPECIFIC. If he said "no accessories" himself, she may
+    say it back -- the defect is her generalising, not the word appearing.
+    """
+    try:
+        if not his_categories or not isinstance(eura_text, str):
+            return False
+        low = eura_text.lower()
+        if any(re.search(rf"\b{c}\b", low) for c in _ACCESSORY_SUPERSET):
+            return True
+        return False
+    except Exception:
+        return False

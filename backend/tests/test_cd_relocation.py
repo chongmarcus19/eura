@@ -38,7 +38,20 @@ CD4 = "EURA_CD4_LOW_INFO_DEFAULT"
 ACCESSORY_HEAD = "ACCESSORIES ARE THE FASTEST ELEVATION:"
 ACCESSORY_TAIL = 'Default to "add one accessory" before "switch the top."'
 LOW_VERBAL_HEAD = "LOW-VERBAL USERS:"
-LOW_VERBAL_TAIL = "ask the single most load-bearing one and let the rest wait."
+#: SPLIT ON 2026-09-04, deliberately, and the two halves are pinned separately below.
+#:
+#: This paragraph carried two rules. "Ask the smallest concrete question" is what CD4
+#: contradicts, so the section is correctly dark when CD4 is armed. "One question per turn,
+#: hard" is a CAP, which CD4 does not contradict -- stopping and capping at one are compatible
+#: -- and Pass 6.1 treats it as always-on (`test_pass6_edge_hardening`).
+#:
+#: While `prompts.eura_coaching_system._cd_on` defaulted OFF the section always rendered and
+#: nobody noticed they were bundled. Fixing that default suppressed the cap along with the
+#: probe, on the default arm, for every sparse user. So the cap moved to its own core section.
+#: NOT A REWRITE: both strings below are the original words, unchanged.
+LOW_VERBAL_TAIL = "no elaboration they didn't ask for."
+QUESTION_CAP_HEAD = "ONE QUESTION PER TURN:"
+QUESTION_CAP_TAIL = "ask the single most load-bearing one and let the rest wait."
 
 CTX = {"camera_active": False}
 
@@ -76,6 +89,12 @@ def test_text_survived_the_move_verbatim():
     assert acc.rstrip().endswith(ACCESSORY_TAIL)
     assert low.startswith(LOW_VERBAL_HEAD)
     assert low.rstrip().endswith(LOW_VERBAL_TAIL)
+    cap = _PROMPT_SECTIONS["question_cap"]
+    assert cap.startswith(QUESTION_CAP_HEAD)
+    assert cap.rstrip().endswith(QUESTION_CAP_TAIL)
+    # The split moved the words and changed none of them.
+    assert "one question per turn, hard" in cap
+    assert "one question per turn, hard" not in low
 
 
 # ---------------------------------------------------------------------------------------
@@ -90,6 +109,7 @@ def test_off_arm_still_says_both_things():
     assert ACCESSORY_TAIL in prompt
     assert LOW_VERBAL_HEAD in prompt
     assert LOW_VERBAL_TAIL in prompt
+    assert QUESTION_CAP_TAIL in prompt
 
 
 @pytest.mark.parametrize(
@@ -131,10 +151,29 @@ def test_flag_spellings_match_the_rest_of_the_repo(monkeypatch, truthy):
     assert ACCESSORY_HEAD not in build_coaching_prompt(dict(CTX))
 
 
-@pytest.mark.parametrize("falsy", ["0", "", "off", "no", "false"])
+@pytest.mark.parametrize("falsy", ["0", "off", "no", "false"])
 def test_off_spellings_leave_production_untouched(monkeypatch, falsy):
     monkeypatch.setenv(CD1, falsy)
     assert ACCESSORY_HEAD in build_coaching_prompt(dict(CTX))
+
+
+@pytest.mark.parametrize("unset", ["", "   ", None])
+def test_an_empty_value_is_unset_and_therefore_on(monkeypatch, unset):
+    """`""` MOVED OUT OF THE FALSY LIST ON 2026-09-04, deliberately, and this is why.
+
+    It sat beside "0" and "off" while `_cd_on` defaulted OFF, so it asserted that an unset CD1
+    renders the clause -- which was true of the helper and wrong about production, because
+    `cd_flags.cd_on` has read UNSET AS ON since the flags went default-on. The two helpers
+    disagreed and this row pinned the losing one; the mirror row in
+    `test_cd_flag_independence` (`test_an_empty_value_is_unset_and_therefore_on`) pinned the
+    other. Moved rather than deleted: what it tested is still worth testing, in the other
+    direction. See `tests/test_cd_on_parity.py` for the defect and the measurement.
+    """
+    if unset is None:
+        monkeypatch.delenv(CD1, raising=False)
+    else:
+        monkeypatch.setenv(CD1, unset)
+    assert ACCESSORY_HEAD not in build_coaching_prompt(dict(CTX))
 
 
 # ---------------------------------------------------------------------------------------
@@ -158,3 +197,15 @@ def test_core_stays_a_literal_prefix_on_both_arms(monkeypatch, arm):
     core = PersonaClient._core_section_body()
     assert core, "core body could not be derived — the cache split is off"
     assert prompt.startswith(core), f"core is not a literal prefix on the {arm} arm"
+
+
+def test_the_question_cap_survives_cd4(monkeypatch):
+    """THE POINT OF THE SPLIT. CD4 takes the probe and must not take the cap with it.
+
+    Before the split, arming CD4 -- which is the DEFAULT since 2026-09-04 -- removed "one
+    question per turn, hard" from every prompt, for every sparse user, silently.
+    """
+    monkeypatch.setenv(CD4, "1")
+    prompt = build_coaching_prompt(dict(CTX))
+    assert LOW_VERBAL_HEAD not in prompt, "the probe should be dark"
+    assert QUESTION_CAP_TAIL in prompt, "the cap must not go dark with it"

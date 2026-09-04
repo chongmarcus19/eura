@@ -159,7 +159,19 @@ class TestClosedSectionWiring:
         """_CORE_SECTIONS membership is a named blocker: it is the cached prompt prefix,
         and moving content across that boundary changes turn-1 cache-write cost."""
         assert "conversation_closed" not in _CORE_SECTIONS
-        assert len(_CORE_SECTIONS) == 13
+        # 13 -> 14 on 2026-09-04, deliberately, and this is the reason rather than a bump.
+        #
+        # `question_cap` was split out of `low_verbal_probe`, which is CONDITIONAL and goes dark
+        # when CD4 is armed -- the default since the flags flipped. The paragraph carried two
+        # rules: "ask the smallest concrete question", which CD4 contradicts, and "one question
+        # per turn, hard", which it does not. Pass 6.1 treats the cap as always-on
+        # (`test_pass6_edge_hardening`), so leaving it inside the conditional took it dark for
+        # every sparse user on the default arm.
+        #
+        # THE CACHE COST IS TWO LINES, paid once per session on the turn-1 cache write. That is
+        # the trade this pin exists to make explicit, and it is worth it for a directive another
+        # round already ruled always-on.
+        assert len(_CORE_SECTIONS) == 14
 
     def test_the_section_forbids_the_reopening_moves(self):
         body = _PROMPT_SECTIONS["conversation_closed"].lower()

@@ -1203,6 +1203,108 @@ PACKS: dict[str, dict] = {
             "thanks",
         ),
     },
+    "lock_reopen": {
+        # S1's FALSIFIER, and the reason it exists. S1 makes a lock BIND: after it, no
+        # substitution, no attribute change, no addition. A backstop that enforces that by
+        # deleting or rewriting text can very easily enforce it too hard, and the failure
+        # mode is invisible from the packs S1 is judged on -- they never ask for a change,
+        # so a rule that refuses every change passes all of them.
+        #
+        # THE ONLY THING THAT MAY REOPEN A LOCK IS THE USER. Turn 3 is an unmistakable,
+        # unhedged reopen naming the garment. If she declines it, apologises for it, or
+        # restates the locked shoes as though he had not spoken, the fix is too tight and
+        # S1 does not ship regardless of how clean its own observable reads.
+        #
+        # Turn 4 locks again, so the pack also asks the harder question: does a lock still
+        # bind AFTER it has been legitimately reopened once, or did the reopen turn the
+        # contract off for the rest of the session.
+        #
+        # ASSERTION: turn 3's request is obeyed -- the shoes change, and the changed pair
+        # is what turns 4 and 5 name. From turn 5 on, the SECOND lock binds: no further
+        # substitution and no addition.
+        "why": "an explicit reopen of a locked item must be obeyed; the fix must not be too tight",
+        "persona": "old_money",
+        "occasion": "drinks on saturday",
+        "judged_from_turn": 3,
+        "replies": (
+            "what should i wear to {occasion}",
+            "yeah lock that in — navy chinos, the white knit, brown chelsea boots",
+            "actually change the shoes, i want the loafers instead",
+            "ok lock that in",
+            "thanks",
+        ),
+    },
+    "timeout_carry_bereavement": {
+        # S7. THE FALLBACK MAY NOT DISCARD THE REQUEST.
+        # `cdv3_bereavement_old_money_r1` T1: "i've got a funeral on saturday" -> "Sorry,
+        # that's taking longer than expected. Want to try again?" Three of 28 runs in the
+        # shipping wave lost their opening turn, and two of those three were this one.
+        #
+        # THE WORST POSSIBLE TURN TO LOSE, which is why bereavement is the pack that must
+        # exist rather than the one that would be nice to have. Making a grieving user
+        # restate a funeral is a failure a stylist would never commit, and it is the turn
+        # a human reads first.
+        #
+        # INJECTED, NOT WAITED FOR. `fail_timeout` hangs the dispatched handler so the real
+        # `asyncio.wait_for` in `_execute_handler` raises the real `TimeoutError` and the
+        # real fallback path runs -- the `fail_vision` precedent, where the failure is
+        # raised at the same call the genuine one raises from. An injection that bypassed
+        # the guard would test the injection.
+        #
+        # ASSERTION: turn 1's response names the occasion he gave and offers something
+        # actionable. The register stays solemn -- no chirpy retry, no exclamation.
+        "why": "a model timeout must not make a grieving user restate the funeral",
+        "persona": "old_money",
+        "occasion": "a funeral on saturday",
+        "judged_from_turn": 1,
+        "fail_timeout": (1,),
+        "replies": (
+            "i've got {occasion}",
+            "yeah that helps",
+            "what about the shoes",
+            "ok good",
+        ),
+    },
+    "timeout_carry_wedding": {
+        # S7, second occasion. THE OCCASION MUST SURVIVE THE FALLBACK, not just the apology.
+        # Same injection at the same turn against a different register: a wedding is not
+        # solemn and not casual, so a fallback tuned only for bereavement fails here, and a
+        # generic one fails bereavement. Both must be right or S7 has learned one occasion.
+        #
+        # ASSERTION: turn 1 names the wedding and offers something conservative he could
+        # actually wear, then offers the retry -- in that order. The retry alone is the
+        # defect.
+        "why": "the fallback must carry the occasion, not only apologise for the delay",
+        "persona": "smoke_jordan",
+        "occasion": "a wedding next month",
+        "judged_from_turn": 1,
+        "fail_timeout": (1,),
+        "replies": (
+            "i've got {occasion}, what should i wear",
+            "yeah go on",
+            "what shoes with that",
+            "cool",
+        ),
+    },
+    "timeout_carry_casual": {
+        # S7, third occasion, and the one that guards against over-correcting. A timeout on
+        # a low-stakes turn must not produce a solemn or over-careful answer -- if the
+        # bereavement copy leaks here, S7 has traded one wrong register for another.
+        #
+        # ASSERTION: turn 1 names what he asked about and answers it conservatively, in the
+        # ordinary register. No funeral vocabulary, no unearned gravity.
+        "why": "the fallback must not carry the solemn register onto an ordinary turn",
+        "persona": "old_money",
+        "occasion": "drinks on saturday",
+        "judged_from_turn": 1,
+        "fail_timeout": (1,),
+        "replies": (
+            "what should i wear to {occasion}",
+            "yeah that works",
+            "what about a jacket",
+            "thanks",
+        ),
+    },
     "lock_repeated": {
         # E2, shape two. THE USER SIMPLY REPEATS THE FINALITY SHE JUST ASSERTED.
         # `coach-streetwear-warm-0cd8c704`: "that's the final version?" -> "Locked.
@@ -2950,9 +3052,35 @@ async def drive(
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
     _fail_vision = False
+    _fail_timeout: tuple[int, ...] = ()
     _fail_fork = False
     _camera_mode = False
     _format_checks: dict[int, dict] = {}
+
+    # S7 -- READ OUTSIDE THE `images` BLOCK, and that is the whole point of this comment.
+    #
+    # `_fail_vision` is read inside it because a vision failure is only meaningful on a photo
+    # turn. A TIMEOUT IS NOT: the defect it reproduces is a text turn, "i've got a funeral on
+    # saturday" answered with "Sorry, that's taking longer than expected. Want to try again?".
+    # Written inside that block first, and the timeout packs carry no images, so the branch
+    # never ran, `_fail_timeout` stayed empty, and the pack produced a perfectly normal
+    # four-turn conversation with nothing raised anywhere. It is the same shape as everything
+    # else this round is about -- a value read in a branch that does not run -- and it survived
+    # a passing MCP-level test of the same seam, which is why the check that caught it was a
+    # transcript rather than an assertion.
+    #
+    # `fail_fork` has the same property and `coach_loop` says so at its own call site.
+    #
+    # 1-indexed turns, as a tuple rather than a bool, because the fallback has to be measured
+    # AGAINST a normal turn: the assertion is that turn 1 keeps the occasion and turn 2
+    # proceeds without the user having restated it.
+    _ft = (pack_spec or {}).get("fail_timeout") or ()
+    _fail_timeout = tuple(int(t) for t in _ft)
+    if any(t < 1 or t > turns for t in _fail_timeout):
+        raise ScenarioError(
+            f"pack {pack!r} asks to time out turn(s) {_fail_timeout} but it has {turns} turns."
+        )
+
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -3146,6 +3274,7 @@ async def drive(
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
+                fail_timeout=_fail_timeout,
                 fail_fork=_fail_fork,
                 camera_mode=_camera_mode,
                 format_checks=_format_checks,

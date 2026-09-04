@@ -24,6 +24,8 @@ CONFIDENCE_THRESHOLD = 0.7  # 70% per-field confidence required
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
+from dotenv import load_dotenv
+
 from api.schemas import normalize_outfit_reasoning
 from services.llm import get_openai_client
 
@@ -31,31 +33,37 @@ logger = logging.getLogger(__name__)
 
 
 def _load_env():
-    """Load environment variables from .env file — WITHOUT clobbering the real environment.
+    """Load environment variables from .env -- WITHOUT clobbering the real environment.
 
-    `setdefault`, NOT assignment, and the difference is not cosmetic. This used to write
-    `os.environ[key] = value` unconditionally at import, and `methods.rating` is pulled in by
-    `controller.mira_controller` -> `handlers.rating_handlers`, so importing the controller
-    silently overwrote every variable the caller had exported. Nothing could be overridden from
-    the environment once the controller was in the process.
+    MERGE NOTE: two people found this independently and fixed it two ways. PR #724 landed
+    `os.environ.setdefault` on the hand-rolled parser; the state-ledger round landed
+    `load_dotenv`. Same diagnosis, same day. This keeps `load_dotenv` and both sets of evidence,
+    because #724's own docstring gives the argument for it -- "this now matches `utils.config`
+    and every other loader in the codebase, which use `load_dotenv(...)`" -- and a hand-rolled
+    parser that merely behaves like `load_dotenv` today will diverge the first time a value in
+    `.env` is quoted, `export`-prefixed or multiline. Checked before choosing: the two parsers
+    agree on all 48 keys currently in the file, so the difference is latent rather than active.
 
-    Found by the coaching harness: a run pointed at a LOCAL Postgres spawned its MCP child with
-    the PROD `DATABASE_URL` from `.env`, and the MCP's own prod-write guard (added in 5592a026
-    after 1,892 test users leaked into the production users table) correctly refused. The guard
-    was right; the environment reaching it was wrong.
+    WHAT WAS WRONG. This assigned `os.environ[key] = value` UNCONDITIONALLY at import, and
+    `methods.rating` is pulled in by `controller.mira_controller` -> `handlers.rating_handlers`,
+    so merely importing the controller silently replaced every variable the caller had exported.
+    Nothing could be overridden from the environment once the controller was in the process.
 
-    This now matches `utils.config` and every other loader in the codebase, which use
-    `load_dotenv(...)` with its default `override=False`: a `.env` file supplies what the
-    environment has not already said.
+    HOW BOTH OF US FOUND IT. A coaching-harness run pointed DATABASE_URL at a LOCAL Postgres so
+    it could not seed test users into production, and its MCP child came up holding the PROD
+    URL from `.env`. The prod-write guard (5592a026, added after 1,892 `@test.local` users
+    leaked into the production users table) correctly refused. The guard was right; the
+    environment reaching it was wrong -- and the obvious suspects, the subprocess boundary and
+    dotenv's own default, were all innocent.
+
+    WHAT IT RISKED IS WORSE THAN WHAT IT DID. No `EURA_*` wave flag is in `.env` today, so no
+    arm of any past round was contaminated. The first one written there would have silently
+    beaten every arm the probes set, on BOTH sides of every comparison, with nothing raised.
+
+    `load_dotenv` defaults to `override=False`, which is the correct precedence: a `.env` file
+    supplies what the environment has not already said.
     """
-    env_path = backend_path / ".env"
-    if env_path.exists():
-        with open(env_path) as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, value = line.split("=", 1)
-                    os.environ.setdefault(key, value)
+    load_dotenv(backend_path / ".env")
 
 
 # Load environment on module import

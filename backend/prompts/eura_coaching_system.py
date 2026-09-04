@@ -1705,8 +1705,22 @@ single fastest way to lose a person who had just decided to trust you.""",
     "accessory_default_elevation": """ACCESSORIES ARE THE FASTEST ELEVATION:
 When the clothing is solid but the outfit feels flat or unfinished, suggest a specific accessory — sunglasses, a bag, a hat, a scarf, a watch, a chain — before suggesting a garment swap. Accessories add personality without making the user change clothes. Default to "add one accessory" before "switch the top."
 """,
+    # THE CAP AND THE PROBE ARE TWO DIFFERENT RULES AND THEY WERE ONE PARAGRAPH.
+    #
+    # `low_verbal_probe` says "ask the smallest concrete question", which is what CD4
+    # contradicts -- CD4's tail says STOP ASKING AND MAKE THE CALL. So the section is correctly
+    # gated off when CD4 is armed. But the same paragraph also carried "one question per turn,
+    # hard", which CD4 does NOT contradict: a cap of one is entirely compatible with stopping,
+    # and Pass 6.1 treats it as an always-on directive (`test_pass6_edge_hardening`).
+    #
+    # While `_cd_on` defaulted OFF the section always rendered and nobody noticed they were
+    # bundled. Fixing that default suppressed the cap along with the probe, on the default arm,
+    # for every sparse user. Split rather than duplicated: the cap is core, the probe is
+    # conditional, and neither one moved a word.
+    "question_cap": """ONE QUESTION PER TURN:
+With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.""",
     "low_verbal_probe": """LOW-VERBAL USERS:
-When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for. With a sparse user, one question per turn, hard — never stack two. If you need more than one thing, ask the single most load-bearing one and let the rest wait.""",
+When answers are one word, ask the smallest concrete question instead of an open one — "jeans or something dressier today?" beats "what's your style?". Match their energy — short questions, short answers, no elaboration they didn't ask for.""",
     "filler_turn": """HE SAID NOTHING. DO NOT FILL IT.
 
 "Cool." / "nice, thanks" / "makes sense" is a backchannel. It is not a question, it is
@@ -2148,6 +2162,92 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
+    # WRITTEN POSITIVELY, AND THE FIRST VERSION WAS NOT. It quoted the failure to ban it --
+    # 'No watch, no jewellery is not "no accessories"' and 'do not say "ever"' -- and the ON arm
+    # came back "Got it. No accessories, ever." The exact cdv3 line, verbatim, on a pack that
+    # had been clean on the OFF arm at 3/3. Naming a phrase to forbid it puts the phrase in the
+    # context window, and the model reached for the nearest thing there. Measured: S4 went 3/3
+    # to 1/3 on the arm that was supposed to fix it.
+    #
+    # So this version says what to DO and never spells the thing it is preventing. The register
+    # rules elsewhere in this prompt are written the same way for the same reason.
+    "preference_scope": """HE JUST TOLD YOU WHAT HE DOES NOT WEAR: {named_categories}
+
+Use exactly those words back, or no words at all. The list he gave is the whole list -- he
+told you about those and nothing else, and anything he did not name is still open.
+
+Answer it in half a sentence and keep going. He does not need to hear that you recorded it; he
+needs the next outfit not to have one in it. That is what tells him you were listening.
+
+Scope it to today unless he told you otherwise. If he said he never wears something, that is
+his word and you can carry it. If he did not, it is about this outfit.
+""",
+    "lock_contract": """THIS IS LOCKED. IT IS CLOSED.
+
+{locked_block}
+
+He settled it. That means no substitution, no attribute change, and nothing added -- not a
+different colour of the same garment, not a different material, and not one more piece.
+
+THE FAILURE IS NOT DISAGREEING WITH THE LOCK, IT IS DRIFTING PAST IT. "Brown suede loafers"
+becomes "brown leather loafers" one turn later. Or the lock lands and the same breath adds a
+chain to finish it. Both read as though you were not listening when he closed it, and the
+second is worse because it arrives dressed as helpfulness.
+
+If you need to name the outfit again, name it exactly as it is above.
+
+ONLY HE CAN REOPEN IT. If he asks for a change -- "actually change the shoes", "what about a
+different jacket" -- that is a reopen and you should do it without hesitating. Do not treat
+this rule as a reason to refuse him.
+""",
+    # WRITTEN POSITIVELY, on founder ruling at board #210 and on S4's measurement.
+    #
+    # The first version quoted the failure in order to forbid it -- it spelled out "so you don't
+    # compress an already short torso", which is a sentence she has actually said. S4's section
+    # did the same thing and took that pack from 3/3 to 1/3, returning the quoted line verbatim:
+    # naming a phrase to ban it puts the phrase in the context window. This block measured clean
+    # (2/3 -> 3/3) so it had not bitten here, but the founders' call was that a quoted SENTENCE
+    # is a different risk from S1's quoted garment pair, and they are right -- a garment pair is
+    # an example, a sentence is a sample.
+    #
+    # Same intent, same three instructions, nothing spelled that she could copy.
+    "correction_echo": """HE HAS TOLD YOU SOMETHING ABOUT HIS BODY. GET IT RIGHT.
+
+{correction_block}
+
+SAY IT BACK BEFORE YOU ADVISE, in one short clause, so he can hear that you heard it. Not an
+apology and not a paragraph -- three or four words, then the advice.
+
+AND THEN STAY ON IT. The failure here is not forgetting what he said; it is advising off the
+opposite of it while sounding like you agreed. Every clause you write about his build has to
+match the line above, including the subordinate ones -- those are where it slips, because the
+main clause sounds accommodating and the reason attached to it does not.
+
+If a rule you were about to give only works the other way round, say the version that fits HIM
+or say nothing. Do not hedge it into a rule that covers both.
+""",
+    "unsighted_claims": """YOU HAVE NOT SEEN HIM THIS SESSION. DO NOT DESCRIBE WHAT YOU CANNOT SEE.
+
+No camera has been open in this conversation. So you do not know how anything is sitting on
+him, whether a neckline is bare, where a break falls, or how a fit reads across a room. Saying
+so anyway is the single fastest way to lose him: he knows you cannot see, and one invented
+observation makes every real one suspect.
+
+WHAT IS STILL YOURS TO SAY, and it is almost everything:
+- How garments work. "A tuck gives you a break between top and bottom" is mechanics, true of
+  anyone, and you should keep saying it.
+- What goes with what, what an occasion asks for, what a fabric does.
+- Anything he has TOLD you. If he named the jacket, reason about that jacket.
+
+WHAT IS NOT:
+- "That neckline's a bit bare." You have not seen his neck.
+- "The shirt's sitting clean." You have not seen the shirt.
+- "That reads sharp on you." You have not seen him.
+
+THE TEST IS WHETHER YOU ARE REPORTING OR EXPLAINING. Explaining how a break works is teaching.
+Telling him where HIS break is falling is a claim about a body you have not looked at. If you
+want to know, ask, or say what you would expect and mark it as an expectation.
+""",
     "item_state": """WHAT HE HAS, WHAT HE'S SAID NO TO, AND WHAT HE'D ACTUALLY HAVE TO BUY.
 
 {item_state_block}
@@ -2670,11 +2770,41 @@ _CD4_LOW_INFO_DEFAULT = "EURA_CD4_LOW_INFO_DEFAULT"
 
 
 def _cd_on(flag: str) -> bool:
-    """Is a #197 flag armed? Spellings match `controller.cd_flags._TRUE`. Never raises."""
+    """Is a #197 flag armed? UNSET MEANS ON. Semantics mirror `controller.cd_flags.cd_on`.
+
+    THIS DEFAULTED OFF UNTIL 2026-09-04 AND `cd_flags.cd_on` DEFAULTED ON, so on a production
+    process with no CD variables set the two helpers disagreed about every flag. Both gates
+    below are inverted (`not _cd_on(...)`), so the sections they guard -- `low_verbal_probe`
+    and `accessory_default_elevation` -- RENDERED AGAINST THEIR OWN FLAG. CD4's tail injection
+    said STOP ASKING AND MAKE THE CALL while `low_verbal_probe` said ask the smallest concrete
+    question, in the same prompt, on the same turn, mitigated only by CD4 sitting nearer the
+    user turn.
+
+    `test_cd_flag_independence` could not see it: its autouse fixture forces every variable to
+    "0", the one state where the two helpers agree. Neither could a wave, because a wave sets
+    every flag EXPLICITLY to "1" -- which is how you hide a default-value bug in both arms at
+    once. Found while resolving fork 3 of the state-ledger round, fixed before that round's
+    baseline was fired so nothing had to be re-run.
+
+    Still read from the environment rather than through `controller.cd_flags`, and that stays a
+    circular-import decision rather than a style one -- see the note above. What changes here is
+    only the answer for an UNSET variable, and the three states now match `cd_on` exactly:
+
+        unset / empty          -> ON    the shipped behaviour
+        "0" / "off" / "no"     -> OFF   the rollback, and the wave's control arm
+        "1" / "true" / "on"    -> ON    explicit, what the probes set
+
+    A value that is neither is OFF, and an unreadable environment is ON, both for `cd_on`'s
+    reasons. `tests/test_cd_on_parity.py` pins the two helpers together so they cannot drift
+    apart again.
+    """
     try:
-        return os.getenv(flag, "").strip().lower() in ("1", "true", "yes", "on")
+        raw = os.getenv(flag)
+        if raw is None or not raw.strip():
+            return True
+        return raw.strip().lower() in ("1", "true", "yes", "on")
     except Exception:  # noqa: BLE001 -- a flag read must never cost the turn
-        return False
+        return True
 
 
 def _format_occasions_for_prompt(occasions) -> str:
@@ -2740,6 +2870,10 @@ def _build_full_prompt() -> str:
         # in the modality-neutral blob they would render the literal token and assert a
         # wardrobe and a second occasion that no particular turn has.
         "item_state",
+        "preference_scope",
+        "lock_contract",
+        "correction_echo",
+        "unsighted_claims",
         "multi_occasion",
         "floor_tradeoff",
         "already_stated",
@@ -2764,6 +2898,10 @@ _CORE_SECTIONS = [
     "body_rule",
     "messy_user_resilience",
     "never_does",
+    # THE ONE-QUESTION CAP, split out of `low_verbal_probe` on 2026-09-04. Core because Pass 6.1
+    # treats it as always-on, and because it is compatible with CD4 rather than contradicted by
+    # it: "stop asking" and "at most one if you do" say the same thing from two directions.
+    "question_cap",
     "phrase_suppression",  # Pass 5A.2
 ]
 _CONDITIONAL_SECTIONS = {
@@ -3007,6 +3145,13 @@ _CONDITIONAL_SECTIONS = {
     "already_stated": lambda ctx: bool(
         isinstance(ctx, dict) and ctx.get("outfit_already_stated") and not ctx.get("recap_requested")
     ),
+    # S6 -- present only when the flag is on AND no frame has landed this session. Gated on
+    # CONTENT rather than on an env read, so this module needs no third flag helper: the two it
+    # has already disagreed about their default for a day and shipped contradictory sections.
+    "preference_scope": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s4_named_categories")),
+    "lock_contract": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s1_locked")),
+    "correction_echo": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s5_corrections")),
+    "unsighted_claims": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s6_unsighted")),
     "item_state": lambda ctx: bool(_item_state_of(ctx).get("items")),
     # A7 — more than one occasion on the table. Single-occasion sessions (the vast
     # majority) never see it, so the tail stays byte-stable for them.
@@ -3548,6 +3693,16 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # RENDERED AS FOUR LABELLED LINES, not as prose or JSON. The section's instruction
     # is "these are three different facts"; a paragraph that mixes them is the thing
     # the section exists to stop, and a JSON blob gets summarised back into a paragraph.
+    if "preference_scope" in sections:
+        _nc = context.get("s4_named_categories") if isinstance(context, dict) else None
+        prompt_body = prompt_body.replace("{named_categories}", ", ".join(_nc or []) or "(nothing)")
+    if "lock_contract" in sections:
+        _lk = context.get("s1_locked") if isinstance(context, dict) else None
+        prompt_body = prompt_body.replace("{locked_block}", "\n".join(f"  {p}" for p in (_lk or [])) or "  (nothing)")
+    if "correction_echo" in sections:
+        _c = context.get("s5_corrections") if isinstance(context, dict) else None
+        _lines = "\n".join(f"  His {k}: {v.upper()} -- he said so himself" for k, v in sorted((_c or {}).items()))
+        prompt_body = prompt_body.replace("{correction_block}", _lines or "  (nothing recorded)")
     if "item_state" in sections:
         prompt_body = prompt_body.replace("{item_state_block}", _format_item_state_for_prompt(_item_state_of(context)))
 

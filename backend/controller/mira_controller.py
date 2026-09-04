@@ -43,11 +43,25 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
+from controller.s_flags import (
+    S1_LOCK_CONTRACT,
+    S4_PREFERENCE_SCOPE,
+    S2_OCCASION_LEDGER,
+    S5_CORRECTION_ECHO,
+    S3_ONE_ASK,
+    S6_SIGHTED_CLAIMS,
+    S7_TIMEOUT_CARRY,
+    s_on,
+)
+from controller import constraint_ledger as _ledger
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
     cut_camera_invite,
     strip_camera_invocation,
+    anatomy_corrections as _anatomy_corrections,
+    named_categories as _named_categories,
+    unanswered_topics as _unanswered_topics,
 )
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
@@ -1679,7 +1693,33 @@ class MiraController(
                     # `return_exceptions=True`: a failed extraction must never take the
                     # turn down with it. `None` from the extractor means "fall back",
                     # and `_observe_user_item_state` runs the deterministic path.
-                    _turn_no = len(self.state.conversation_history or []) + 1
+                    # THE TURN NUMBER IS A COUNTER, NOT A LIST LENGTH. `add_to_history`
+                    # trims `conversation_history` to the last 5, so this read 1, 2, 3, 4,
+                    # 5, 5, 5, 5 ... and every consumer downstream of it silently stopped
+                    # advancing on the fifth turn. `_log_raw_session_turn` hit this first
+                    # (:3710) and shipped the same fix; the state ledger carries turn
+                    # indices and some packs run to eight, so the remaining four sites are
+                    # corrected here rather than one at a time as each defect surfaces.
+                    #
+                    # `+ 1` because `turns_elapsed` increments inside `add_to_history`, at
+                    # the END of the turn (`session_state.py:1010`). Every stamp site runs
+                    # before that call, including on all four early-return paths, which
+                    # return before reaching any of them. So during turn N this reads N-1.
+                    #
+                    # READ WITH `getattr`, AND THAT IS NOT DEFENSIVE PROGRAMMING FOR ITS OWN
+                    # SAKE. `len(self.state.conversation_history or [])` could not raise; a bare
+                    # `self.state.turns_elapsed` can, on any state object that does not carry the
+                    # field. Both `_observe_*_item_state` swallow exceptions by design ("the item
+                    # pass must never cost the turn"), so an AttributeError there does not surface
+                    # -- it SILENTLY DISABLES ITEM-STATE OBSERVATION ENTIRELY, and `fsm.occasion`
+                    # simply stays None. Caught by `test_item_state_wiring`, whose test double
+                    # carries only the two fields those methods used to touch, and it is the same
+                    # failure family this round exists to fix: something read what it should not
+                    # and a live mechanism went quiet with nothing raised.
+                    #
+                    # DO NOT ADD A SECOND COUNTER. See the note at `session_state.py:370`
+                    # from the last person who did before finding `turns_elapsed`.
+                    _turn_no = getattr(self.state, "turns_elapsed", 0) + 1
 
                     # TIME THE TWO LEGS SEPARATELY. The PerfTimer above wraps the whole
                     # gather, so `intent_ms` has ALWAYS included extraction — which is
@@ -1865,7 +1905,7 @@ class MiraController(
                 if self.fsm is not None and is_closure_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("closed_at_turn"):
-                        iss["closed_at_turn"] = len(self.state.conversation_history or []) + 1
+                        iss["closed_at_turn"] = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
                         logger.info(
                             f"[PIPELINE] stage=closure_detected | session={self.state.session_id} | "
                             f"turn={iss['closed_at_turn']}"
@@ -1899,7 +1939,33 @@ class MiraController(
                 if self.fsm is not None and is_lock_signal(user_input):
                     iss = self.fsm.in_session_state
                     if not iss.get("locked_at_turn"):
-                        iss["locked_at_turn"] = len(self.state.conversation_history or []) + 1
+                        iss["locked_at_turn"] = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
+                        # S1 -- SNAPSHOT WHAT IS LOCKED, AS SHE SAID IT. `ItemState` cannot do
+                        # this: `_phrase_key` is colour:subtype:family with material dropped ON
+                        # PURPOSE, so "brown suede loafers" and "brown leather loafers" key
+                        # identically -- the exact pair the defect turns on. The ledger keeps
+                        # the phrase; the key is kept only so the garment can be found again.
+                        if s_on(S1_LOCK_CONTRACT):
+                            try:
+                                _led = _ledger.load(iss)
+                                # `eura_proposed_last_turn` is already the garments she put on
+                                # the table, extracted by the same pass that stamps ItemState --
+                                # so a lock records what SHE proposed rather than a second
+                                # reading of her sentence. One extractor, not two.
+                                _proposed = iss.get("eura_proposed_last_turn") or []
+                                _phrases = [
+                                    (str(ph), _items._phrase_key(str(ph))) for ph in _proposed if str(ph).strip()
+                                ]
+                                if _phrases:
+                                    _ledger.lock(
+                                        _led,
+                                        _phrases,
+                                        self.fsm.occasion,
+                                        getattr(self.state, "turns_elapsed", 0) + 1,
+                                    )
+                                    _ledger.save(iss, _led)
+                            except Exception:  # a ledger write must never cost the turn
+                                pass
                         logger.info(
                             f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
                             f"turn={iss['locked_at_turn']}"
@@ -2820,6 +2886,10 @@ class MiraController(
                 # the ruling. The licence is one-way: no amount of evidence makes a derogatory
                 # claim about his body acceptable, so this one never goes dark beside it.
                 _rw.detect_derogatory_body_claims(final_response)
+                # S6 -- what got past the prompt. Detect only; the behavioural half is the
+                # prompt rule, for the reasons in the detector's own docstring.
+                if s_on(S6_SIGHTED_CLAIMS):
+                    _rw.detect_unsighted_visual_claims(final_response, getattr(self.state, "camera_frames_seen", None))
                 # HUMAN-1's counter, given the reader it needs. The GATE reads
                 # `frame_seen_this_turn` because the ruling is turn-scoped; this is the session
                 # fact — how many times she has seen him — and without a consumer it would be an
@@ -3453,7 +3523,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = len(self.state.conversation_history or []) + 1
+            turn = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
 
             # A7 first: a steer ("let's do the dinner first") changes which occasion
             # everything else this turn is about, including the item assignments.
@@ -3600,7 +3670,7 @@ class MiraController(
             return
         try:
             iss = self.fsm.in_session_state
-            turn = len(self.state.conversation_history or []) + 1
+            turn = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
             proposed = _items.observe_eura_turn(self._item_states(), response, turn=turn, occasion=self.fsm.occasion)
             # ONLY OVERWRITE ON A NON-EMPTY PROPOSAL. A turn that proposes nothing —
             # a question, an acknowledgment — must not erase what is on the table, or
@@ -3610,7 +3680,24 @@ class MiraController(
             if proposed:
                 iss["eura_proposed_last_turn"] = proposed
             if proposed and self.fsm.occasion:
-                _occasions.mark(iss.get("occasions") or [], self.fsm.occasion, _occasions.PROPOSED, turn=turn)
+                # S2 -- ATTRIBUTE THE PROPOSAL TO THE OCCASION SHE ADDRESSED, not to the one the
+                # FSM happens to have active. `sw_multi_occasion_off_r3` T1 talks about Thursday
+                # and the registry came back with the WEDDING marked `proposed`, because the
+                # active occasion at T1 was the wedding. Nothing was proposed for the wedding,
+                # and five turns later she says "Wedding's still open" -- true of the
+                # conversation, and contradicting the row.
+                _registry = iss.get("occasions") or []
+                _target = self.fsm.occasion
+                if s_on(S2_OCCASION_LEDGER):
+                    # ANCHOR ON THE PROPOSAL ITSELF. A turn can name both occasions -- "Thursday's
+                    # easier. Navy blazer, white oxford ... For the wedding, is it a daytime
+                    # ceremony?" -- and the wedding is mentioned LAST while the garments belong to
+                    # Thursday. Scoping by the occasion that precedes the proposed garment is how
+                    # English actually reads it; last-mention attributed the proposal to the
+                    # occasion she had only asked a question about.
+                    _anchor = next((str(x) for x in (proposed or []) if str(x).strip()), None)
+                    _target = _occasions.addressed_occasion(response, _registry, self.fsm.occasion, anchor=_anchor)
+                _occasions.mark(_registry, _target, _occasions.PROPOSED, turn=turn)
         except Exception as e:  # pragma: no cover - defensive
             logger.debug(f"[ITEM_STATE] eura pass skipped (non-fatal): {e}")
 
@@ -4348,6 +4435,78 @@ class MiraController(
         except Exception:  # noqa: BLE001 — continuity must never cost the turn
             return None
 
+    def _frames_seen_count(self) -> int:
+        """How many photos have landed this session. Never raises.
+
+        `int(...)` ON THE COACHING PATH IS NOT SAFE, and this dict literal is not inside a try.
+        `camera_frames_seen` is typed `int` on `SessionState` and the single writer increments
+        it, so in production it is always a number -- but a non-numeric value here raises
+        ValueError and COSTS THE WHOLE TURN, and every other reader of this field in this file
+        guards it (`detect_unsighted_visual_claims` isinstance-checks it, and rejects a bool
+        besides). An unguarded conversion on the critical path is the mirror of the defect this
+        round opened with: there a swallowed exception disabled a mechanism silently, here an
+        unswallowed one would take the turn down loudly.
+        """
+        try:
+            raw = getattr(self.state, "camera_frames_seen", 0) if self.state else 0
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                return 0
+            return max(0, raw)
+        except Exception:
+            return 0
+
+    def _s5_corrections(self, user_input: str = "") -> dict[str, str]:
+        """S5 -- every anatomy fact he has stated or corrected this session. Never raises.
+
+        Accumulated across the session rather than read off the current turn: he says it once,
+        at T2, and she has to still be right about it at T5. The later statement wins, which is
+        what makes it a CORRECTION rather than a growing pile of contradictions.
+        """
+        try:
+            iss = self.fsm.in_session_state if self.fsm else {}
+            led = _ledger.load(iss)
+            out: dict[str, str] = {c.field: c.value for c in led.corrections}
+            # THE LEDGER IS THE STORE, NOT `conversation_history`, AND THAT IS THE WHOLE POINT.
+            #
+            # The first version re-derived this from the history every turn. `add_to_history`
+            # trims to five exchanges, so a correction stated at T2 is GONE by T8 -- and the
+            # docstring above promises it survives. Every pack in the wave is six turns or
+            # fewer, so nothing measured it, which is the same shape as the turn-counter defect
+            # this round opened with: correct through turn 6, silently wrong after.
+            #
+            # `constraint_ledger.Correction` exists to hold exactly this. History is still read
+            # once, to catch anything stated before the ledger started recording.
+            for h in self.state.conversation_history or [] if self.state else []:
+                out.update(_anatomy_corrections(h.get("user", "")))
+            fresh = _anatomy_corrections(user_input or "")
+            out.update(fresh)
+            for field_name, value in fresh.items():
+                _ledger.correct(
+                    led, field_name, value, _ledger.CORRECTS_ANATOMY, getattr(self.state, "turns_elapsed", 0) + 1
+                )
+            if fresh:
+                _ledger.save(iss, led)
+            return out
+        except Exception:
+            return {}
+
+    def _s3_unanswered(self) -> dict[str, int]:
+        """S3 -- what she has asked about and not been told. Never raises.
+
+        Reads the history she already keeps rather than a new structure: `conversation_history`
+        holds her turn and his reply side by side, which is exactly the alignment
+        `unanswered_topics` wants. The window is five exchanges, and S3 fires on the second
+        turn a question is still open, so the truncation cannot reach it.
+        """
+        try:
+            hist = self.state.conversation_history or [] if self.state else []
+            eura = [h.get("mira", "") for h in hist]
+            user = [h.get("user", "") for h in hist]
+            # His reply to her turn i is the user half of exchange i+1, so shift by one.
+            return _unanswered_topics(eura, user[1:] + [""])
+        except Exception:
+            return {}
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -4735,7 +4894,48 @@ class MiraController(
             # `occasion` key above stays the ACTIVE one; this is the one that was
             # missing, and its absence is why a second occasion could only be dropped.
             "occasions": _occasions.summary((self.fsm.in_session_state.get("occasions") if self.fsm else []) or []),
-            "open_questions": (self.fsm.in_session_state.get("open_questions", []) if self.fsm else []),
+            # `open_questions` HAS NEVER BEEN WRITTEN. `update_in_session_state(questions=...)`
+            # has no caller anywhere in the repo, so this has been `[]` since it shipped and
+            # `eura_coaching_system.py` has rendered "Open questions: []" into every coaching
+            # prompt ever assembled. The structure was right and nothing filled it -- the same
+            # shape as the CD5 seam, one field over. S3 fills it.
+            "open_questions": (
+                sorted(self._s3_unanswered())
+                if s_on(S3_ONE_ASK)
+                else (self.fsm.in_session_state.get("open_questions", []) if self.fsm else [])
+            ),
+            # S3 -- topics she has asked about and not had answered, with the ask count. Absent
+            # when the flag is down, so the prompt gate reads content and never an env var.
+            **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
+            # S4 -- the accessory categories HE named, as he named them. Absent when the flag
+            # is down or he named none, so the gate reads content rather than an env var.
+            **(
+                {"s4_named_categories": _named_categories(user_input)}
+                if (s_on(S4_PREFERENCE_SCOPE) and _named_categories(user_input))
+                else {}
+            ),
+            # S1 -- the garments that are locked, as she said them, for the active occasion.
+            # Absent when the flag is down or nothing is locked, so the gate reads content.
+            **(
+                {
+                    "s1_locked": [
+                        g.phrase
+                        for g in _ledger.locked_for(
+                            _ledger.load(self.fsm.in_session_state if self.fsm else {}),
+                            self.fsm.occasion if self.fsm else None,
+                        )
+                    ]
+                }
+                if s_on(S1_LOCK_CONTRACT)
+                else {}
+            ),
+            # S5 -- what he has corrected about his own proportions, and the value he gave.
+            # Absent when the flag is down, so the section gate reads content, not an env var.
+            **({"s5_corrections": self._s5_corrections(user_input)} if s_on(S5_CORRECTION_ECHO) else {}),
+            # S6 -- she has not seen him THIS SESSION. Absent when the flag is down or when a
+            # frame has landed, so the section gate reads content rather than an env var and
+            # the same key answers "is the rule live" and "does it apply".
+            **({"s6_unsighted": True} if (s_on(S6_SIGHTED_CLAIMS) and not self._frames_seen_count()) else {}),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
@@ -4969,6 +5169,75 @@ class MiraController(
             logger.debug("[LOOK_STATE] camera-state check skipped", exc_info=True)
             return ""
 
+    #: What she can say without the handler, and it is more than an apology.
+    #:
+    #: NOT A SECOND COACHING VOICE. Three sentences, assembled from state she already holds --
+    #: the occasion, and whether it is one built on someone else's loss. No model call: the
+    #: turn has already spent its budget, which is why it timed out.
+    #:
+    #: THE REGISTER IS THE HARD PART, and it is why `timeout_carry` is three packs rather than
+    #: one. A bereavement fallback that reads as chirpy is worse than the canned line; an
+    #: ordinary Saturday that gets funeral gravity is a different failure with the same cause.
+    #: `_occasion_is_sensitive` is the existing predicate for that split and is reused rather
+    #: than re-derived.
+    #: ONE LITERAL EACH, NOT AN IMPLICIT CONCATENATION, and that is a requirement rather than a
+    #: formatting preference. `test_infra_fallback_coverage` scans these modules literal by
+    #: literal for canned strings no instrument counts, because anything it misses "scores as a
+    #: clean generated reply, which is strictly worse than scoring as broken". Split across
+    #: lines, the continuation fragments carry no countable stem and the scan fails on them.
+    _S7_SENSITIVE = "That's taking longer than expected — give me a second. For {occasion}, the safe version is your darkest plain pieces, nothing with a pattern or a logo. Let me try again."  # noqa: E501
+    _S7_ORDINARY = "That's taking longer than expected — give me a second. For {occasion}, you're safe in something plain and dark on the bottom with a clean top. Let me try again."  # noqa: E501
+    _S7_NO_OCCASION = "That's taking longer than expected — give me a second and I'll try again. Nothing's lost, I've still got what you asked."  # noqa: E501
+    #: A SECOND TIMEOUT IN A ROW MUST NOT REPEAT THE FIRST WORD FOR WORD.
+    #:
+    #: Found in the first end-to-end run, not by a unit test: turn 1's injected timeout was
+    #: followed by a REAL one on turn 2, and she said the identical three sentences twice.
+    #: Repeating a fallback verbatim reads worse than the canned line it replaced -- it is the
+    #: `suppress_repeat_sendoff` problem in a new place. The advice has already been given, so
+    #: the second one only needs to say it is still trying and that nothing is lost.
+    _S7_AGAIN = "Still taking longer than it should — give me one more second. What I said stands, and I've still got what you asked for."  # noqa: E501
+
+    @staticmethod
+    def _s7_with_article(occasion: str) -> str:
+        """ "For funeral on saturday" is not English.
+
+        The occasion reaches the FSM with its article already stripped by `occasion_state`'s
+        parsing -- correct for matching, wrong for speech. Restored here rather than there,
+        because the registry's head-noun matching depends on the stripped form.
+        """
+        low = occasion.lower()
+        if low.split(" ", 1)[0] in ("a", "an", "the", "my", "his", "her", "their", "our", "your"):
+            return occasion
+        return f"{'an' if low[:1] in 'aeiou' else 'a'} {occasion}"
+
+    def _timeout_carry_line(self) -> str | None:
+        """The fallback that keeps the request. Never raises -- this runs in an except arm."""
+        try:
+            raw = getattr(self.fsm, "occasion", None) if self.fsm else None
+            # A non-string occasion must not cost him the request. The whole item is that the
+            # fallback keeps what he said; falling through to the canned line because a field
+            # held the wrong type would be the defect returning through the guard.
+            occasion = raw.strip() if isinstance(raw, str) else ""
+            if not occasion:
+                # He may not have named one, and inventing one is worse than not having it.
+                # She still says the request survived, which is the whole point of the item.
+                return self._S7_NO_OCCASION
+            # A second timeout on the very next turn repeats nothing.
+            iss = self.fsm.in_session_state if self.fsm else {}
+            last = iss.get("s7_carried_turn") if isinstance(iss, dict) else None
+            now = getattr(self.state, "turns_elapsed", 0) + 1 if self.state else 0
+            if isinstance(iss, dict):
+                iss["s7_carried_turn"] = now
+            if isinstance(last, int) and now - last == 1:
+                return self._S7_AGAIN
+
+            from prompts.eura_coaching_system import _occasion_is_sensitive
+
+            template = self._S7_SENSITIVE if _occasion_is_sensitive(occasion) else self._S7_ORDINARY
+            return template.format(occasion=self._s7_with_article(occasion))
+        except Exception:
+            return None
+
     async def _execute_handler(self, intent: str, params: dict, user_input: str, context: dict) -> dict:
         """
         Route intent to appropriate handler.
@@ -5007,6 +5276,31 @@ class MiraController(
         handler = handlers.get(intent, self._handle_unclear_request)
         timeout = _HANDLER_TIMEOUTS.get(intent, 15)
 
+        # S7 -- AN INJECTED TIMEOUT, AND ONLY THE CLOCK IS FAKE.
+        #
+        # Three of 28 runs in the shipping wave lost their opening turn to a real timeout,
+        # two of them a funeral request, and the fallback below discards what the user said
+        # and asks them to start over. Measuring a fix for that needs a timeout on demand,
+        # and nothing here could produce one: there is no env override on `_HANDLER_TIMEOUTS`
+        # and waiting for a natural one is neither reliable nor cheap.
+        #
+        # SHORTENING THE CLOCK RATHER THAN SUBSTITUTING THE COROUTINE, on `fail_vision`'s
+        # precedent ("raised HERE, at the same call the real failure raises from ... an
+        # injection that bypassed the guard would test the injection"). The real handler is
+        # still dispatched, the real `asyncio.wait_for` still awaits it, the real
+        # `TimeoutError` is still raised by that call, and the handler is cancelled the way a
+        # genuine timeout cancels it. Replacing the handler with a sleep would have tested the
+        # sleep. It is also nearly free: the handler is cancelled inside 50ms, so the model
+        # call it would have made is never completed.
+        #
+        # Armed for ONE turn by `eura_mcp.server.send_message(fail_timeout=True)` and cleared
+        # here, so a pack can fail turn 1 and get a normal turn 2 -- which is the whole point:
+        # the user must not have to restate anything.
+        if getattr(self, "_inject_timeout", False):
+            self._inject_timeout = False
+            logger.warning("[S7] INJECTED timeout for intent=%s (real wait_for, 0.05s clock)", intent)
+            timeout = 0.05
+
         logger.info(f"Executing handler for: {intent} (timeout={timeout}s)")
         try:
             return await asyncio.wait_for(
@@ -5015,6 +5309,21 @@ class MiraController(
             )
         except TimeoutError:
             logger.error(f"Handler '{intent}' timed out after {timeout}s")
+            # S7 -- THE FALLBACK KEEPS THE REQUEST. Flagged, default OFF.
+            #
+            # The line below discards what he said and asks him to start over. It cost three
+            # of 28 runs their opening turn in the shipping wave, and two of those three were
+            # "i've got a funeral on saturday" -- the worst possible turn to make someone
+            # repeat. Measured on the OFF arm of this round: 0/3, three for three.
+            #
+            # She already knows the occasion. It is on the FSM before the handler is ever
+            # dispatched, because the classifier put it there. So the conservative answer costs
+            # nothing but the decision to give it.
+            if s_on(S7_TIMEOUT_CARRY):
+                carried = self._timeout_carry_line()
+                if carried:
+                    logger.info("[S7] carried the request through a timeout")
+                    return {"response": carried, "data": None}
             return {
                 "response": "Sorry, that's taking longer than expected. Want to try again?",
                 "data": None,

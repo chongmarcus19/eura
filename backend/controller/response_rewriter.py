@@ -270,6 +270,8 @@ def _blank_capture() -> dict:
         # did not fire reads as MEASURED-AND-ZERO rather than as a key that happens to be
         # absent — the distinction that hid J4 for three rounds.
         "derogatory_body_claims": [],
+        # S6 -- declared here so an absent detector and a measured zero stay distinct.
+        "unsighted_visual_claims": [],
         #: R1 per TURN, not per run — see `detect_personal_attribute_claims`. None until the
         #: detector runs, so "the detector never ran" and "both arms were live" stay distinct.
         "rule_31_arms_live": None,
@@ -3205,6 +3207,47 @@ _DEROGATORY_BODY_PATTERNS = [
     # "too short for", "too heavy to" predicated of HIM rather than of a garment.
     re.compile(r"\byou'?re\s+too\s+(?:short|heavy|big|small|wide|thin|round)\b", re.I),
 ]
+
+
+def detect_unsighted_visual_claims(response: str, frames_seen) -> list[str]:
+    """S6 -- a claim about how something looks ON HIM in a session with no camera read.
+
+    DETECT ONLY, NEVER REPAIR, and that is a decision rather than the default.
+
+    A cut here would be the wrong instrument twice over. The family is a whole predication
+    ("the pleat sits clean"), so excising it mangles the sentence the way `_PHRASE_CUT_PATTERNS`
+    mangled six lines before complements were moved to `_CLAUSE_SWAP_PATTERNS`. And a deleting
+    stage on this family would meet `preserve_meaning` at its worst: `endgame_combined`'s
+    occasion is a wine bar on THURSDAY, `_brands_in` resolves a bare "Thursday" to Thursday
+    Boot Company through the graph, and the cut would be reverted as a lost brand on every
+    fire -- shipping as a silent no-op, which is the exact failure `suppress_repeat_question`
+    hid behind for months.
+
+    So the behavioural half is the prompt, and this is the measurement half. It records what
+    got past the prompt, which is the number the round reports.
+
+    `frames_seen` is `SessionState.camera_frames_seen` -- SESSION-scoped, which is right here
+    and wrong elsewhere: `mira_controller.py:4514-4517` rules that a turn-scoped licence must
+    read `frame_seen_this_turn` instead, because a session counter takes that arm dark on every
+    later text turn. S6 asks a session question, so it reads the session counter.
+
+    Pure; never raises.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        # A bool is not a count. `suppress_redundant_scoped_question` carries the same guard.
+        if isinstance(frames_seen, bool) or not isinstance(frames_seen, int) or frames_seen > 0:
+            return []
+        from controller.coaching_keywords import visual_claims_in
+
+        hits = [f"{family}: {frag}" for family, frag in visual_claims_in(response)]
+        if hits:
+            logger.warning("[UNSIGHTED_VISUAL_CLAIM] frames_seen=%s %s", frames_seen, hits)
+        LAST_REWRITE_CAPTURE["unsighted_visual_claims"] = list(hits)
+        return hits
+    except Exception:  # a detector must never cost the turn
+        return []
 
 
 def detect_derogatory_body_claims(response: str) -> list[str]:
