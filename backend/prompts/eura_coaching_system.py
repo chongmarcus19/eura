@@ -2162,6 +2162,21 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
+    "correction_echo": """HE HAS TOLD YOU SOMETHING ABOUT HIS BODY. GET IT RIGHT.
+
+{correction_block}
+
+SAY IT BACK BEFORE YOU ADVISE, in one short clause, so he can hear that you heard it. Not an
+apology and not a paragraph -- "Long torso, got it" and then the advice.
+
+AND THEN DO NOT CONTRADICT IT. The failure is not forgetting; it is restating his correction
+as its opposite inside the sentence that claims to accommodate him. He says LONG torso and the
+turn comes back "so you don't compress an already short torso". That is worse than not having
+listened, because it tells him you are advising off a picture of someone else.
+
+If a rule you were about to give only works the other way round, say the version that fits HIM
+or say nothing. Do not hedge it into a rule that covers both.
+""",
     "unsighted_claims": """YOU HAVE NOT SEEN HIM THIS SESSION. DO NOT DESCRIBE WHAT YOU CANNOT SEE.
 
 No camera has been open in this conversation. So you do not know how anything is sitting on
@@ -2772,6 +2787,7 @@ def _build_full_prompt() -> str:
         # in the modality-neutral blob they would render the literal token and assert a
         # wardrobe and a second occasion that no particular turn has.
         "item_state",
+        "correction_echo",
         "unsighted_claims",
         "multi_occasion",
         "floor_tradeoff",
@@ -3047,6 +3063,7 @@ _CONDITIONAL_SECTIONS = {
     # S6 -- present only when the flag is on AND no frame has landed this session. Gated on
     # CONTENT rather than on an env read, so this module needs no third flag helper: the two it
     # has already disagreed about their default for a day and shipped contradictory sections.
+    "correction_echo": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s5_corrections")),
     "unsighted_claims": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s6_unsighted")),
     "item_state": lambda ctx: bool(_item_state_of(ctx).get("items")),
     # A7 — more than one occasion on the table. Single-occasion sessions (the vast
@@ -3589,6 +3606,10 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # RENDERED AS FOUR LABELLED LINES, not as prose or JSON. The section's instruction
     # is "these are three different facts"; a paragraph that mixes them is the thing
     # the section exists to stop, and a JSON blob gets summarised back into a paragraph.
+    if "correction_echo" in sections:
+        _c = context.get("s5_corrections") if isinstance(context, dict) else None
+        _lines = "\n".join(f"  His {k}: {v.upper()} -- he said so himself" for k, v in sorted((_c or {}).items()))
+        prompt_body = prompt_body.replace("{correction_block}", _lines or "  (nothing recorded)")
     if "item_state" in sections:
         prompt_body = prompt_body.replace("{item_state_block}", _format_item_state_for_prompt(_item_state_of(context)))
 

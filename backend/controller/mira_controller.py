@@ -45,6 +45,7 @@ from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
 from controller.s_flags import (
     S2_OCCASION_LEDGER,
+    S5_CORRECTION_ECHO,
     S3_ONE_ASK,
     S6_SIGHTED_CLAIMS,
     S7_TIMEOUT_CARRY,
@@ -55,6 +56,7 @@ from controller.coaching_keywords import (
     asked_to_look_without_marker,
     cut_camera_invite,
     strip_camera_invocation,
+    anatomy_corrections as _anatomy_corrections,
     unanswered_topics as _unanswered_topics,
 )
 from controller.response_rewriter import (
@@ -4403,6 +4405,23 @@ class MiraController(
         except Exception:  # noqa: BLE001 — continuity must never cost the turn
             return None
 
+    def _s5_corrections(self, user_input: str = "") -> dict[str, str]:
+        """S5 -- every anatomy fact he has stated or corrected this session. Never raises.
+
+        Accumulated across the session rather than read off the current turn: he says it once,
+        at T2, and she has to still be right about it at T5. The later statement wins, which is
+        what makes it a CORRECTION rather than a growing pile of contradictions.
+        """
+        try:
+            out: dict[str, str] = {}
+            hist = self.state.conversation_history or [] if self.state else []
+            for h in hist:
+                out.update(_anatomy_corrections(h.get("user", "")))
+            out.update(_anatomy_corrections(user_input or ""))
+            return out
+        except Exception:
+            return {}
+
     def _s3_unanswered(self) -> dict[str, int]:
         """S3 -- what she has asked about and not been told. Never raises.
 
@@ -4820,6 +4839,9 @@ class MiraController(
             # S3 -- topics she has asked about and not had answered, with the ask count. Absent
             # when the flag is down, so the prompt gate reads content and never an env var.
             **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
+            # S5 -- what he has corrected about his own proportions, and the value he gave.
+            # Absent when the flag is down, so the section gate reads content, not an env var.
+            **({"s5_corrections": self._s5_corrections(user_input)} if s_on(S5_CORRECTION_ECHO) else {}),
             # S6 -- she has not seen him THIS SESSION. Absent when the flag is down or when a
             # frame has landed, so the section gate reads content rather than an env var and
             # the same key answers "is the rule live" and "does it apply".

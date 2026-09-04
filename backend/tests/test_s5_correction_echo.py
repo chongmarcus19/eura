@@ -1,0 +1,110 @@
+"""S5: he corrects her about his own body, and she restates it as the opposite.
+
+`cdv3_proportions_workwear_r1` T2. He says "more LONG torso short legs" and she answers "Got
+it. Flip the rule then. Keep the waist break lower, not higher, so you don't compress an
+ALREADY SHORT TORSO." She contradicts his correction inside the sentence that claims to
+accommodate it. The `cdv` run of the same pack has the same defect in different words, so it is
+stable rather than a one-off, and this round's OFF arm reproduced it at 2/3.
+
+WHAT IS STORED IS THE CORRECTED VALUE, NOT THE EVENT. "He corrected his torso" is not
+actionable; "his torso is LONG" is. That is what lets a later turn be refused for asserting the
+opposite, and it is why `constraint_ledger.Correction.value` holds the new truth rather than the
+rejected one.
+"""
+
+import pytest
+
+from controller.coaching_keywords import anatomy_corrections, contradicts_anatomy
+from prompts.eura_coaching_system import build_coaching_prompt
+
+_HIS = "more long torso short legs"
+
+
+@pytest.mark.parametrize(
+    "said,expected,why",
+    [
+        (
+            "more long torso short legs",
+            {"torso": "long", "legs": "short"},
+            "TWO FACTS IN FIVE WORDS with no punctuation. Taking the FIRST value word gave the legs "
+            "the torso's value and recorded the opposite of what he said -- inside the function "
+            "written to stop exactly that. The nearest value word wins.",
+        ),
+        ("i have really short legs", {"legs": "short"}, "the pack's opening line"),
+        ("long torso, short legs", {"torso": "long", "legs": "short"}, "the same, punctuated"),
+        ("my shoulders are narrow", {"shoulders": "narrow"}, "a different axis"),
+        ("i like navy", {}, "not about his body at all"),
+    ],
+)
+def test_anatomy_corrections(said, expected, why):
+    assert anatomy_corrections(said) == expected, why
+
+
+def test_the_defect_itself_is_caught():
+    """The line from the transcript, unedited."""
+    c = anatomy_corrections(_HIS)
+    hits = contradicts_anatomy(
+        "Got it. Flip the rule then. Keep the waist break lower, not higher, so you don't "
+        "compress an already short torso.",
+        c,
+    )
+    assert hits and "short torso" in hits[0]
+
+
+def test_a_turn_that_accommodates_him_is_not_flagged():
+    """THE FALSE-POSITIVE HALF. The fix must not refuse the correct advice."""
+    c = anatomy_corrections(_HIS)
+    assert contradicts_anatomy("so you are not compressing an already-long upper half", c) == []
+    assert contradicts_anatomy("Long torso, got it. High-waisted pants are your friend.", c) == []
+    assert contradicts_anatomy("Straight fit jeans are the right call.", c) == []
+
+
+def test_it_is_clause_local():
+    """ "so you don't compress an already short torso" is a subordinate clause in a sentence
+    whose main clause is fine. Judging the sentence whole would let it hide."""
+    c = anatomy_corrections(_HIS)
+    assert contradicts_anatomy("Keep the tuck, so you don't compress an already short torso.", c)
+
+
+def test_a_later_correction_wins():
+    """He says short legs at T1 and long torso short legs at T2. The later statement is the fact."""
+    first = anatomy_corrections("i have really short legs")
+    second = anatomy_corrections("actually more long torso short legs")
+    merged = {**first, **second}
+    assert merged == {"legs": "short", "torso": "long"}
+
+
+def test_the_section_renders_only_when_something_was_corrected():
+    marker = "HE HAS TOLD YOU SOMETHING ABOUT HIS BODY"
+    assert marker in build_coaching_prompt({"s5_corrections": {"torso": "long"}})
+    assert marker not in build_coaching_prompt({})
+    assert "{correction_block}" not in build_coaching_prompt({})
+
+
+def test_the_section_names_the_value_he_gave():
+    p = build_coaching_prompt({"s5_corrections": {"torso": "long", "legs": "short"}})
+    assert "His torso: LONG" in p
+    assert "His legs: SHORT" in p
+
+
+def test_the_section_asks_for_an_echo_and_forbids_the_contradiction():
+    p = build_coaching_prompt({"s5_corrections": {"torso": "long"}})
+    assert "SAY IT BACK BEFORE YOU ADVISE" in p
+    assert "one short clause" in p, "an echo that becomes a paragraph is the falsifier"
+    assert "DO NOT CONTRADICT IT" in p
+
+
+@pytest.mark.parametrize("junk", [None, "", 42, [], {"a": 1}])
+def test_nothing_raises(junk):
+    assert anatomy_corrections(junk) == {}
+    assert contradicts_anatomy(junk, {"torso": "long"}) == []
+    assert contradicts_anatomy("text", junk) == []
+
+
+def test_the_flag_defaults_off():
+    import os
+
+    from controller.s_flags import S5_CORRECTION_ECHO, s_on
+
+    os.environ.pop(S5_CORRECTION_ECHO, None)
+    assert s_on(S5_CORRECTION_ECHO) is False

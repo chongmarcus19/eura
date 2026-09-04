@@ -3323,3 +3323,111 @@ def visual_claims_in(text: str) -> list[tuple[str, str]]:
             if m:
                 out.append((name, m.group(0).strip()))
     return out
+
+
+# ---------------------------------------------------------------------------
+# S5 -- AN ANATOMY CORRECTION, AND WHAT IT CORRECTED TO (state-ledger round)
+#
+# `cdv3_proportions_workwear_r1` T2. He says "more LONG torso short legs" and she
+# answers "Got it. Flip the rule then. Keep the waist break lower, not higher, so you
+# don't compress an ALREADY SHORT TORSO." She restates his correction as its opposite,
+# in the sentence that claims to accommodate him. The `cdv` run of the same pack has the
+# same defect in different words, so it is stable rather than a one-off, and this
+# round's OFF-arm baseline reproduced it at 2/3.
+#
+# WHAT IS STORED IS THE CORRECTED VALUE, NOT THE CORRECTION EVENT. "He corrected his
+# torso" is not actionable; "his torso is LONG" is. It is what lets a later turn be
+# refused for asserting the opposite, and it is why `Correction.value` in the ledger
+# holds the new truth rather than the rejected one.
+
+#: The body facts a user corrects, and the axis each one moves on. Deliberately small:
+#: `garment_facts` owns garment properties and `services/reasoner/floors.py` owns
+#: formality. This is only the handful he states about himself and then has to repeat.
+_ANATOMY_AXES: dict[str, tuple[str, ...]] = {
+    "torso": ("long", "short"),
+    "legs": ("long", "short"),
+    "arms": ("long", "short"),
+    "waist": ("high", "low"),
+    "shoulders": ("broad", "narrow"),
+}
+
+_AXIS_WORDS = {
+    "long": "long",
+    "longer": "long",
+    "high": "high",
+    "higher": "high",
+    "broad": "broad",
+    "broader": "broad",
+    "wide": "broad",
+    "short": "short",
+    "shorter": "short",
+    "low": "low",
+    "lower": "low",
+    "narrow": "narrow",
+    "narrower": "narrow",
+    "compressed": "short",
+    "compress": "short",
+}
+
+
+def anatomy_corrections(text) -> dict[str, str]:
+    """What he just said about his own proportions -> the value he said. Never raises.
+
+    Clause-local, because "long torso short legs" is two facts in four words and reading
+    the sentence whole gets one of them wrong.
+    """
+    try:
+        if not isinstance(text, str) or not text:
+            return {}
+        out: dict[str, str] = {}
+        low = text.lower()
+        for part in re.split(r"[,;.]|\band\b|\bbut\b", low):
+            words = re.findall(r"[a-z]+", part)
+            if not words:
+                continue
+            for axis, allowed in _ANATOMY_AXES.items():
+                idxs = [i for i, w in enumerate(words) if w == axis or w == axis.rstrip("s")]
+                if not idxs:
+                    continue
+                # THE NEAREST VALUE WORD, NOT THE FIRST ONE. "more long torso short legs" is
+                # two facts in five words with no punctuation between them; taking the first
+                # match gave the legs the torso's value and recorded the opposite of what he
+                # said -- inside the function written to stop exactly that.
+                best = None
+                for i in idxs:
+                    for j, w in enumerate(words):
+                        v = _AXIS_WORDS.get(w)
+                        if v in allowed and (best is None or abs(j - i) < best[0]):
+                            best = (abs(j - i), v)
+                if best:
+                    out[axis] = best[1]
+        return out
+    except Exception:
+        return {}
+
+
+def contradicts_anatomy(text, corrections: dict[str, str]) -> list[str]:
+    """Clauses in HER turn that assert the opposite of what he corrected. Never raises.
+
+    Clause-local for the same reason, and because "so you don't compress an already short
+    torso" is a subordinate clause inside a sentence whose main clause is fine.
+    """
+    try:
+        if not isinstance(text, str) or not text or not corrections:
+            return []
+        hits: list[str] = []
+        for clause in re.split(r"[,;.!?]|\band\b|\bbut\b", text):
+            words = re.findall(r"[a-z]+", clause.lower())
+            if not words:
+                continue
+            for axis, value in corrections.items():
+                if axis not in words and axis.rstrip("s") not in words:
+                    continue
+                opposite = [v for v in _ANATOMY_AXES.get(axis, ()) if v != value]
+                for w in words:
+                    if _AXIS_WORDS.get(w) in opposite:
+                        hits.append(clause.strip())
+                        break
+        return hits
+    except Exception:
+        return []
