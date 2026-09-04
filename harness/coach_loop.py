@@ -781,6 +781,7 @@ async def run_coach_loop(
     images: dict[int, str] | None = None,
     photo_folder: str = "",
     fail_vision: bool = False,
+    fail_timeout: tuple[int, ...] = (),
     fail_fork: bool = False,
     camera_mode: bool = False,
     format_checks: dict | None = None,
@@ -954,6 +955,13 @@ async def run_coach_loop(
                 # this pack was the wrong shape.
                 if fail_fork:
                     photo_args["fail_fork"] = True
+                # S7 -- PER TURN, not per run, and deliberately not gated on a photo. The
+                # defect it reproduces is a text turn: "i've got a funeral on saturday" met with
+                # "Sorry, that's taking longer than expected. Want to try again?". A pack names
+                # the turns to fail, so turn 1 can time out and turn 2 be normal -- which is the
+                # assertion, not a convenience: the user must never restate the occasion.
+                if i in (fail_timeout or ()):
+                    photo_args["fail_timeout"] = True
                 if i in images:
                     turn.verdict_photo = images[i]
                     photo_args["verdict_photo"] = images[i]

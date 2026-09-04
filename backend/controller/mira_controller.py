@@ -5022,6 +5022,31 @@ class MiraController(
         handler = handlers.get(intent, self._handle_unclear_request)
         timeout = _HANDLER_TIMEOUTS.get(intent, 15)
 
+        # S7 -- AN INJECTED TIMEOUT, AND ONLY THE CLOCK IS FAKE.
+        #
+        # Three of 28 runs in the shipping wave lost their opening turn to a real timeout,
+        # two of them a funeral request, and the fallback below discards what the user said
+        # and asks them to start over. Measuring a fix for that needs a timeout on demand,
+        # and nothing here could produce one: there is no env override on `_HANDLER_TIMEOUTS`
+        # and waiting for a natural one is neither reliable nor cheap.
+        #
+        # SHORTENING THE CLOCK RATHER THAN SUBSTITUTING THE COROUTINE, on `fail_vision`'s
+        # precedent ("raised HERE, at the same call the real failure raises from ... an
+        # injection that bypassed the guard would test the injection"). The real handler is
+        # still dispatched, the real `asyncio.wait_for` still awaits it, the real
+        # `TimeoutError` is still raised by that call, and the handler is cancelled the way a
+        # genuine timeout cancels it. Replacing the handler with a sleep would have tested the
+        # sleep. It is also nearly free: the handler is cancelled inside 50ms, so the model
+        # call it would have made is never completed.
+        #
+        # Armed for ONE turn by `eura_mcp.server.send_message(fail_timeout=True)` and cleared
+        # here, so a pack can fail turn 1 and get a normal turn 2 -- which is the whole point:
+        # the user must not have to restate anything.
+        if getattr(self, "_inject_timeout", False):
+            self._inject_timeout = False
+            logger.warning("[S7] INJECTED timeout for intent=%s (real wait_for, 0.05s clock)", intent)
+            timeout = 0.05
+
         logger.info(f"Executing handler for: {intent} (timeout={timeout}s)")
         try:
             return await asyncio.wait_for(

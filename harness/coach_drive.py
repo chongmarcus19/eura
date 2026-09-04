@@ -3052,9 +3052,35 @@ async def drive(
     # whatever the caller passed" are two different tests and the artifact would name both.
     images: dict[int, str] = {}
     _fail_vision = False
+    _fail_timeout: tuple[int, ...] = ()
     _fail_fork = False
     _camera_mode = False
     _format_checks: dict[int, dict] = {}
+
+    # S7 -- READ OUTSIDE THE `images` BLOCK, and that is the whole point of this comment.
+    #
+    # `_fail_vision` is read inside it because a vision failure is only meaningful on a photo
+    # turn. A TIMEOUT IS NOT: the defect it reproduces is a text turn, "i've got a funeral on
+    # saturday" answered with "Sorry, that's taking longer than expected. Want to try again?".
+    # Written inside that block first, and the timeout packs carry no images, so the branch
+    # never ran, `_fail_timeout` stayed empty, and the pack produced a perfectly normal
+    # four-turn conversation with nothing raised anywhere. It is the same shape as everything
+    # else this round is about -- a value read in a branch that does not run -- and it survived
+    # a passing MCP-level test of the same seam, which is why the check that caught it was a
+    # transcript rather than an assertion.
+    #
+    # `fail_fork` has the same property and `coach_loop` says so at its own call site.
+    #
+    # 1-indexed turns, as a tuple rather than a bool, because the fallback has to be measured
+    # AGAINST a normal turn: the assertion is that turn 1 keeps the occasion and turn 2
+    # proceeds without the user having restated it.
+    _ft = (pack_spec or {}).get("fail_timeout") or ()
+    _fail_timeout = tuple(int(t) for t in _ft)
+    if any(t < 1 or t > turns for t in _fail_timeout):
+        raise ScenarioError(
+            f"pack {pack!r} asks to time out turn(s) {_fail_timeout} but it has {turns} turns."
+        )
+
     if pack_spec and pack_spec.get("images"):
         if verdict_photo:
             raise ScenarioError(
@@ -3248,6 +3274,7 @@ async def drive(
                 images=images,
                 photo_folder=photo_folder,
                 fail_vision=_fail_vision,
+                fail_timeout=_fail_timeout,
                 fail_fork=_fail_fork,
                 camera_mode=_camera_mode,
                 format_checks=_format_checks,
