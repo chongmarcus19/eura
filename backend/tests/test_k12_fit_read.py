@@ -33,18 +33,21 @@ def _restore():
     importlib.reload(cfg)
 
 
-def test_the_flag_defaults_on():
-    """Marcus's call, against the round's usual default-off discipline. Safe because nothing
-    consumes the output yet: the only thing turning it on changes today is latency and cost."""
+def test_the_flag_defaults_off():
+    """RETIRED 2026-09-03, Marcus's call: the fit stage is no longer relevant to the reasoning
+    layer. Nothing on the shipping path consumed its output, so default-off costs no coaching
+    quality and drops a gpt-4o-mini vision call from every photo turn."""
     os.environ.pop("EURA_K1_FOCUSED_FIT", None)
     importlib.reload(cfg)
-    assert cfg.EURA_K1_FOCUSED_FIT is True
-
-
-def test_the_flag_can_still_be_turned_off():
-    os.environ["EURA_K1_FOCUSED_FIT"] = "0"
-    importlib.reload(cfg)
     assert cfg.EURA_K1_FOCUSED_FIT is False
+
+
+def test_the_flag_can_still_be_turned_back_on():
+    """The stage is retired by default, not deleted — a probe or a repro run can still get the old
+    topology back with one env var."""
+    os.environ["EURA_K1_FOCUSED_FIT"] = "1"
+    importlib.reload(cfg)
+    assert cfg.EURA_K1_FOCUSED_FIT is True
 
 
 def test_every_dimension_ends_in_an_unseen_rung():

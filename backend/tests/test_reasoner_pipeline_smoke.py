@@ -156,10 +156,10 @@ def test_outfit_photo_assembles_valid_artifact(monkeypatch):
     # provenance: every phase that ran is on the artifact, knowledge counters populated (fire ran
     # over the corpus).
     #
-    # K12 ADDS `fit_read` WHEN EURA_K1_FOCUSED_FIT IS ON, which is the default. It is asserted
-    # rather than tolerated: the whole reason that run is carried onto ABResult is so a third vision
-    # call that is default-ON in production cannot be paid for invisibly, and a test that accepted
-    # either shape would let it go missing again.
+    # K12's `fit_read` is RETIRED (EURA_K1_FOCUSED_FIT now defaults OFF), so the shipping shape has
+    # no third vision call. The assertion still keys off the flag rather than hardcoding the shorter
+    # list: the reason that run is carried onto ABResult is so a vision call cannot be paid for
+    # invisibly, and that has to keep holding for anyone who turns the stage back on.
     from services.reasoner.config import EURA_K1_FOCUSED_FIT
 
     expected = ["perception", "verdict", "situation", "fit"]

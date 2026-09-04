@@ -335,7 +335,15 @@ K3_FIX_RELEVANT_ROLES: frozenset[str] = frozenset({"footwear", "bottom"})
 EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 
 # ---------------------------------------------------------------------------
-# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. DEFAULT ON, Marcus's call.
+# K12 — THE FOCUSED FIT CALL, a THIRD parallel vision call. DEFAULT OFF, RETIRED 2026-09-03.
+#
+# WHY IT IS OFF. Marcus's call: the fit stage is no longer relevant to the reasoning layer. It was
+# always additive and nothing ever consumed its output on the shipping path (EURA_K1_FIT_IN_READ,
+# the one route that would have, is itself default-off), so turning it off removes a gpt-4o-mini
+# vision call, its ~$4.62 per thousand photo turns and its +1.28s p50 on run_ab, and changes no
+# coaching output. The code stays in place and the flag still works, so a run behind
+# EURA_K1_FOCUSED_FIT=1 reproduces the old topology exactly. The history below is kept as the
+# record of what it cost while it was on.
 #
 # THE TOPOLOGY, because board #183 assumed one that is not what the code does. THE READ already runs
 # with perception=None -- run_ab gathers run_verdict and thread B side by side, so THE READ has
@@ -353,8 +361,8 @@ EURA_K1_FIT_RUBRIC = os.getenv("EURA_K1_FIT_RUBRIC", "0") == "1"
 # WHAT DEFAULT-ON COSTS, STATED SO IT IS NOT DISCOVERED LATER. About +1.28s at p50 on run_ab
 # (12.52s -> 13.80s, n=9) and nothing at the tail (max 18.74s -> 18.53s). $4.62 per thousand photo
 # turns. No wave has run behind it; the evidence is offline, n=10 on six photos.
-# Disable with EURA_K1_FOCUSED_FIT=0.
-EURA_K1_FOCUSED_FIT = os.getenv("EURA_K1_FOCUSED_FIT", "1") == "1"
+# Re-enable with EURA_K1_FOCUSED_FIT=1.
+EURA_K1_FOCUSED_FIT = os.getenv("EURA_K1_FOCUSED_FIT", "0") == "1"
 FIT_READ_PROMPT_VERSION = "fitread-1"
 
 # ---------------------------------------------------------------------------
