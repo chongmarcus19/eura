@@ -1,0 +1,12 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile"
+  },
+  "deploy": {
+    "startCommand": "python scripts/cleanup_test_users.py --execute",
+    "cronSchedule": "30 8 * * *",
+    "restartPolicyType": "NEVER"
+  }
+}
