@@ -600,7 +600,9 @@ class CoachRun:
             # already guarantees by skipping no-op stages.
             for _st in (rw.get("stages") or [])[:6]:
                 if isinstance(_st, dict) and _st.get("stage"):
-                    out.append(f"  [STAGE] {_st.get('stage')}: {str(_st.get('before', ''))[:70]!r} -> {str(_st.get('after', ''))[:70]!r}")
+                    out.append(
+                        f"  [STAGE] {_st.get('stage')}: {str(_st.get('before', ''))[:70]!r} -> {str(_st.get('after', ''))[:70]!r}"
+                    )
             if rw.get("malformed_out"):
                 out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
             if rw.get("validity_fires"):
@@ -783,6 +785,7 @@ async def run_coach_loop(
     camera_mode: bool = False,
     format_checks: dict | None = None,
     out_path: Path | None = None,
+    cleanup_after: bool | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
 
@@ -820,245 +823,267 @@ async def run_coach_loop(
     canned bridge. "deferred" is the production-shaped path (narrate on a later turn) and
     makes a five-turn pack unscoreable, because the run usually ends first.
     """
-    scenario = scenario or {}
-    run = CoachRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario)
-    seeds = seeds or []
-    images = {int(k): str(v) for k, v in (images or {}).items() if str(v).strip()}
-
-    def _persist() -> CoachRun:
-        """Write the artifact on EVERY exit, including the aborted ones.
-
-        A run that stops at the prefix check or a failed seed is exactly the run
-        someone needs the record of, and the runner has already printed the
-        artifact directory by then — an empty one makes a real failure look like
-        a crash of the harness itself.
-        """
-        if out_path:
-            out_path.write_text(
-                json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8"
-            )
-        return run
-
-    # A PIN PAST THE END OF THE RUN. The pack says "turn 7 carries the photo", the run is six
-    # turns, and the batch comes back with a clean scorecard for a test that never showed her
-    # anything. An ERROR rather than a note, and checked before the seed: a photo run whose
-    # photo never fires is not a run with a caveat, it is a void one, and finding that out
-    # after paying for six coaching turns is finding it out too late.
-    bad_pins = [n for n in images if n < 1 or n > turns]
-    if bad_pins:
-        run.errors.append(
-            f"image pinned to turn(s) {sorted(bad_pins)} but this run is {turns} turns — "
-            f"{', '.join(images[n] for n in sorted(bad_pins))} would never be sent"
-        )
-        return _persist()
-
-    # `verdict_photo` is a `send_message` argument and `sandbox_coach` has no equivalent, so on
-    # the sandbox the kwarg is filtered out and reported in the notes — which is a line at the
-    # bottom of an artifact nobody reads until the photo turns come back looking text-only.
-    # Said here instead, before anything is spent.
-    if images and not getattr(mcp, "SUPPORTS_VERDICT_PHOTO", True):
-        run.errors.append(
-            f"{type(mcp).__name__} has no verdict_photo argument — a pinned image needs "
-            "server='eura' (eura-profile-injection)"
-        )
-        return _persist()
-
-    prefix = getattr(mcp, "USER_PREFIX", "test_")
-    if not user_id.startswith(prefix):
-        run.errors.append(
-            f"user_id must start with {prefix!r} for {type(mcp).__name__}: {user_id!r}"
-        )
-        return _persist()
-
-    # The brief and the seed have to describe the same world. Catching the
-    # mismatch here beats reading a transcript wondering why she never asked
-    # about his closet — or why she asked about one she was handed.
-    if seed_profile and bool(getattr(driver, "closet_known", True)) == bool(cold):
-        run.notes.append(
-            f"driver/seed disagree: persona brief has closet_known="
-            f"{getattr(driver, 'closet_known', True)} but the run is "
-            f"{'COLD' if cold else 'WARM'}"
-        )
-
-    if reset_first:
-        try:
-            await mcp.reset(user_id)
-        except Exception as e:  # noqa: BLE001 — a fresh user has nothing to reset
-            run.notes.append(f"reset: {type(e).__name__}: {e}")
-
-    # `seed_profile=False` is the ONBOARDED path: the user was just filled by real onboarding and
-    # seeding here would overwrite the very thing under test. Skipping the reset alone is not
-    # enough — set_profile writes regardless of what reset did or did not clear.
-    if seed_profile:
-        try:
-            await mcp.set_profile(
-                user_id, seed_args(persona, scenario, cold=cold, decoys=decoys)
-            )
-        except Exception as e:  # noqa: BLE001
-            run.errors.append(f"set_profile: {type(e).__name__}: {e}")
-            return _persist()
-    else:
-        run.notes.append(
-            "profile NOT seeded — running against existing user state (onboarded mode)"
-        )
-
-    dropped = getattr(mcp, "dropped_profile_keys", None)
-    if dropped:
-        run.notes.append(f"server ignored profile keys: {', '.join(dropped)}")
-
-    eura_said = ""
-    for i in range(1, turns + 1):
-        turn = CoachTurn(n=i)
-        seed = seeds[i - 1] if i - 1 < len(seeds) else ""
-        try:
-            if i == 1 and opener:
-                turn.said = opener
-            else:
-                turn.said = await driver.next_turn(eura_said, seed=seed)
-        except Exception as e:  # noqa: BLE001
-            turn.error = f"persona: {type(e).__name__}: {e}"
-            run.errors.append(f"turn {i}: {turn.error}")
-            run.turns.append(turn)
-            break  # no user turn means nothing to send; carrying on would fake it
-
-        try:
-            # A3 — the photo pinned to THIS turn number, and no other. `verdict_photo` runs the
-            # REAL reasoner on real pixels, unlike `camera_result`, which is scripted text over
-            # a stub frame and therefore tests no vision at all.
-            # WORKSTREAM B — the format cell for this turn, from the pack. Stamped before the
-            # call so it is recorded even if the turn errors: a cell that failed because the
-            # turn died is still a cell that did not comply, and dropping it would quietly
-            # shrink the denominator.
-            if i in (format_checks or {}):
-                turn.format_check = dict((format_checks or {})[i])
-
-            photo_args: dict[str, Any] = {}
-            # W1.6 — THE FORK FAILURE IS A TEXT-TURN INJECTION, unlike `fail_vision`. The line
-            # it produces is returned from the TEXT sync path (`rating_handlers:1759`, a falsy
-            # `_await_text_verdict`), so it is set on every turn rather than only on photo turns
-            # -- a photo pack cannot reach that branch at all, which is why the first version of
-            # this pack was the wrong shape.
-            if fail_fork:
-                photo_args["fail_fork"] = True
-            if i in images:
-                turn.verdict_photo = images[i]
-                photo_args["verdict_photo"] = images[i]
-                if photo_folder:
-                    photo_args["photo_folder"] = photo_folder
-                # F2 — a pack may ask for the look to FAIL on its photo turns. The failure is
-                # raised at the same call the real one raises from, so this exercises the guard,
-                # the look_state stamp and the repair rather than a special case.
-                if fail_vision:
-                    photo_args["fail_vision"] = True
-                # A0-FIDELITY — land the frame the way PROD lands it, through
-                # receive_invocation_frame, so Camera Mode is on when the intent classifier
-                # runs. Opt-in per pack: the existing photo packs are the Phase D baseline and
-                # keep the old seam. See eura_mcp/server.py's camera_mode branch.
-                if camera_mode:
-                    photo_args["camera_mode"] = True
-            result = await mcp.send_message(
-                user_id,
-                turn.said,
-                shop=shop,
-                shop_async=shop_async,
-                cards=cards,
-                **photo_args,
-            )
-            turn.eura = eura_text(result)
-            if isinstance(result, dict):
-                bl = result.get("build_loop")
-                turn.build_loop = bl if isinstance(bl, dict) else {}
-                turn.intent = str(result.get("intent") or "")
-                fired = result.get("knowledge_fired")
-                turn.knowledge_fired = list(fired) if isinstance(fired, list) else []
-                turn.latency_ms = result.get("latency_ms")
-                # Copied by an explicit key list rather than wholesale: the result dict also carries
-                # prompt excerpts and the full user message, which would bloat every artifact and
-                # bury the signal. A field added to send_message and not added here is invisible —
-                # tests/test_coach_loop.py asserts the set so that cannot happen quietly.
-                turn.reasoned = {
-                    k: result.get(k) for k in REASONED_TURN_FIELDS if k in result
-                }
-                rewrite = result.get("rewrite")
-                turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
-                # RENAMED FROM `cards` (2026-08-30). The card GATE is now a parameter of this
-                # function called `cards`, and this local reassigned it inside the same loop --
-                # so turn 1 would have sent the gate and every turn after it would have sent
-                # turn 1's reference-card LIST as the gate value. Caught by reading the grep
-                # output for the new parameter, not by a test, which is why the rename is here
-                # rather than a note.
-                ref_cards = result.get("reference_cards")
-                turn.reference_cards = ref_cards if isinstance(ref_cards, list) else []
-                outcomes = result.get("reference_card_outcomes")
-                turn.reference_card_outcomes = (
-                    outcomes if isinstance(outcomes, list) else []
-                )
-                cstate = result.get("conversation_state")
-                turn.conversation_state = cstate if isinstance(cstate, dict) else {}
-                sdiff = result.get("state_diff")
-                turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
-                turn.reasoner_error = str(result.get("reasoner_error") or "")
-                turn.read_outcome = str(result.get("read_outcome") or "")
-                prods = result.get("products")
-                turn.products = prods if isinstance(prods, list) else []
-                grade = result.get("shop_grade")
-                turn.shop_grade = grade if isinstance(grade, dict) else {}
-                turn.shop_stash = str(result.get("shop_stash") or "")
-                turn.shop_enabled = result.get("shop_enabled")
-                turn.shop_query = str(result.get("shop_query") or "")
-                turn.shop_budget_max = result.get("shop_budget_max")
-                verdict = result.get("verdict")
-                turn.verdict = verdict if isinstance(verdict, dict) else {}
-                turn.reasoner_ms = result.get("reasoner_ms")
-                turn.a_ms = result.get("a_ms")
-                turn.b_ms = result.get("b_ms")
-                _ord = result.get("prewarm_ordering")
-                turn.prewarm_ordering = _ord if isinstance(_ord, dict) else {}
-                # A PINNED PHOTO THAT PRODUCED NO VERDICT. The turn was sent with a photo and
-                # came back with no artifact — a resolution failure, a reasoner error, or a
-                # frame that never landed — and the only other trace of it is `verdict_active`
-                # buried in `reasoned`. Silent here means the run reads as "she saw it and had
-                # no opinion", which is a finding about Eura rather than about the harness.
-                if turn.verdict_photo and not turn.verdict:
-                    run.notes.append(
-                        f"turn {i}: sent {turn.verdict_photo} but the reply carried no verdict"
-                    )
-                turn.payload = {
-                    k: v for k, v in result.items() if k not in PAYLOAD_SKIP
-                }
-            if not turn.eura:
-                # Not fatal, but never silent: an empty reply is what an unread
-                # job handle looks like, and from the transcript alone it is
-                # indistinguishable from Eura genuinely saying nothing.
-                keys = (
-                    ", ".join(sorted(result)[:8])
-                    if isinstance(result, dict)
-                    else type(result).__name__
-                )
-                run.notes.append(
-                    f"turn {i}: no spoken line in the reply (keys: {keys})"
-                )
-            eura_said = turn.eura
-        except Exception as e:  # noqa: BLE001
-            turn.error = f"eura: {type(e).__name__}: {e}"
-            run.errors.append(f"turn {i}: {turn.error}")
-        run.turns.append(turn)
-
-    # Said ONCE for the run rather than per turn: a forwarded flag this server does not
-    # have is a wiring fact, and repeating it six times buries the notes it sits in.
-    dropped_turn = getattr(mcp, "dropped_turn_keys", None)
-    if dropped_turn:
-        run.notes.append(
-            f"server ignored turn args: {', '.join(dropped_turn)} "
-            f"(not in {type(mcp).__name__}'s send_message)"
-        )
-
-    # The pooled controller holds ONE fixed session_id and distill uses ON
-    # CONFLICT DO NOTHING, so without eviction only the first session of a batch
-    # ever distils. Same rule orchestrator.py encodes for scenario runs.
+    # H4-style teardown: reset the test user at end of run so each coach loop
+    # cleans up after itself instead of leaving an @test.local row for the
+    # nightly cron to sweep. Default mirrors `reset_first`: an ONBOARDED run
+    # (reset_first=False, seed_profile=False) is deliberately preserving what
+    # real onboarding wrote — resetting at the end of that run would wipe the
+    # very state under test. Explicit True/False overrides that default.
+    if cleanup_after is None:
+        cleanup_after = reset_first
     try:
-        await mcp.end_session(user_id)
-    except Exception as e:  # noqa: BLE001 — advisory; the transcript is already captured
-        run.notes.append(f"end_session: {type(e).__name__}: {e}")
+        scenario = scenario or {}
+        run = CoachRun(
+            persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario
+        )
+        seeds = seeds or []
+        images = {int(k): str(v) for k, v in (images or {}).items() if str(v).strip()}
 
-    return _persist()
+        def _persist() -> CoachRun:
+            """Write the artifact on EVERY exit, including the aborted ones.
+
+            A run that stops at the prefix check or a failed seed is exactly the run
+            someone needs the record of, and the runner has already printed the
+            artifact directory by then — an empty one makes a real failure look like
+            a crash of the harness itself.
+            """
+            if out_path:
+                out_path.write_text(
+                    json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8"
+                )
+            return run
+
+        # A PIN PAST THE END OF THE RUN. The pack says "turn 7 carries the photo", the run is six
+        # turns, and the batch comes back with a clean scorecard for a test that never showed her
+        # anything. An ERROR rather than a note, and checked before the seed: a photo run whose
+        # photo never fires is not a run with a caveat, it is a void one, and finding that out
+        # after paying for six coaching turns is finding it out too late.
+        bad_pins = [n for n in images if n < 1 or n > turns]
+        if bad_pins:
+            run.errors.append(
+                f"image pinned to turn(s) {sorted(bad_pins)} but this run is {turns} turns — "
+                f"{', '.join(images[n] for n in sorted(bad_pins))} would never be sent"
+            )
+            return _persist()
+
+        # `verdict_photo` is a `send_message` argument and `sandbox_coach` has no equivalent, so on
+        # the sandbox the kwarg is filtered out and reported in the notes — which is a line at the
+        # bottom of an artifact nobody reads until the photo turns come back looking text-only.
+        # Said here instead, before anything is spent.
+        if images and not getattr(mcp, "SUPPORTS_VERDICT_PHOTO", True):
+            run.errors.append(
+                f"{type(mcp).__name__} has no verdict_photo argument — a pinned image needs "
+                "server='eura' (eura-profile-injection)"
+            )
+            return _persist()
+
+        prefix = getattr(mcp, "USER_PREFIX", "test_")
+        if not user_id.startswith(prefix):
+            run.errors.append(
+                f"user_id must start with {prefix!r} for {type(mcp).__name__}: {user_id!r}"
+            )
+            return _persist()
+
+        # The brief and the seed have to describe the same world. Catching the
+        # mismatch here beats reading a transcript wondering why she never asked
+        # about his closet — or why she asked about one she was handed.
+        if seed_profile and bool(getattr(driver, "closet_known", True)) == bool(cold):
+            run.notes.append(
+                f"driver/seed disagree: persona brief has closet_known="
+                f"{getattr(driver, 'closet_known', True)} but the run is "
+                f"{'COLD' if cold else 'WARM'}"
+            )
+
+        if reset_first:
+            try:
+                await mcp.reset(user_id)
+            except Exception as e:  # noqa: BLE001 — a fresh user has nothing to reset
+                run.notes.append(f"reset: {type(e).__name__}: {e}")
+
+        # `seed_profile=False` is the ONBOARDED path: the user was just filled by real onboarding and
+        # seeding here would overwrite the very thing under test. Skipping the reset alone is not
+        # enough — set_profile writes regardless of what reset did or did not clear.
+        if seed_profile:
+            try:
+                await mcp.set_profile(
+                    user_id, seed_args(persona, scenario, cold=cold, decoys=decoys)
+                )
+            except Exception as e:  # noqa: BLE001
+                run.errors.append(f"set_profile: {type(e).__name__}: {e}")
+                return _persist()
+        else:
+            run.notes.append(
+                "profile NOT seeded — running against existing user state (onboarded mode)"
+            )
+
+        dropped = getattr(mcp, "dropped_profile_keys", None)
+        if dropped:
+            run.notes.append(f"server ignored profile keys: {', '.join(dropped)}")
+
+        eura_said = ""
+        for i in range(1, turns + 1):
+            turn = CoachTurn(n=i)
+            seed = seeds[i - 1] if i - 1 < len(seeds) else ""
+            try:
+                if i == 1 and opener:
+                    turn.said = opener
+                else:
+                    turn.said = await driver.next_turn(eura_said, seed=seed)
+            except Exception as e:  # noqa: BLE001
+                turn.error = f"persona: {type(e).__name__}: {e}"
+                run.errors.append(f"turn {i}: {turn.error}")
+                run.turns.append(turn)
+                break  # no user turn means nothing to send; carrying on would fake it
+
+            try:
+                # A3 — the photo pinned to THIS turn number, and no other. `verdict_photo` runs the
+                # REAL reasoner on real pixels, unlike `camera_result`, which is scripted text over
+                # a stub frame and therefore tests no vision at all.
+                # WORKSTREAM B — the format cell for this turn, from the pack. Stamped before the
+                # call so it is recorded even if the turn errors: a cell that failed because the
+                # turn died is still a cell that did not comply, and dropping it would quietly
+                # shrink the denominator.
+                if i in (format_checks or {}):
+                    turn.format_check = dict((format_checks or {})[i])
+
+                photo_args: dict[str, Any] = {}
+                # W1.6 — THE FORK FAILURE IS A TEXT-TURN INJECTION, unlike `fail_vision`. The line
+                # it produces is returned from the TEXT sync path (`rating_handlers:1759`, a falsy
+                # `_await_text_verdict`), so it is set on every turn rather than only on photo turns
+                # -- a photo pack cannot reach that branch at all, which is why the first version of
+                # this pack was the wrong shape.
+                if fail_fork:
+                    photo_args["fail_fork"] = True
+                if i in images:
+                    turn.verdict_photo = images[i]
+                    photo_args["verdict_photo"] = images[i]
+                    if photo_folder:
+                        photo_args["photo_folder"] = photo_folder
+                    # F2 — a pack may ask for the look to FAIL on its photo turns. The failure is
+                    # raised at the same call the real one raises from, so this exercises the guard,
+                    # the look_state stamp and the repair rather than a special case.
+                    if fail_vision:
+                        photo_args["fail_vision"] = True
+                    # A0-FIDELITY — land the frame the way PROD lands it, through
+                    # receive_invocation_frame, so Camera Mode is on when the intent classifier
+                    # runs. Opt-in per pack: the existing photo packs are the Phase D baseline and
+                    # keep the old seam. See eura_mcp/server.py's camera_mode branch.
+                    if camera_mode:
+                        photo_args["camera_mode"] = True
+                result = await mcp.send_message(
+                    user_id,
+                    turn.said,
+                    shop=shop,
+                    shop_async=shop_async,
+                    cards=cards,
+                    **photo_args,
+                )
+                turn.eura = eura_text(result)
+                if isinstance(result, dict):
+                    bl = result.get("build_loop")
+                    turn.build_loop = bl if isinstance(bl, dict) else {}
+                    turn.intent = str(result.get("intent") or "")
+                    fired = result.get("knowledge_fired")
+                    turn.knowledge_fired = (
+                        list(fired) if isinstance(fired, list) else []
+                    )
+                    turn.latency_ms = result.get("latency_ms")
+                    # Copied by an explicit key list rather than wholesale: the result dict also carries
+                    # prompt excerpts and the full user message, which would bloat every artifact and
+                    # bury the signal. A field added to send_message and not added here is invisible —
+                    # tests/test_coach_loop.py asserts the set so that cannot happen quietly.
+                    turn.reasoned = {
+                        k: result.get(k) for k in REASONED_TURN_FIELDS if k in result
+                    }
+                    rewrite = result.get("rewrite")
+                    turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
+                    # RENAMED FROM `cards` (2026-08-30). The card GATE is now a parameter of this
+                    # function called `cards`, and this local reassigned it inside the same loop --
+                    # so turn 1 would have sent the gate and every turn after it would have sent
+                    # turn 1's reference-card LIST as the gate value. Caught by reading the grep
+                    # output for the new parameter, not by a test, which is why the rename is here
+                    # rather than a note.
+                    ref_cards = result.get("reference_cards")
+                    turn.reference_cards = (
+                        ref_cards if isinstance(ref_cards, list) else []
+                    )
+                    outcomes = result.get("reference_card_outcomes")
+                    turn.reference_card_outcomes = (
+                        outcomes if isinstance(outcomes, list) else []
+                    )
+                    cstate = result.get("conversation_state")
+                    turn.conversation_state = cstate if isinstance(cstate, dict) else {}
+                    sdiff = result.get("state_diff")
+                    turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
+                    turn.reasoner_error = str(result.get("reasoner_error") or "")
+                    turn.read_outcome = str(result.get("read_outcome") or "")
+                    prods = result.get("products")
+                    turn.products = prods if isinstance(prods, list) else []
+                    grade = result.get("shop_grade")
+                    turn.shop_grade = grade if isinstance(grade, dict) else {}
+                    turn.shop_stash = str(result.get("shop_stash") or "")
+                    turn.shop_enabled = result.get("shop_enabled")
+                    turn.shop_query = str(result.get("shop_query") or "")
+                    turn.shop_budget_max = result.get("shop_budget_max")
+                    verdict = result.get("verdict")
+                    turn.verdict = verdict if isinstance(verdict, dict) else {}
+                    turn.reasoner_ms = result.get("reasoner_ms")
+                    turn.a_ms = result.get("a_ms")
+                    turn.b_ms = result.get("b_ms")
+                    _ord = result.get("prewarm_ordering")
+                    turn.prewarm_ordering = _ord if isinstance(_ord, dict) else {}
+                    # A PINNED PHOTO THAT PRODUCED NO VERDICT. The turn was sent with a photo and
+                    # came back with no artifact — a resolution failure, a reasoner error, or a
+                    # frame that never landed — and the only other trace of it is `verdict_active`
+                    # buried in `reasoned`. Silent here means the run reads as "she saw it and had
+                    # no opinion", which is a finding about Eura rather than about the harness.
+                    if turn.verdict_photo and not turn.verdict:
+                        run.notes.append(
+                            f"turn {i}: sent {turn.verdict_photo} but the reply carried no verdict"
+                        )
+                    turn.payload = {
+                        k: v for k, v in result.items() if k not in PAYLOAD_SKIP
+                    }
+                if not turn.eura:
+                    # Not fatal, but never silent: an empty reply is what an unread
+                    # job handle looks like, and from the transcript alone it is
+                    # indistinguishable from Eura genuinely saying nothing.
+                    keys = (
+                        ", ".join(sorted(result)[:8])
+                        if isinstance(result, dict)
+                        else type(result).__name__
+                    )
+                    run.notes.append(
+                        f"turn {i}: no spoken line in the reply (keys: {keys})"
+                    )
+                eura_said = turn.eura
+            except Exception as e:  # noqa: BLE001
+                turn.error = f"eura: {type(e).__name__}: {e}"
+                run.errors.append(f"turn {i}: {turn.error}")
+            run.turns.append(turn)
+
+        # Said ONCE for the run rather than per turn: a forwarded flag this server does not
+        # have is a wiring fact, and repeating it six times buries the notes it sits in.
+        dropped_turn = getattr(mcp, "dropped_turn_keys", None)
+        if dropped_turn:
+            run.notes.append(
+                f"server ignored turn args: {', '.join(dropped_turn)} "
+                f"(not in {type(mcp).__name__}'s send_message)"
+            )
+
+        # The pooled controller holds ONE fixed session_id and distill uses ON
+        # CONFLICT DO NOTHING, so without eviction only the first session of a batch
+        # ever distils. Same rule orchestrator.py encodes for scenario runs.
+        try:
+            await mcp.end_session(user_id)
+        except Exception as e:  # noqa: BLE001 — advisory; the transcript is already captured
+            run.notes.append(f"end_session: {type(e).__name__}: {e}")
+
+        return _persist()
+    finally:
+        if cleanup_after:
+            try:
+                await mcp.reset(user_id)
+            except Exception as e:  # noqa: BLE001 — advisory; run artifact already persisted
+                run.notes.append(f"cleanup_after: {type(e).__name__}: {e}")
+            _persist()

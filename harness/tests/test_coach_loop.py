@@ -149,6 +149,130 @@ def test_a_wrong_prefix_stops_the_run_before_it_seeds():
     assert eura.seeded == {}, "nothing may be seeded under a non-test id"
 
 
+# --- cleanup_after: the coach loop resets the test user at end of run --------
+# This closes the `test_coach_*` bleed observed on 2026-09-04, where every
+# run_coach_loop invocation left the persona's user row in the DB (which for EC2
+# runs was Railway prod). The nightly Railway cron sweeps whatever slips through;
+# this pins the primary defense.
+
+
+class _CountingEura(_FakeEura):
+    """_FakeEura with a reset counter so tests can observe teardown."""
+
+    def __init__(self, *replies):
+        super().__init__(*replies)
+        self.reset_calls: list[str] = []
+
+    async def reset(self, user_id):
+        self.reset_calls.append(user_id)
+        return await super().reset(user_id)
+
+
+def test_cleanup_after_resets_the_user_at_end_of_run():
+    """The default. `reset_first=True` fires one reset before the loop; the
+    teardown adds a second one after. Two calls with the same user_id is the
+    signal the finally block ran."""
+    eura = _CountingEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cleanup_after", turns=1))
+    assert eura.reset_calls == ["test_cleanup_after", "test_cleanup_after"], (
+        f"expected reset called twice (pre-run + post-run teardown), got {eura.reset_calls}"
+    )
+
+
+def test_cleanup_after_can_be_disabled_for_debug_runs():
+    """Opt-out is the escape hatch for debugging: sometimes you want to inspect
+    the resulting user state after a run. When cleanup_after=False, only the
+    pre-run reset (from reset_first) fires."""
+    eura = _CountingEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    asyncio.run(
+        run_coach_loop(
+            _persona(), driver, eura, "test_no_cleanup", turns=1, cleanup_after=False
+        )
+    )
+    assert eura.reset_calls == ["test_no_cleanup"], (
+        f"expected only the pre-run reset when cleanup_after=False, got {eura.reset_calls}"
+    )
+
+
+def test_cleanup_after_runs_even_when_a_turn_raises():
+    """The finally block must fire on the failure path too, or the guarantee is
+    only conditional. Simulated by making send_message raise; the loop catches
+    per-turn exceptions but the teardown still needs to happen at end."""
+
+    class _RaisingEura(_CountingEura):
+        async def send_message(self, user_id, text, **kw):
+            raise RuntimeError("simulated turn failure")
+
+    eura = _RaisingEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_raising", turns=1))
+    # Loop logged the failure as a turn error rather than propagating; teardown still ran.
+    assert (
+        run.turns
+        and run.turns[0].error
+        and "simulated turn failure" in run.turns[0].error
+    )
+    assert eura.reset_calls == ["test_raising", "test_raising"], (
+        f"teardown must run on failure path too, got {eura.reset_calls}"
+    )
+
+
+def test_cleanup_after_reset_failure_is_a_note_not_a_crash():
+    """A vendor blip on the teardown reset must not take the run down — the
+    artifact is already persisted, and the run's result is what the caller wanted.
+    Same posture as the existing `end_session` catch."""
+
+    class _FlakyReset(_CountingEura):
+        async def reset(self, user_id):
+            # Track the call, then explode on the SECOND one (the teardown).
+            self.reset_calls.append(user_id)
+            if len(self.reset_calls) > 1:
+                raise RuntimeError("vendor blip on cleanup reset")
+            return {"ok": True}
+
+    eura = _FlakyReset("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_flaky", turns=1))
+    # The turn completed normally; teardown failure lands in notes.
+    assert any("cleanup_after" in n for n in run.notes), (
+        f"expected a cleanup_after note in run.notes, got {run.notes}"
+    )
+    # And the run itself is not marked errored by the cleanup failure.
+    turn_errors = [t.error for t in run.turns if t.error]
+    assert not turn_errors, (
+        f"cleanup failure must not turn into a turn error: {turn_errors}"
+    )
+
+
+def test_cleanup_after_defaults_to_reset_first_so_onboarded_mode_is_never_reset():
+    """The invariant that motivates the None default. An ONBOARDED run
+    (reset_first=False, seed_profile=False) deliberately preserves what real
+    onboarding wrote — resetting at the end would wipe the very state under
+    test. The default of `cleanup_after=None` resolves to `reset_first`, so
+    without any explicit opt-in the onboarded path stays reset-free at both
+    ends of the run."""
+    eura = _CountingEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    asyncio.run(
+        run_coach_loop(
+            _persona(),
+            driver,
+            eura,
+            "test_onboarded_run",
+            turns=1,
+            reset_first=False,
+            seed_profile=False,
+            # cleanup_after left as default None -> mirrors reset_first (False)
+        )
+    )
+    assert eura.reset_calls == [], (
+        f"onboarded runs must never reset (default cleanup_after mirrors reset_first), "
+        f"got {eura.reset_calls}"
+    )
+
+
 # --- the sandbox's async turn ---------------------------------------------
 
 
@@ -954,7 +1078,9 @@ def test_the_transcript_shows_what_the_user_would_have_seen():
             n=1,
             said="what should i wear",
             eura="A tan blazer over a white oxford.",
-            reference_cards=[{"item_name": "tan blazer", "image_url": "https://x/y.jpg"}],
+            reference_cards=[
+                {"item_name": "tan blazer", "image_url": "https://x/y.jpg"}
+            ],
         )
     ]
     out = run.transcript()
