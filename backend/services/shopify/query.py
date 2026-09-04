@@ -10,7 +10,8 @@ Matching (all AND-ed):
   * available = TRUE
   * canonical_category = canonical_garment(spec.query)   — the coarse garment family;
     if the need names no garment, we return [] (nothing to match on)
-  * gender IN (effective_gender, 'unisex')               — when a gender is supplied
+  * gender IN (effective_gender, 'unisex')               — when a gender is supplied;
+    'unknown' joins that set unless EURA_GENDER_STRICT is on (see utils/config.py)
   * price_cents <= max_price*100                         — when a budget cap is supplied
   * colors && ARRAY[color]                               — ONLY when the need carries an
     EXPLICIT constraints['color'] (symmetric with SerpAPI's query text). The user's SOFT
@@ -78,7 +79,15 @@ def query_local_products(
     params: list[Any] = [category]
 
     if gender in ("men", "women"):
-        where.append("gender IN (%s, 'unisex')")
+        # 'unknown' is the row whose store marks gender on most of its catalogue and did not mark
+        # this one (normalize._extract_gender). Whether that row is shown is a runtime decision,
+        # not an ingest one -- see utils.config.EURA_GENDER_STRICT for why the seam is here.
+        import utils.config as _cfg
+
+        if getattr(_cfg, "EURA_GENDER_STRICT", False):
+            where.append("gender IN (%s, 'unisex')")
+        else:
+            where.append("gender IN (%s, 'unisex', 'unknown')")
         params.append(gender)
 
     if max_price is not None:
@@ -100,21 +109,32 @@ def query_local_products(
     # caller doing the narrowing in Python cannot fix that: the rows it would score were already
     # discarded by the SQL. So the filter has to be here, in the query.
     #
-    # ILIKE with no supporting index is a sequential scan, which is the right trade at this table
-    # size (~10k rows, single-digit ms) and only on the paths that pass tokens. Callers are
-    # expected to retry WITHOUT tokens when this returns nothing — an over-specific subtype
-    # should degrade to the right family, not to silence.
+    # A regex scan with no supporting index, which is the right trade at this table size (~14k
+    # rows, single-digit ms) and only on the paths that pass tokens. Callers are expected to retry
+    # WITHOUT tokens when this returns nothing — an over-specific subtype should degrade to the
+    # right family, not to silence.
+    #
+    # `~*` WITH A LEFT WORD BOUNDARY, NOT `ILIKE '%tok%'`. The old predicate matched anywhere
+    # inside a word, and in prod that carded a WHITE OXFORD for the phrase "very oxford" because
+    # the token `very` matched "E-very-day Oxford". A substring test cannot tell a word from the
+    # middle of one.
+    #
+    # LEFT BOUNDARY ONLY (`\ytok`), and the asymmetry is load-bearing. `garment_vocab.subtype_token`
+    # deliberately returns the SINGULAR — `cargo` for "cargos" — because catalogue titles say
+    # "CARGO PANT". A trailing `\y` would stop that token matching "CARGOS" and would silently
+    # break the subtype narrowing this filter exists for. Anchoring the left edge alone kills the
+    # mid-word match and keeps the prefix match.
     for _tok in title_tokens or []:
         if isinstance(_tok, str) and _tok.strip():
-            # ESCAPE the LIKE metacharacters. Parameterization stops SQL injection but says
-            # nothing about LIKE's own grammar: an unescaped `%` in a token makes the pattern
-            # match EVERYTHING, so a filter meant to narrow silently becomes a no-op — the
-            # failure mode you never see, because it returns more rows rather than fewer.
+            # ESCAPE THE REGEX METACHARACTERS — a different, larger class than LIKE's. Under `~*`
+            # a bare `.` matches any character and `.*` matches everything, so a filter meant to
+            # narrow silently becomes a no-op: the failure you never see, because it returns MORE
+            # rows rather than fewer. (`%` and `_` are now ordinary literals and need no escape.)
             # Today's only caller derives tokens from a letters-only regex and cannot emit one,
             # but this is a shared function and the next caller should not have to know that.
-            _esc = _tok.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("title ILIKE %s ESCAPE '\\'")
-            params.append(f"%{_esc}%")
+            _esc = "".join(c if c.isalnum() else "\\" + c for c in _tok.strip())
+            where.append("title ~* %s")
+            params.append(rf"\y{_esc}")
 
     sql = (
         "SELECT shopify_id, brand, title, product_type, canonical_category, colors, "

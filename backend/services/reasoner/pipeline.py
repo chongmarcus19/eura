@@ -1222,6 +1222,7 @@ async def run_c(
                     "confidence": match.confidence,
                     "phrasing_tier": phrasing_tier_for(match.confidence),
                     "garment_role": garment.role,
+                    "name": match.name,
                 }
             )
 

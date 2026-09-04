@@ -33,28 +33,35 @@ logger = logging.getLogger(__name__)
 
 
 def _load_env():
-    """Load environment variables from .env -- WITHOUT overriding what is already set.
+    """Load environment variables from .env -- WITHOUT clobbering the real environment.
 
-    THIS USED TO BE A HAND-ROLLED PARSER THAT ASSIGNED `os.environ[key] = value`
-    UNCONDITIONALLY, which is `load_dotenv(override=True)` in disguise and made this
-    module the last writer to win for every variable in `.env`. Because it runs at
-    IMPORT, and `controller/__init__` imports it transitively, merely importing the
-    controller silently replaced anything the caller had exported.
+    MERGE NOTE: two people found this independently and fixed it two ways. PR #724 landed
+    `os.environ.setdefault` on the hand-rolled parser; the state-ledger round landed
+    `load_dotenv`. Same diagnosis, same day. This keeps `load_dotenv` and both sets of evidence,
+    because #724's own docstring gives the argument for it -- "this now matches `utils.config`
+    and every other loader in the codebase, which use `load_dotenv(...)`" -- and a hand-rolled
+    parser that merely behaves like `load_dotenv` today will diverge the first time a value in
+    `.env` is quoted, `export`-prefixed or multiline. Checked before choosing: the two parsers
+    agree on all 48 keys currently in the file, so the difference is latent rather than active.
 
-    It cost a harness round to find. The state-ledger wave pointed DATABASE_URL at a
-    local Postgres so a run could not seed test users into production; the value
-    survived `load_dotenv`, survived the subprocess boundary, and was then overwritten
-    here on import -- so the seed guard reported the Railway host and refused, and the
-    obvious readings (the subprocess env, dotenv's default) were all innocent.
+    WHAT WAS WRONG. This assigned `os.environ[key] = value` UNCONDITIONALLY at import, and
+    `methods.rating` is pulled in by `controller.mira_controller` -> `handlers.rating_handlers`,
+    so merely importing the controller silently replaced every variable the caller had exported.
+    Nothing could be overridden from the environment once the controller was in the process.
 
-    Nothing depended on the override. What it risks is worse than what it did: no wave
-    flag is in `.env` today, so no arm was ever contaminated, but the first
-    `EURA_*` flag written there would have silently beaten every arm the probes set,
-    on both sides of every comparison, with nothing raised.
+    HOW BOTH OF US FOUND IT. A coaching-harness run pointed DATABASE_URL at a LOCAL Postgres so
+    it could not seed test users into production, and its MCP child came up holding the PROD
+    URL from `.env`. The prod-write guard (5592a026, added after 1,892 `@test.local` users
+    leaked into the production users table) correctly refused. The guard was right; the
+    environment reaching it was wrong -- and the obvious suspects, the subprocess boundary and
+    dotenv's own default, were all innocent.
 
-    `load_dotenv` is what every other loader in this repo uses (`utils/config.py`,
-    `eura_mcp/server.py`, `brand_mcp/server.py`, `api/main.py`) and it defaults to
-    `override=False`, which is the correct precedence: the environment beats the file.
+    WHAT IT RISKED IS WORSE THAN WHAT IT DID. No `EURA_*` wave flag is in `.env` today, so no
+    arm of any past round was contaminated. The first one written there would have silently
+    beaten every arm the probes set, on BOTH sides of every comparison, with nothing raised.
+
+    `load_dotenv` defaults to `override=False`, which is the correct precedence: a `.env` file
+    supplies what the environment has not already said.
     """
     load_dotenv(backend_path / ".env")
 

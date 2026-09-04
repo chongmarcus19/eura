@@ -1092,3 +1092,107 @@ class TestPreResolverSuppressionsAreRecorded:
             "a pre-resolver decline was added or removed without its outcome; the card strip goes "
             "back to being empty for no stated reason"
         )
+
+
+# ---------------------------------------------------------------------------
+# The 2026-09-03 prod turn. A dark-academia answer carded a WHITE OXFORD SHIRT labelled
+# "very oxford" -- lifted out of "Very Oxford common room" -- and the bogus card displaced the
+# footwear she had actually recommended, because the strip caps by whole slot.
+# ---------------------------------------------------------------------------
+
+_DARK_ACADEMIA = (
+    "Dark academia. Think deep burgundy, forest green, camel, and black. Lots of wool, tweed, "
+    "and corduroy. Layered knits over collared shirts, wide-leg trousers, loafers or boots. "
+    "Very Oxford common room, very old library."
+)
+
+
+def test_an_aesthetic_label_is_not_a_garment():
+    """The exact prod reply. `oxford` is a garment noun and "Very Oxford" is a place."""
+    got = extract_garments(_DARK_ACADEMIA)
+    assert "very oxford" not in got
+    assert not any("oxford" in g for g in got), got
+    # ...and the pieces she DID recommend all survive, footwear included.
+    assert got == ["layered knits", "collared shirts", "wide-leg trousers", "loafers", "boots"]
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # A degree adverb makes the noun a description, not a piece.
+        ("That's very Oxford.", []),
+        ("The vibe is very varsity, very letterman jacket.", []),
+        # A one-letter token is a fragment, not a modifier: "1950s" tokenizes as ["1950", "s"]
+        # to a letters-only regex, and the walk collected the "s".
+        ("Think 1950s Oxford dons.", []),
+        # REGRESSIONS. A determiner in front means she is naming a real piece and merely grading
+        # an adjective of it, so these must all still card.
+        ("That very oxford shirt would work.", ["oxford shirt"]),
+        ("Go for a white oxford shirt.", ["white oxford shirt"]),
+        ("Grab a camp collar shirt.", ["camp collar shirt"]),
+        # `pretty` is stopped as a search token but is NOT a label word -- it is an ordinary
+        # garment adjective, so the garment still cards (without the useless modifier).
+        ("Try a pretty dress with the boots.", ["dress", "boots"]),
+    ],
+)
+def test_degree_adverbs_and_fragments(reply, expected):
+    assert extract_garments(reply) == expected
+
+
+@pytest.mark.asyncio
+async def test_the_replys_palette_picks_the_card(on, monkeypatch):
+    """She named four colours in one sentence and the garments in the next, so the phrase itself
+    carries no colour and the strip came back white and navy. The palette is read from the WHOLE
+    reply for exactly this reason."""
+    rows = [
+        {"title": "The Royale Knit 2.0 - White Navy", "image_url": "u1", "extensions": ["White", "Navy"]},
+        {"title": "Shugart Knit Jumper Alpaca Wool", "image_url": "u2", "extensions": ["Burgundy"]},
+    ]
+    monkeypatch.setattr("services.shopify.query.query_local_products", lambda *a, **k: rows)
+    cards = await resolve_reference_cards("Think deep burgundy and forest green. A knit works here.", "", gender="men")
+    assert cards and cards[0]["image_url"] == "u2", cards
+    # With no palette in the reply, the query's own ordering stands — scoring never reorders on
+    # nothing, and a colourless reply must not silently prefer the second row.
+    cards = await resolve_reference_cards("A knit works here.", "", gender="men")
+    assert cards and cards[0]["image_url"] == "u1", cards
+
+
+def test_styling_words_never_become_search_tokens():
+    """ "Layered" describes how a piece is WORN, not what it is. As a search token it AND-ed
+    `layered` against the knit family, matched zero rows, and dropped the lookup into the wide
+    fallback — which, with no constraint modifier to enforce, took whichever row sorted first.
+    That is how a dark-academia reply carded a white-and-navy knit."""
+    from services.mart.reference_card import _search_tokens
+
+    assert _search_tokens("layered knits") == []
+    assert _search_tokens("tucked oxford shirt") == ["oxford"]
+    # Held back on purpose — the catalogue uses these as product words, not instructions.
+    # "Stacked Logo Tee" (9 titles), "Buttoned Polar Sweatshirt" (7), "Cuffed Short" (1).
+    assert "stacked" in _search_tokens("stacked denim")
+    # ...and a real attribute is untouched.
+    assert _search_tokens("wide-leg trousers") == ["wide-leg"]
+    assert _search_tokens("camp collar shirt") == ["camp", "collar"]
+
+
+def test_detected_colors_returns_the_whole_palette():
+    """`detected_color` returns the FIRST colour, which throws away three quarters of "deep
+    burgundy, forest green, camel, and black". The card path scores against all of them."""
+    from services.mart.garment_vocab import detected_color, detected_colors
+
+    reply = "Think deep burgundy, forest green, camel, and black. Lots of wool and tweed."
+    assert detected_color(reply) == "black"  # unchanged: first match, in COLOR_WORDS order
+    assert set(detected_colors(reply)) == {"burgundy", "green", "camel", "black"}
+    assert detected_colors("") == []
+    assert detected_colors("no colour words here at all") == []
+
+
+def test_palette_scoring_reads_the_indexed_colours_not_just_the_title():
+    """`row_to_feed_dict` puts the indexed `colors` array into `extensions` precisely so a
+    colour-less title can still be scored — 3,911 men/unisex rows carry no colour in the title."""
+    from services.mart.reference_card import _matches_palette
+
+    assert _matches_palette({"title": "Shugart Knit Jumper", "extensions": ["Burgundy"]}, ("burgundy",))
+    assert _matches_palette({"title": "Burgundy Alpaca Knit", "extensions": []}, ("burgundy",))
+    assert not _matches_palette({"title": "The Royale Knit", "extensions": ["White", "Navy"]}, ("burgundy",))
+    # Word boundaries: "greenwich" is not "green".
+    assert not _matches_palette({"title": "Greenwich Overshirt", "extensions": []}, ("green",))

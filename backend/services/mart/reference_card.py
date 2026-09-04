@@ -507,6 +507,11 @@ class Outcome:
     REPEATED = "repeated"
     # 2026-08-27 — a garment noun used as a verb ("personality suits you").
     VERB_NOT_GARMENT = "verb_not_garment"
+    #: The word names a LOOK, not a piece -- "That's very Oxford", "very letterman jacket" -- or
+    #: carried a one-letter fragment as its modifier ("1950s Oxford dons" -> `s oxford`). Its own
+    #: token rather than folding into VERB_NOT_GARMENT: both are a garment noun doing a non-garment
+    #: job, but they are different jobs and the hit rates want reading apart.
+    AESTHETIC_LABEL = "aesthetic_label"
     #: A8 (Phase F, W2.4) — the picture is of the wrong KIND of thing. The "white sneakers" card
     #: rendered a photo of white replacement laces: right words, right colour, not a shoe.
     WRONG_CATEGORY = "wrong_category"
@@ -1179,8 +1184,132 @@ _MODIFIER_STOP = frozenset(
         "even",
         "still",
         "about",
+        # DEGREE ADVERBS, COMPLETED (2026-09-03). `really`, `just`, `so`, `even` and `still` were
+        # already here and `very` simply was not, which is how prod carded a WHITE OXFORD SHIRT
+        # for "very oxford" -- lifted out of "Very Oxford common room" in a reply about dark
+        # academia. It also displaced two real cards: the strip caps by WHOLE SLOT, so the bogus
+        # `mid` entry pushed `loafers` and `boots` off the end of a four-card strip.
+        #
+        # Same argument the closed-class comment above makes: a degree adverb never describes a
+        # garment, it grades whatever follows. `pretty` is here too but is deliberately ABSENT
+        # from `_DEGREE_ADVERBS` below -- the two sets do different jobs. See there.
+        "very",
+        "super",
+        "extremely",
+        "quite",
+        "totally",
+        "fully",
+        "highly",
+        "slightly",
+        "somewhat",
+        "rather",
+        "kinda",
+        "sorta",
+        "mad",
+        "well",
+        "pretty",
     }
 )
+
+#: Words that make the noun after them a DESCRIPTION rather than a piece -- read by
+#: `_used_as_an_aesthetic_label`. Deliberately NOT the same set as `_MODIFIER_STOP` above.
+#:
+#: `pretty` is stopped as a modifier (it must never reach the index as a search token) and is
+#: absent here, because unlike the rest it is also an ordinary garment adjective: "a pretty
+#: blouse" names a real piece and has to keep carding. The others cannot do that job -- there is
+#: no such garment as a "very blouse", so treating the noun after them as a label is always safe.
+_DEGREE_ADVERBS = frozenset(
+    {
+        "very",
+        "super",
+        "extremely",
+        "quite",
+        "totally",
+        "fully",
+        "highly",
+        "somewhat",
+        "rather",
+        "kinda",
+        "sorta",
+        "mad",
+        "well",
+        "so",
+        "really",
+    }
+)
+
+#: A determiner, possessive or colour in front means a real piece is being named. Mirrors the
+#: second half of `_used_as_a_verb`'s test and exists for the same reason: a garment almost
+#: always arrives behind one of these, and a label almost never does.
+_LABEL_BLOCKERS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "your",
+        "my",
+        "his",
+        "her",
+        "their",
+        "some",
+        "any",
+        "one",
+        "another",
+    }
+)
+
+
+def _used_as_an_aesthetic_label(toks: list[str], head: int) -> bool:
+    """Is the garment noun at `head` naming a LOOK rather than a piece?
+
+    "That's very Oxford." and "The vibe is very varsity, very letterman jacket." are not
+    recommendations of an oxford shirt or a letterman jacket. They use the noun the way English
+    uses any proper noun or subculture word -- as a description of a register -- and a card under
+    one of them sells the user a shirt she never suggested. Prod did exactly that: `very oxford`
+    carded a white Taylor Stitch oxford in a reply about dark academia.
+
+    STOPWORDS ALONE CANNOT FIX THIS, which is why the rule exists on top of them. With `very` in
+    `_MODIFIER_STOP` the modifier walk stops early and the phrase becomes a bare `oxford` -- still
+    a garment, still novel, still carded. The adverb has to be read as evidence ABOUT the noun
+    rather than merely skipped as a word.
+
+    Two signals, and BOTH are required, in the shape `_used_as_a_verb` already established here:
+
+      the token before the noun is a degree adverb          ("very Oxford", "so preppy")
+      and nothing before THAT makes it a real noun phrase   (so "a very pretty blouse" and
+                                                             "that very oxford shirt" survive)
+
+    The second half is what keeps ordinary styling prose intact. A garment arrives behind an
+    article, a possessive or a colour; a label arrives bare. `1950s Oxford dons` is caught by the
+    same test from the other side -- `_WORD_RE` yields `s` as the preceding token, which is
+    neither a blocker nor a colour, and a bare digit-fragment is handled by the caller.
+    """
+    if head <= 0:
+        return False
+    # WALK THE MODIFIER RUN FIRST, because the adverb is not always adjacent to the noun. The
+    # first version tested only `toks[head - 1]` and so missed "very letterman jacket" -- one
+    # modifier sits between the adverb and the head, and that is the commoner shape of the
+    # defect, not the rarer one. Same bound as the real walk in `extract_garments` (3), and the
+    # same stop set, so this sees exactly the tokens the phrase would have been built from.
+    k = head - 1
+    while k >= 0 and (head - 1 - k) < 3 and toks[k].lower() not in _MODIFIER_STOP:
+        k -= 1
+    if k < 0 or toks[k].lower() not in _DEGREE_ADVERBS:
+        return False
+    # What sits in front of the adverb decides it. A determiner/possessive/colour there means she
+    # is naming a piece and merely grading an adjective of it ("that very oxford shirt"); nothing,
+    # or a copula, means the noun IS the description.
+    if k - 1 >= 0:
+        from services.mart.garment_vocab import COLOR_WORDS
+
+        before = toks[k - 1].lower()
+        if before in _LABEL_BLOCKERS or before in COLOR_WORDS:
+            return False
+    return True
 
 
 def refine_phrase(phrase: str, response_text: str) -> str:
@@ -1323,7 +1452,19 @@ from services.mart.garment_vocab import (  # noqa: E402,F401 — re-exported for
 )
 
 
-def _best_row(rows: list[dict], phrase: str, ctx: Any = None) -> dict | None:
+def _matches_palette(row: dict, palette: tuple[str, ...]) -> bool:
+    """Does this row wear any colour the reply named?
+
+    Reads `extensions` FIRST, because that is where the colour actually lives: `row_to_feed_dict`
+    puts the indexed `colors` array there title-cased, precisely so a colour-less title can still
+    be scored. Falls back to the title for rows from sources that carry no colour array.
+    """
+    ext = " ".join(str(x) for x in (row.get("extensions") or [])).lower()
+    hay = f"{ext} {str(row.get('title') or '').lower()}"
+    return any(re.search(rf"\b{re.escape(c)}\b", hay) for c in palette)
+
+
+def _best_row(rows: list[dict], phrase: str, ctx: Any = None, palette: tuple[str, ...] = ()) -> dict | None:
     """The row that best MATCHES what she named, preferring one whose title carries her modifiers.
 
     `query_local_products` filters on `canonical_category` — the coarse family — so "camp collar
@@ -1360,16 +1501,23 @@ def _best_row(rows: list[dict], phrase: str, ctx: Any = None) -> dict | None:
     tokens = [t.lower() for t in _WORD_RE.findall(phrase)][:-1]  # drop the head noun
     want = getattr(ctx, "taste_tags", frozenset()) or frozenset()
 
-    def _score(r: dict) -> tuple[int, int]:
-        # LANE FIRST, then wording. A streetwear ask answered with a Belstaff moto tee was right
-        # on the word ("graphic" is in the title) and wrong on the shelf, and the shelf is the
-        # thing the user actually noticed. Ties fall through to `max`'s first-wins, which keeps
-        # the query's own ordering.
+    def _score(r: dict) -> tuple[int, int, int]:
+        # LANE FIRST, then wording, then the reply's palette. A streetwear ask answered with a
+        # Belstaff moto tee was right on the word ("graphic" is in the title) and wrong on the
+        # shelf, and the shelf is the thing the user actually noticed. Ties fall through to
+        # `max`'s first-wins, which keeps the query's own ordering.
         lane = 1 if want and (brand_taste_tags(r.get("brand") or "") & want) else 0
         words = sum(1 for t in tokens if t in (r.get("title") or "").lower())
-        return (lane, words)
+        # PALETTE RANKS LAST, BELOW THE PHRASE'S OWN WORDS, and that ordering is deliberate. A
+        # colour SHE ATTACHED TO THIS GARMENT ("olive trousers") is already a hard SQL predicate
+        # via `_spec_for`, and any other modifier she wrote about this piece is stronger evidence
+        # than a colour she used about the outfit generally. So the palette only decides between
+        # rows the phrase itself cannot separate -- which is exactly the defect case, where the
+        # phrase carries no colour at all.
+        pal = 1 if palette and _matches_palette(r, palette) else 0
+        return (lane, words, pal)
 
-    if not tokens and not want:
+    if not tokens and not want and not palette:
         return usable[0]
     return max(usable, key=_score)
 
@@ -1508,6 +1656,30 @@ def extract_garments(response_text: str) -> list[str]:
         # real reason.
         if _used_as_a_verb(toks, head, i):
             _log(Outcome.VERB_NOT_GARMENT, " ".join(toks[head : head + 2]))
+            i = head + 1
+            continue
+
+        # A LOOK, NOT A PIECE. "That's very Oxford." See `_used_as_an_aesthetic_label`. Sits
+        # beside the verb test because it is the same class of mistake -- a garment word doing a
+        # job that is not naming a garment -- and it gets its own outcome token for the same
+        # reason: a decline that cannot say WHY is indistinguishable from the feature being off.
+        if _used_as_an_aesthetic_label(toks, head):
+            _log(Outcome.AESTHETIC_LABEL, " ".join(toks[max(0, head - 1) : head + 1]))
+            i = head + 1
+            continue
+
+        # A DIGIT FRAGMENT IS NOT A MODIFIER. `_WORD_RE` matches letters only, so "1950s Oxford
+        # dons" tokenizes the year's tail as a bare `s` and the walk collected it -- prod shape
+        # `s oxford`, which then reached the index as the search token "s". One letter is never a
+        # garment attribute.
+        #
+        # GUARDED ON `_MODIFIER_STOP`, and that guard is the whole rule. "a shirt" and "a tee"
+        # also have a one-letter token in front; the difference is that `a` is a stop word, so the
+        # walk would never have collected it. Only a single letter the walk WOULD take is a
+        # fragment. Without this condition the check rejects every garment behind an article.
+        _prev = toks[head - 1].lower() if head > 0 else ""
+        if len(_prev) == 1 and _prev.isalpha() and _prev not in _MODIFIER_STOP:
+            _log(Outcome.AESTHETIC_LABEL, " ".join(toks[head - 1 : head + 1]))
             i = head + 1
             continue
 
@@ -2112,7 +2284,29 @@ async def resolve_reference_cards(
         survivors = _kept
         if not survivors:
             return []
-    results = await asyncio.gather(*(_lookup(p, gender, ctx, seen_images) for p in survivors), return_exceptions=True)
+    # THE PALETTE IS THE WHOLE REPLY'S, NOT THE GARMENT'S SENTENCE. This module's usual idiom is
+    # `_sentence_with` -- the recap and interrogative tests both scope to the noun's own sentence,
+    # for good reasons documented there -- and it is the WRONG tool here. In the prod turn the
+    # palette and the garments are in different sentences:
+    #
+    #     "Think deep burgundy, forest green, camel, and black. Lots of wool, tweed, and corduroy.
+    #      Layered knits over collared shirts, wide-leg trousers, loafers or boots."
+    #
+    # Sentence scope sees no colour on any garment and the strip came back white and navy, against
+    # a reply that had just named four colours. Do not "fix" this back to sentence scope.
+    #
+    # EVERY GARMENT IS SCORED AGAINST EVERY COLOUR, deliberately. For "burgundy knit, camel
+    # trousers" a camel knit therefore scores as well as a burgundy one. Attributing each colour
+    # to its own garment would need a binding the extractor does not produce, and on a strip of at
+    # most four cards the cost of getting it approximately right is small against the cost of the
+    # status quo, which is ignoring the palette entirely.
+    from services.mart.garment_vocab import detected_colors
+
+    palette = tuple(detected_colors(response_text))
+
+    results = await asyncio.gather(
+        *(_lookup(p, gender, ctx, seen_images, palette) for p in survivors), return_exceptions=True
+    )
 
     picked: list[dict] = []
     for phrase, card in zip(survivors, results, strict=False):
@@ -2156,6 +2350,34 @@ async def resolve_reference_cards(
     return out
 
 
+#: HOW A PIECE IS WORN, NOT WHAT IT IS. These describe an action the wearer takes; no product is
+#: "a tucked". As search tokens they can only ever narrow to nothing -- "layered knits" AND-ed
+#: `layered` against the knit family, matched zero rows, and fell through to the wide fallback,
+#: which (with no constraint modifier to enforce) then took whichever row sorted first by
+#: `shopify_id`. That is how a reply about dark academia carded a white-and-navy GREATS knit.
+#:
+#: MEMBERSHIP IS EVIDENCE-BASED, not intuition -- each candidate was counted against the live
+#: index before being added or held back:
+#:     layered  21 titles, all of them a DESIGN word on shirts/tees ("Layered Stripe Georgie
+#:              Shirt"), never on a knit -- so it cannot serve the phrase she actually writes.
+#:     tucked / rolled / draped / untucked  0 titles each. Pure instruction.
+#: HELD BACK, deliberately, because the catalogue really does use them as product words:
+#:     stacked   9 titles, all graphic names ("Stacked Logo Tee")
+#:     buttoned  7 titles, all product names ("Buttoned Polar Sweatshirt")
+#:     cuffed    1 title, and it is a genuine cut ("Cuffed Short")
+#: Re-count before extending this set; a word that names products must not be in it.
+_STYLING_MODIFIERS = frozenset(
+    {
+        "layered",
+        "tucked",
+        "untucked",
+        "rolled",
+        "draped",
+        "open",
+    }
+)
+
+
 def _search_tokens(phrase: str) -> list[str]:
     """The words to narrow on: the modifiers, plus the head noun when folding it lost meaning.
 
@@ -2172,7 +2394,7 @@ def _search_tokens(phrase: str) -> list[str]:
     from services.mart.garment_vocab import subtype_token
 
     tokens = [t.lower() for t in _WORD_RE.findall(phrase)]
-    mods = tokens[:-1]
+    mods = [t for t in tokens[:-1] if t not in _STYLING_MODIFIERS]
     # The head noun comes back ONLY when the family fold lost meaning ("cargos" -> `pant`, so
     # "cargo" is the whole difference); '' when the fold was lossless. The logic moved to
     # `garment_vocab.subtype_token` so the shop path can reuse the same rule — see its docstring
@@ -2183,7 +2405,13 @@ def _search_tokens(phrase: str) -> list[str]:
     return mods
 
 
-async def _lookup(phrase: str, gender: str, ctx: Any = None, seen_images: frozenset[str] = frozenset()) -> dict | None:
+async def _lookup(
+    phrase: str,
+    gender: str,
+    ctx: Any = None,
+    seen_images: frozenset[str] = frozenset(),
+    palette: tuple[str, ...] = (),
+) -> dict | None:
     """One garment -> one card, or None. Every failure path is a None, never a raise."""
     phrase = refine_phrase(phrase, phrase)  # normalise spacing/casing; text-level work is done
 
@@ -2255,7 +2483,7 @@ async def _lookup(phrase: str, gender: str, ctx: Any = None, seen_images: frozen
             return None
         rows = fresh
 
-    row = _best_row(rows, phrase, ctx)
+    row = _best_row(rows, phrase, ctx, palette)
     if row is None:
         _log(Outcome.NO_IMAGE, phrase, extra=f" rows={len(rows)}")
         return None

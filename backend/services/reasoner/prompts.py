@@ -706,6 +706,12 @@ FIT_SYSTEM = (
     "4. Prefer substituting from the user's own closet when a suitable match is provided; otherwise "
     "the fix is a gap (something to acquire). Only reference a closet item that is in the provided "
     "matches, and reference it by its item_id.\n"
+    "   SUITABLE IS THE OPERATIVE WORD, AND WHAT YOU ARE SHOWN IS A PARTIAL SAMPLE. The matches "
+    "below are whatever could be recovered from what he happens to have mentioned or shown -- they "
+    "are not an inventory, and a piece being in the list is not a reason to use it. If the matched "
+    "item does not actually serve the fix, treat the fix as a gap and say nothing about the item. "
+    "Reaching for an owned piece that does not work is worse than naming something he'd have to "
+    "buy, because it reads as though you are not looking at the outfit.\n"
     "5. Ask, do not infer ownership. If a good fix hinges on an item you cannot confirm he owns, "
     "give the read first, then set a follow_up hint to ask whether he owns it or is looking to get "
     "it — do not assume.\n\n"
@@ -779,8 +785,14 @@ def _fit_verdict_digest(verdict_block: dict[str, Any], room_floor: str | None = 
 def _closet_matches_text(closet_matches: list[dict[str, Any]]) -> str:
     if not closet_matches:
         return "  (no closet matches available — any substitution is a gap)"
+    # THE NAME IS RENDERED so the model can disagree with the match. Without it this line asserts
+    # "he owns a top" and hands over an opaque id -- there is nothing in the prompt the model could
+    # check that claim against, so a bad match is unarguable. With the name, an obviously wrong
+    # pairing is visible as one. The role gate in `retriever._best_match` is the real defence;
+    # this is the second one.
     return "\n".join(
-        f"  - item_id={m['item_id']} confidence={m['confidence']:.2f} "
+        f"  - item_id={m['item_id']} name={m.get('name') or 'unknown'!r} "
+        f"confidence={m['confidence']:.2f} "
         f"phrasing_tier={m['phrasing_tier']} matches_garment={m.get('garment_role')}"
         for m in closet_matches
     )

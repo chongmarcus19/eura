@@ -450,29 +450,87 @@ def _resolve_category(title: str, product_type: str, brand_name: str = "") -> st
     return umbrella or None
 
 
+#: A tag that STATES the product's colourway, as opposed to one that merely contains a colour
+#: word. Matches 'Color:Grey', 'color-black', 'primary color: blue', 'colour group: blue' and
+#: 'colour title : black'; deliberately does NOT match 'black-friday-cyber-monday',
+#: 'green friday fw24', 'bf21:w-boot-brown' or 'related:...-belt-black', because in those the
+#: colour belongs to a promotion or to a different product. See `_extract_colors`.
+_COLOR_KEYED_TAG = re.compile(
+    r"^\s*(?:\w+\s+)?colou?r(?:\s+\w+)?\s*[:\-_]\s*(?P<value>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _colour_tokens(value: str) -> list[str]:
+    """The individual words in a colourway string, ready for `_canon_color`.
+
+    EVERY SOURCE IS TOKENIZED THE SAME WAY, and that is the fix. `_canon_color` is an EXACT
+    membership test against a 43-word set, so a multi-word colourway passed to it whole matches
+    nothing -- and sources (1) and (3) below used to pass the whole string. Shopify colourway
+    option values are overwhelmingly multi-word on these stores, so this was not an edge case:
+
+        "Vintage Black"  "Washed Indigo"  "Off-White"  "Color:Sea Salt"  "Faded Olive"
+
+    all resolved to NO COLOUR, while the title source -- the only one that split on whitespace --
+    happily read "black" out of a title. Measured on the live index: 3,911 of 12,416 men/unisex
+    rows carry an empty `colors` array (556 tees, 428 shirts, 320 jackets), so the `colors &&`
+    predicate could only ever see about two thirds of the catalogue.
+
+    Hyphens split too. "Off-White" is one token to `str.split`, so `off-white` was dropped by a
+    vocabulary that contains `white`. Slashes were already split by the title source; they are
+    handled here now so all three sources agree.
+
+    NOTHING IS GUESSED. An unknown token is still dropped by `_canon_color` -- this only gives it
+    the chance to see the words. "Sea Salt" still yields nothing, correctly, because neither word
+    is a menswear colour; "Vintage Black" now yields `black`, which it always should have.
+    """
+    return [t.strip(",.()") for t in value.replace("/", " ").replace("-", " ").split()]
+
+
 def _extract_colors(product: dict[str, Any]) -> list[str]:
     """Three sources, union, order-stable: (1) `Color:Blue` / plain color tags,
-    (2) color words in the title, (3) the 'Color'/'Colour' option's values."""
+    (2) color words in the title, (3) the 'Color'/'Colour' option's values.
+
+    All three are tokenized through `_colour_tokens` — see there for why that matters.
+    """
     found: list[str] = []
 
-    def add(word: str) -> None:
-        c = _canon_color(word)
+    def add(value: str) -> None:
+        for tok in _colour_tokens(value):
+            c = _canon_color(tok)
+            if c and c not in found:
+                found.append(c)
+
+    def add_exact(value: str) -> None:
+        c = _canon_color(value)
         if c and c not in found:
             found.append(c)
 
-    # (1) tags — "Color:Grey", "Colour: Navy", or a bare "Olive" tag
+    # (1) tags. A COLOUR-KEYED tag is tokenized; a bare tag is not, and the asymmetry is the
+    # whole point. Measured on the live index, tokenizing every tag reads a colour off 2,762
+    # distinct tag/colour pairs, and the loudest of them are other products' colourways or
+    # promo furniture:
+    #
+    #     'green friday fw24'                     -> green   on a BLUE STRIPED pyjama shirt (130 rows)
+    #     'bf21:women-belt-black'                 -> black   on "Fancy | Burgundy"          (109 rows)
+    #     'related:noemi-womens-leather-belt-black' -> black on "Women's Huarache Oxford Brandy"
+    #     'black-friday-cyber-monday'             -> black   on work pants                   (45 rows)
+    #     'stone island'                          -> stone   from a BRAND NAME               (55 rows)
+    #
+    # Every one of those is a tag ABOUT something other than this product's colour. The keyed
+    # ones are the opposite -- 'color-black', 'primary color: blue', 'colour group: blue',
+    # 'colour title : black' are the merchant stating the colourway, and the old exact-match
+    # test could not read any of them because the key was welded to the value.
     for tag in product.get("tags") or []:
         t = str(tag)
-        if ":" in t:
-            key, _, val = t.partition(":")
-            if key.strip().lower() in ("color", "colour"):
-                add(val)
-                continue
-        add(t)
+        keyed = _COLOR_KEYED_TAG.match(t)
+        if keyed:
+            add(keyed.group("value"))
+        else:
+            add_exact(t)
 
     # (2) title
-    for tok in str(product.get("title") or "").replace("/", " ").split():
-        add(tok.strip(",.()"))
+    add(str(product.get("title") or ""))
 
     # (3) variant option named Color/Colour
     for opt in product.get("options") or []:
@@ -496,10 +554,24 @@ def _extract_colors(product: dict[str, Any]) -> list[str]:
 _TITLE_GENDER = re.compile(r"\b(?:wo?m[ae]n(?:'|\u2019)?s|womens|women|woman|ladies)\b", re.IGNORECASE)
 _TITLE_MENS = re.compile(r"\bm[ae]n(?:'|\u2019)?s\b", re.IGNORECASE)
 
+# TAG EVIDENCE, WHICH `normalize_gender` COULD NOT SEE. That function is an exact-match lookup
+# over a 12-key map, so it answers "" for every real gender tag in the live index except the
+# bare ones: `feed-gender-female`, `womens-wovens`, `Womens_SP23`, `women's_FA24-1`,
+# `All Women's`, `mens-shirts-button-up`, `men-outerwear-coats-jackets`. Those are the tags
+# stores actually write, and every one of them fell through to `brand.default_gender`.
+#
+# MEN IS A SUBSTRING OF WOMEN AND MALE IS A SUBSTRING OF FEMALE. This is the whole reason
+# these are regexes with a lookbehind rather than `"men" in tag`: `"men" in "womens"` is True,
+# so a naive substring pass genders `womens-wovens` as MENSWEAR -- inverting the exact defect
+# it was added to fix. The women pattern is also evaluated FIRST and short-circuits, so a tag
+# carrying both readings resolves to women, which is the safe direction (see `_extract_gender`).
+_TAG_WOMENS = re.compile(r"wo?m[ae]n|womxn|ladies|female|femme", re.IGNORECASE)
+_TAG_MENS = re.compile(r"(?<!wo)(?<!fe)\bm[ae]n(?:s|swear)?\b|\bmale\b", re.IGNORECASE)
+
 
 def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
-    """An explicit WOMEN in the title wins, then a per-product tag, then a men's title, then
-    the brand default.
+    """An explicit WOMEN in the title wins, then women tag evidence, then any men evidence
+    (tag or title), then the brand default -- or "unknown" where that default is untrustworthy.
 
     THE ORDER CHANGED ON 2026-08-26 and the measurement is in the body. The title used to sit
     below the tag on the reasoning that a real tag is better evidence than the merchant's prose;
@@ -510,6 +582,7 @@ def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
     that matters is a man shown womenswear, and the reverse costs a row.
     """
     title = str(product.get("title") or "")
+    tags = [str(t) for t in (product.get("tags") or [])]
     # AN EXPLICIT "WOMEN" IN THE TITLE OUTRANKS A MEN TAG (2026-08-26), which inverts the
     # precedence this docstring used to claim, and the measurement is the reason.
     #
@@ -523,12 +596,27 @@ def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
     # failure that matters is a man shown womenswear and the reverse costs a row.
     if _TITLE_GENDER.search(title):
         return "women"
-    for tag in product.get("tags") or []:
-        g = normalize_gender(str(tag))
+    # WOMEN FIRST, ACROSS ALL TAGS, BEFORE ANY MEN TEST. Not per-tag-then-next-tag: a product
+    # tagged both `mens-sale` and `womens-wovens` must read women, and iterating tag-by-tag
+    # would let whichever sorted first decide. Same one-directional asymmetry the title rule
+    # above is built on -- the failure that matters is a man shown womenswear.
+    if any(_TAG_WOMENS.search(t) for t in tags):
+        return "women"
+    for tag in tags:
+        g = normalize_gender(tag)
         if g:
             return g
+    if any(_TAG_MENS.search(t) for t in tags):
+        return "men"
     if _TITLE_MENS.search(title):
         return "men"
+    # NO PER-PRODUCT EVIDENCE. Whether the brand default is worth anything here is a property
+    # of the STORE, not of this product -- see `brand_config.distinguishes_gender` for the
+    # measurement. A store that marks gender on most of its catalogue and sells womenswear has
+    # told us, by omission, that it does not know; "unknown" is that answer, and it falls out
+    # of `query_local_products`' men-first filter instead of silently joining the men's pool.
+    if brand.distinguishes_gender:
+        return "unknown"
     return brand.default_gender
 
 
