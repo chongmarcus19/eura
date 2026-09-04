@@ -85,7 +85,9 @@ EC2 (ML sidecar)
   └── Background schedulers
 ```
 
-**Key architectural insight:** The EC2 proxy abstraction is already built into Railway. `EC2_ML_HOST` is the single variable that controls where ML requests route. This means migrating CV to Modal only requires updating that endpoint — Railway code barely changes.
+**~~Key architectural insight:~~** ~~The EC2 proxy abstraction is already built into Railway. `EC2_ML_HOST` is the single variable that controls where ML requests route. This means migrating CV to Modal only requires updating that endpoint — Railway code barely changes.~~
+
+> **STALE (2026-09-04).** The EC2 proxy path is dead at both ends: `EC2_ML_HOST` is unset in Railway, detectron2 is uninstalled, and `ec2_proxy.py` is unreachable dead code. Modal was never wired — no import, no SDK, no env var anywhere in the codebase. All CV (SegFormer, u2net/rembg, CLIPSeg, FashionCLIP) runs **in-process on the Railway container** via `controller/closet_ingest.py` → `controller/local_segmenter.py`. The N0.1 migration track described below is obsolete.
 
 ### Existing systems to build on (not replace)
 
@@ -117,34 +119,32 @@ Railway
   ├── FastAPI backend (enhanced)
   ├── CLM endpoint (/chat/completions) → MiraController wrapper (for Hume)
   ├── WebSocket sidecar → outfit cards, auto-capture signals (replaces LiveKit data channel)
-  ├── Model router module (new — routes tasks to Mistral/Gemini/OpenAI, see N11)
-  ├── PostgreSQL + pgvector (unchanged)
-  └── EC2_ML_HOST → points to Modal endpoints (after migration)
+  ├── Model router module (routes tasks to OpenAI/Anthropic/Google — services/llm/model_router.py)
+  ├── CV pipeline IN-PROCESS (SegFormer, rembg/u2net, CLIPSeg, FashionCLIP — no external GPU)
+  └── PostgreSQL + pgvector (unchanged)
 
-Modal (replacing EC2)
-  └── SegFormer B2 segmentation (on-demand GPU)
-  └── rembg / u2net background removal (on-demand GPU)
-  └── FashionCLIP embedding (on-demand GPU)
-  └── Attribute extraction
-  └── Pay per second of GPU time (~$0.001 per CV job vs $380/mo fixed EC2)
+  ## STALE — Modal and EC2 sections below are obsolete (2026-09-04).
+  ## CV runs in-process on Railway. EC2_ML_HOST is unset. Modal was never wired.
+  ## Kept for historical context only.
 
-EC2
-  └── Shut down after Modal is validated
+~~Modal (replacing EC2)~~
+  └── ~~SegFormer B2 segmentation (on-demand GPU)~~
+  └── ~~rembg / u2net background removal (on-demand GPU)~~
+  └── ~~FashionCLIP embedding (on-demand GPU)~~
+  └── ~~Attribute extraction~~
+  └── ~~Pay per second of GPU time (~$0.001 per CV job vs $380/mo fixed EC2)~~
+
+~~EC2~~
+  └── ~~Shut down after Modal is validated~~
 ```
 
 **Phase 2 (Post-TestFlight scaling):**
 ```
 Same as Phase 1, with:
   └── Hume Business ($500/mo, 30 concurrent) or Enterprise (unlimited)
-  └── Modal endpoints replacing EC2 (N0.1)
-  └── EC2 shut down
 ```
 
-**Why Modal over a second EC2:**
-- EC2 is always-on: ~$380/month whether you have 0 or 100 users
-- Modal is on-demand: ~$5-20/month at TestFlight scale, scales with actual usage
-- CV is bursty and latency-tolerant (passive learning during GRWM, not blocking voice path)
-- The proxy abstraction already exists — migration is pointing EC2_ML_HOST at Modal
+> **STALE (2026-09-04).** The Modal migration track (N0.1) and EC2 shutdown are obsolete — see note above. If CV compute needs to move off Railway in the future, it would be a new planning exercise, not a resumption of N0.1.
 
 **Why model router as module, not separate process:**
 The original plan proposed an MCP server as a separate Railway process. This has been cut. The "MCP server" was functionally a config dict mapping task names to model names — not an MCP protocol server. Running it as a separate process adds deployment complexity and inter-process communication overhead for what should be a function call. The model routing table lives as a module inside FastAPI (`backend/services/llm/model_router.py`). Same routing capability, same A/B testing, zero deployment overhead.

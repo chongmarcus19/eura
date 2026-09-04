@@ -5,6 +5,25 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-09-04 — CV runs in-process on Railway; Modal and EC2 proxy are dead code
+
+The plan doc (`EURA_CLAUDE_CODE_PLAN.md`) described a migration path (track N0.1) where
+`EC2_ML_HOST` would be re-pointed at Modal endpoints. Neither end was ever wired:
+
+- `EC2_ML_HOST` is unset in Railway and detectron2 is uninstalled — `ec2_proxy.py` is
+  unreachable dead code.
+- Modal has no import, SDK, or env var anywhere in the codebase.
+
+All CV (SegFormer, rembg/u2net, CLIPSeg, FashionCLIP) runs **in-process on the Railway
+container** via `controller/closet_ingest.py` → `controller/local_segmenter.py`. This was
+surfaced by the cost/abuse audit (board #219) while tracing metered paths — the audit
+initially listed Modal as a cost path before discovering it was never connected.
+
+Plan doc sections updated with STALE markers. If CV compute needs to move off Railway in the
+future, it would be a new planning exercise, not a resumption of N0.1.
+
+---
+
 ## 2026-08-29 — Phase D closed: the governing defect is fixed, and the instruments were the story
 
 The camera round set out to stop Eura claiming things about garments she could not see. Run 10 of
