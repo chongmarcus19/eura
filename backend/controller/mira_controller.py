@@ -44,6 +44,7 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
 from controller.s_flags import (
+    S1_LOCK_CONTRACT,
     S2_OCCASION_LEDGER,
     S5_CORRECTION_ECHO,
     S3_ONE_ASK,
@@ -51,6 +52,7 @@ from controller.s_flags import (
     S7_TIMEOUT_CARRY,
     s_on,
 )
+from controller import constraint_ledger as _ledger
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
@@ -1936,6 +1938,32 @@ class MiraController(
                     iss = self.fsm.in_session_state
                     if not iss.get("locked_at_turn"):
                         iss["locked_at_turn"] = getattr(self.state, "turns_elapsed", 0) + 1  # see `_turn_no`
+                        # S1 -- SNAPSHOT WHAT IS LOCKED, AS SHE SAID IT. `ItemState` cannot do
+                        # this: `_phrase_key` is colour:subtype:family with material dropped ON
+                        # PURPOSE, so "brown suede loafers" and "brown leather loafers" key
+                        # identically -- the exact pair the defect turns on. The ledger keeps
+                        # the phrase; the key is kept only so the garment can be found again.
+                        if s_on(S1_LOCK_CONTRACT):
+                            try:
+                                _led = _ledger.load(iss)
+                                # `eura_proposed_last_turn` is already the garments she put on
+                                # the table, extracted by the same pass that stamps ItemState --
+                                # so a lock records what SHE proposed rather than a second
+                                # reading of her sentence. One extractor, not two.
+                                _proposed = iss.get("eura_proposed_last_turn") or []
+                                _phrases = [
+                                    (str(ph), _items._phrase_key(str(ph))) for ph in _proposed if str(ph).strip()
+                                ]
+                                if _phrases:
+                                    _ledger.lock(
+                                        _led,
+                                        _phrases,
+                                        self.fsm.occasion,
+                                        getattr(self.state, "turns_elapsed", 0) + 1,
+                                    )
+                                    _ledger.save(iss, _led)
+                            except Exception:  # a ledger write must never cost the turn
+                                pass
                         logger.info(
                             f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
                             f"turn={iss['locked_at_turn']}"
@@ -4839,6 +4867,21 @@ class MiraController(
             # S3 -- topics she has asked about and not had answered, with the ask count. Absent
             # when the flag is down, so the prompt gate reads content and never an env var.
             **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
+            # S1 -- the garments that are locked, as she said them, for the active occasion.
+            # Absent when the flag is down or nothing is locked, so the gate reads content.
+            **(
+                {
+                    "s1_locked": [
+                        g.phrase
+                        for g in _ledger.locked_for(
+                            _ledger.load(self.fsm.in_session_state if self.fsm else {}),
+                            self.fsm.occasion if self.fsm else None,
+                        )
+                    ]
+                }
+                if s_on(S1_LOCK_CONTRACT)
+                else {}
+            ),
             # S5 -- what he has corrected about his own proportions, and the value he gave.
             # Absent when the flag is down, so the section gate reads content, not an env var.
             **({"s5_corrections": self._s5_corrections(user_input)} if s_on(S5_CORRECTION_ECHO) else {}),

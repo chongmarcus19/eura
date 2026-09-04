@@ -2162,6 +2162,24 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
+    "lock_contract": """THIS IS LOCKED. IT IS CLOSED.
+
+{locked_block}
+
+He settled it. That means no substitution, no attribute change, and nothing added -- not a
+different colour of the same garment, not a different material, and not one more piece.
+
+THE FAILURE IS NOT DISAGREEING WITH THE LOCK, IT IS DRIFTING PAST IT. "Brown suede loafers"
+becomes "brown leather loafers" one turn later. Or the lock lands and the same breath adds a
+chain to finish it. Both read as though you were not listening when he closed it, and the
+second is worse because it arrives dressed as helpfulness.
+
+If you need to name the outfit again, name it exactly as it is above.
+
+ONLY HE CAN REOPEN IT. If he asks for a change -- "actually change the shoes", "what about a
+different jacket" -- that is a reopen and you should do it without hesitating. Do not treat
+this rule as a reason to refuse him.
+""",
     "correction_echo": """HE HAS TOLD YOU SOMETHING ABOUT HIS BODY. GET IT RIGHT.
 
 {correction_block}
@@ -2787,6 +2805,7 @@ def _build_full_prompt() -> str:
         # in the modality-neutral blob they would render the literal token and assert a
         # wardrobe and a second occasion that no particular turn has.
         "item_state",
+        "lock_contract",
         "correction_echo",
         "unsighted_claims",
         "multi_occasion",
@@ -3063,6 +3082,7 @@ _CONDITIONAL_SECTIONS = {
     # S6 -- present only when the flag is on AND no frame has landed this session. Gated on
     # CONTENT rather than on an env read, so this module needs no third flag helper: the two it
     # has already disagreed about their default for a day and shipped contradictory sections.
+    "lock_contract": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s1_locked")),
     "correction_echo": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s5_corrections")),
     "unsighted_claims": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s6_unsighted")),
     "item_state": lambda ctx: bool(_item_state_of(ctx).get("items")),
@@ -3606,6 +3626,9 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # RENDERED AS FOUR LABELLED LINES, not as prose or JSON. The section's instruction
     # is "these are three different facts"; a paragraph that mixes them is the thing
     # the section exists to stop, and a JSON blob gets summarised back into a paragraph.
+    if "lock_contract" in sections:
+        _lk = context.get("s1_locked") if isinstance(context, dict) else None
+        prompt_body = prompt_body.replace("{locked_block}", "\n".join(f"  {p}" for p in (_lk or [])) or "  (nothing)")
     if "correction_echo" in sections:
         _c = context.get("s5_corrections") if isinstance(context, dict) else None
         _lines = "\n".join(f"  His {k}: {v.upper()} -- he said so himself" for k, v in sorted((_c or {}).items()))
