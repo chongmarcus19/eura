@@ -48,6 +48,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(_BACKEND_ROOT / ".env")
 
+from scripts.voice_loudness import normalize_in_place  # noqa: E402
 from services.hume.octave import synthesize_speech  # noqa: E402
 
 _PROJECT_ROOT = _BACKEND_ROOT.parent
@@ -117,7 +118,11 @@ async def main() -> int:
             _to_native_pcm_wav(raw, out)
         finally:
             raw.unlink(missing_ok=True)
-        print(f'  render {out.name}  {out.stat().st_size:,} bytes  "{text}"')
+        # Octave hands back whatever level the take came out at. Unlevelled, these
+        # one-word acks shipped 7 LU below the onboarding beats — half the
+        # perceived volume, in the same session. See scripts/voice_loudness.py.
+        gain = normalize_in_place(out)
+        print(f'  render {out.name}  {out.stat().st_size:,} bytes  ({gain:+.2f} dB)  "{text}"')
         rendered += 1
 
     print(f"\n{rendered} rendered, {skipped} skipped -> {AUDIO_ROOT}")

@@ -42,6 +42,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(_backend_root / ".env")
 
+from scripts.voice_loudness import normalize_in_place  # noqa: E402
 from services.hume.octave import EURA_VOICE_ID, synthesize_speech  # noqa: E402
 from services.onboarding.voice.manifest import (  # noqa: E402
     AUDIO_PREFIX,
@@ -85,7 +86,12 @@ async def _render_one(audio_key: str, text: str, force: bool, sem: asyncio.Semap
         audio = await synthesize_speech(text)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(audio)
-    logger.info(f"  WROTE {audio_key} ({len(audio):,} bytes, {len(text)} chars)")
+    # These play back to back inside one flow, so an unlevelled set is heard as
+    # Eura getting quieter question by question — the raw takes spanned 6 LU. The
+    # filename hashes the prompt text and the voice id, not the bytes, so
+    # levelling does not and must not move it. See scripts/voice_loudness.py.
+    gain = normalize_in_place(out_path)
+    logger.info(f"  WROTE {audio_key} ({out_path.stat().st_size:,} bytes, {len(text)} chars, {gain:+.2f} dB)")
     return audio_key, True
 
 

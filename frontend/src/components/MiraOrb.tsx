@@ -12,6 +12,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
+import { colors as palette } from "../theme/colors";
 import { useTheme } from "../theme/ThemeContext";
 
 // One tempo for everything the listening state animates — the pulse below reads
@@ -35,9 +36,14 @@ interface EuraOrbMarkProps {
  * This deliberately borrows the production orb's rings and gradient without
  * its pulse, glow, or button semantics, so it reads as identity rather than a
  * control that starts voice mode.
+ *
+ * FIXED TO THE DARK PALETTE, on purpose — this is the one element in the app
+ * that is a MARK rather than UI. Reading it from the active theme gave two
+ * different logos: dark evergreen-to-plum on cream in light mode, light
+ * sage-to-lilac on charcoal in dark. A wordmark that changes colour between
+ * themes is not the same wordmark, so both now render the dark-mode treatment.
  */
 export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
-  const { colors } = useTheme();
   const coreInset = Math.max(3, Math.round(size * 0.12));
 
   return (
@@ -49,13 +55,13 @@ export function EuraOrbMark({ size = 26 }: EuraOrbMarkProps) {
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: colors.background,
-        borderColor: colors.primary,
+        backgroundColor: palette.dark.background,
+        borderColor: palette.dark.primary,
         borderWidth: 1,
       }}
     >
       <LinearGradient
-        colors={[colors.primary, colors.cosmicPlum]}
+        colors={[palette.dark.primary, palette.dark.cosmicPlum]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={{
