@@ -28,7 +28,19 @@ import re
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?i)\b(token=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(clm_key=)[^&\s\"'#?]+"), r"\1<redacted>"),
-    (re.compile(r"(?i)\b(api_key=)[^&\s\"'#?]+"), r"\1<redacted>"),
+    # audit K6. `api_key=` alone missed a real production leak.
+    # `httpx` writes the resolved URL for every outbound call at INFO. The
+    # weather client (services/weather/tomorrow_client.py, calling
+    # https://api.tomorrow.io/…) passes the key as `apikey=` — the Tomorrow.io
+    # convention, no underscore — and the pre-K6 pattern did not match it, so
+    # every /profile/weather call wrote TOMORROW_IO_API_KEY into Railway's log
+    # stream and into backend.log on the container fs. Found by log inspection
+    # 2026-09-04, immediately post K1-K5 deploy. Broadening to api[-_]?key= to
+    # cover `apikey=`, `api_key=` (SerpAPI, our existing case), and `api-key=`
+    # (some REST APIs) in one pattern. Deliberately not broadening to bare
+    # `key=` — legitimate query params (search keys, cache keys) use it and
+    # over-redaction breaks log triage.
+    (re.compile(r"(?i)\b(api[-_]?key=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(access_token=)[^&\s\"'#?]+"), r"\1<redacted>"),
     # audit K2. The sidecar URL carries BOTH credentials — useEuraSidecar.ts:165-166
     # pushes voice_ticket first, then token — so every connect logged a line where the

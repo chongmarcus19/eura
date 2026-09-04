@@ -222,3 +222,100 @@ def test_before_send_fails_open_on_a_bad_payload():
 
     event = Hostile(a=1)
     assert before_send(event, None) is event
+
+
+# ---------------------------------------------------------------------------
+# K6 — `apikey=` (no underscore), the leak that surfaced 2026-09-04
+# ---------------------------------------------------------------------------
+#
+# Same day K1-K5 shipped, log inspection caught TOMORROW_IO_API_KEY in the clear
+# in the Railway log stream. The vendor uses `apikey=` (no underscore). Our
+# `api_key=` pattern did not match it; httpx logs the resolved URL for every
+# outbound call at INFO, so every /profile/weather request wrote the raw key.
+#
+# These tests pin the broader `api[-_]?key=` pattern and stand as a reminder that
+# the redaction filter is only as good as the parameter names it knows.
+
+
+TOMORROW_KEY = "TomorrowKeyAAAA1111BBBB2222CCCC3333DDDD4444"
+
+
+def test_the_exact_httpx_log_line_from_prod_is_redacted():
+    """The literal line from Railway on 2026-09-04. Reproduces on the pre-fix module."""
+    line = (
+        "2026-09-04 17:41:26,105 - httpx - INFO - HTTP Request: GET "
+        "https://api.tomorrow.io/v4/weather/forecast?location=30.2672%2C-97.7431"
+        f"&apikey={TOMORROW_KEY}&fields=temperature&fields=temperatureApparent"
+    )
+    out = redact(line)
+    assert TOMORROW_KEY not in out
+    assert "apikey=<redacted>" in out
+    # The stuff around the key must survive — the location and other query params are diagnostic.
+    assert "location=30.2672%2C-97.7431" in out
+    assert "fields=temperature" in out
+
+
+def test_apikey_alone_on_a_url_is_redacted():
+    """Not every URL has other params to bound the value."""
+    out = redact(f"GET https://api.example.com/data?apikey={TOMORROW_KEY}")
+    assert TOMORROW_KEY not in out
+
+
+def test_apikey_at_start_of_query_is_redacted():
+    """When apikey= is the first param, there's a `?` before it, not `&`."""
+    out = redact(f"?apikey={TOMORROW_KEY}&other=x")
+    assert TOMORROW_KEY not in out
+    assert "other=x" in out
+
+
+def test_hyphenated_api_key_variant_is_redacted():
+    """Some REST APIs use `api-key=`. Defense in depth; no known caller here today."""
+    out = redact(f"?api-key={TOMORROW_KEY}")
+    assert TOMORROW_KEY not in out
+
+
+def test_underscored_api_key_still_works_after_the_broadening():
+    """Regression on SerpAPI, which was already covered by the pre-K6 pattern."""
+    out = redact(f"?api_key={SERPAPI_KEY}")
+    assert SERPAPI_KEY not in out
+
+
+def test_the_broader_pattern_does_not_eat_bare_key():
+    """`key=` alone must NOT match — legitimate query params (search key, cache
+    key, sort key) use it and over-redaction breaks log triage. The regression
+    happens if someone writes `\\bkey=` thinking it's harmless."""
+    line = "?key=sort_by_price&other=1"
+    out = redact(line)
+    assert out == line, f"bare `key=` should not be redacted, got {out!r}"
+
+
+def test_apikey_in_an_httpx_exception_traceback_is_redacted():
+    """httpx raises with the request URL in the exception message. K3's
+    formatter must catch this — this is the K6 leak reaching Sentry."""
+    import io as _io
+    import logging as _logging
+
+    from api.log_redaction import install
+
+    root = _logging.getLogger()
+    saved_handlers, saved_filters, saved_level = root.handlers[:], root.filters[:], root.level
+    try:
+        buf = _io.StringIO()
+        handler = _logging.StreamHandler(buf)
+        handler.setFormatter(_logging.Formatter("%(levelname)s %(message)s"))
+        root.handlers, root.filters = [handler], []
+        root.setLevel(_logging.INFO)
+        install()
+
+        url = f"https://api.tomorrow.io/v4/weather/forecast?apikey={TOMORROW_KEY}"
+        try:
+            raise RuntimeError(f"HTTPStatusError for url: {url}")
+        except RuntimeError as e:
+            _logging.getLogger("services.weather").error(f"weather fetch failed: {e}", exc_info=True)
+
+        out = buf.getvalue()
+        assert "Traceback" in out, "test did not emit a traceback"
+        assert TOMORROW_KEY not in out
+    finally:
+        root.handlers, root.filters = saved_handlers, saved_filters
+        root.setLevel(saved_level)
