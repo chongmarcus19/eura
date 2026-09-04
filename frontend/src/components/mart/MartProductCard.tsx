@@ -141,6 +141,7 @@ function MartProductCardImpl({
               url={item.image_url}
               style={{ width: "100%", height: "100%" }}
               adaptiveContainerAspectRatio={3 / 4}
+              smartBackgroundFit
             />
           ) : (
             <ImageIcon size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />

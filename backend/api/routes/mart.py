@@ -39,6 +39,7 @@ from services.mart.daily_refresh import build_candidate_for_user, current_eura_d
 from services.mart.harness.mart import SIGNALS as MART_SIGNALS
 from services.mart.persistence import ledger_for_storage
 from services.mart.product_gallery import discover_product_images
+from services.mart.image_fit import classify_image_fit
 from services.storage.closet_db import ClosetDatabase, MartStateMutation
 
 logger = logging.getLogger(__name__)
@@ -1029,6 +1030,22 @@ def _evict_stale_cache() -> None:
             (IMAGE_CACHE_DIR / f"{oldest.name}.meta").unlink(missing_ok=True)
     except Exception as e:
         logger.warning(f"[Mart] Cache eviction error: {e}")
+
+
+@router.get("/image-fit")
+async def image_fit(
+    url: str = Query(..., description="Original image URL to classify"),
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Classify an already-proxied image without issuing another external request."""
+    if not url or not _is_safe_url(url):
+        raise HTTPException(status_code=400, detail="URL not allowed")
+    cache_path = IMAGE_CACHE_DIR / _url_to_cache_key(url)
+    if not cache_path.exists() or time.time() - cache_path.stat().st_mtime >= IMAGE_CACHE_TTL:
+        return {"success": True, "data": {"fit": "unknown"}}
+    image_bytes = await asyncio.to_thread(cache_path.read_bytes)
+    fit = await asyncio.to_thread(classify_image_fit, image_bytes)
+    return {"success": True, "data": {"fit": fit}}
 
 
 @router.get("/image-proxy")

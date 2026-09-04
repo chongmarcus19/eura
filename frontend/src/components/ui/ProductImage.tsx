@@ -29,6 +29,7 @@ import { Image as ImageIcon } from "lucide-react-native";
 import { getAccessToken } from "../../services/api";
 import { API_BASE_URL } from "../../services/api/config";
 import { useTheme } from "../../theme/ThemeContext";
+import { martService, type ProductImageFit } from "../../services/api/mart.service";
 
 /** Consecutive distinct-URL proxy failures before we stop trusting the proxy at all. */
 const PROXY_FAILURE_THRESHOLD = 3;
@@ -38,6 +39,7 @@ let proxyDisabledAt = 0;
 let consecutiveFailures = 0;
 const failedUrls = new Set<string>();
 const sourceAspectRatios = new Map<string, number>();
+const imageFitClassifications = new Map<string, ProductImageFit>();
 
 /** Preserve the whole product when `cover` would discard more than 18% of either axis. */
 export function productImageFit(
@@ -83,6 +85,7 @@ export function ProductImage({
   onLoad,
   contentFit = "cover",
   adaptiveContainerAspectRatio,
+  smartBackgroundFit = false,
   ...rest
 }: {
   url: string;
@@ -90,6 +93,7 @@ export function ProductImage({
   onLoad?: (event: ImageLoadEventData) => void;
   contentFit?: React.ComponentProps<typeof Image>["contentFit"];
   adaptiveContainerAspectRatio?: number;
+  smartBackgroundFit?: boolean;
   [key: string]: any;
 }) {
   const { colors } = useTheme();
@@ -111,6 +115,12 @@ export function ProductImage({
       return cached ? { url, aspectRatio: cached } : null;
     },
   );
+  const [classifiedFit, setClassifiedFit] = useState<{ url: string; fit: ProductImageFit } | null>(
+    () => {
+      const cached = imageFitClassifications.get(url);
+      return cached ? { url, fit: cached } : null;
+    },
+  );
   const failed = failedUrl === url;
   const token = getAccessToken();
   // Only use proxy if token is available — avoids sending Bearer null
@@ -118,10 +128,14 @@ export function ProductImage({
   const src = canProxy ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}` : url;
   const sourceAspectRatio =
     measuredSource?.url === url ? measuredSource.aspectRatio : sourceAspectRatios.get(url);
+  const contentClassification =
+    classifiedFit?.url === url ? classifiedFit.fit : imageFitClassifications.get(url);
   const resolvedContentFit =
-    adaptiveContainerAspectRatio && sourceAspectRatio
-      ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)
-      : contentFit;
+    smartBackgroundFit && contentClassification === "editorial"
+      ? "cover"
+      : adaptiveContainerAspectRatio && sourceAspectRatio
+        ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)
+        : contentFit;
   const useEdgeExtension = Boolean(
     adaptiveContainerAspectRatio && resolvedContentFit === "contain",
   );
@@ -159,6 +173,15 @@ export function ProductImage({
               ? previous
               : { url, aspectRatio },
           );
+        }
+        if (smartBackgroundFit && canProxy && !imageFitClassifications.has(url)) {
+          void martService
+            .getProductImageFit(url)
+            .then((fit) => {
+              imageFitClassifications.set(url, fit);
+              setClassifiedFit({ url, fit });
+            })
+            .catch(() => {});
         }
         onLoad?.(event);
       }}

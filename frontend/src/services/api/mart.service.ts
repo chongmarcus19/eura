@@ -117,6 +117,16 @@ export async function getProductGallery(productId: string): Promise<string[]> {
   return response.image_urls;
 }
 
+export type ProductImageFit = "editorial" | "studio" | "unknown";
+
+/** Classify a cached retailer image so editorial photos can render full-bleed. */
+export async function getProductImageFit(url: string): Promise<ProductImageFit> {
+  const response = await http.get<{ fit: ProductImageFit }>(
+    `/mart/image-fit?url=${encodeURIComponent(url)}`,
+  );
+  return response.fit;
+}
+
 /**
  * Record an explicit card reaction and return the server's acknowledgement.
  *
@@ -235,6 +245,7 @@ export const martService = {
   getBookmarks,
   sendSignal,
   getProductGallery,
+  getProductImageFit,
   recordSignal,
   sendFeedback,
   undoSignal,
