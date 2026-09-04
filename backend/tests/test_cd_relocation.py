@@ -131,10 +131,29 @@ def test_flag_spellings_match_the_rest_of_the_repo(monkeypatch, truthy):
     assert ACCESSORY_HEAD not in build_coaching_prompt(dict(CTX))
 
 
-@pytest.mark.parametrize("falsy", ["0", "", "off", "no", "false"])
+@pytest.mark.parametrize("falsy", ["0", "off", "no", "false"])
 def test_off_spellings_leave_production_untouched(monkeypatch, falsy):
     monkeypatch.setenv(CD1, falsy)
     assert ACCESSORY_HEAD in build_coaching_prompt(dict(CTX))
+
+
+@pytest.mark.parametrize("unset", ["", "   ", None])
+def test_an_empty_value_is_unset_and_therefore_on(monkeypatch, unset):
+    """`""` MOVED OUT OF THE FALSY LIST ON 2026-09-04, deliberately, and this is why.
+
+    It sat beside "0" and "off" while `_cd_on` defaulted OFF, so it asserted that an unset CD1
+    renders the clause -- which was true of the helper and wrong about production, because
+    `cd_flags.cd_on` has read UNSET AS ON since the flags went default-on. The two helpers
+    disagreed and this row pinned the losing one; the mirror row in
+    `test_cd_flag_independence` (`test_an_empty_value_is_unset_and_therefore_on`) pinned the
+    other. Moved rather than deleted: what it tested is still worth testing, in the other
+    direction. See `tests/test_cd_on_parity.py` for the defect and the measurement.
+    """
+    if unset is None:
+        monkeypatch.delenv(CD1, raising=False)
+    else:
+        monkeypatch.setenv(CD1, unset)
+    assert ACCESSORY_HEAD not in build_coaching_prompt(dict(CTX))
 
 
 # ---------------------------------------------------------------------------------------

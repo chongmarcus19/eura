@@ -2636,11 +2636,41 @@ _CD4_LOW_INFO_DEFAULT = "EURA_CD4_LOW_INFO_DEFAULT"
 
 
 def _cd_on(flag: str) -> bool:
-    """Is a #197 flag armed? Spellings match `controller.cd_flags._TRUE`. Never raises."""
+    """Is a #197 flag armed? UNSET MEANS ON. Semantics mirror `controller.cd_flags.cd_on`.
+
+    THIS DEFAULTED OFF UNTIL 2026-09-04 AND `cd_flags.cd_on` DEFAULTED ON, so on a production
+    process with no CD variables set the two helpers disagreed about every flag. Both gates
+    below are inverted (`not _cd_on(...)`), so the sections they guard -- `low_verbal_probe`
+    and `accessory_default_elevation` -- RENDERED AGAINST THEIR OWN FLAG. CD4's tail injection
+    said STOP ASKING AND MAKE THE CALL while `low_verbal_probe` said ask the smallest concrete
+    question, in the same prompt, on the same turn, mitigated only by CD4 sitting nearer the
+    user turn.
+
+    `test_cd_flag_independence` could not see it: its autouse fixture forces every variable to
+    "0", the one state where the two helpers agree. Neither could a wave, because a wave sets
+    every flag EXPLICITLY to "1" -- which is how you hide a default-value bug in both arms at
+    once. Found while resolving fork 3 of the state-ledger round, fixed before that round's
+    baseline was fired so nothing had to be re-run.
+
+    Still read from the environment rather than through `controller.cd_flags`, and that stays a
+    circular-import decision rather than a style one -- see the note above. What changes here is
+    only the answer for an UNSET variable, and the three states now match `cd_on` exactly:
+
+        unset / empty          -> ON    the shipped behaviour
+        "0" / "off" / "no"     -> OFF   the rollback, and the wave's control arm
+        "1" / "true" / "on"    -> ON    explicit, what the probes set
+
+    A value that is neither is OFF, and an unreadable environment is ON, both for `cd_on`'s
+    reasons. `tests/test_cd_on_parity.py` pins the two helpers together so they cannot drift
+    apart again.
+    """
     try:
-        return os.getenv(flag, "").strip().lower() in ("1", "true", "yes", "on")
+        raw = os.getenv(flag)
+        if raw is None or not raw.strip():
+            return True
+        return raw.strip().lower() in ("1", "true", "yes", "on")
     except Exception:  # noqa: BLE001 -- a flag read must never cost the turn
-        return False
+        return True
 
 
 def _format_occasions_for_prompt(occasions) -> str:
