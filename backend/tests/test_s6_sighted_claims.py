@@ -124,3 +124,43 @@ def test_mechanics_teaching_is_never_flagged(line, why):
 )
 def test_a_real_unsighted_claim_is_still_caught(line):
     assert detect_unsighted_visual_claims(line, 0)
+
+
+# ---------------------------------------------------------------------------------------
+# the coaching path must not be able to raise
+# ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value,expected,why",
+    [
+        (0, 0, "no photo yet"),
+        (3, 3, "three landed"),
+        (None, 0, "unset reads as none seen"),
+        (
+            "two",
+            0,
+            "A NON-NUMERIC VALUE MUST NOT RAISE -- the dict literal that calls this is "
+            "not inside a try, so a ValueError here costs the whole coaching turn",
+        ),
+        (True, 0, "a bool is not a count; detect_unsighted_visual_claims rejects one too"),
+        (False, 0, "same"),
+        (-1, 0, "a negative count is not a photo"),
+    ],
+)
+def test_the_frame_count_never_raises_on_the_coaching_path(value, expected, why):
+    from controller.mira_controller import MiraController
+
+    c = MiraController.__new__(MiraController)
+    c.state = type("S", (), {"camera_frames_seen": value})()
+    assert c._frames_seen_count() == expected, why
+
+
+def test_the_frame_count_survives_a_missing_state():
+    from controller.mira_controller import MiraController
+
+    c = MiraController.__new__(MiraController)
+    c.state = None
+    assert c._frames_seen_count() == 0
+    c.state = type("S", (), {})()  # no such attribute at all
+    assert c._frames_seen_count() == 0

@@ -126,3 +126,48 @@ def test_the_flag_defaults_off():
 
     os.environ.pop(S5_CORRECTION_ECHO, None)
     assert s_on(S5_CORRECTION_ECHO) is False
+
+
+# ---------------------------------------------------------------------------------------
+# the one the packs could not have caught
+# ---------------------------------------------------------------------------------------
+
+
+def test_a_correction_survives_past_the_history_window():
+    """HE SAYS IT AT T2 AND SHE MUST STILL BE RIGHT ABOUT IT AT T8.
+
+    `_s5_corrections` first re-derived this from `conversation_history` every turn.
+    `add_to_history` trims to five exchanges, so a correction stated at T2 is GONE by T8 --
+    while the docstring promised it survived. Every pack in this round's wave is six turns or
+    fewer, so no cell could have measured it: correct through turn 6, silently wrong after.
+    That is the turn-counter defect's exact shape, one item over, and `constraint_ledger`
+    exists to hold this.
+
+    Exercised on the ledger directly, because the controller path needs a database.
+    """
+    from controller import constraint_ledger as cl
+
+    iss: dict = {}
+    led = cl.load(iss)
+    cl.correct(led, "anatomy.torso", "long", cl.CORRECTS_ANATOMY, turn=2)
+    cl.save(iss, led)
+
+    # eight turns later, with the history window long since rolled over
+    reloaded = cl.load(iss)
+    assert cl.corrected_value(reloaded, "anatomy.torso") == "long"
+    assert {c.field: c.value for c in reloaded.corrections} == {"anatomy.torso": "long"}
+
+
+def test_a_later_correction_overwrites_the_stored_one():
+    """He can change his mind at T7 about what he said at T2, and the ledger is the record."""
+    from controller import constraint_ledger as cl
+
+    iss: dict = {}
+    led = cl.load(iss)
+    cl.correct(led, "anatomy.torso", "short", cl.CORRECTS_ANATOMY, turn=2)
+    cl.save(iss, led)
+    led2 = cl.load(iss)
+    cl.correct(led2, "anatomy.torso", "long", cl.CORRECTS_ANATOMY, turn=7)
+    cl.save(iss, led2)
+    assert cl.corrected_value(cl.load(iss), "anatomy.torso") == "long"
+    assert len(cl.load(iss).corrections) == 1

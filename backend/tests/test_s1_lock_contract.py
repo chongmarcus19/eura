@@ -16,8 +16,6 @@ was one cell, and a thirteenth stage in the response chain is the highest-risk c
 in this codebase. The prompt half is here; the rewriter half is reported unmet with its reason.
 """
 
-import pytest
-
 from controller import constraint_ledger as cl
 from controller.item_state import _phrase_key
 from prompts.eura_coaching_system import build_coaching_prompt

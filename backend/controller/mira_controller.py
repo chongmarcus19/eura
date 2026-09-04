@@ -4435,6 +4435,26 @@ class MiraController(
         except Exception:  # noqa: BLE001 — continuity must never cost the turn
             return None
 
+    def _frames_seen_count(self) -> int:
+        """How many photos have landed this session. Never raises.
+
+        `int(...)` ON THE COACHING PATH IS NOT SAFE, and this dict literal is not inside a try.
+        `camera_frames_seen` is typed `int` on `SessionState` and the single writer increments
+        it, so in production it is always a number -- but a non-numeric value here raises
+        ValueError and COSTS THE WHOLE TURN, and every other reader of this field in this file
+        guards it (`detect_unsighted_visual_claims` isinstance-checks it, and rejects a bool
+        besides). An unguarded conversion on the critical path is the mirror of the defect this
+        round opened with: there a swallowed exception disabled a mechanism silently, here an
+        unswallowed one would take the turn down loudly.
+        """
+        try:
+            raw = getattr(self.state, "camera_frames_seen", 0) if self.state else 0
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                return 0
+            return max(0, raw)
+        except Exception:
+            return 0
+
     def _s5_corrections(self, user_input: str = "") -> dict[str, str]:
         """S5 -- every anatomy fact he has stated or corrected this session. Never raises.
 
@@ -4443,11 +4463,29 @@ class MiraController(
         what makes it a CORRECTION rather than a growing pile of contradictions.
         """
         try:
-            out: dict[str, str] = {}
-            hist = self.state.conversation_history or [] if self.state else []
-            for h in hist:
+            iss = self.fsm.in_session_state if self.fsm else {}
+            led = _ledger.load(iss)
+            out: dict[str, str] = {c.field: c.value for c in led.corrections}
+            # THE LEDGER IS THE STORE, NOT `conversation_history`, AND THAT IS THE WHOLE POINT.
+            #
+            # The first version re-derived this from the history every turn. `add_to_history`
+            # trims to five exchanges, so a correction stated at T2 is GONE by T8 -- and the
+            # docstring above promises it survives. Every pack in the wave is six turns or
+            # fewer, so nothing measured it, which is the same shape as the turn-counter defect
+            # this round opened with: correct through turn 6, silently wrong after.
+            #
+            # `constraint_ledger.Correction` exists to hold exactly this. History is still read
+            # once, to catch anything stated before the ledger started recording.
+            for h in self.state.conversation_history or [] if self.state else []:
                 out.update(_anatomy_corrections(h.get("user", "")))
-            out.update(_anatomy_corrections(user_input or ""))
+            fresh = _anatomy_corrections(user_input or "")
+            out.update(fresh)
+            for field_name, value in fresh.items():
+                _ledger.correct(
+                    led, field_name, value, _ledger.CORRECTS_ANATOMY, getattr(self.state, "turns_elapsed", 0) + 1
+                )
+            if fresh:
+                _ledger.save(iss, led)
             return out
         except Exception:
             return {}
@@ -4897,11 +4935,7 @@ class MiraController(
             # S6 -- she has not seen him THIS SESSION. Absent when the flag is down or when a
             # frame has landed, so the section gate reads content rather than an env var and
             # the same key answers "is the rule live" and "does it apply".
-            **(
-                {"s6_unsighted": True}
-                if (s_on(S6_SIGHTED_CLAIMS) and not int(getattr(self.state, "camera_frames_seen", 0) or 0))
-                else {}
-            ),
+            **({"s6_unsighted": True} if (s_on(S6_SIGHTED_CLAIMS) and not self._frames_seen_count()) else {}),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),
@@ -5146,20 +5180,14 @@ class MiraController(
     #: ordinary Saturday that gets funeral gravity is a different failure with the same cause.
     #: `_occasion_is_sensitive` is the existing predicate for that split and is reused rather
     #: than re-derived.
-    _S7_SENSITIVE = (
-        "That's taking longer than expected — give me a second. "
-        "For {occasion}, the safe version is your darkest plain pieces, "
-        "nothing with a pattern or a logo. Let me try again."
-    )
-    _S7_ORDINARY = (
-        "That's taking longer than expected — give me a second. "
-        "For {occasion}, you're safe in something plain and dark on the bottom "
-        "with a clean top. Let me try again."
-    )
-    _S7_NO_OCCASION = (
-        "That's taking longer than expected — give me a second and I'll try again. "
-        "Nothing's lost, I've still got what you asked."
-    )
+    #: ONE LITERAL EACH, NOT AN IMPLICIT CONCATENATION, and that is a requirement rather than a
+    #: formatting preference. `test_infra_fallback_coverage` scans these modules literal by
+    #: literal for canned strings no instrument counts, because anything it misses "scores as a
+    #: clean generated reply, which is strictly worse than scoring as broken". Split across
+    #: lines, the continuation fragments carry no countable stem and the scan fails on them.
+    _S7_SENSITIVE = "That's taking longer than expected — give me a second. For {occasion}, the safe version is your darkest plain pieces, nothing with a pattern or a logo. Let me try again."  # noqa: E501
+    _S7_ORDINARY = "That's taking longer than expected — give me a second. For {occasion}, you're safe in something plain and dark on the bottom with a clean top. Let me try again."  # noqa: E501
+    _S7_NO_OCCASION = "That's taking longer than expected — give me a second and I'll try again. Nothing's lost, I've still got what you asked."  # noqa: E501
     #: A SECOND TIMEOUT IN A ROW MUST NOT REPEAT THE FIRST WORD FOR WORD.
     #:
     #: Found in the first end-to-end run, not by a unit test: turn 1's injected timeout was
@@ -5167,10 +5195,7 @@ class MiraController(
     #: Repeating a fallback verbatim reads worse than the canned line it replaced -- it is the
     #: `suppress_repeat_sendoff` problem in a new place. The advice has already been given, so
     #: the second one only needs to say it is still trying and that nothing is lost.
-    _S7_AGAIN = (
-        "Still taking longer than it should — give me one more second. "
-        "What I said stands, and I've still got what you asked for."
-    )
+    _S7_AGAIN = "Still taking longer than it should — give me one more second. What I said stands, and I've still got what you asked for."  # noqa: E501
 
     @staticmethod
     def _s7_with_article(occasion: str) -> str:

@@ -139,3 +139,39 @@ def test_the_flag_defaults_off_so_none_of_this_is_live_yet():
 
     os.environ.pop(S3_ONE_ASK, None)
     assert s_on(S3_ONE_ASK) is False
+
+
+# ---------------------------------------------------------------------------------------
+# the alignment, which is the part that is easy to get silently wrong
+# ---------------------------------------------------------------------------------------
+
+
+def test_her_turn_is_paired_with_his_next_reply_not_his_previous_one():
+    """OFF BY ONE HERE AND S3 FIRES ON THE WRONG TURNS, WITH NOTHING RAISED.
+
+    `conversation_history` stores exchanges as {user, mira}: his words and then hers, from the
+    SAME turn. So her turn i is answered by the user half of exchange i+1, and the controller
+    shifts by one to line them up. Get it backwards and every question is judged against the
+    reply that preceded it -- which reads as answered almost always, because his opening turn
+    is usually substantive.
+
+    This pins the shift by making the two orderings give opposite answers.
+    """
+    hers = ["What jacket are you in?", "Right."]
+    his_replies_shifted = ["hold on, forget it", ""]  # what the controller passes
+    his_replies_unshifted = ["the navy blazer", "hold on, forget it"]  # the wrong pairing
+
+    assert unanswered_topics(hers, his_replies_shifted) == {"jacket": 1}
+    assert unanswered_topics(hers, his_replies_unshifted) == {}
+
+
+def test_the_controller_shifts_the_history_by_one():
+    """The expression itself, pinned at source, because the behavioural path needs a database."""
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+    assert re.search(r"_unanswered_topics\(\s*eura,\s*user\[1:\]\s*\+\s*\[\"\"\]\s*\)", code), (
+        "the one-turn shift that pairs her question with his NEXT reply is gone or changed"
+    )
