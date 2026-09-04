@@ -132,7 +132,7 @@ export function ProductImage({
     classifiedFit?.url === url ? classifiedFit.fit : imageFitClassifications.get(url);
   const awaitingClassification = Boolean(smartBackgroundFit && canProxy && !contentClassification);
   const resolvedContentFit =
-    smartBackgroundFit && (!contentClassification || contentClassification === "editorial")
+    smartBackgroundFit && contentClassification !== "studio"
       ? "cover"
       : adaptiveContainerAspectRatio && sourceAspectRatio
         ? productImageFit(sourceAspectRatio, adaptiveContainerAspectRatio)

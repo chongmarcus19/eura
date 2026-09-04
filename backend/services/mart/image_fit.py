@@ -48,7 +48,10 @@ def classify_image_fit(image_bytes: bytes) -> str:
         x += strip.width
     luminance = list(edge.convert("L").get_flattened_data())
     luminance_spread = pstdev(luminance) if len(luminance) > 1 else 0
-    channel_spread = max(ImageStat.Stat(edge).stddev)
+    edge_stats = ImageStat.Stat(edge)
+    channel_spread = max(edge_stats.stddev)
+    mean_luminance = ImageStat.Stat(edge.convert("L")).mean[0]
+    mean_channel_range = max(edge_stats.mean) - min(edge_stats.mean)
 
     corner = max(2, min(width, height) // 10)
     corner_luminance = [
@@ -64,6 +67,14 @@ def classify_image_fit(image_bytes: bytes) -> str:
 
     if luminance_spread >= 32 or channel_spread >= 38 or corner_range >= 48:
         return "editorial"
-    if luminance_spread <= 18 and channel_spread <= 22 and corner_range <= 24:
+    # Only a confidently light, neutral, uniform edge earns containment. A dark
+    # or colored flat backdrop is still editorial photography and should fill.
+    if (
+        mean_luminance >= 165
+        and mean_channel_range <= 20
+        and luminance_spread <= 18
+        and channel_spread <= 22
+        and corner_range <= 24
+    ):
         return "studio"
     return "unknown"

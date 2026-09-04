@@ -33,3 +33,8 @@ def test_varied_full_bleed_background_is_editorial():
 def test_transparent_cutout_is_studio():
     image = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
     assert classify_image_fit(_png(image)) == "studio"
+
+
+def test_uniform_dark_background_is_not_mistaken_for_studio_packshot():
+    image = Image.new("RGB", (120, 120), (48, 51, 53))
+    assert classify_image_fit(_png(image)) == "unknown"
