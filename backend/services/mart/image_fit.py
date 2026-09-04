@@ -65,6 +65,21 @@ def classify_image_fit(image_bytes: bytes) -> str:
     ]
     corner_range = max(corner_luminance) - min(corner_luminance)
 
+    # Edge-only analysis fails when a long product (especially a shoe) touches
+    # the left and right sides of an otherwise white packshot. Measure the whole
+    # frame as a second signal: a majority of bright, low-chroma pixels is strong
+    # evidence of a studio canvas even when the object interrupts the border.
+    pixels = list(image.get_flattened_data())
+    bright_neutral_pixels = sum(
+        1
+        for red, green, blue in pixels
+        if (red + green + blue) / 3 >= 180 and max(red, green, blue) - min(red, green, blue) <= 32
+    )
+    bright_neutral_fraction = bright_neutral_pixels / len(pixels)
+
+    if bright_neutral_fraction >= 0.52:
+        return "studio"
+
     if luminance_spread >= 32 or channel_spread >= 38 or corner_range >= 48:
         return "editorial"
     # Only a confidently light, neutral, uniform edge earns containment. A dark

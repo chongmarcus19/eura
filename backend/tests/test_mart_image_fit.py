@@ -38,3 +38,13 @@ def test_transparent_cutout_is_studio():
 def test_uniform_dark_background_is_not_mistaken_for_studio_packshot():
     image = Image.new("RGB", (120, 120), (48, 51, 53))
     assert classify_image_fit(_png(image)) == "unknown"
+
+
+def test_white_packshot_remains_studio_when_product_touches_side_edges():
+    image = Image.new("RGB", (120, 120), (247, 247, 245))
+    # A wide product interrupts both side borders, which made edge-only analysis
+    # misclassify horizontal shoe photography as editorial.
+    for y in range(42, 78):
+        for x in range(120):
+            image.putpixel((x, y), (52, 58, 62))
+    assert classify_image_fit(_png(image)) == "studio"
