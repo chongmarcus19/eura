@@ -45,6 +45,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import * as WebBrowser from "expo-web-browser";
+import * as Haptics from "expo-haptics";
 
 import { Dialog } from "../components/ui/Dialog";
 import { HangerLoader } from "../components/ui/HangerLoader";
@@ -664,6 +665,13 @@ export function MartScreen() {
   };
 
   const handleItemPress = useCallback((item: MartProduct) => {
+    // A light impact makes the card feel physically responsive without competing
+    // with the detail-sheet animation. Haptics remain best-effort on unsupported devices.
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)?.catch(() => {});
+    } catch {
+      // Older native builds may not include the module yet; opening must still proceed.
+    }
     trackEvent(
       "card_click",
       item.product_id,
