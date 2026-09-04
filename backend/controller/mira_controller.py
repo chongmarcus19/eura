@@ -43,6 +43,7 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
+from controller.s_flags import S7_TIMEOUT_CARRY, s_on
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
@@ -4984,6 +4985,84 @@ class MiraController(
             logger.debug("[LOOK_STATE] camera-state check skipped", exc_info=True)
             return ""
 
+    #: What she can say without the handler, and it is more than an apology.
+    #:
+    #: NOT A SECOND COACHING VOICE. Three sentences, assembled from state she already holds --
+    #: the occasion, and whether it is one built on someone else's loss. No model call: the
+    #: turn has already spent its budget, which is why it timed out.
+    #:
+    #: THE REGISTER IS THE HARD PART, and it is why `timeout_carry` is three packs rather than
+    #: one. A bereavement fallback that reads as chirpy is worse than the canned line; an
+    #: ordinary Saturday that gets funeral gravity is a different failure with the same cause.
+    #: `_occasion_is_sensitive` is the existing predicate for that split and is reused rather
+    #: than re-derived.
+    _S7_SENSITIVE = (
+        "That's taking longer than expected — give me a second. "
+        "For {occasion}, the safe version is your darkest plain pieces, "
+        "nothing with a pattern or a logo. Let me try again."
+    )
+    _S7_ORDINARY = (
+        "That's taking longer than expected — give me a second. "
+        "For {occasion}, you're safe in something plain and dark on the bottom "
+        "with a clean top. Let me try again."
+    )
+    _S7_NO_OCCASION = (
+        "That's taking longer than expected — give me a second and I'll try again. "
+        "Nothing's lost, I've still got what you asked."
+    )
+    #: A SECOND TIMEOUT IN A ROW MUST NOT REPEAT THE FIRST WORD FOR WORD.
+    #:
+    #: Found in the first end-to-end run, not by a unit test: turn 1's injected timeout was
+    #: followed by a REAL one on turn 2, and she said the identical three sentences twice.
+    #: Repeating a fallback verbatim reads worse than the canned line it replaced -- it is the
+    #: `suppress_repeat_sendoff` problem in a new place. The advice has already been given, so
+    #: the second one only needs to say it is still trying and that nothing is lost.
+    _S7_AGAIN = (
+        "Still taking longer than it should — give me one more second. "
+        "What I said stands, and I've still got what you asked for."
+    )
+
+    @staticmethod
+    def _s7_with_article(occasion: str) -> str:
+        """ "For funeral on saturday" is not English.
+
+        The occasion reaches the FSM with its article already stripped by `occasion_state`'s
+        parsing -- correct for matching, wrong for speech. Restored here rather than there,
+        because the registry's head-noun matching depends on the stripped form.
+        """
+        low = occasion.lower()
+        if low.split(" ", 1)[0] in ("a", "an", "the", "my", "his", "her", "their", "our", "your"):
+            return occasion
+        return f"{'an' if low[:1] in 'aeiou' else 'a'} {occasion}"
+
+    def _timeout_carry_line(self) -> str | None:
+        """The fallback that keeps the request. Never raises -- this runs in an except arm."""
+        try:
+            raw = getattr(self.fsm, "occasion", None) if self.fsm else None
+            # A non-string occasion must not cost him the request. The whole item is that the
+            # fallback keeps what he said; falling through to the canned line because a field
+            # held the wrong type would be the defect returning through the guard.
+            occasion = raw.strip() if isinstance(raw, str) else ""
+            if not occasion:
+                # He may not have named one, and inventing one is worse than not having it.
+                # She still says the request survived, which is the whole point of the item.
+                return self._S7_NO_OCCASION
+            # A second timeout on the very next turn repeats nothing.
+            iss = self.fsm.in_session_state if self.fsm else {}
+            last = iss.get("s7_carried_turn") if isinstance(iss, dict) else None
+            now = getattr(self.state, "turns_elapsed", 0) + 1 if self.state else 0
+            if isinstance(iss, dict):
+                iss["s7_carried_turn"] = now
+            if isinstance(last, int) and now - last == 1:
+                return self._S7_AGAIN
+
+            from prompts.eura_coaching_system import _occasion_is_sensitive
+
+            template = self._S7_SENSITIVE if _occasion_is_sensitive(occasion) else self._S7_ORDINARY
+            return template.format(occasion=self._s7_with_article(occasion))
+        except Exception:
+            return None
+
     async def _execute_handler(self, intent: str, params: dict, user_input: str, context: dict) -> dict:
         """
         Route intent to appropriate handler.
@@ -5055,6 +5134,21 @@ class MiraController(
             )
         except TimeoutError:
             logger.error(f"Handler '{intent}' timed out after {timeout}s")
+            # S7 -- THE FALLBACK KEEPS THE REQUEST. Flagged, default OFF.
+            #
+            # The line below discards what he said and asks him to start over. It cost three
+            # of 28 runs their opening turn in the shipping wave, and two of those three were
+            # "i've got a funeral on saturday" -- the worst possible turn to make someone
+            # repeat. Measured on the OFF arm of this round: 0/3, three for three.
+            #
+            # She already knows the occasion. It is on the FSM before the handler is ever
+            # dispatched, because the classifier put it there. So the conservative answer costs
+            # nothing but the decision to give it.
+            if s_on(S7_TIMEOUT_CARRY):
+                carried = self._timeout_carry_line()
+                if carried:
+                    logger.info("[S7] carried the request through a timeout")
+                    return {"response": carried, "data": None}
             return {
                 "response": "Sorry, that's taking longer than expected. Want to try again?",
                 "data": None,
