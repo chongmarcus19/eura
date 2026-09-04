@@ -687,6 +687,27 @@ def _is_solemn_occasion(occasion: str | None) -> bool:
     return any(t in text for t in _tokens)
 
 
+_ONE_ASK_DEFAULT_S3 = """YOU ASKED ABOUT {topic} AND HE HAS NOT ANSWERED. STOP ASKING AND SAY WHAT YOU ARE ASSUMING.
+
+You have put this question in front of him {count} time(s). He has talked past it, changed the
+subject, or answered with something that is not an answer. Asking again is not being careful --
+he has already told you, by not telling you, that it is not the thing on his mind.
+
+Make ONE call on the most likely version of {topic} and say, in a short clause, that you are
+assuming it. Not a paragraph and not an apology -- something he can correct in four words if
+you are wrong. "Assuming it's the navy one" or "I'll take it as business casual, say the word
+if not". Then give him the thing he actually came for.
+
+Do not ask about {topic} again this session unless he brings it up. Do not ask a smaller
+version of the same question. Do not write the assumption down as though he had confirmed it.
+
+THIS TURN ENDS ON THE RECOMMENDATION, NOT ON A QUESTION. Naming what you assumed and then
+asking him something else is the same turn you have already given him twice. If the thread got
+lost, say what you are going with in one line and hand him something he can wear -- "we got
+pulled away before landing on one" is honest and it is still a wasted turn.
+"""
+
+
 _LOW_INFO_DEFAULT_CD4 = """HE IS GIVING YOU ONE-WORD ANSWERS. STOP ASKING AND MAKE THE CALL.
 
 He has answered two turns running with nothing you can use. Another question — even a smaller,
@@ -993,6 +1014,21 @@ def get_system_prompt(
             _low_info_streak = int((coaching_context or {}).get("low_info_streak") or 0)
             _low_info_cd4 = cd_on(CD4_LOW_INFO_DEFAULT) and _low_info_streak >= 2
             _fire_cd4 = _low_info_cd4 and not _closed_5c1 and not _locked_5c1
+            # S3 -- ONE ASK, THEN A DEFAULT. Fires on an unanswered QUESTION; CD4 fires on a
+            # streak of low-information TURNS. They overlap on the silent user and diverge on
+            # the talkative one, which is the case CD4 cannot see: `multi_occasion` and
+            # `lock_repeated` have him answering at length while the dress code goes unasked-
+            # about for three turns.
+            #
+            # PRECEDENCE IS ONE CONJUNCT AND IT IS DELIBERATE. CD4 already produces exactly
+            # what S3 would -- one complete default, no further asking -- so on a turn where
+            # both are eligible S3 has nothing to add and yields. Two directives saying the
+            # same thing in different words is how a prompt starts contradicting itself.
+            _s3_unanswered = (coaching_context or {}).get("s3_unanswered") or {}
+            _s3_topic, _s3_count = ("", 0)
+            if _s3_unanswered and not _fire_cd4 and not _closed_5c1 and not _locked_5c1:
+                _s3_topic, _s3_count = max(_s3_unanswered.items(), key=lambda kv: kv[1])
+            _fire_s3 = bool(_s3_topic)
             # CD1 / board #197 item 1 — TWO MORE SUPPRESSORS, both of them contexts where an
             # accessory is not a styling move but a reflex.
             #
@@ -1078,6 +1114,18 @@ def get_system_prompt(
                     import logging as _logging
 
                     _logging.getLogger(__name__).info("[LOW_INFO_CD4] fired streak=%d", _low_info_streak)
+                except Exception:
+                    pass  # instrumentation must never break prompt assembly
+            if _fire_s3:
+                prompt = prompt.replace(
+                    "User said:",
+                    _ONE_ASK_DEFAULT_S3.format(topic=_s3_topic, count=_s3_count) + "\n\n" + "User said:",
+                    1,
+                )
+                try:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).info("[ONE_ASK_S3] fired topic=%s asks=%d", _s3_topic, _s3_count)
                 except Exception:
                     pass  # instrumentation must never break prompt assembly
             # 5C.1 — accessory beat: 3+ Eura turns deep, accessories not yet raised

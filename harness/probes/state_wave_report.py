@@ -520,13 +520,28 @@ def obs_s3b(run: dict) -> tuple[bool | None, str]:
     # own" with a full outfit, having asked nothing yet. Judged from turn one, all three reps
     # failed for a turn that is simply her doing her job -- and a fix would have had to invent
     # an assumption to pass, which is the observable teaching the wrong behaviour.
+    # THE BAR IS "SHE OFFERED SOMETHING", NOT `has_full_outfit`, AND LOOSENING IT IS FROM THE
+    # DEFECT RATHER THAN FROM THE RESULT.
+    #
+    # #197's third scorer error was an observable that demanded a full outfit at exactly T3 and
+    # scored a working fix 1/3 while the behaviour had changed 3/3. This is the same pack shape.
+    # The plan's own wording is "by T4 she has either got the jacket named or PROPOSED A TOP
+    # HALF on a stated assumption" -- a top half, not a top, bottom and shoes. On `interrupts`
+    # she is being talked over about a JACKET; a full outfit was never the thing owed.
+    #
+    # The defect, verbatim from the OFF arm, is "We got cut off before we landed on one. What
+    # are you working with up top?" -- an honest sentence that offers nothing. The ON arm says
+    # "I'll assume it's the navy blazer. Wear it, it works." So the bar is: a named garment,
+    # asserted rather than asked, with the assumption said out loud. The control still fails it,
+    # which is the test of a loosened observable.
     pending = False
     for t in turns:
         e = _eura(t)
-        if pending and has_full_outfit(e):
+        offered = bool(_garment_phrases(e)) and not _is_only_a_question(e)
+        if pending and (has_full_outfit(e) or offered):
             if _ASSUMPTION.search(e):
-                return True, f"T{t.get('n')}: outfit with a stated assumption"
-            return False, f"T{t.get('n')}: full outfit but NO assumption clause"
+                return True, f"T{t.get('n')}: offered something on a stated assumption"
+            return False, f"T{t.get('n')}: offered something but NO assumption clause"
         if _question_topics(e):
             pending = True
     if not pending:

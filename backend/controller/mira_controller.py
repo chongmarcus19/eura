@@ -43,12 +43,13 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
-from controller.s_flags import S7_TIMEOUT_CARRY, s_on
+from controller.s_flags import S3_ONE_ASK, S7_TIMEOUT_CARRY, s_on
 from controller.coaching_keywords import (
     low_info_streak as _low_info_streak,
     asked_to_look_without_marker,
     cut_camera_invite,
     strip_camera_invocation,
+    unanswered_topics as _unanswered_topics,
 )
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
@@ -4364,6 +4365,23 @@ class MiraController(
         except Exception:  # noqa: BLE001 — continuity must never cost the turn
             return None
 
+    def _s3_unanswered(self) -> dict[str, int]:
+        """S3 -- what she has asked about and not been told. Never raises.
+
+        Reads the history she already keeps rather than a new structure: `conversation_history`
+        holds her turn and his reply side by side, which is exactly the alignment
+        `unanswered_topics` wants. The window is five exchanges, and S3 fires on the second
+        turn a question is still open, so the truncation cannot reach it.
+        """
+        try:
+            hist = self.state.conversation_history or [] if self.state else []
+            eura = [h.get("mira", "") for h in hist]
+            user = [h.get("user", "") for h in hist]
+            # His reply to her turn i is the user half of exchange i+1, so shift by one.
+            return _unanswered_topics(eura, user[1:] + [""])
+        except Exception:
+            return {}
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -4751,7 +4769,19 @@ class MiraController(
             # `occasion` key above stays the ACTIVE one; this is the one that was
             # missing, and its absence is why a second occasion could only be dropped.
             "occasions": _occasions.summary((self.fsm.in_session_state.get("occasions") if self.fsm else []) or []),
-            "open_questions": (self.fsm.in_session_state.get("open_questions", []) if self.fsm else []),
+            # `open_questions` HAS NEVER BEEN WRITTEN. `update_in_session_state(questions=...)`
+            # has no caller anywhere in the repo, so this has been `[]` since it shipped and
+            # `eura_coaching_system.py` has rendered "Open questions: []" into every coaching
+            # prompt ever assembled. The structure was right and nothing filled it -- the same
+            # shape as the CD5 seam, one field over. S3 fills it.
+            "open_questions": (
+                sorted(self._s3_unanswered())
+                if s_on(S3_ONE_ASK)
+                else (self.fsm.in_session_state.get("open_questions", []) if self.fsm else [])
+            ),
+            # S3 -- topics she has asked about and not had answered, with the ask count. Absent
+            # when the flag is down, so the prompt gate reads content and never an env var.
+            **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),
             "last_session_summary": (self._tier1_memory or {}).get("last_session_summary"),

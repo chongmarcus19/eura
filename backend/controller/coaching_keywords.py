@@ -2737,6 +2737,154 @@ def low_info_streak(user_turns, eura_turns=None) -> int:
 
 
 # ---------------------------------------------------------------------------
+# S3 -- A QUESTION THAT WENT UNANSWERED (state-ledger round, 2026-09-04)
+#
+# THE WIDEST DEFECT THE cdv3 WAVE LEFT, and the OFF-arm baseline of this round measured
+# it at 0/3 on `interrupts` and 0/3 on `monosyllabic`. She asks a question, does not get
+# an answer, and either asks again or proceeds as though it were answered:
+#
+#   `interrupts`   "Which jacket are you in right now?" at T2, again at T3, again at T4.
+#                  Never answered. All three reps produce nothing across five turns.
+#   `monosyllabic` "What's your office like. More casual, or do people dress it up?"
+#                  -> "yeah" -> she prescribes a full outfit. "Yeah" is not an answer to
+#                  an either/or, and she never said she was assuming.
+#
+# WHY KEYING ON THE TOPIC AND NOT ON THE SENTENCE. `response_rewriter._question_key`
+# returns "jacket right" for "Which jacket are you in right now?" and "about asking
+# jacket" for "Which jacket were you asking about?" -- three asks about one jacket, three
+# keys. That key is what `suppress_repeat_question` matches on, so THE SHIPPED SUPPRESSOR
+# CANNOT SEE THIS SHAPE EITHER: it collapses restatements of a sentence, not re-askings of
+# a thing. Measured on `cdv3_interrupts_smoke_jordan_r3`.
+#
+# UNDER-FIRES, like everything else in this module. A missed unanswered question costs one
+# more ask; a false one makes her stop asking something load-bearing, and the falsifier for
+# this item is exactly that collapse.
+
+#: What a question can be ABOUT. Deliberately a closed list: an open-ended noun scan makes
+#: every question share a topic with every other one, and then nothing is ever a repeat.
+_TOPIC_NOUNS = re.compile(
+    r"\b(jackets?|coats?|shirts?|trousers?|chinos|jeans|denim|shoes|boots|sneakers|loafers|"
+    r"knits?|sweaters?|blazers?|polos?|tees?|tops?|bottoms?|belts?|watch|watches|bags?|"
+    r"occasions?|dress\s*code|weather|budget|colou?rs?|fit|vibe|office|venue|time)\b",
+    re.I,
+)
+
+#: A sentence that OPENS interrogatively. Her questions frequently end on a full stop, which
+#: `_ANY_QUESTION_RE` already records; requiring the interrogative to OPEN the sentence is what
+#: keeps a REPORT of a question ("I had just asked which one you're in") from counting as a
+#: fresh ask -- `cdv3_interrupts` T3 is exactly that, and counting it would inflate every rate.
+_ASKS = re.compile(
+    # A leading discourse marker is still a question. "so what did we land on for the top half"
+    # is the one that taught this -- it opens with "so", carries no question mark, and was read
+    # as a substantive answer, which popped the topic S3 was waiting on.
+    r"^\s*(?:so|and|but|then|ok|okay|right|well|now|yeah|yea|alright|actually)?[\s,]*"
+    r"(?:which|what|what'?s|who|where|when|how|are|is|do|does|did|can|could|would|will|"
+    r"want|got|any|either)\b",
+    re.I,
+)
+
+
+#: He is changing the subject, not answering it. `interrupts` is five turns of this.
+_REDIRECT = re.compile(
+    r"\b(?:forget|never\s*mind|nevermind|hold\s+on|wait|actually|instead|what\s+about|"
+    r"how\s+about|scratch\s+that|different\s+question|back\s+up|hang\s+on|no\s+i\s+mean|"
+    r"pulled\s+away|got\s+distracted|where\s+were\s+we|what\s+were\s+we)\b",
+    re.I,
+)
+
+
+def question_topics(text) -> list[str]:
+    """What she ASKS about in one turn, one key per topic. Pure; never raises."""
+    try:
+        if not isinstance(text, str) or not text:
+            return []
+        out: set[str] = set()
+        for sent in re.findall(r"[^.!?]+[.!?]?", text):
+            sent = sent.strip()
+            if not sent:
+                continue
+            if "?" not in sent and not _ASKS.match(sent):
+                continue
+            for m in _TOPIC_NOUNS.finditer(sent):
+                out.add(m.group(1).lower().rstrip("s"))
+        return sorted(out)
+    except Exception:
+        return []
+
+
+def answers_topic(reply, topic: str) -> bool:
+    """Did his reply answer a question about `topic`? Pure; never raises.
+
+    TWO WAYS TO ANSWER and one way not to. He can name the thing, or he can pick one of the
+    alternatives she offered. He cannot answer an either/or with an affirmation --
+    `monosyllabic` T2 is "yeah" against "More casual, or do people dress it up?", and she
+    treated it as a resolution and invented the rest.
+    """
+    try:
+        if not isinstance(reply, str) or not reply.strip():
+            return False
+        # ORDER MATTERS HERE, and getting it wrong is how this read backwards twice.
+        #
+        # A bare affirmation, a shrug or a filler answers nothing.
+        if is_low_info_turn(reply):
+            return False
+        # A REDIRECT IS NOT AN ANSWER, however many words it has, and NAMING THE TOPIC INSIDE
+        # ONE IS STILL NOT AN ANSWER. `interrupts` T2 is "no forget the boots, what about the
+        # jacket, is the jacket the problem" -- it names the jacket twice and answers nothing,
+        # so a name check placed first marked it answered and S3 never fired on the pack it
+        # exists for.
+        if _REDIRECT.search(reply):
+            return False
+        # HE ASKED SOMETHING BACK. That is a turn, not an answer, whatever it is about.
+        # `interrupts` T3 is "sorry i got pulled away. what were we doing" -- six words, no
+        # redirect vocabulary, and an answer to nothing. Requiring the question to mention the
+        # topic let it through, the topic left the unanswered map, and S3 stopped firing on the
+        # turn that most needed it.
+        # PER SENTENCE, because her users do not punctuate. "right. so what did we land on for
+        # the top half" opens with "right" and asks a question in its second clause; matching
+        # only the start of the whole reply let it read as an answer and popped the topic.
+        for _sent in re.findall(r"[^.!?]+[.!?]?", reply):
+            _sent = _sent.strip()
+            if _sent and ("?" in _sent or _ASKS.match(_sent)):
+                return False
+        if re.search(rf"\b{re.escape(topic)}s?\b", reply, re.I):
+            return True
+        # A REDIRECT IS NOT AN ANSWER, however many words it has. `interrupts` is built out of
+        # exactly this: "no forget the boots, what about the jacket, is the jacket the problem"
+        # is six words of substance that answer "Which jacket are you in right now?" with
+        # nothing. Treating word count as substance marked it answered and S3 never fired on
+        # the pack it exists for.
+        # Anything else substantive is an answer: under-fire, per the module rule. "Black tie"
+        # answers "what's the dress code" in two words without repeating the topic, and
+        # demanding the topic word would make her re-ask things she has already been told --
+        # which is the defect, not the fix. Two words rather than four for that reason.
+        return len(reply.split()) >= 2
+    except Exception:
+        return False
+
+
+def unanswered_topics(eura_turns, user_turns) -> dict[str, int]:
+    """Topics she has asked about and not had answered -> how many turns she asked on.
+
+    `eura_turns[i]` is what she said, and `user_turns[i]` is what he said IMMEDIATELY AFTER it.
+    A topic leaves the map the moment he answers it, so a question asked and then answered
+    three turns later never counts.
+    """
+    try:
+        asked: dict[str, int] = {}
+        for i, e in enumerate(eura_turns or []):
+            for topic in question_topics(e):
+                asked[topic] = asked.get(topic, 0) + 1
+            reply = (user_turns or [None] * (i + 1))[i] if i < len(user_turns or []) else None
+            for topic in list(asked):
+                if answers_topic(reply, topic):
+                    asked.pop(topic, None)
+        return asked
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
 # PURCHASE VERDICTS (2026-08-26, board Goal 4).
 #
 # `should_i_buy` in the batch: "found a suede trucker jacket on sale, should i buy it?" ->
