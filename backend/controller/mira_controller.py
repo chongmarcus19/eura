@@ -45,6 +45,7 @@ from controller.response_combiner import combine_responses  # noqa: F401
 from controller.cd_flags import CD5_BRAND_TOKEN_GUARD, CD5_OCCASION_SCOPED_STATE, cd_on
 from controller.s_flags import (
     S1_LOCK_CONTRACT,
+    S4_PREFERENCE_SCOPE,
     S2_OCCASION_LEDGER,
     S5_CORRECTION_ECHO,
     S3_ONE_ASK,
@@ -59,6 +60,7 @@ from controller.coaching_keywords import (
     cut_camera_invite,
     strip_camera_invocation,
     anatomy_corrections as _anatomy_corrections,
+    named_categories as _named_categories,
     unanswered_topics as _unanswered_topics,
 )
 from controller.response_rewriter import (
@@ -4867,6 +4869,13 @@ class MiraController(
             # S3 -- topics she has asked about and not had answered, with the ask count. Absent
             # when the flag is down, so the prompt gate reads content and never an env var.
             **({"s3_unanswered": self._s3_unanswered()} if s_on(S3_ONE_ASK) else {}),
+            # S4 -- the accessory categories HE named, as he named them. Absent when the flag
+            # is down or he named none, so the gate reads content rather than an env var.
+            **(
+                {"s4_named_categories": _named_categories(user_input)}
+                if (s_on(S4_PREFERENCE_SCOPE) and _named_categories(user_input))
+                else {}
+            ),
             # S1 -- the garments that are locked, as she said them, for the active occasion.
             # Absent when the flag is down or nothing is locked, so the gate reads content.
             **(

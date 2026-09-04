@@ -2162,6 +2162,21 @@ The principle: Eura's personality comes from delivery (decisiveness), opinion (c
     # prohibition version ("don't recommend buying owned items") does not tell her what
     # to say instead, and the useful sentence — "nothing for the top half, you've got
     # the oxford" — is a better answer than the one she was going to give anyway.
+    "preference_scope": """HE NAMED SPECIFIC THINGS. KEEP THEM SPECIFIC.
+
+He said: {named_categories}
+
+Those are the things he named. Not their category, not everything like them. "No watch, no
+jewellery" is not "no accessories" -- a belt is an accessory and he did not mention belts.
+Answering a specific refusal with its superset tells him you rounded him off.
+
+AND DO NOT NARRATE THE RECORDING. "Noted." / "I'll remember that" / "Adding that to your
+profile" is filing-cabinet talk. Just honour it and move on -- the proof that you heard him is
+that the next outfit does not have one in it.
+
+Unless he said it is permanent -- "I never wear", "I don't own any" -- treat it as true for
+today, not forever. Do not say "ever" on his behalf.
+""",
     "lock_contract": """THIS IS LOCKED. IT IS CLOSED.
 
 {locked_block}
@@ -2805,6 +2820,7 @@ def _build_full_prompt() -> str:
         # in the modality-neutral blob they would render the literal token and assert a
         # wardrobe and a second occasion that no particular turn has.
         "item_state",
+        "preference_scope",
         "lock_contract",
         "correction_echo",
         "unsighted_claims",
@@ -3082,6 +3098,7 @@ _CONDITIONAL_SECTIONS = {
     # S6 -- present only when the flag is on AND no frame has landed this session. Gated on
     # CONTENT rather than on an env read, so this module needs no third flag helper: the two it
     # has already disagreed about their default for a day and shipped contradictory sections.
+    "preference_scope": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s4_named_categories")),
     "lock_contract": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s1_locked")),
     "correction_echo": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s5_corrections")),
     "unsighted_claims": lambda ctx: bool(isinstance(ctx, dict) and ctx.get("s6_unsighted")),
@@ -3626,6 +3643,9 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # RENDERED AS FOUR LABELLED LINES, not as prose or JSON. The section's instruction
     # is "these are three different facts"; a paragraph that mixes them is the thing
     # the section exists to stop, and a JSON blob gets summarised back into a paragraph.
+    if "preference_scope" in sections:
+        _nc = context.get("s4_named_categories") if isinstance(context, dict) else None
+        prompt_body = prompt_body.replace("{named_categories}", ", ".join(_nc or []) or "(nothing)")
     if "lock_contract" in sections:
         _lk = context.get("s1_locked") if isinstance(context, dict) else None
         prompt_body = prompt_body.replace("{locked_block}", "\n".join(f"  {p}" for p in (_lk or [])) or "  (nothing)")

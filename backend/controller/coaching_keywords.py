@@ -3431,3 +3431,68 @@ def contradicts_anatomy(text, corrections: dict[str, str]) -> list[str]:
         return hits
     except Exception:
         return []
+
+
+# ---------------------------------------------------------------------------
+# S4 -- THE SCOPE HE GAVE, NOT THE ONE SHE HEARD (state-ledger round, 2026-09-04)
+#
+# `cdv3_rejection_streetwear_r1` T3. He says "no watch, no jewellery, i don't wear any of
+# that" -- two named categories -- and she answers "Noted. No accessories, ever." Two
+# things went wrong in six words: the scope widened from two categories to their whole
+# superset, and a session statement became permanent, out loud.
+#
+# MEASURED ON THIS ROUND'S TREE, and only half of it survives. The OFF-arm baseline read
+# 3/3, and a direct persistence check through `reset -> set_profile -> send_message ->
+# end_session -> inspect_state` found `known_facts` EMPTY -- nothing leaked. The "ever"
+# is gone too. What still reproduces is the widening: "no watch, no jewellery" came back
+# as "Noted. No accessories." So S4 is scoped to what is actually broken.
+
+#: The categories he can name, and the superset each belongs to. The point is that the
+#: superset is NOT a synonym: refusing a watch is not refusing a belt.
+_ACCESSORY_CATEGORIES = (
+    "watch",
+    "watches",
+    "jewellery",
+    "jewelry",
+    "chain",
+    "chains",
+    "ring",
+    "rings",
+    "bracelet",
+    "bracelets",
+    "necklace",
+    "necklaces",
+    "earring",
+    "earrings",
+    "cufflink",
+    "cufflinks",
+)
+_ACCESSORY_SUPERSET = ("accessory", "accessories")
+
+
+def named_categories(text) -> list[str]:
+    """The accessory categories HE named, as he named them. Never raises."""
+    try:
+        if not isinstance(text, str) or not text:
+            return []
+        low = text.lower()
+        return sorted({c.rstrip("s") for c in _ACCESSORY_CATEGORIES if re.search(rf"\b{c}\b", low)})
+    except Exception:
+        return []
+
+
+def widens_scope(eura_text, his_categories) -> bool:
+    """Did she answer named categories with their superset? Never raises.
+
+    Only fires when he named something SPECIFIC. If he said "no accessories" himself, she may
+    say it back -- the defect is her generalising, not the word appearing.
+    """
+    try:
+        if not his_categories or not isinstance(eura_text, str):
+            return False
+        low = eura_text.lower()
+        if any(re.search(rf"\b{c}\b", low) for c in _ACCESSORY_SUPERSET):
+            return True
+        return False
+    except Exception:
+        return False
