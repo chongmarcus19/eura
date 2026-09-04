@@ -85,21 +85,40 @@ export function ProductImageCarousel({
       {images.length > 1 && (
         <View
           pointerEvents="none"
-          className="absolute bottom-3 left-0 right-0 flex-row justify-center gap-1.5"
+          className="absolute bottom-3 left-0 right-0 items-center"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          {images.map((url, index) => (
-            <View
-              key={url}
-              style={{
-                width: index === activeIndex ? 16 : 6,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: index === activeIndex ? colors.primary : "rgba(255,255,255,0.72)",
-              }}
-            />
-          ))}
+          <View
+            className="flex-row items-center gap-1.5 rounded-full px-2.5 py-2"
+            style={{
+              backgroundColor: "rgba(255,255,255,0.82)",
+              borderColor: "rgba(18,18,16,0.12)",
+              borderWidth: 1,
+              shadowColor: "#000000",
+              shadowOpacity: 0.14,
+              shadowRadius: 6,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 2,
+            }}
+          >
+            {images.map((url, index) => {
+              const active = index === activeIndex;
+              return (
+                <View
+                  key={url}
+                  style={{
+                    width: active ? 16 : 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: active ? colors.primary : "rgba(18,18,16,0.38)",
+                    borderColor: active ? "rgba(18,18,16,0.22)" : "transparent",
+                    borderWidth: active ? 1 : 0,
+                  }}
+                />
+              );
+            })}
+          </View>
         </View>
       )}
     </View>
