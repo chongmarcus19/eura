@@ -79,8 +79,7 @@ def verify_clm_auth(request: Request, body: dict | None = None) -> None:
     forwarded as the payload's `model`, and THAT is where our key arrives. Both are
     present on every turn:
 
-        [CLM-AUTH] channel=header matched=False auth_header=yes
-                   model_present=True model_len=64
+        [CLM-AUTH] matched=none offered=[bearer, body.model] auth_header=yes
 
     Hence ANY channel may carry it, not first-match-wins: an if/elif chain read the
     header, failed against Hume's key, and never looked at `model`. That single
@@ -110,8 +109,7 @@ def verify_clm_auth(request: Request, body: dict | None = None) -> None:
     # Python SDK (the x-stainless-* headers give it away), which ALWAYS attaches
     # `Authorization: Bearer <Hume's own key>`. An if/elif chain therefore read that
     # header, failed the match, and never looked at `model` — where our key actually
-    # was. Measured on prod: `channel=header matched=False auth_header=yes
-    # model_present=True model_len=64`. The credential was arriving the whole time.
+    # was. The credential was arriving the whole time; the ordering bug masked it.
     auth_header = request.headers.get("Authorization", "")
     body_model = ""
     if isinstance(body, dict):
@@ -138,7 +136,6 @@ def verify_clm_auth(request: Request, body: dict | None = None) -> None:
         f"[CLM-AUTH] path={request.url.path} matched={matched_channel or 'none'} "
         f"offered={[n for n, _ in candidates]} "
         f"auth_header={'yes' if auth_header else 'no'} "
-        f"model_present={bool(body_model)} model_len={len(body_model)} "
         f"query_keys={sorted(request.query_params.keys())} "
         f"header_names={sorted(request.headers.keys())}"
     )
