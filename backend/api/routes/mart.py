@@ -1009,6 +1009,32 @@ def _is_safe_url(url: str) -> bool:
     return True
 
 
+def _download_image(url: str) -> tuple[bytes | None, str | None, str]:
+    """Fetch one validated image without following unvalidated redirects."""
+    with http_requests.get(
+        url,
+        timeout=8,
+        stream=True,
+        allow_redirects=False,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)"},
+    ) as resp:
+        if resp.status_code != 200:
+            return None, None, "upstream_error"
+
+        content_type = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            return None, None, "bad_type"
+
+        chunks = []
+        total = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            total += len(chunk)
+            if total > MAX_IMAGE_BYTES:
+                return None, None, "too_large"
+            chunks.append(chunk)
+        return b"".join(chunks), content_type, "ok"
+
+
 def _evict_stale_cache() -> None:
     """Remove expired cache files and enforce max file count."""
     try:
@@ -1041,9 +1067,19 @@ async def image_fit(
     if not url or not _is_safe_url(url):
         raise HTTPException(status_code=400, detail="URL not allowed")
     cache_path = IMAGE_CACHE_DIR / _url_to_cache_key(url)
-    if not cache_path.exists() or time.time() - cache_path.stat().st_mtime >= IMAGE_CACHE_TTL:
-        return {"success": True, "data": {"fit": "unknown"}}
-    image_bytes = await asyncio.to_thread(cache_path.read_bytes)
+    cache_is_fresh = cache_path.exists() and time.time() - cache_path.stat().st_mtime < IMAGE_CACHE_TTL
+    if cache_is_fresh:
+        image_bytes = await asyncio.to_thread(cache_path.read_bytes)
+    else:
+        # Railway filesystem caches are replica-local. The image proxy and this
+        # request may land on different instances, so a cache miss must not be
+        # interpreted as an image-classification result.
+        try:
+            image_bytes, _, status = await asyncio.to_thread(_download_image, url)
+        except http_requests.RequestException:
+            image_bytes, status = None, "upstream_error"
+        if status != "ok" or image_bytes is None:
+            return {"success": True, "data": {"fit": "unknown"}}
     fit = await asyncio.to_thread(classify_image_fit, image_bytes)
     return {"success": True, "data": {"fit": fit}}
 
@@ -1088,43 +1124,7 @@ async def image_proxy(
     # Download with streaming size limit (already off event loop)
     try:
 
-        def _download():
-            with http_requests.get(
-                url,
-                timeout=8,
-                stream=True,
-                # DO NOT FOLLOW REDIRECTS. `_is_safe_url` above vets the host the CALLER named —
-                # it resolves DNS and rejects private, loopback, link-local and reserved space.
-                # `requests` defaults to allow_redirects=True, and the redirect target was never
-                # re-vetted: a caller pointed us at their own public host, it answered
-                # `302 Location: http://169.254.169.254/...` (or any address inside Railway's
-                # network), and we fetched it and handed back the body. Audit finding F4,
-                # docs/security/AUDIT_auth_and_tenancy.md.
-                #
-                # A 3xx now falls into the `!= 200` branch below and reads as upstream_error,
-                # which is correct: a product thumbnail that needs a redirect is not one we serve.
-                allow_redirects=False,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)",
-                },
-            ) as resp:
-                if resp.status_code != 200:
-                    return None, None, "upstream_error"
-
-                ct = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
-                if ct not in ALLOWED_CONTENT_TYPES:
-                    return None, None, "bad_type"
-
-                chunks = []
-                total = 0
-                for chunk in resp.iter_content(chunk_size=65536):
-                    total += len(chunk)
-                    if total > MAX_IMAGE_BYTES:
-                        return None, None, "too_large"
-                    chunks.append(chunk)
-                return b"".join(chunks), ct, "ok"
-
-        image_bytes, content_type, dl_status = await asyncio.to_thread(_download)
+        image_bytes, content_type, dl_status = await asyncio.to_thread(_download_image, url)
 
         if dl_status == "bad_type":
             raise HTTPException(status_code=400, detail="Not an image")

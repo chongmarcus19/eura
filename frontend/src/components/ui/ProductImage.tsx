@@ -179,13 +179,14 @@ export function ProductImage({
           void martService
             .getProductImageFit(url)
             .then((fit) => {
-              imageFitClassifications.set(url, fit);
+              // Unknown usually means a transient backend/cache/network miss, not
+              // an enduring property of the image. Retry it on a future mount.
+              if (fit !== "unknown") imageFitClassifications.set(url, fit);
               setClassifiedFit({ url, fit });
             })
             .catch(() => {
               // Resolve the pending visual state even when an older backend build does
               // not expose classification yet. The aspect-ratio fallback remains safe.
-              imageFitClassifications.set(url, "unknown");
               setClassifiedFit({ url, fit: "unknown" });
             });
         }

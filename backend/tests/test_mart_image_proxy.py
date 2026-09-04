@@ -4,6 +4,7 @@ validation, size limits, upstream errors, and happy-path caching.
 Uses a minimal FastAPI app (mart router only) to avoid full app lifespan."""
 
 import sys
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -91,6 +93,22 @@ class TestImageProxyHappyPath:
         resp = client.get("/mart/image-proxy", params={"url": "https://example.com/photo.jpg"})
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "image/jpeg"
+
+    @patch("api.routes.mart.http_requests.get")
+    @patch("api.routes.mart._is_safe_url", return_value=True)
+    def test_image_fit_downloads_when_replica_cache_is_cold(self, _mock_safe, mock_get, client):
+        output = BytesIO()
+        Image.new("RGB", (80, 80), (245, 245, 243)).save(output, format="PNG")
+        mock_get.return_value = _make_streaming_response(
+            content_type="image/png",
+            body=output.getvalue(),
+        )
+
+        resp = client.get("/mart/image-fit", params={"url": "https://example.com/shoe.png"})
+
+        assert resp.status_code == 200
+        assert resp.json()["data"]["fit"] == "studio"
+        mock_get.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
