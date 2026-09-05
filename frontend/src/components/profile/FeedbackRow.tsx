@@ -1,10 +1,10 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
+  Keyboard,
+  type KeyboardEvent,
   Modal,
-  Platform,
   ScrollView,
   TextInput,
   TouchableOpacity,
@@ -50,11 +50,37 @@ import { useTheme } from "../../theme/ThemeContext";
  */
 export function FeedbackRow() {
   const { colors } = useTheme();
+  const sheetBodyRef = useRef<View>(null);
 
   const [isOpen, setIsOpen] = useState(false);
   const [body, setBody] = useState("");
   const [category, setCategory] = useState<FeedbackCategory | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [keyboardClearance, setKeyboardClearance] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setKeyboardClearance(0);
+      return;
+    }
+
+    const applyKeyboardFrame = (event: KeyboardEvent) => {
+      sheetBodyRef.current?.measureInWindow((_x, y, _width, height) => {
+        const sheetBottom = y + height;
+        setKeyboardClearance(Math.max(0, sheetBottom - event.endCoordinates.screenY));
+      });
+    };
+    const clearKeyboardFrame = () => setKeyboardClearance(0);
+    const subscriptions = [
+      Keyboard.addListener("keyboardWillShow", applyKeyboardFrame),
+      Keyboard.addListener("keyboardWillChangeFrame", applyKeyboardFrame),
+      Keyboard.addListener("keyboardDidShow", applyKeyboardFrame),
+      Keyboard.addListener("keyboardWillHide", clearKeyboardFrame),
+      Keyboard.addListener("keyboardDidHide", clearKeyboardFrame),
+    ];
+
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, [isOpen]);
 
   const open = useCallback(() => {
     setBody("");
@@ -114,7 +140,10 @@ export function FeedbackRow() {
         presentationStyle="pageSheet"
         onRequestClose={close}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top"]}>
+        <SafeAreaView
+          style={{ flex: 1, backgroundColor: colors.background }}
+          edges={["top", "bottom"]}
+        >
           <View className="flex-row items-center justify-between px-5 py-4">
             <TouchableOpacity onPress={close} accessibilityRole="button" accessibilityLabel="Close">
               <X size={22} color={colors.mutedForeground} />
@@ -126,14 +155,13 @@ export function FeedbackRow() {
             <View style={{ width: 22 }} />
           </View>
 
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
+          <View ref={sheetBodyRef} style={{ flex: 1, paddingBottom: keyboardClearance }}>
             <ScrollView
               className="flex-1 px-5"
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
               showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 16 }}
             >
               <Text style={{ color: colors.mutedForeground }} className="text-sm mb-4">
                 What happened? Anything that felt off is worth telling us.
@@ -195,7 +223,7 @@ export function FeedbackRow() {
               </View>
             </ScrollView>
 
-            <View className="px-5 pb-4 pt-2">
+            <View className="px-5 pb-3 pt-3">
               <TouchableOpacity
                 onPress={send}
                 disabled={!canSend}
@@ -217,7 +245,7 @@ export function FeedbackRow() {
                 )}
               </TouchableOpacity>
             </View>
-          </KeyboardAvoidingView>
+          </View>
         </SafeAreaView>
       </Modal>
     </>
