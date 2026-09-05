@@ -100,6 +100,14 @@ def client(monkeypatch, sql_log):
 
     monkeypatch.setattr(fb, "_ENABLED", True)
     monkeypatch.setattr(fb, "_WEBHOOK_URL", "")  # no delivery unless a test asks
+
+    # FORCE THE LIMITER OFF THE DATABASE. `RateLimiter` is DB-backed and caches its
+    # connection on a process-global singleton, so without this the tests below
+    # write real `rate_limit_buckets` rows to whatever DATABASE_URL points at —
+    # and then FAIL on the next run inside the same hour, because the user they
+    # invented is genuinely rate limited now. Two bugs in one: tests that mutate a
+    # live database, and tests whose result depends on when you last ran them.
+    monkeypatch.setattr(fb.rate_limiter, "_get_db", lambda: None)
     fb.rate_limiter._mem_requests.clear()
 
     app = FastAPI()
