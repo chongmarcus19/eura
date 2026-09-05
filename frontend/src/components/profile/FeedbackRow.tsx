@@ -1,16 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Keyboard,
   type KeyboardEvent,
   Modal,
+  Platform,
   ScrollView,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronRight, MessageSquare, X } from "lucide-react-native";
 
 import { AppText as Text } from "../ui/AppText";
@@ -50,7 +51,7 @@ import { useTheme } from "../../theme/ThemeContext";
  */
 export function FeedbackRow() {
   const { colors } = useTheme();
-  const sheetBodyRef = useRef<View>(null);
+  const insets = useSafeAreaInsets();
 
   const [isOpen, setIsOpen] = useState(false);
   const [body, setBody] = useState("");
@@ -65,10 +66,14 @@ export function FeedbackRow() {
     }
 
     const applyKeyboardFrame = (event: KeyboardEvent) => {
-      sheetBodyRef.current?.measureInWindow((_x, y, _width, height) => {
-        const sheetBottom = y + height;
-        setKeyboardClearance(Math.max(0, sheetBottom - event.endCoordinates.screenY));
-      });
+      // A page-sheet modal lives in its own native window. measureInWindow can
+      // therefore report the already keyboard-adjusted frame and yield zero
+      // even while the keyboard covers the footer. The keyboard's height is
+      // the reliable value here; SafeAreaView already owns the home-indicator
+      // inset, so subtract it once rather than lifting the button twice.
+      const clearance =
+        Platform.OS === "ios" ? Math.max(0, event.endCoordinates.height - insets.bottom) : 0;
+      setKeyboardClearance(clearance);
     };
     const clearKeyboardFrame = () => setKeyboardClearance(0);
     const subscriptions = [
@@ -80,7 +85,7 @@ export function FeedbackRow() {
     ];
 
     return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, [isOpen]);
+  }, [insets.bottom, isOpen]);
 
   const open = useCallback(() => {
     setBody("");
@@ -155,7 +160,7 @@ export function FeedbackRow() {
             <View style={{ width: 22 }} />
           </View>
 
-          <View ref={sheetBodyRef} style={{ flex: 1, paddingBottom: keyboardClearance }}>
+          <View style={{ flex: 1, paddingBottom: keyboardClearance }}>
             <ScrollView
               className="flex-1 px-5"
               keyboardShouldPersistTaps="handled"
