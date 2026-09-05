@@ -332,6 +332,9 @@ async def lifespan(app: FastAPI):
                 # time. See migration file for the retention rationale. Renumbered 068->069
                 # on rebase — main landed 068_voice_tickets first.
                 "069_add_users_hume_chat_ids.sql",
+                # Tester feedback capture (board #221/#223). One table, Settings is the
+                # only writer today; session attachment is resolved server-side.
+                "070_add_user_feedback.sql",
             ]
 
             with db.get_connection() as conn:
