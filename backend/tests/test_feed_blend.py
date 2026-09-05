@@ -1262,10 +1262,14 @@ def test_assemble_blend_caps_two_chinos_from_one_brand():
         _g_item("J.Crew Broken-in Straight Chino", 0.95, "J.Crew", "n1", "chinos"),
         _g_item("J.Crew 770 Straight-fit Chino", 0.93, "J.Crew", "n2", "trousers"),
     ]
-    uncapped = assemble_blend([], items, looks_count=0, standalone_count=3)
+    # role_composition=False ISOLATES THE GARMENT CAP, which is what this test is about.
+    # Since board id 15 the bottom cap ships default-on and `chinos` and `trousers` are both
+    # bottoms, so without this the drop would be capped by composition and the garment cap
+    # under test would never be reached. Two rules, one assertion, is not a test.
+    uncapped = assemble_blend([], items, looks_count=0, standalone_count=3, role_composition=False)
     assert len(uncapped["items"]) == 2  # today's behavior — the bug
 
-    capped = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    capped = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1, role_composition=False)
     assert len(capped["items"]) == 1
     assert capped["short_reasons"]["garment_cap"] == 1
 
@@ -2045,7 +2049,19 @@ def test_the_brand_cap_door_is_counted_because_it_was_the_open_question():
     Asserted through the WIDENED pool specifically, since that is the question the drop asks."""
     items = [_door_item("Taylor Stitch Jean", "Taylor Stitch", "n1", "denim")]
     widened = [_door_item("Taylor Stitch Chino", "Taylor Stitch", "n2", "chinos", _widened=True)]
-    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=widened, backfill=True, max_per_brand=1)
+    # role_composition=False for the same reason as the chino cap test: denim and chinos are
+    # both bottoms, so composition would refuse the widened candidate before the BRAND door
+    # under test ever saw it, and the door would report zero for the wrong reason.
+    out = assemble_blend(
+        [],
+        items,
+        looks_count=0,
+        standalone_count=3,
+        reserves=widened,
+        backfill=True,
+        max_per_brand=1,
+        role_composition=False,
+    )
     assert out["backfilled"] == {}
     assert out["short_reasons"]["widened_brand_cap"] == 1
     assert not any(k.startswith("reserve_") for k in out["short_reasons"])

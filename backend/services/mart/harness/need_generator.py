@@ -751,6 +751,73 @@ def _bounded(terms: list[str], *, cap: int | None = _LANE_MAX_TERMS) -> str:
     return ", ".join(t[:_LANE_MAX_CHARS] for t in out)
 
 
+def _footwear_directive(profile: dict[str, Any]) -> str:
+    """Gate 2c, third attempt — ASK FOR FOOTWEAR, because nothing else can produce it.
+
+    Half the live drops shipped with nothing on the feet: 36 of 72, unchanged by the bottom cap
+    and unchanged again by the blend-level swap I added after it. The swap was built at the
+    wrong layer and its own telemetry said so — it took the "will not invent a shoe" branch on
+    every drop, correctly, because arthur's candidate pool contained no footwear AT ALL. His
+    categories were outerwear, denim, shirts, belts, watches, knitwear, tees.
+
+    `boots` and `sneakers` have always been in `_category_pool`. The generator simply never
+    chose them. So this is not a filtering problem or an assembly problem and could never have
+    been fixed at either — it is a REQUEST problem, one layer earlier than I looked twice.
+
+    UNCONDITIONAL, alongside the bottom cap (CD, board id 15): the cap is a ceiling on
+    bottoms, this is a floor under footwear, and a drop needs both to read as an outfit.
+    """
+    return (
+        "- FOOTWEAR: include exactly one footwear need (boots or sneakers) unless the user has "
+        "explicitly said they do not want shoes. A drop with nothing on the feet is not an "
+        "outfit, and half of them shipped that way.\n"
+    )
+
+
+def _lineage_directive(profile: dict[str, Any]) -> str:
+    """Gate 3b — put the compiled LINEAGE and MATERIAL into the queries themselves.
+
+    THE MEASURED REASON THIS EXISTS. The compiler produced arthur's contract correctly —
+    lineage "British countryside", material tweed and waxed cotton — and his feed got LESS
+    British: 5 of 12 drops carrying a lineage token at baseline, 3 of 12 with every flag on.
+    The contract reached `mart_signals` and `mart_signals` never reached query construction, so
+    the compiler steered nothing. A lineage in the contract without a lineage in the query is a
+    no-op, and arthur is the cleanest proof of it in the roster.
+
+    WHY HERE AND NOT IN `plan_brand_gate_query`. That function returns `spec.query` unchanged on
+    every branch — its only lever is which brands go in the OR-filter, and a brand allowlist
+    cannot express "British". The query text is written HERE, by the generator, so this is the
+    only place a lineage can enter it.
+
+    A DIRECTIVE, NOT A PREFIX. Stapling "British countryside" onto every query would produce
+    "British countryside heavyweight cotton tee", which retrieves worse than either half. The
+    generator is told to write queries a person from that lineage would search, which is what
+    it is good at.
+    """
+    import utils.config as _lc
+
+    if not getattr(_lc, "EURA_MART_INTENT_COMPILER", False):
+        return ""
+    contract = profile.get("intent_contract") or {}
+    lineage = str(contract.get("lineage") or "").strip()
+    material = [str(m) for m in (contract.get("material") or []) if m]
+    if not lineage and not material:
+        return ""
+    bits = []
+    if lineage:
+        bits.append(
+            f"- LINEAGE: this wardrobe is {lineage}. Write queries a {lineage} shopper would "
+            f"actually type. The regional character is the POINT, not a flavour word — a query "
+            f"that would return the same results for any other lineage has lost it."
+        )
+    if material:
+        bits.append(
+            f"- FABRICS they named: {', '.join(material)}. Use them in queries where the "
+            f"category can carry them; never force one onto a category that cannot."
+        )
+    return "\n".join(bits) + "\n"
+
+
 def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     """Returns (focus_line, mix_lead). Once >=2 style-lane signals are established, DEEPEN
     the lane + HOLD the away every cycle (CD #225: re-state the away so it can't get buried as
@@ -1030,6 +1097,8 @@ def build_generation_prompt(
     color_line = _color_guidance(profile.get("color_palette"), profile.get("preferred_colors"))
     season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
+    lineage_line = _lineage_directive(profile)  # Gate 3b — '' when the compiler is off
+    footwear_line = _footwear_directive(profile)  # Gate 2c — '' when composition is off
     adjacency_line = _adjacency_directive(profile)
     occasion_line = _occasion_directive(profile)
     variety_line = _variety_directive(profile)
@@ -1064,6 +1133,8 @@ def build_generation_prompt(
         f"{adjacency_line}"
         f"{occasion_line}"
         f"{variety_line}"
+        f"{footwear_line}"
+        f"{lineage_line}"
         f"{focus_line}"
         f"{color_line}"
         f"{season_line}"

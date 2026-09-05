@@ -13,11 +13,11 @@
       {
         "slot": "outer",
         "canonical_category": "outerwear",
-        "descriptor": "heavy flannel overshirt (CPO)",
-        "palette_hint": "rust / faded olive plaid",
+        "descriptor": "waxed cotton chore coat",
+        "palette_hint": "faded olive / brush brown",
         "silhouette_hint": "boxy, hits at the hip, worn open",
         "required": true,
-        "eura_pov": "12oz brushed flannel with chest pockets — it has to have enough body to read as the layer, not a thin shirt-jacket. Worn open over the tee is the whole move."
+        "eura_pov": "Waxed cotton with real chest pockets — it has to have enough body to read as the layer, not a thin shirt-jacket. Worn open over the tee is the whole move."
       },
       {
         "slot": "base",

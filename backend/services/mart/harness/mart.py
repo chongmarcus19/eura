@@ -267,6 +267,10 @@ class Feedback:
     # string became a taste direction the generator was asked to steer by — and it must not be
     # silently deleted either, which is what produced the dead-end reply this closes.
     references: list[dict[str, str]] = field(default_factory=list)
+    # Gate 3a — which away terms the keep-clause repair moved into toward. Carried rather than
+    # only logged: a silent repair is the same mistake as a table whose evidence lives in a log
+    # line nobody reads, just pointing the other way.
+    polarity_moved: list[str] = field(default_factory=list)
     # Board id 11/16 — a price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
     # which is strictly numeric ceilings; see `_as_price_direction`.
     price_direction: list[dict[str, str]] = field(default_factory=list)
@@ -1193,6 +1197,79 @@ async def acknowledge(message: str, *, completer: Completer | None = None) -> st
     return out
 
 
+# Gate 3a — the `keep` clause, and why a term inside one can never be an avoid.
+#
+# THE OBSERVED FAILURE. hana: "more architectural shapes and volume, keep it black" parsed to
+# away={'black'}. Her typed arm then returned ZERO black-titled cards against a control of ten,
+# replaced by parchment, brown, olive, ivory and grey. She asked to keep the one thing the
+# system removed. marcus: "keep it rugged but considered" -> away={'rugged'} with tag:outdoor
+# and tag:workwear demoted 3.0 each, which is his own declared lane. sofia: "keep the palette
+# quiet" -> away={'palette'}.
+#
+# WHY A DETERMINISTIC REPAIR RATHER THAN A PROMPT FIX. A prompt change is the cheaper instinct
+# and this file's own principle prefers it — but it cannot be tested, cannot be reverted
+# independently, and would move behaviour for the flag-off path too. "keep X" meaning "preserve
+# X" is a fact about English, not a judgement call, so it can be enforced rather than requested.
+_KEEP_CLAUSE = re.compile(r"\bkeep(?:ing)?\s+(?:it|the|them|things|that)?\s*(.{0,60})", re.I)
+
+# Inside a keep clause these flip the polarity back: "keep it simple, NOT fussy" leaves `fussy`
+# an avoid. Without this the repair would drag genuine negatives into `toward`, which is a worse
+# failure than the one it fixes because it is silent.
+_KEEP_NEGATORS = re.compile(r"\b(?:not|no|never|less|without|minus|away from|nothing)\b", re.I)
+
+
+def _repair_keep_polarity(message: str, toward: list[str], away: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Move any away term that sits inside a `keep ...` clause over to toward.
+
+    Returns (toward, away, moved). `moved` is returned rather than logged so the caller can put
+    it on the turn — the 2026-09-04 run published a table whose evidence was a log line nobody
+    read, and a silent repair is the same mistake in the other direction.
+
+    Scoped to the clause, not the sentence. "keep it black, less streetwear" must move `black`
+    and leave `streetwear` alone, so the span ends at the next clause boundary.
+    """
+    if not away or not message:
+        return toward, away, []
+
+    spans: list[str] = []
+    for m in _KEEP_CLAUSE.finditer(message):
+        span = m.group(1)
+        # Cut at the next clause boundary so a following avoid is not swallowed.
+        for sep in (",", ";", ".", " and ", " but not ", " except "):
+            idx = span.lower().find(sep)
+            if idx > 0:
+                span = span[:idx]
+        spans.append(span)
+    if not spans:
+        return toward, away, []
+
+    moved: list[str] = []
+    kept_away: list[str] = []
+    for term in away:
+        t = term.strip().lower()
+        in_keep = False
+        for span in spans:
+            low = span.lower()
+            pos = low.find(t)
+            if pos < 0:
+                continue
+            # A negator BEFORE the term inside the same clause means the keep does not cover it.
+            if _KEEP_NEGATORS.search(low[:pos]):
+                continue
+            in_keep = True
+            break
+        if in_keep:
+            moved.append(term)
+        else:
+            kept_away.append(term)
+
+    if not moved:
+        return toward, away, []
+    merged = list(toward) + [t for t in moved if t not in toward]
+    logger.info("mart: keep-clause polarity repair moved %s from away -> toward", moved)
+    return merged, kept_away, moved
+
+
 async def classify_feedback(
     message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
 ) -> Feedback:
@@ -1230,6 +1307,13 @@ async def classify_feedback(
     toward = _drop_adjacency_seeds(_drop_contentless(_terms("toward")), adjacent)
     away = _drop_price_phrases(_drop_contentless(_terms("away")))
     target_negative = _drop_price_phrases(_drop_contentless(_terms("target_negative")))
+    # Gate 3a. Runs AFTER the guards so it only ever sees terms that would have reached the
+    # ledger — repairing a term the guards were about to delete would be a no-op that looks
+    # like a fix. `target_negative` is deliberately untouched: an explicit elimination is not
+    # something a `keep` clause can produce.
+    # UNCONDITIONAL (CD, board id 15). "keep it black" parsed as "remove black" is a BUG, and a
+    # correction does not need an off switch.
+    toward, away, polarity_moved = _repair_keep_polarity(message, toward, away)
     return Feedback(
         toward=toward,
         away=away,
@@ -1240,6 +1324,7 @@ async def classify_feedback(
         occasions=_as_occasions(obj.get("occasions")),
         sentiment=_as_sentiment(obj.get("sentiment")),
         references=references,
+        polarity_moved=polarity_moved,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
         # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
@@ -2332,6 +2417,10 @@ class Mart:
     ) -> None:
         self.profile = dict(profile)
         self.looks = list(looks or [])
+        # Gate 3b — the compiled intent contract, or None when the compiler is off or has not
+        # run. Held rather than recomputed per drop: it is a property of what the user SAID,
+        # which does not change between drops of one run.
+        self.intent: Any = None
         self.looks_count = looks_count
         self.standalone_count = standalone_count
         self.budget_tier = budget_tier
@@ -2977,11 +3066,23 @@ class Mart:
             for t, c in self.interest.items()
             if c >= INTEREST_THRESHOLD and not self._withdrawn(t) and not _cat_targets(t)
         ]
+        # Gate 4a — the COMPILED avoids, a fifth bucket and a deliberate widening of this
+        # contract. It is separate from `drop_exact` because that is what the user TYPED and
+        # this is what the compiler EXTRACTED, and an audited rejection has to be able to say
+        # which. Present-only: absent entirely when the compiler is off or resolved nothing, so
+        # every existing consumer sees a byte-identical four-key dict.
+        #
+        # WIDENING THIS DICT IS GUARDED ON PURPOSE. `set(mart_signals) <= SIGNAL_KEYS` exists so
+        # a new signal class cannot be added without the look path being taught to read it —
+        # and the guard is right: the look half runs the same `_apply_taste_sourcing`, so
+        # teaching it is adding the key to SIGNAL_KEYS, which is done in the same commit.
+        avoids = [c for a in (getattr(self.intent, "hard_avoids", None) or []) if (c := _clean_term(a))]
         return {
             "toward": _dedup([t for t in self.toward if not self._withdrawn(t)] + _interest_toward),
             "away": _dedup(list(self.away)),
             "drop": _dedup(list(self.hard_rejections)),
             "drop_exact": _dedup(declared),
+            **({"hard_avoids": _dedup(avoids)} if avoids else {}),
         }
 
     def mart_scores(self, *, now: Any = None) -> dict[str, dict[str, float]]:

@@ -773,7 +773,12 @@ def _grid_needs(n: int) -> str:
         # sat here and resolves to `sweater`, colliding with the merino sweater above and costing
         # a slot to the garment cap doing its job. A fixture that trips a real cap cannot measure
         # whether the LOOK cost a slot.
-        ("denim", "selvedge straight jean"),
+        # ONE BOTTOM ONLY, and `chinos` above is it. `denim` sat here and the role-composition
+        # cap (board id 15, default-on) correctly refused it as a second bottom — costing a slot
+        # to a legitimate cap, which is precisely what this fixture's own docstring says it must
+        # not do. `scarves` is a distinct category AND a distinct garment family, so it measures
+        # the look's cost without tripping anything.
+        ("scarves", "wool scarf"),
         ("sweatpants", "fleece sweatpant"),
         ("hats", "wool watch cap"),
     ][:n]

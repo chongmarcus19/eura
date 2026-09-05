@@ -660,6 +660,85 @@ EURA_MART_MAX_PER_BRAND_ONE = os.getenv("EURA_MART_MAX_PER_BRAND_ONE", "").strip
     "on",
 )
 
+
+# Gate 4c — SOURCE-CONFIDENCE FLOOR ON ACCESSORY ROLES.
+#
+# Accessories are ~19% of cards (28% with footwear) and run at 0.60 graph coverage against
+# garments' 0.90 — Boots N Bags Heaven watches, Dutyman® police duty belts, a StrapsCo strap
+# filling a watch role.
+#
+# THE REAL BLOCKER IS NOT A BROKEN CLASSIFIER. `classify_source` works as written; the tier
+# system has NO POSITIVE CLASS. `unclassified` is the documented fallthrough — domains.py says
+# "a shop nobody has ever heard of reads identically to Taylor Stitch" — and it was 98.4% of
+# the run, mostly legitimate DTC (Taylor Stitch 119 cards, Buck Mason 84, Alex Mill 76). So the
+# floor cannot be built on tiers alone and leans on the brand-graph vouch as its positive
+# signal, with the 241-merchant tail (138 appearing exactly once) going to curation.
+EURA_MART_ACCESSORY_SOURCE_FLOOR = os.getenv("EURA_MART_ACCESSORY_SOURCE_FLOOR", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Gate 4d — WHAT `channel_condition: vintage` IS ALLOWED TO UNBLOCK. A FOUNDER RULING.
+#
+# finn ("nothing pristine") and nina ("secondhand and vintage finds") can only be satisfied
+# from the sources source-quality filtering blocks, and the genuinely correct items in their
+# runs are precisely the blocked ones — 90s Carhartt carpenter pants, a vintage 80s leather
+# midi skirt. Meanwhile a resale listing leaked through anyway in finn's thumbs-up drop 1, so
+# the floor is not airtight today either. Interview #4 (Ben) thrifts exclusively, so this is
+# not a synthetic-persona problem.
+#
+#   "none"      (default) C — the segment is unservable pre-TestFlight. finn and nina report
+#               the intent UNSERVABLE rather than being silently substituted, which is still
+#               strictly better than today.
+#   "curated"   A — authenticated resale only (Grailed, The RealReal, StockX, GOAT). The floor
+#               holds everywhere else. Narrower than what they asked for.
+#   "all"       B — junk resale too (eBay, Poshmark, Depop, Vinted), scoped to a vintage
+#               intent. Serves the segment properly; reopens the floor for those personas.
+#
+# CC does not pick. The mechanism is built so all three are this one value.
+EURA_MART_VINTAGE_UNBLOCK = os.getenv("EURA_MART_VINTAGE_UNBLOCK", "none").strip().lower()
+
+# Gate 4a — ITEM-LEVEL HARD AVOIDS, because a brand tag cannot express a fit.
+#
+# dev rejects slim fits and received Rogue Territory's Strider — RgT's slim taper — in the seed
+# and ten of twelve subsequent drops. elena rejects oversized and distressed and received a
+# Filson Women's UNCONSTRUCTED Wool Blazer and a Faherty Inlet KNIT Blazer every drop. The
+# graph's vocabulary is brand- and lane-shaped, so it can express "less streetwear" and cannot
+# express "nothing tight": a fit avoid is accepted from the user, stored, and silently
+# unenforced, and the log has said so on every drop.
+#
+# This lane matches on what the product CLAIMS about itself (title and attributes) rather than
+# on its brand, and every rejection it makes carries a reason.
+EURA_MART_HARD_AVOIDS = os.getenv("EURA_MART_HARD_AVOIDS", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Gate 3b — STRUCTURED INTENT COMPILER.
+#
+# Today a taste sentence reaches the graph through `brand_gate._parse_taste`, a pure substring
+# scan over a hardcoded alias table. Ten of sixteen personas' sentences resolved to NO lane at
+# all, and the ones that resolved are the ones whose wording happened to match the graph's own
+# tags. The mechanism across all sixteen is loss of the MODIFIER: "British heritage" becomes
+# American workwear, "Italian tailoring" becomes refined American menswear, "architectural
+# black" becomes anything asymmetric.
+#
+# Nine of those ten are ROUTING failures, not coverage ones — elena's The Frankie Shop, luca's
+# Todd Snyder and A.P.C., richard's Buck Mason and Sunspel, omar's Cotopaxi are all already in
+# the pool. Only hana is genuine coverage (graph_brand_share 0.0000 across all three control
+# drops). So this compiles the sentence better; it does not touch the graph.
+EURA_MART_INTENT_COMPILER = os.getenv("EURA_MART_INTENT_COMPILER", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+
 EURA_MART_STOREFRONT_DEPTH = os.getenv("EURA_MART_STOREFRONT_DEPTH", "").strip().lower() in (
     "1",
     "true",

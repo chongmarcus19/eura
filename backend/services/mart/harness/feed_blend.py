@@ -442,6 +442,38 @@ def _reserve_rank(it: dict[str, Any]) -> tuple[bool, float, int]:
     return (*_item_rank(it), int(it.get("rank") or 0))
 
 
+# --------------------------------------------------------------------------- #
+# Role composition (Gate 2c) — at most one bottom, footwear preferred
+# --------------------------------------------------------------------------- #
+
+# THE BOTTOM SLOT. A dress is in it: it occupies the same place on the body as trousers, which
+# is the entire reason "a dress plus a skirt plus trousers" reads as three of one thing rather
+# than a wardrobe. 69 of 72 women's drops in the 2026-09-04 sweep carried a dress alongside
+# another bottom.
+#
+# WHY NOT max_per_garment. That cap keys on a garment noun parsed from the TITLE
+# (`canonical_garment`), so `trousers`, `skirt` and `dress` are three different families and
+# all three ship. It is a duplicate-detector, not a composition rule, and the sweep's 72.9%
+# competing-bottoms rate is what that difference costs.
+_BOTTOM_CATEGORIES = frozenset({"trousers", "denim", "skirts", "chinos", "shorts", "sweatpants", "dresses"})
+_FOOTWEAR_CATEGORIES = frozenset({"sneakers", "boots", "dress_shoes", "sandals"})
+
+
+def _role_slot(entry: dict[str, Any]) -> str | None:
+    """The body slot this card occupies, or None when it does not compete for one.
+
+    Deliberately CATEGORY-based, not title-based. `category` is the need label the generator
+    assigned, which is exactly the grain a composition rule wants: it says what the card was
+    asked for, where a title says what it happens to be called.
+    """
+    cat = str(entry.get("category") or "").strip().lower()
+    if cat in _BOTTOM_CATEGORIES:
+        return "bottom"
+    if cat in _FOOTWEAR_CATEGORIES:
+        return "footwear"
+    return None
+
+
 def _backfill(
     chosen: list[dict[str, Any]],
     per_brand: dict[str, int],
@@ -460,6 +492,11 @@ def _backfill(
     max_per_garment: int,
     dedup: bool,
     enabled: bool,
+    # Gate 2c. MIRRORED HERE ON PURPOSE: `_backfill` re-admits items the main pass dropped, so
+    # a composition rule enforced only in the main loop is reopened by the refill — the exact
+    # bug class this file documents at "the refill door reopens what the main pass rejected".
+    role_composition: bool = False,
+    per_slot: dict[str, int] | None = None,
     # Board 57 ruling 2. Out-param rather than a second return value, so the direct callers (the
     # tests, the sim) that read `took` keep working untouched. Filled in place; never read here.
     refusals: dict[str, int] | None = None,
@@ -501,6 +538,15 @@ def _backfill(
         return {}
 
     chosen_ids = {_identity(it) for it in chosen}
+    # Rebuilt from `chosen` when the caller passes none, exactly as `chosen_ids` above — a
+    # direct `_backfill` caller then gets the composition rule for free without knowing the
+    # parameter exists, which is what keeps the mirror from being a thing to remember.
+    _per_slot: dict[str, int] = dict(per_slot) if per_slot is not None else {}
+    if per_slot is None:
+        for it in chosen:
+            sl = _role_slot(it)
+            if sl:
+                _per_slot[sl] = _per_slot.get(sl, 0) + 1
     # R6 C2. `chosen_variants` is REBUILT from `chosen` when the caller passes none, exactly as
     # `chosen_ids` is on the line above — a direct `_backfill` caller (the tests, the sim) then gets
     # same-drop variant dedup for free without having to know the parameter exists.
@@ -575,6 +621,8 @@ def _backfill(
             # `widened_garment_cap` — so the counter CD has already read on two drops keeps meaning
             # exactly what it meant.
             return _refuse("garment_cap")
+        if role_composition and _role_slot(it) == "bottom" and _per_slot.get("bottom", 0) >= 1:
+            return _refuse("bottom_slot_taken")
         brand = (it.get("brand") or "").strip().lower()
         if enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
             # THE LEADING SUSPECT for Richard's chino (board 60): four brands sat at the cap when
@@ -595,6 +643,9 @@ def _backfill(
         gkey = it.get("garment")
         if gkey:
             per_garment[gkey] = per_garment.get(gkey, 0) + 1
+        slot = _role_slot(it)
+        if slot:
+            _per_slot[slot] = _per_slot.get(slot, 0) + 1
         brand = (it.get("brand") or "").strip().lower()
         if brand:
             per_brand[brand] = per_brand.get(brand, 0) + 1
@@ -736,6 +787,7 @@ def assemble_blend(
     max_per_category: int = 2,
     backfill: bool = False,
     max_per_garment: int = 0,
+    role_composition: bool | None = None,
 ) -> dict[str, Any]:
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
@@ -794,6 +846,12 @@ def assemble_blend(
     # `None` means "ask the flag", so every existing caller that passes an explicit value keeps it.
     if max_per_brand is None:
         max_per_brand = 1 if getattr(_cfg, "EURA_MART_MAX_PER_BRAND_ONE", False) else 2
+    # DEFAULT ON, no flag (CD, board id 15): competing bottoms went to 0.0% in three
+    # consecutive rounds with no downside, so this is a correction rather than a feature and it
+    # does not need an off switch. `None` still means "use the default", so a caller passing an
+    # explicit False — which the frozen A/B arms and several tests do — keeps the old semantics.
+    if role_composition is None:
+        role_composition = True
     exclude = exclude or set()
     exclude_variants = exclude_variants or set()
     # R3 Pass F (item 5): the taste term was computed inside the sort key and DISCARDED, so the one
@@ -901,7 +959,8 @@ def assemble_blend(
             if vk[0] and vk[1]:
                 in_look_variants.add(vk)
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
-    skip_looks = skip_exclude = skip_garment = 0
+    skip_looks = skip_exclude = skip_garment = skip_slot = 0
+    per_slot: dict[str, int] = {}
     # R6 C2: variant keys of what this drop has already taken — the same-drop half of the fix.
     chosen_variants: set[tuple[str, str]] = set()
     for it in sorted(item_entries, key=_item_rank):
@@ -931,7 +990,15 @@ def assemble_blend(
             # relaxed. An empty `gkey` (no garment noun in the title) is never capped.
             skip_garment += 1
             continue
+        # Gate 2c: one bottom per drop. DROP rather than defer, for the same reason the garment
+        # cap does — a composition rule that the backfill can relax is not a composition rule.
+        if role_composition and _role_slot(it) == "bottom" and per_slot.get("bottom", 0) >= 1:
+            skip_slot += 1
+            continue
         chosen.append(it)
+        slot = _role_slot(it)
+        if slot:
+            per_slot[slot] = per_slot.get(slot, 0) + 1
         if keyed:
             chosen_variants.add(vk)
         if brand:
@@ -961,8 +1028,51 @@ def assemble_blend(
         max_per_garment=max_per_garment,
         dedup=dedup,
         enabled=backfill,
+        role_composition=role_composition,
+        per_slot=per_slot,
         refusals=reserve_refusals,
     )
+
+    # Gate 2c, second half — FOOTWEAR PRESENCE, which a cap cannot express.
+    #
+    # "At most one bottom" is a ceiling and a skip-rule enforces it. "Footwear present" is a
+    # FLOOR, and no amount of skipping candidates produces one: 47.2% of drops in the live
+    # baseline shipped with nothing on the feet, and the bottom cap did not move that number at
+    # all because it was never the kind of rule that could. I shipped the cap and reported the
+    # floor as unchanged; this is the missing half.
+    #
+    # A SWAP, NOT AN EXTRA SLOT. The drop size is a product decision (`MART_STANDALONE_COUNT`
+    # is 8 so the two-up grid has no orphan row), so this trades a card rather than adding one.
+    # It gives up the LOWEST-RANKED card that is not itself a bottom or footwear — a bottom is
+    # already unique by the cap above and taking it would empty a slot the outfit needs.
+    #
+    # Only when a footwear candidate actually exists. A feed with no footwear in its whole pool
+    # ships without footwear and says so in the telemetry, rather than the constraint inventing
+    # one.
+    if role_composition and not per_slot.get("footwear"):
+        pool = [it for it in item_entries if it not in chosen and _role_slot(it) == "footwear"]
+        giveable = [it for it in reversed(chosen) if _role_slot(it) is None]
+        if pool and giveable:
+            drop_it = giveable[0]
+            take = pool[0]
+            chosen[chosen.index(drop_it)] = take
+            per_slot["footwear"] = 1
+            skip_slot += 0  # accounted separately below, as a swap rather than a refusal
+            footwear_swapped = True
+        else:
+            footwear_swapped = False
+    else:
+        footwear_swapped = False
+
+    # Gate 2c telemetry. Reported whether the flag is on or off, because the pre-flag baseline
+    # is the number the fix is judged against and it has to come off the same field.
+    composition = {
+        "bottoms": sum(1 for e in chosen if _role_slot(e) == "bottom"),
+        "footwear": sum(1 for e in chosen if _role_slot(e) == "footwear"),
+        "role_composition": bool(role_composition),
+        "skipped_bottom_slot": skip_slot,
+        "footwear_swapped": footwear_swapped,
+    }
 
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
     target = max(0, looks_count) + max(0, standalone_count)
@@ -995,6 +1105,10 @@ def assemble_blend(
         # halves cannot share one coverage signal, and the grid is the half a shortfall is a defect
         # in. `looks_short` carries the other half separately, so neither can mask the other.
         "thin": len(chosen) < max(0, standalone_count),
+        # Gate 2c. Always present, flag on or off: the pre-flag baseline (72.9% of drops with
+        # competing bottoms, 38.5% with no footwear) has to be readable off the same field the
+        # post-flag number comes from, or the comparison is between two different measurements.
+        "composition": composition,
         "looks_short": max(0, looks_count) - len(looks),
         # WHY the look half came up short, because the count alone cannot say. Three causes reach
         # this number and they mean different things: the taste FLOOR withholding the strip is the

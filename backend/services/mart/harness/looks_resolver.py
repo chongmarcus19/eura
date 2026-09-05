@@ -299,7 +299,10 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
 #
 # Module-level so a test can IMPORT it and assert it covers every mart_signals key. That test is the
 # real guard: nothing about adding a fifth key would otherwise fail.
-SIGNAL_KEYS: tuple[str, ...] = ("toward", "away", "drop", "drop_exact")
+# `hard_avoids` (Gate 4a) is the compiled item-level avoid channel. Listed here because the
+# look half runs the same `_apply_taste_sourcing` that reads it, so it IS taught — this is the
+# guard doing its job rather than being widened around.
+SIGNAL_KEYS: tuple[str, ...] = ("toward", "away", "drop", "drop_exact", "hard_avoids")
 
 
 # R6 C1. A Google Shopping INTERSTITIAL is not a product page. Two defects in one URL, and only one

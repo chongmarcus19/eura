@@ -324,6 +324,42 @@ def canonical_brand_name(name: str) -> str:
     return raw
 
 
+# Gate 1.9 — graph names that are ALSO colour words, and therefore cannot be claimed from a
+# title alone. Not a general stop-list: every entry is a real brand in brand_graph.jsonl whose
+# name is a live token in this system's OWN colour vocabulary (`color_vocab`, `product_tokens`).
+#
+# Measured: three cards in the 2026-09-04 run resolved their brand to "Off-White" — Virgil
+# Abloh's label — from titles sold by Baltic Born, FARM Rio and Opa's Vintage Gal. Hyphen is a
+# non-word character, so `detect_brands_in_text`'s word-boundary guard does not block
+# "off-white" the colour from matching "Off-White" the brand.
+_COLOUR_BRAND_NAMES: frozenset[str] = frozenset({"off-white", "off white", "lady white"})
+
+
+def _colour_masquerading_as_brand(name: str, product: Any) -> bool:
+    """True when a graph hit on the TITLE is more likely the colour than the label.
+
+    SOURCE CORROBORATION IS THE TEST, and it is the same shape as the two escape hatches this
+    codebase already has for exactly this problem — `domains._SOURCE_ONLY_CURATED_RESALE`
+    ("GOAT" the marketplace vs "goat" leather) and `engine.ORDINARY_ENGLISH_NAMES` (so an
+    "Anti-Gap Waistband Chino" survives a Gap rejection). If the seller or the product's own
+    brand field says the label, the title match is real; if only the title says it, it is a
+    colour.
+
+    UNCONDITIONAL (CD, board id 15). A colour matching a label is a BUG, not a feature, and
+    a correction does not need an off switch.
+
+    Why it matters beyond one wrong card: `mart_sim._item_dirs` builds its haystack from the
+    REWRITTEN brand, so a colour-as-brand card counts `in_graph` twice over — once via the
+    brand it was given and once via the title token that gave it. The metric moves, not just
+    the feed. That is why this sits in Gate 1 with the measurement fixes.
+    """
+    if name.strip().lower() not in _COLOUR_BRAND_NAMES:
+        return False
+    low = name.strip().lower()
+    corroboration = f"{_brand_field(product, 'source')} {_brand_field(product, 'brand')}".lower()
+    return low not in corroboration
+
+
 def resolve_brand(p: Any) -> str:
     """Replace the retailer-as-brand with the real brand. Accepts a `Product` object OR a feed
     product dict (see `_brand_field`).
@@ -418,7 +454,7 @@ def resolve_brand(p: Any) -> str:
             hits = get_brand_graph().detect_brands_in_text(title, max_brands=1)
             if hits:
                 name = str(hits[0].get("full_name") or hits[0].get("brand") or "").strip()
-                if name:
+                if name and not _colour_masquerading_as_brand(name, p):
                     return name
         except Exception:
             pass  # brand graph is best-effort enrichment, never fatal

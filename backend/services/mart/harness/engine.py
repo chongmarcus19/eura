@@ -1578,6 +1578,14 @@ def _apply_taste_sourcing(
     away = signals.get("away") or []
     drop = signals.get("drop") or []
     drop_exact_raw = signals.get("drop_exact") or []  # word-bounded rejections (R3 Pass B, Step 14a)
+    # Gate 4a — ITEM-LEVEL HARD AVOIDS, from the intent contract's `hard_avoids`.
+    #
+    # A SEPARATE CHANNEL from `drop_exact` on purpose, even though both end up in
+    # `matches_attribute`. `drop_exact` is a DECLARED rejection the user typed; this is a
+    # COMPILED constraint the intent compiler extracted, and they need to be attributable
+    # apart when a rejection is audited — "the user said this" and "we inferred this" are
+    # different claims and the reason log has to be able to tell them apart.
+    hard_avoids_raw = signals.get("hard_avoids") or []
     # DROP vs DEMOTE for a declared rejection (CD, board #7, option 2). The split is semantic:
     # "I reject this BRAND" is unambiguous, so it drops; "I reject this POSTURE" is fuzzy, so it
     # demotes. It exists because pruning on a taste tag was measured doing real damage — `trendy`
@@ -1619,6 +1627,15 @@ def _apply_taste_sourcing(
         # name-shaped terms where a substring test misfires: a declared "tight" would otherwise
         # drop "Watertight Shell Jacket", and an expanded "cos" would drop "Cosy Merino Crew".
         exact_norms = frozenset(n for d in drop_exact if (n := _alnum_phrase(d)))
+        # Gate 4a. Behind its own flag and defaulting empty, so with the flag off this whole
+        # lane is an empty frozenset and `hits` is byte-identical to what it was.
+        import utils.config as _hac
+
+        avoid_norms = (
+            frozenset(n for d in hard_avoids_raw if (n := _alnum_phrase(str(d))))
+            if getattr(_hac, "EURA_MART_HARD_AVOIDS", False)
+            else frozenset()
+        )
         # Expanded names, split by how far they may be matched. A brand whose name is an ordinary
         # English word (`gap`, `cos`, `next`) is `source_only`: source + brand fields, never the
         # title, or "Anti-Gap Waistband Chino" dies for a Gap rejection. Same escape hatch
@@ -1662,6 +1679,11 @@ def _apply_taste_sourcing(
             [*drop_norms, *sorted(exact_norms), *sorted(expanded_any | expanded_src)], 0
         )
         kept: list[Product] = []
+        # EVERY REJECTED CANDIDATE CARRIES A REASON. The 2026-09-04 report published a table of
+        # rejections whose evidence was a log line `collect()` never read, so the count could
+        # not be recomputed from the artifact at all. A reason that only reaches a log is a
+        # reason nobody will have when they need it.
+        rejected_reasons: list[dict[str, Any]] = []
         for p in products:
             hay = normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}")
             hits = [n for n in drop_norms if n in hay]
@@ -1682,6 +1704,16 @@ def _apply_taste_sourcing(
             # is the product count and stays exact. Stated because a reader hitting a `matched: 2`
             # on a single-product need should not have to re-derive that this is intended.
             hits += [n for n in exact_norms if matches_attribute(all_fields, n, widen=n not in NO_NUMBER_WIDENING)]
+            # Gate 4a. Same matcher as the declared lane — number-agreeing and negation-aware,
+            # because "slim fits" in a sentence is "Slim Fit Chino" in a title and an
+            # exact-phrase match never meets it. Tracked separately in `avoid_hits` so the
+            # reason log can say COMPILED rather than DECLARED.
+            avoid_hits = [n for n in avoid_norms if matches_attribute(all_fields, n, widen=n not in NO_NUMBER_WIDENING)]
+            if avoid_hits:
+                rejected_reasons.append(
+                    {"title": _title_of(p), "brand": _brand_of(p), "reason": "hard_avoid", "terms": avoid_hits}
+                )
+            hits += avoid_hits
             hits += [n for n in expanded_any if _matches_name_set(all_fields, frozenset({n}))]
             hits += [n for n in expanded_src if _matches_name_set(src_fields, frozenset({n}))]
             for n in hits:
@@ -1712,6 +1744,11 @@ def _apply_taste_sourcing(
                 # rejection that failed to resolve. Named separately so the acceptance run can see
                 # they were applied (CD board #7, option 2).
                 "demoted_terms": list(demote_terms),
+                # Gate 4a. Every rejection this pass made, with the term that made it, ON THE
+                # COUNTERS rather than only in a log — so the violation count is recomputable
+                # from the artifact instead of being a number someone typed into a table.
+                "rejected_reasons": rejected_reasons,
+                "hard_avoid_dropped": sum(1 for r in rejected_reasons if r["reason"] == "hard_avoid"),
             }
         if floor_fired:
             logger.warning(
