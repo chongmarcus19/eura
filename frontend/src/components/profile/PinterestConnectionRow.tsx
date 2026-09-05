@@ -233,10 +233,11 @@ export function PinterestConnectionRow() {
       <Modal
         visible={showBoardPicker}
         animationType="slide"
+        presentationStyle="pageSheet"
         onRequestClose={() => setShowBoardPicker(false)}
       >
         <View style={{ flex: 1, backgroundColor: colors.background }}>
-          <SafeAreaView style={{ flex: 1 }}>
+          <SafeAreaView style={{ flex: 1 }} edges={["top", "bottom"]}>
             <View
               style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
               className="px-5 py-4"
