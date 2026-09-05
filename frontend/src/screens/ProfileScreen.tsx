@@ -11,7 +11,6 @@ import { PinterestConnectionRow } from "../components/profile/PinterestConnectio
 import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
 import { FeedbackRow } from "../components/profile/FeedbackRow";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
-import { FeatureFlags } from "../config/featureFlags";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -130,7 +129,7 @@ export function ProfileScreen() {
               <View className="gap-2">
                 <PinterestConnectionRow />
                 <WeatherLocationRow />
-                {FeatureFlags.ENABLE_FEEDBACK_CAPTURE && <FeedbackRow />}
+                <FeedbackRow />
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
