@@ -15,7 +15,6 @@ Run:  cd backend && pytest tests/test_feedback_route.py -q
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -98,8 +97,6 @@ def sql_log(monkeypatch):
 @pytest.fixture()
 def client(monkeypatch, sql_log):
     from api.auth import get_current_user
-
-    monkeypatch.setattr(fb, "_ENABLED", True)
 
     # FORCE THE LIMITER OFF THE DATABASE. `RateLimiter` is DB-backed and caches its
     # connection on a process-global singleton, so without this the tests below
@@ -187,29 +184,8 @@ def test_session_resolution_failure_does_not_lose_the_report(client, monkeypatch
 
 
 # --------------------------------------------------------------------------- #
-# Gate, limiter, validation                                                    #
+# Limiter and validation                                                    #
 # --------------------------------------------------------------------------- #
-def test_the_endpoint_is_on_by_default(monkeypatch):
-    """Unset must mean ON. The box is meant to be in testers' hands; a flag nobody
-    remembers to flip is a feature that was never shipped."""
-    monkeypatch.delenv("EURA_FEEDBACK_CAPTURE", raising=False)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
-
-
-@pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF", "False"])
-def test_the_kill_switch_still_works(value, monkeypatch):
-    """The switch must be able to turn it OFF without a deploy, or it is decorative."""
-    monkeypatch.setenv("EURA_FEEDBACK_CAPTURE", value)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() in ("0", "false", "no", "off")
-
-
-def test_disabled_flag_hides_the_endpoint(client, monkeypatch):
-    monkeypatch.setattr(fb, "_ENABLED", False)
-    r = client.post("/feedback", json={"body": "x"})
-    assert r.status_code == 404
-    assert r.headers.get("X-Error-Code") == "FEEDBACK_DISABLED"
-
-
 def test_rate_limited_after_ten_in_an_hour(client):
     for i in range(10):
         assert client.post("/feedback", json={"body": f"report {i}"}).status_code == 200

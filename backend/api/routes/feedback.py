@@ -53,15 +53,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/feedback", tags=["Feedback"])
 
-# KILL SWITCH, DEFAULT ON. The box is meant to be in testers' hands, and a flag
-# nobody remembers to flip is a feature that was never shipped. The risk
-# default-off usually buys is absent here: the endpoint is authed, rate limited,
-# additive, and touches neither the voice path nor any existing table.
-#
-# The var stays because a SERVER-side switch is a real one — EURA_FEEDBACK_CAPTURE=0
-# turns the endpoint off without a deploy if a tester floods it. UNSET means ON.
-_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
-
 _MAX_BODY_CHARS = 2000
 _CATEGORIES = ("coaching", "shopping", "voice", "bug", "other")
 
@@ -194,13 +185,6 @@ async def submit_feedback(
     current_user: dict = Depends(get_current_user),
 ):
     """Store one tester report, with the user's recent sessions attached server-side."""
-    if not _ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Feedback capture is not available.",
-            headers={"X-Error-Code": "FEEDBACK_DISABLED"},
-        )
-
     user_id = current_user["user_id"]
 
     # UNPACK THE TUPLE. `is_rate_limited` returns (is_limited, remaining, reset),
