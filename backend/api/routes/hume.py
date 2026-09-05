@@ -1467,6 +1467,21 @@ async def generate_live_response(
     _record = turn_record.begin_turn(session_id=session_id, user_id=user_id, path="live")
     turn_record.note(user_text=user_text)
 
+    # THE TWO IDS THE PHONE HOLDS, WRITTEN DOWN. Neither is a key to anything we store:
+    # `session_id` above is the CONTROLLER's UUID (see the resolve block — the cached
+    # controller wins so reconnects do not fragment memory), while the phone only ever
+    # knows Hume's chatId, and the logical turn id it receives on a `thinking_ack` frame
+    # (controller/ack_transport.py) is `chatId:messageCount`. So a report from a device —
+    # "that turn was wrong" — could name a turn we had no way to look up. Recording both
+    # here closes that, in `payload` rather than a column because nothing filters or joins
+    # on them (turn_record's promotion rule, migration 053).
+    #
+    # Computed ONCE and reused for the ContextVar below rather than formatted twice: two
+    # copies of this string is exactly how the stored id and the delivered id drift apart,
+    # and a join key that is subtly wrong is worse than no join key.
+    _logical_turn_id = f"{custom_session_id or session_id}:{len(messages)}"
+    turn_record.note(hume_chat_id=custom_session_id, logical_turn_id=_logical_turn_id)
+
     # Cache controllers by USER_ID, not session_id. Hume creates a new
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
@@ -1600,7 +1615,7 @@ async def generate_live_response(
         # `wait_for` bounds the hold at 30s regardless.
         from controller.ack_transport import voice_logical_turn_id
 
-        _logical_turn_token = voice_logical_turn_id.set(f"{custom_session_id or session_id}:{len(messages)}")
+        _logical_turn_token = voice_logical_turn_id.set(_logical_turn_id)
         try:
             async with _lock_for(user_id):
                 # A revision can arrive while the stale request is still inside the controller.

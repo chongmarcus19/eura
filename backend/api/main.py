@@ -108,6 +108,7 @@ from api.routes import (
     bridge_router,
     color_analysis_router,
     conversation_router,
+    feedback_router,
     hume_router,
     mart_router,
     onboarding_router,
@@ -332,6 +333,9 @@ async def lifespan(app: FastAPI):
                 # time. See migration file for the retention rationale. Renumbered 068->069
                 # on rebase — main landed 068_voice_tickets first.
                 "069_add_users_hume_chat_ids.sql",
+                # Tester feedback capture (board #221/#223). One table, Settings is the
+                # only writer today; session attachment is resolved server-side.
+                "070_add_user_feedback.sql",
             ]
 
             with db.get_connection() as conn:
@@ -608,12 +612,12 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-
 # Include routers
 app.include_router(auth_router)
 app.include_router(bridge_router)
 app.include_router(color_analysis_router)
 app.include_router(conversation_router)
+app.include_router(feedback_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
 app.include_router(onboarding_router)
