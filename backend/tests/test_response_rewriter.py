@@ -1332,6 +1332,19 @@ class TestHedgeReadsConfidenceNotSource:
         assert _HEDGE_ABOVE == HEDGE_ABOVE
 
 
+@pytest.fixture
+def _cutting(monkeypatch):
+    """W5 — opt back into the DELETION.
+
+    `suppress_restatement` is detect-only by default now: it records the cut and ships the text
+    unchanged, because five accreted exemptions and two measured content-losses say it is not
+    ready to run unsupervised. These tests are about the CUT itself, so they arm it explicitly
+    rather than being re-pinned to the new behaviour — the deletion logic still has to be correct
+    for the day the flag goes back on.
+    """
+    monkeypatch.setenv("EURA_SUPPRESS_RESTATEMENT", "1")
+
+
 class TestTheRestatementPassKeepsTheAdvice:
     """A3 — the pass deleted the decisive clause out of a mixed turn.
 
@@ -1383,7 +1396,7 @@ class TestTheRestatementPassKeepsTheAdvice:
         )
         assert "skip the crewneck" in cap["restatements_spared"][0]
 
-    def test_a_pure_restatement_is_still_cut(self):
+    def test_a_pure_restatement_is_still_cut(self, _cutting):
         """THE RULE THE FIX MUST NOT RETIRE. A sentence that only repeats an outfit already
         given carries no prescription, so it is still deleted -- otherwise A3 has quietly turned
         the whole pass off, which is the failure family this round is named for."""
@@ -1397,7 +1410,7 @@ class TestTheRestatementPassKeepsTheAdvice:
         assert cap["restatements"], "the pass stopped cutting anything at all"
         assert "Client dinner wants polish" in out
 
-    def test_the_old_behaviour_is_what_the_report_recorded(self):
+    def test_the_old_behaviour_is_what_the_report_recorded(self, _cutting):
         """Pins the defect, so a regression is legible against the transcript rather than
         against a synthetic frame. Neutering the predicate must reproduce the SHIPPED line."""
         import controller.coaching_keywords as _ck

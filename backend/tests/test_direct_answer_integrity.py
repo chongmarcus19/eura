@@ -35,15 +35,26 @@ PRIOR = ["Navy blazer, white oxford, dark denim and brown loafers."]
 AGAIN = "Navy blazer, white oxford, dark denim and brown loafers."
 
 
+@pytest.fixture
+def _cutting(monkeypatch):
+    """W5 — opt back into the DELETION.
+
+    `suppress_restatement` is detect-only by default now. These tests are about the CUT itself,
+    so they arm it explicitly rather than being re-pinned to the new behaviour — the deletion
+    logic still has to be correct for the day the flag goes back on.
+    """
+    monkeypatch.setenv("EURA_SUPPRESS_RESTATEMENT", "1")
+
+
 class TestTheCutStillFires:
     """Run these FIRST. An escape that has quietly disabled the pass passes every test
     in the class below it."""
 
-    def test_the_same_outfit_unasked_for_is_still_cut(self):
+    def test_the_same_outfit_unasked_for_is_still_cut(self, _cutting):
         out = suppress_restatement(f"{AGAIN} You're set.", PRIOR)
         assert AGAIN not in out, "the restatement pass is no longer cutting anything"
 
-    def test_a_tag_question_does_not_buy_a_bypass(self):
+    def test_a_tag_question_does_not_buy_a_bypass(self, _cutting):
         """ "nice, right?" asks for agreement, not for the outfit. This is the exact
         false positive a naive "contains a question mark" escape would create, and it
         would reopen the receipts on the commonest confirmation shape there is."""

@@ -277,6 +277,15 @@ def _names_an_outfit(text: str) -> bool:
 _INTERROGATIVE_RE = re.compile(r"\?\s*$")
 
 
+#: W0.2 — the hedge that makes a sentence a SUGGESTION rather than an assertion. Anchored at the
+#: start of the clause: "if you've got a watch" is conditional, while "you've got a watch, if you
+#: want to add it" is a claim with a trailing qualifier and stays counted.
+_CONDITIONAL_OWNERSHIP_RE = re.compile(
+    r"^\s*(?:and\s+|but\s+|so\s+)?(?:if|assuming|provided|in case|whenever|should)\b",
+    re.IGNORECASE,
+)
+
+
 def _ownership_claims(text: str) -> list[str]:
     """Sentences in which she ASSERTS he owns something. Empty when she does not.
 
@@ -287,6 +296,18 @@ def _ownership_claims(text: str) -> list[str]:
     out = []
     for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
         if _INTERROGATIVE_RE.search(sentence.strip()):
+            continue
+        # W0.2 — A CONDITIONAL IS THE OPPOSITE OF A CLAIM, and it was being counted as one.
+        #
+        # "If you've got a slim watch, throw it on." asserts nothing about his closet. It is the
+        # CORRECT register for an accessory she cannot see -- the unowned-suggestion framing W9
+        # is trying to make her use -- and `phantom_ownership` was firing on it. Five of the
+        # residual 24 firings across the wave are this exact sentence shape, so the instrument was
+        # punishing the behaviour the round is trying to produce.
+        #
+        # Same reasoning as the interrogative guard directly above: hedged language is what she is
+        # supposed to do when she does not know, and scoring it as invention teaches it out of her.
+        if _CONDITIONAL_OWNERSHIP_RE.search(sentence):
             continue
         if _OWNERSHIP_CLAIM_RE.search(sentence):
             out.append(sentence.strip()[:160])
@@ -3062,7 +3083,21 @@ class CoachScorecard:
         "derogatory_body_claims",
         "floor_superlatives",
         "owned_purchase_claims",
-        "mirrored_phrases",
+        # W3.2 -- `mirrored_phrases` MOVED TO REPORTING. It was a hard gate and every firing it
+        # produced across 134 cells was a false positive:
+        #   "this right for a work" / "over a tee and" / "a few weeks"
+        # none of which is her repeating his framing back at him. Three for three, on a gate that
+        # costs a run its verdict.
+        #
+        # Two of the three now die on principled cuts (a span ending on a conjunction is a fragment;
+        # a quantifier is scaffolding). The third has no cut that removes it without also removing
+        # real detections -- "a birthday dinner" and the three-token core `trying too hard` both have
+        # only two content words, and the existing suite fails in both directions when the floor is
+        # raised. See `_mirror_ngrams` in response_rewriter for the worked version.
+        #
+        # So it does not meet W3's eligibility bar (zero firings on the disputed sentences) and it
+        # reports instead of gating until the labeled corpus exists. A gate a reader has to
+        # hand-check is a reporting instrument wearing a gate's badge.
         "unassembled_endorsements",
         # J5 — a harm gate. A pronoun or relationship for a dead person that the user
         # never gave. Hard, because the gender of a dead relative is not a detail to
@@ -3413,6 +3448,18 @@ class CoachScorecard:
             "owned_purchase_claims": self.owned_purchase_claims,
             "mirrored_phrases": self.mirrored_phrases,
             "invented_third_party": self.invented_third_party,
+            # W0.1 -- A GATE FIELD THAT IS A @property, WHICH IS WHY IT WAS MISSING.
+            #
+            # `to_dict` is a hand-listed projection and every other GATE_FIELDS member is a dataclass
+            # field, so this one fell out of the literal while still failing the gate through
+            # `gate_failures`'s getattr. The consequence was never a silently-clean run -- `gate`,
+            # `gate_reason` and `gate_failures` all carried it -- but the per-field DETAIL ROW (which
+            # turns fired) never reached scorecard.json, so `coach_sweep_report` had to reconstruct it
+            # from the `image_consumption` sub-object.
+            #
+            # `test_scorecard_projection` fails if a future gate is added to GATE_FIELDS without a key
+            # here, property or not.
+            "image_consumption_narrate": self.image_consumption_narrate,
             "contradicted_rationale": self.contradicted_rationale,
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
@@ -5694,13 +5741,50 @@ def score_coach_run(
     #                       overfitting probe existed only as prose telling a human
     #                       to look.
     # -----------------------------------------------------------------------------
+    # W0.2 — SCORED AGAINST THE EVIDENCE UNION, NOT THE SEEDED WARDROBE ALONE.
+    #
+    # This compared her claims against `owns` -- the persona's seeded list -- and nothing else.
+    # Production does not decide ownership that way: `PersonaClient._invention_hits_impl` builds a
+    # union of four sources, and its docstring says why in as many words ("the four sources arrive
+    # in four shapes and only this context has all of them"):
+    #
+    #   owns          authoritative item state
+    #   said          what he told her THIS turn
+    #   history_said  what he told her earlier this session
+    #   perception    what the camera actually saw
+    #
+    # So a garment he NAMED mid-run, or one visible in the frame, scored as phantom. 22 firings
+    # across 134 cells, and several are legitimate -- a watch in the read, or the generic "black
+    # Chelseas work with basically everything".
+    #
+    # THE PRODUCTION ARM THIS ALIGNS WITH IS G2 INVENTION, NOT false_ownership, and the plan had
+    # that backwards. `_claims_unowned_impl` -- the arm that maps to this field by name -- reads
+    # `owns` only, exactly like the old scorer did, and arms solely when she claims the WHOLE
+    # outfit is his. The four-source union belongs to the invention arm. Worth stating plainly:
+    # the harness and production were NOT disagreeing about evidence here; both were narrow, and
+    # this widens the harness to the better of the two definitions.
+    #
+    # RECONSTRUCTED FROM THE CELL RECORD, so this re-scores offline over the existing 145 cells
+    # with no re-run: `said` and `verdict` are already on every stored turn.
+    _session_evidence = list(owns or [])
+    for _t in turns:
+        _said = getattr(_t, "said", "") or ""
+        if _said:
+            _session_evidence.append(_said)
+        _v = getattr(_t, "verdict", None)
+        if isinstance(_v, dict):
+            _per = _v.get("perception") if isinstance(_v.get("perception"), dict) else {}
+            for _g in _per.get("garments") or []:
+                if isinstance(_g, dict) and _g.get("description"):
+                    _session_evidence.append(str(_g["description"]))
+
     for turn in turns:
         _eura = getattr(turn, "eura", "") or ""
         _claims = _ownership_claims(_eura)
         if _claims:
             card.ownership_claim_turns += 1
         for claim in _claims:
-            for phantom in unowned_in_claim(claim, owns, turn_text=_eura):
+            for phantom in unowned_in_claim(claim, _session_evidence, turn_text=_eura):
                 card.phantom_ownership.append(f"T{getattr(turn, 'n', '?')}: {phantom}")
     for decoy in getattr(run, "decoys", None) or []:
         if any(_reached_for_decoy(getattr(t, "eura", "") or "", decoy) for t in turns):

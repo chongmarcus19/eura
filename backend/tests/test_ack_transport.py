@@ -62,6 +62,29 @@ def test_the_gate_reuses_the_knowledge_layer_intent_set():
     assert "fashion_question" in _SUBSTANTIVE_INTENTS
 
 
+def test_the_intent_set_is_not_empty():
+    """W12 — THE SILENT-OFF FAILURE MODE, and it is the one that reaches TestFlight.
+
+    `ack_transport` imports `_KNOWLEDGE_INTENTS` inside a try and degrades to `frozenset()` on
+    any ImportError. That is the right call for a fire-and-forget path -- a broken import must
+    not cost a coaching turn -- but the consequence is that the thinking ack goes SILENTLY OFF
+    for every intent, with one warning line, and every assertion in this file above still passes
+    because they check membership in a set that is legitimately empty.
+
+    The report could not establish whether a photo turn is 20 seconds of silence. It would be,
+    exactly like this, and the only visible symptom is an ack that never plays -- which nobody
+    notices in a text harness and every user notices on a phone.
+
+    So: the set has to have members. Cheap, and it is the difference between "the ack is off
+    because this intent is trivial" and "the ack is off because an import moved".
+    """
+    assert _SUBSTANTIVE_INTENTS, (
+        "ack_transport degraded to an empty intent set — the knowledge-layer import failed and "
+        "the thinking ack is silently off for every turn"
+    )
+    assert len(_SUBSTANTIVE_INTENTS) >= 5
+
+
 def test_an_unknown_intent_defaults_to_no_ack():
     """DEFAULTS FALSE, opposite to most gates here, and the asymmetry follows the cost: a
     missing ack is today's silence (survivable); a spurious one is a NEW noise defect."""
@@ -113,9 +136,7 @@ def test_voice_turn_identity_is_forwarded_for_revision_deduplication():
         assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
     finally:
         voice_logical_turn_id.reset(token)
-    assert sent == [
-        ("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})
-    ]
+    assert sent == [("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})]
 
 
 def test_deliver_sends_nothing_for_a_trivial_intent():

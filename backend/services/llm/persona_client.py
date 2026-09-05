@@ -1395,6 +1395,16 @@ class PersonaClient:
                     if cache_info:
                         LAST_CALL_CAPTURE["cache_read"] = cache_info["cache_read"]
                         LAST_CALL_CAPTURE["cache_write"] = cache_info["cache_write"]
+                        # COST CAPTURE. The same numbers go to `record_llm_call` below, but that
+                        # writes the TURN RECORD, and `begin_turn` is called only in hume.py and
+                        # visual_qa_service -- so on the MCP door, which is what the whole sweep
+                        # runs on, they land nowhere. Exactly the plumbing failure the comment
+                        # above this block describes for the cache keys, which is why they are
+                        # written here beside them rather than trusted to the other sink.
+                        LAST_CALL_CAPTURE["input_tok"] = cache_info["input"]
+                        LAST_CALL_CAPTURE["output_tok"] = cache_info["output"]
+                    LAST_CALL_CAPTURE["model"] = model or self.model
+                    LAST_CALL_CAPTURE["provider"] = self.provider
             except Exception:
                 pass
             logger.info(
@@ -1478,6 +1488,8 @@ class PersonaClient:
             if isinstance(LAST_CALL_CAPTURE, dict):
                 LAST_CALL_CAPTURE["resp_chars"] = len(content)
                 LAST_CALL_CAPTURE["finish_reason"] = finish_reason
+                LAST_CALL_CAPTURE["model"] = model or self.model
+                LAST_CALL_CAPTURE["provider"] = self.provider
                 # NO CACHE KEYS HERE, and that is deliberate — see the note beside
                 # `usage_info` below. This is the OpenAI branch; prompt caching is the
                 # Anthropic mechanism, and absent keys are what let a reader tell "no cache on

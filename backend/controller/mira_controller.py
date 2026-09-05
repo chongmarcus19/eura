@@ -1379,9 +1379,59 @@ class MiraController(
         try:
             from services.observability import turn_record
 
-            turn_record.note(
-                controller_error=(f"{where}: {type(exc).__name__}: {exc}"[:500] if exc is not None else where)
+            # W0.3 -- THE STRING NAMES THE SITE; THESE NAME THE CAUSE.
+            #
+            # `controller_error` answers "which path shipped the apology", which is what R1 needed
+            # and is not what the turn-1 concentration needs: 8 of 142 runs shipped the hiccup and
+            # 5 were on turn 1, and the round could not say why for ANY of them, so cold-pool and
+            # prompt-cache-miss stayed hypotheses nobody could test. Split into fields rather than
+            # appended to the string so the harness can group by them without parsing prose.
+            #
+            # EVERY VALUE IS ALREADY IN SCOPE OR ALREADY CAPTURED. Nothing here starts a timer or
+            # makes a call -- this runs on a turn that has already failed, and the one rule is that
+            # telemetry must not cost it a second time.
+            # THE MODEL LEG IS ALREADY ON THE RECORD -- `record_llm_call` writes `payload.llm`
+            # with latency_ms, cache_read, cache_write and input_tok. Read it rather than
+            # re-capturing: a second copy is a second thing to drift, and `LAST_CALL_CAPTURE`
+            # does NOT carry latency_ms or input_tok, so sourcing them there would have shipped
+            # two fields that are null on every turn — which reads as "no model call" and means
+            # "never measured". That distinction is the whole point of this workstream.
+            _rec = turn_record.current()
+            _llm = (getattr(_rec, "payload", None) or {}).get("llm") if _rec is not None else None
+            _fields = dict(
+                # R1's original field, unchanged in shape and meaning: which path shipped the
+                # apology. The structured fields below are additions, not a replacement — the
+                # DB queries that read this string keep working.
+                controller_error=(f"{where}: {type(exc).__name__}: {exc}"[:500] if exc is not None else where),
+                controller_error_site=where,
+                controller_error_type=(type(exc).__name__ if exc is not None else None),
+                controller_error_intent=(where.split(":", 1)[1] if ":" in where else None),
+                # DID THE MODEL LEG RUN AT ALL. The single most useful split the turn-1 probe has
+                # to make, and it is invisible today: a canned turn with no `llm` on the record
+                # failed BEFORE the model (context assembly, classification, an import), and one
+                # with `llm` present failed after it. Cold-pool and prompt-cache-miss are only
+                # testable once those two populations are separable.
+                controller_error_reached_model=bool(_llm),
+                controller_error_model_ms=(_llm or {}).get("latency_ms"),
+                controller_error_cache_read=(_llm or {}).get("cache_read"),
+                controller_error_cache_write=(_llm or {}).get("cache_write"),
+                controller_error_finish=(_llm or {}).get("finish_reason"),
             )
+            turn_record.note(**_fields)
+            # AND ON THE INSTANCE, BECAUSE THE TURN RECORD IS NOT OPEN ON EVERY PATH.
+            #
+            # `begin_turn` is called in exactly two places — `hume.py` (prod voice) and
+            # `visual_qa_service`. The MCP door opens none, and the MCP door is what the ENTIRE
+            # coaching sweep runs on. So `turn_record.note` has been a silent no-op for every
+            # harness cell since R1: the instrument was written, wired to a sink the harness does
+            # not have, and read as "no errors recorded" ever since. Measured directly — a forced
+            # handler exception through `send_message` reaches `_note_canned_turn` with
+            # `turn_record.current()` returning None.
+            #
+            # The instance field does not depend on the observability stack being armed, so
+            # attribution now survives on both doors. Prod keeps the turn-record note; it works
+            # there and it is what the DB queries read.
+            self._last_canned_turn = dict(_fields)
         except Exception:  # pragma: no cover — telemetry never gates coaching
             pass
 
@@ -1421,6 +1471,11 @@ class MiraController(
         # verbatim duplicate. It was not repetition; it was a stale read, and the symptom was
         # final-turn-specific because ack, closure and unclear turns cluster at the end.
         reset_rewrite_capture()
+        # W0.3 — CLEARED HERE FOR EXACTLY THE REASON ABOVE. The controller is POOLED per
+        # (user_id, modality), so an attribution left on the instance would ride onto every later
+        # turn and book a good answer as a failed one — the stale-read failure `reset_rewrite_capture`
+        # exists for, one field over. Blank at the top of the turn, written only if the turn cans.
+        self._last_canned_turn = {}
 
         # A2 (Phase F, W1.2) — HAND THE COACHING GATE THIS TURN'S READ.
         #
@@ -2471,6 +2526,31 @@ class MiraController(
                 final_response = _rw.preserve_no_self_collision(_before, final_response, "scrub_phrase_tics")
                 _rw.note_stage("scrub_phrase_tics", _before, final_response)
 
+                # 3b-ii-a. W5 — SPOKEN SELF-CORRECTIONS ("..., wait, no.", "Wait, those are
+                # yours"). Two live instances, both passing every gate, and both read as a
+                # malfunction on TTS: there is no prosody to mark the correction, so the listener
+                # hears her contradict herself with no way to tell which half stands.
+                #
+                # ORDERED HERE, IMMEDIATELY AFTER THE TIC SCRUB AND BEFORE THE EM-DASH PASS, on
+                # purpose. It is the same kind of operation (excise a span, repair the
+                # punctuation) so it shares that stage's neighbourhood; and it must run BEFORE
+                # `reduce_em_dash_density`, because that stage converts a dash into a sentence
+                # boundary and "Hang on, no — the denim" would then be two sentences with the
+                # marker stranded as its own clause.
+                #
+                # DEFAULT ON, kill switch EURA_SELF_INTERRUPTION_SCRUB=0. The one flag in this
+                # round that ships armed: a default-off fix for a TTS defect on the night
+                # TestFlight ships is a fix nobody gets.
+                _before = final_response
+                final_response = _rw.scrub_self_interruption(final_response)
+                final_response = _rw.protect_the_ask(_before, final_response, "scrub_self_interruption")
+                final_response = _rw.preserve_meaning(_before, final_response, "scrub_self_interruption", _mod)
+                final_response = _rw.preserve_consistency(
+                    _before, final_response, "scrub_self_interruption", user_input
+                )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "scrub_self_interruption")
+                _rw.note_stage("scrub_self_interruption", _before, final_response)
+
                 # 3b-ii-b. Pass 15.2 (Phase 1) — em-dash density detect+log. Runs after
                 # scrub so it measures the final text. Phase 2 em-dash→period replacement
                 # creates sentence boundaries — it must run BEFORE defuse_premature_closure
@@ -2946,6 +3026,12 @@ class MiraController(
                     final_response,
                     user_input,
                     sensitive=_occasion_is_sensitive(self.fsm.occasion if self.fsm else None),
+                    # W3.4 — the same discourse the J6 detectors below already build. This
+                    # detector was the one that did not take it, so a plural pronoun whose
+                    # garment antecedent was one turn old read as an invented person.
+                    # Built here rather than reusing `_history_text` twenty lines down because
+                    # that local does not exist yet at this point in the turn.
+                    history=" ".join((h.get("user") or "") for h in (self.state.conversation_history or [])),
                 )
 
                 # J6 — SAME CLASS, TWO NEW PLACES, AND NEITHER IS BEREAVEMENT-ONLY.
@@ -3903,10 +3989,7 @@ class MiraController(
 
         async def _run() -> list:
             # Hard ceiling so the background task can never hang unbounded, regardless of
-            # SerpAPI / executor behavior. NOTE: wait_for cancels the *await*, but
-            # recommend_products uses asyncio.to_thread internally — the SerpAPI HTTP
-            # call completes (and bills) regardless. This is a latency bound, not a
-            # cost bound.
+            # SerpAPI / executor behavior. wait_for cancels the inner coroutine on timeout.
             # resolve_links defaults to True: this task already runs off the voice turn's
             # critical path (that's the point of EURA_SHOP_ASYNC), and the shop-turn cards
             # pushed via push_shop_products (api/routes/hume.py) now carry product_url
@@ -5200,16 +5283,64 @@ class MiraController(
     #: the second one only needs to say it is still trying and that nothing is lost.
     _S7_AGAIN = "Still taking longer than it should — give me one more second. What I said stands, and I've still got what you asked for."  # noqa: E501
 
-    @staticmethod
-    def _s7_with_article(occasion: str) -> str:
-        """ "For funeral on saturday" is not English.
+    #: W2 Step 0a — occasion strings that are NOT a noun phrase and must never be spliced.
+    #:
+    #: The FSM's `occasion` is not guaranteed to be a noun phrase. It can hold a whole clause
+    #: lifted from the utterance, and the template is `For {occasion},`. Measured with the flag
+    #: on, 3 of 9 carry lines were broken English:
+    #:     "For a there's a memorial on saturday, the safe version is..."
+    #:     "For a meeting friends for a pint later, you're safe in..."
+    #:     "For a casual, you're safe in..."
+    #: A fallback whose job is to sound like she kept the request cannot ship that. When the slot
+    #: is not fillable, the honest move is the no-occasion line, which still says the request
+    #: survived -- not a sentence that reads as a bug.
+    _S7_NOT_A_NOUN_PHRASE = frozenset(
+        {
+            "there",
+            "theres",
+            "there's",
+            "i",
+            "im",
+            "i'm",
+            "ive",
+            "i've",
+            "we",
+            "got",
+            "getting",
+            "going",
+            "meeting",
+            "grabbing",
+            "heading",
+            "just",
+            "have",
+            "has",
+            "had",
+            "its",
+            "it's",
+        }
+    )
+    #: Bare adjectives the occasion registry stores as a class rather than an event. "For a
+    #: casual" is not English either, and it is not an occasion he named.
+    _S7_BARE_CLASS = frozenset({"casual", "formal", "smart", "business", "work", "everyday"})
+
+    @classmethod
+    def _s7_with_article(cls, occasion: str) -> str | None:
+        """ "For funeral on saturday" is not English. Nor is "For a there's a memorial".
 
         The occasion reaches the FSM with its article already stripped by `occasion_state`'s
         parsing -- correct for matching, wrong for speech. Restored here rather than there,
         because the registry's head-noun matching depends on the stripped form.
+
+        Returns None when the slot cannot be filled grammatically, so the caller falls back to
+        the no-occasion line instead of splicing a clause behind an article.
         """
-        low = occasion.lower()
-        if low.split(" ", 1)[0] in ("a", "an", "the", "my", "his", "her", "their", "our", "your"):
+        low = occasion.lower().strip()
+        if not low:
+            return None
+        head = low.split(" ", 1)[0].strip(",")
+        if head in cls._S7_NOT_A_NOUN_PHRASE or low in cls._S7_BARE_CLASS:
+            return None
+        if head in ("a", "an", "the", "my", "his", "her", "their", "our", "your"):
             return occasion
         return f"{'an' if low[:1] in 'aeiou' else 'a'} {occasion}"
 
@@ -5236,8 +5367,14 @@ class MiraController(
 
             from prompts.eura_coaching_system import _occasion_is_sensitive
 
+            spoken = self._s7_with_article(occasion)
+            if spoken is None:
+                # Not a noun phrase, so the slot cannot be filled without producing "For a
+                # there's a memorial on saturday". The no-occasion line still says the request
+                # survived, which is the whole point of the item, and it is grammatical.
+                return self._S7_NO_OCCASION
             template = self._S7_SENSITIVE if _occasion_is_sensitive(occasion) else self._S7_ORDINARY
-            return template.format(occasion=self._s7_with_article(occasion))
+            return template.format(occasion=spoken)
         except Exception:
             return None
 
