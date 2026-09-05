@@ -3355,7 +3355,6 @@ def below_floor_items(names) -> list[str]:
     return out
 
 
-
 def _item_state_of(ctx) -> dict:
     """A6 state summary off the context, guarded. `{}` when it is anything but a dict."""
     val = (ctx or {}).get("item_state") if isinstance(ctx, dict) else None

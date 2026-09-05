@@ -136,9 +136,7 @@ def test_voice_turn_identity_is_forwarded_for_revision_deduplication():
         assert asyncio.run(deliver_ack(sender, "fashion_question")) is True
     finally:
         voice_logical_turn_id.reset(token)
-    assert sent == [
-        ("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})
-    ]
+    assert sent == [("thinking_ack", {"intent": "fashion_question", "turn_id": "hume-chat:75"})]
 
 
 def test_deliver_sends_nothing_for_a_trivial_intent():
