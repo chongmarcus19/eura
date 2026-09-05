@@ -662,6 +662,81 @@ _utterance_events: dict[tuple[str, str], asyncio.Event] = {}
 _cancelled_utterances: set[tuple[str, str]] = set()
 _RESPONSE_SETTLE_SEC = 0.4
 
+# THE LAST ANSWER WE ACTUALLY PUT ON THE WIRE, per user. Shape:
+# {"user_text", "response_text", "finished_at": monotonic, "replays": int}.
+#
+# Exists for one question the exact-supersede branch could not previously answer: did Hume SPEAK
+# the answer we just streamed, or throw it away? See `_replayable_response`.
+_last_response: dict[str, dict] = {}
+
+# How soon after our stream closes a duplicate request means "Hume discarded that answer".
+#
+# MEASURED, prod 2026-09-05. Two slow turns, 11.6s and 8.0s to first chunk, both answered and
+# neither spoken: the duplicate arrived 110ms and 113ms after our stream closed, and the app
+# logged `hume_assistant_end audioChunks=0` with no `assistant_message` at all on either. Hume
+# asks again the instant it drops a response, and no TTS round-trip fits in a tenth of a second —
+# so inside this window the honest reading is that nobody heard anything.
+#
+# Wide enough (1.5s) to cover a slower drop, far short of the several seconds an utterance takes
+# to synthesise and play. A genuine repunctuated resend — the case the silence was written for —
+# lands while she is still talking or after, which is outside this window and still silenced.
+_REPLAY_WINDOW_SEC = 1.5
+
+# Ceiling on replaying the same answer, so a pathological duplicate loop cannot become an echo.
+_MAX_REPLAYS = 2
+
+
+def _note_response_spoken(user_id: str, user_text: str, response_text: str, *, replays: int = 0) -> None:
+    """Record that this answer left the building, and when. Never raises.
+
+    `replays` is CARRIED, not reset, when a replay re-stamps the record. An exact revision is the
+    same utterance repunctuated, so the record has to move to the new text or the next duplicate
+    finds no match — and a fresh record would zero the counter, which is the only thing standing
+    between a duplicate loop and an echo.
+    """
+    if not user_id or not (response_text or "").strip():
+        return
+    _last_response[user_id] = {
+        "user_text": user_text,
+        "response_text": response_text,
+        "finished_at": time.monotonic(),
+        "replays": replays,
+    }
+
+
+def _replayable_response(user_id: str, superseded_text: str) -> str:
+    """The answer Hume almost certainly discarded, or "" when it was heard. Never raises.
+
+    THE ASSUMPTION THE SILENCE RESTS ON. `[SUPERSEDE] action=silence kind=exact` returns an empty
+    stream because "she has already said her answer out loud; saying it again is the bug". That is
+    true of a repunctuated resend arriving mid-utterance. It is exactly inverted on a slow turn:
+    there the duplicate exists BECAUSE Hume dropped the response when the user's final transcript
+    landed, and answering it with silence is how a 8-second answer becomes no answer at all — the
+    prod failure of 2026-09-05, where the reference cards reached the phone and the voice never
+    did.
+
+    Distinguishing the two costs one timestamp: a duplicate that arrives inside
+    `_REPLAY_WINDOW_SEC` of our stream closing cannot have been spoken, because TTS has not had
+    time to happen. Replaying is free — the text is already computed, no model is called — and it
+    turns dead air into an answer that is late by about a second.
+    """
+    try:
+        record = _last_response.get(user_id)
+        if not isinstance(record, dict):
+            return ""
+        if record.get("user_text") != superseded_text:
+            # A different utterance's answer. Never replay one question's words at another.
+            return ""
+        if int(record.get("replays") or 0) >= _MAX_REPLAYS:
+            return ""
+        if (time.monotonic() - float(record.get("finished_at") or 0.0)) > _REPLAY_WINDOW_SEC:
+            return ""
+        return str(record.get("response_text") or "")
+    except Exception:  # noqa: BLE001 — a replay must never cost the turn
+        logger.debug("[SUPERSEDE] replay check skipped", exc_info=True)
+        return ""
+
+
 # A deliberately narrow fast lane. These are complete control commands, not words we hunt for
 # inside an ordinary request ("stop showing me skinny jeans" is styling feedback, not a cancel).
 _EXPLICIT_CANCEL_RE = re.compile(
@@ -896,6 +971,7 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         # compared against a turn from a session hours later (the 20s window makes that
         # harmless in practice, but the dict growth is not).
         _last_utterance.pop(user_id, None)
+        _last_response.pop(user_id, None)
         _user_locks.pop(user_id, None)
         for key in [key for key in _utterance_events if key[0] == user_id]:
             _utterance_events.pop(key, None)
@@ -939,6 +1015,16 @@ def _new_controller(user_id: str, session_id: str | None = None):
         return await push_frame(sessions.live_for_user(user_id), {"type": frame_type, **payload})
 
     controller._ack_deliver = _deliver_ack
+
+    # The reference-card strip, for the turns that resolve it BEHIND the response instead of in
+    # front of it (`MiraController._schedule_reference_cards`). Same `live_for_user` posture and
+    # the same reason as the two senders above — the CLM's own Session carries no websocket — and
+    # it goes through `push_reference_cards` so the deferred strip is whitelisted, capped and
+    # shaped by exactly the code the inline push below uses. One wire format, one filter.
+    async def _deliver_cards(cards: list) -> bool:
+        return await push_reference_cards(sessions.live_for_user(user_id), cards)
+
+    controller._card_deliver = _deliver_cards
     return controller
 
 
@@ -1518,6 +1604,39 @@ async def generate_live_response(
     if _revision:
         _history = getattr(controller.state, "conversation_history", None) or []
         if _revision == "exact":
+            # DID HUME SPEAK THE LAST ANSWER, OR DROP IT? Silence is right for the first and
+            # catastrophic for the second — it is how a slow turn becomes no turn. The timestamp
+            # answers it; `_replayable_response` carries the measurement.
+            _replay = _replayable_response(user_id, _superseded_text)
+            if _replay:
+                _replays_so_far = int((_last_response.get(user_id) or {}).get("replays") or 0)
+                logger.info(
+                    f"[SUPERSEDE] action=replay kind=exact | session={session_id} | "
+                    f"words={len(_replay.split())} | reason=previous_answer_never_spoken"
+                )
+                _utterance_events.pop((user_id, user_text), None)
+                _replay_words = _replay.split(" ")
+                _t_first_chunk = None
+                for i, word in enumerate(_replay_words):
+                    if _t_first_chunk is None:
+                        _t_first_chunk = time.monotonic()
+                    yield make_chunk(word if i == 0 else f" {word}")
+                yield make_chunk("", finish_reason="stop")
+                yield "data: [DONE]\n\n"
+                # Re-stamp: if THIS one is dropped too, the next duplicate is inside the window
+                # again and `_MAX_REPLAYS` is what stops the loop.
+                _note_response_spoken(user_id, user_text, _replay, replays=_replays_so_far + 1)
+                _log_turn_latency(
+                    session_id=session_id,
+                    path="superseded_exact_replay",
+                    t_start=_t_start,
+                    t_controller=None,
+                    t_first_chunk=_t_first_chunk,
+                    words=len(_replay_words),
+                )
+                turn_record.note(superseded="exact_replay", response_text=_replay)
+                persist_in_background(_record)
+                return
             logger.info(f"[SUPERSEDE] action=silence kind=exact | session={session_id}")
             _utterance_events.pop((user_id, user_text), None)
             _t_first_chunk = time.monotonic()
@@ -1826,6 +1945,11 @@ async def generate_live_response(
 
     yield make_chunk("", finish_reason="stop")
     yield "data: [DONE]\n\n"
+
+    # WHEN THE ANSWER LEFT, so the next request can tell "she already said this" from "Hume threw
+    # it away". Stamped here rather than at the first chunk because what matters is when Hume had
+    # the whole utterance to synthesise. See `_replayable_response`.
+    _note_response_spoken(user_id, user_text, response_text)
 
     # After the last yield deliberately: FastAPI drains the generator, so this runs once the whole
     # stream is on the wire and the number is real. A client that hangs up early closes the

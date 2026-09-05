@@ -201,9 +201,7 @@ def test_resolve_immersive_accepts_single_thumbnail_string(monkeypatch):
     import services.mart.search_service as ss
 
     monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(payload))
-    assert SearchService(api_key="x").resolve_immersive("TOK")["thumbnails"] == [
-        "https://gstatic/single.jpg"
-    ]
+    assert SearchService(api_key="x").resolve_immersive("TOK")["thumbnails"] == ["https://gstatic/single.jpg"]
 
 
 # --------------------------------------------------------------------------- #

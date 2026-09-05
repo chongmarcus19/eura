@@ -39,9 +39,7 @@ class VoiceEventCreate(BaseModel):
 
 
 @router.post("/voice/event", status_code=status.HTTP_204_NO_CONTENT)
-async def log_voice_event(
-    voice_event: VoiceEventCreate, current_user: dict = Depends(get_current_user)
-) -> None:
+async def log_voice_event(voice_event: VoiceEventCreate, current_user: dict = Depends(get_current_user)) -> None:
     """Write privacy-safe Hume lifecycle telemetry into the application log."""
     # Bound arbitrary client metadata before it reaches centralized logging.
     fields = dict(list(voice_event.fields.items())[:24])

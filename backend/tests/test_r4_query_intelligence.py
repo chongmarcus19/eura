@@ -104,9 +104,7 @@ def test_photo_vibe_promotion_requires_both_search_language_and_a_grounded_read(
     assert not _should_promote_photo_shop(
         "suggest_improvements", "what do you think of this vibe?", "white ribbed dress"
     )
-    assert not _should_promote_photo_shop(
-        "suggest_improvements", "find me things that are this vibe", ""
-    )
+    assert not _should_promote_photo_shop("suggest_improvements", "find me things that are this vibe", "")
 
 
 def test_p2_material_branch_swaps_onto_prior():

@@ -680,6 +680,17 @@ class MiraController(
         #: else (sims, the text door), which ack_transport reads as "no phone to speak into"
         #: rather than as a failure.
         self._ack_deliver = None
+        #: The reference-card strip's own way onto the phone, injected by the same door and on
+        #: the same terms as the two above. Used ONLY by the voice path: on text the cards ride
+        #: home in the HTTP response, so there is nothing to push and this stays None.
+        self._card_deliver = None
+        #: THE VOICE TURN'S DEFERRED CARD LOOKUP. Set by `_maybe_reference_cards` when it
+        #: declines to resolve inline (voice only) and consumed once by
+        #: `_schedule_reference_cards` after the rewrite chain settles. Carries the user's text
+        #: because the resolver needs it to decide novelty; the response text it pairs with is
+        #: deliberately NOT carried, because the deferred run uses the FINAL words rather than
+        #: the model's raw ones. See `_schedule_reference_cards`.
+        self._deferred_card_input: dict | None = None
         # Strong refs to an in-flight session end scheduled by the non-blocking
         # entry point. asyncio holds only a WEAK ref to a bare create_task
         # result, so without this the GC can cancel the session end mid-flight
@@ -2835,6 +2846,13 @@ class MiraController(
                             )
                         _d["reference_cards"] = _kept
 
+                # THE VOICE TURN'S CARDS, RESOLVED NOW THAT THE WORDS ARE FINAL. On voice
+                # `_maybe_reference_cards` returned [] and left a marker instead of spending two
+                # seconds of the response path on database lookups; this is where that debt is
+                # paid, behind the answer rather than in front of it. A no-op on text and on any
+                # turn with no marker, which is every turn that did not want cards.
+                self._schedule_reference_cards(final_response, responses)
+
                 detect_density_overage(final_response, _primary_intent)
 
                 # A12 — did she just say a sentence this conversation already used?
@@ -4145,6 +4163,86 @@ class MiraController(
             self._pending_bg_tasks.append(asyncio.create_task(_run()))
         except Exception:  # noqa: BLE001 — delivery must never cost the results
             logger.warning("shop_async: deliver scheduling failed", exc_info=True)
+
+    def _schedule_reference_cards(self, final_response: str, responses: list | None) -> None:
+        """Resolve the voice turn's card strip AFTER the words are settled, and push it. Never raises.
+
+        The other half of the deferral in `_maybe_reference_cards` — read its note for why the
+        lookups moved off the response path at all. This runs once per turn, consumes the marker,
+        and does nothing when there is no marker (every text turn, and every voice turn whose
+        handler never asked for cards).
+
+        RESOLVES AGAINST `final_response`, NOT THE MODEL'S RAW OUTPUT. That is a repair, not a
+        compromise: the F5 pass immediately above exists precisely because the gates used to run
+        on words the rewrite chain could still delete, and re-checking after the fact is a weaker
+        version of asking the right question in the first place. A deferred strip needs no
+        reconcile, because it was never chosen against a sentence the user did not hear.
+
+        A SHOP TURN KEEPS THE CARD SURFACE. `api/routes/hume.py` expresses this as an `elif` on
+        products — a strip of picks and a reference card are two answers to one question. The
+        deferred push does not pass through that `elif`, so the rule is restated here.
+
+        Held in `_pending_bg_tasks` for the same reason as every other task on this class:
+        asyncio keeps only a weak reference to a bare `create_task` and the GC will cancel it
+        mid-flight otherwise.
+
+        NOT SERIALISED AGAINST THE NEXT TURN, deliberately. The only state it writes is the card
+        memory (`recent_card_images` / `last_carded_phrases`), and the worst a race with a fast
+        follow-up turn can produce is a repeated card — which is the exact cost the lock would
+        have charged to the user's next answer instead, in seconds.
+        """
+        try:
+            # getattr, not attribute access: several suites drive `process_user_request` on a
+            # controller built with `__new__`, and a missing field here would spend a warning per
+            # turn to say "this turn wanted no cards" — which is the normal case.
+            marker = getattr(self, "_deferred_card_input", None)
+            self._deferred_card_input = None
+            if not isinstance(marker, dict) or not marker.get("user_input"):
+                return
+            user_input = str(marker["user_input"])
+            cards_win = bool(marker.get("cards_win"))
+            deliver = getattr(self, "_card_deliver", None)
+            if deliver is None:
+                # No phone attached (text door, harness, sim). Nothing to push to, and nothing
+                # was lost: those paths never deferred in the first place.
+                return
+            for _resp in responses or []:
+                _d = _resp.get("data")
+                if isinstance(_d, dict) and _d.get("products"):
+                    logger.info("[REFCARD] deferred strip declined | reason=shop_owns_surface")
+                    return
+
+            async def _run() -> None:
+                try:
+                    from services.mart.reference_card import cards_outrank_shop_offer
+
+                    _t0 = time.monotonic()
+                    # The handler's turn-scoped ruling was reset when the handler returned; the
+                    # marker carried its value, and this re-establishes it for the gates inside.
+                    if cards_win:
+                        with cards_outrank_shop_offer():
+                            cards = await self._maybe_reference_cards(final_response, user_input, deferred=True)
+                    else:
+                        cards = await self._maybe_reference_cards(final_response, user_input, deferred=True)
+                    _resolve_ms = round((time.monotonic() - _t0) * 1000, 1)
+                    if not cards:
+                        logger.info("[REFCARD] deferred strip empty | resolve_ms=%s", _resolve_ms)
+                        return
+                    pushed = await deliver(cards)
+                    logger.info(
+                        "[PIPELINE] stage=reference_cards_deferred | session=%s | cards=%d | pushed=%s | resolve_ms=%s",
+                        self.state.session_id,
+                        len(cards),
+                        pushed,
+                        _resolve_ms,
+                    )
+                except Exception:  # noqa: BLE001 — a card must never cost the turn it trails
+                    logger.warning("[REFCARD] deferred strip failed", exc_info=True)
+
+            self._pending_bg_tasks = [t for t in self._pending_bg_tasks if not t.done()]
+            self._pending_bg_tasks.append(asyncio.create_task(_run()))
+        except Exception:  # noqa: BLE001 — scheduling must never cost the answer
+            logger.warning("[REFCARD] deferred strip scheduling failed", exc_info=True)
 
     def _schedule_shop_link_patch(self, query: str) -> None:
         """Deadline missed: the cards went out with Google links. Push the resolved ones when the

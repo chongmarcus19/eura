@@ -52,9 +52,7 @@ class _FakeDb:
             "mart_input_revision": self.revision,
         }
 
-    def save_mart_candidate_if_current(
-        self, user_id, baseline_revision, target_day, drop_id, candidate_state, delta
-    ):
+    def save_mart_candidate_if_current(self, user_id, baseline_revision, target_day, drop_id, candidate_state, delta):
         if baseline_revision != self.revision or self.candidate is not None:
             return False
         self.candidate = candidate_state
@@ -66,7 +64,6 @@ class _FakeDb:
             return False
         self.unchanged.append((user_id, baseline_revision, target_day, drop_id, delta))
         return True
-
 
     def list_daily_mart_candidates(self, *args, **kwargs):
         return self.rows
@@ -121,9 +118,7 @@ def test_exactly_unchanged_build_advances_guarded_watermark(monkeypatch):
     monkeypatch.setattr(daily_refresh.mart_factory, "build_mart_for_user", lambda *a, **k: _FakeMart(delta))
 
     result = asyncio.run(
-        daily_refresh.build_candidate_for_user(
-            "u1", db=db, active_state={"feed": {}}, baseline_revision=3
-        )
+        daily_refresh.build_candidate_for_user("u1", db=db, active_state={"feed": {}}, baseline_revision=3)
     )
 
     assert result.status == "unchanged"

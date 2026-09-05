@@ -1134,12 +1134,7 @@ def test_sourced_context_strips_forged_delimiters_from_body():
     # marker: 1st is in the rule text) and the real close (last occurrence).
     real_open = rendered.index(SOURCED_CONTEXT_OPEN_DELIM, rendered.index(SOURCED_CONTEXT_OPEN_DELIM) + 1)
     real_close = rendered.rindex(SOURCED_CONTEXT_CLOSE_DELIM)
-    assert real_open < rendered.index(payload) < real_close, (
-        "attacker payload escaped the delimited untrusted region"
-    )
-
-
-
+    assert real_open < rendered.index(payload) < real_close, "attacker payload escaped the delimited untrusted region"
 
 
 def test_drop_enrichment_task_cancels_orphaned_task():

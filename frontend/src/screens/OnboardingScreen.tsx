@@ -670,10 +670,7 @@ export function OnboardingScreen() {
                   className="flex-1 h-px"
                   style={{ backgroundColor: "rgba(255, 255, 255, 0.5)" }}
                 />
-                <Text
-                  style={{ color: "rgba(255, 255, 255, 0.82)" }}
-                  className="mx-4 text-sm"
-                >
+                <Text style={{ color: "rgba(255, 255, 255, 0.82)" }} className="mx-4 text-sm">
                   or
                 </Text>
                 <View
@@ -702,10 +699,7 @@ export function OnboardingScreen() {
                 accessibilityRole="link"
                 accessibilityLabel="Already have an account? Log In"
               >
-                <Text
-                  style={{ color: "rgba(255, 255, 255, 0.88)" }}
-                  className="text-center"
-                >
+                <Text style={{ color: "rgba(255, 255, 255, 0.88)" }} className="text-center">
                   Already have an account?{" "}
                   <Text style={{ color: "#FFFFFF" }} className="font-semibold">
                     Log In

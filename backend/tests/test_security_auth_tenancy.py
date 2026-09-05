@@ -18,7 +18,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
-
 # ---------------------------------------------------------------------------
 # F4 — /mart/image-proxy must not follow redirects
 #
