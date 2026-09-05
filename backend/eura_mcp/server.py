@@ -819,9 +819,58 @@ async def send_message(
         from services.observability import turn_record as _tr
 
         _rec = _tr.current()
-        _ordering = (getattr(_rec, "payload", None) or {}).get("prewarm_ordering") if _rec else None
+        _pl = (getattr(_rec, "payload", None) or {}) if _rec else {}
+        _ordering = _pl.get("prewarm_ordering")
+        # W0.3 — CARRY THE CANNED-TURN ATTRIBUTION OUT TO THE HARNESS.
+        #
+        # `_note_canned_turn` has written `controller_error` since R1, but it landed ONLY on the
+        # DB turn record — nothing in the MCP return, so nothing in coach_drive, so nothing in the
+        # cell record. The round that found 8 hiccups in 142 runs, 5 of them on turn 1, therefore
+        # could not name the cause of a single one, and cold-pool / prompt-cache-miss stayed
+        # untestable hypotheses. The instrument existed; it just stopped one layer short of every
+        # reader.
+        #
+        # Collected as a dict and ABSENT when empty, the same contract `verdict` and `reasoner_ms`
+        # use here: a missing key means this turn shipped a real answer, where an empty dict would
+        # read as "failed, cause unknown".
+        # READ OFF THE CONTROLLER FIRST. `begin_turn` is called only in `hume.py` and
+        # `visual_qa_service`, so on THIS door no turn record is ever open and the payload is
+        # always empty — measured, not assumed. The turn-record branch is kept as the prod-parity
+        # path so the two doors agree when both are armed.
+        _err = dict(getattr(controller, "_last_canned_turn", None) or {})
+        if not _err:
+            _err = {k: v for k, v in _pl.items() if k.startswith("controller_error")}
+        # COST CAPTURE — the numbers already exist and have never left the backend.
+        #
+        # `record_llm_call` has written input_tok / output_tok / cache_read / cache_write to
+        # `payload.llm` since the cache-thrash work. Nothing forwarded them, so the harness has
+        # no `usage`, no `input_tokens`, no `cost_usd` anywhere -- and a 145-cell wave at ~750
+        # live Sonnet turns could not answer "what did this cost". Same three-hop wiring as the
+        # canned-turn attribution above, and for the same reason: the instrument was built and
+        # stopped one layer short of every reader.
+        #
+        # FORWARDED RAW, NOT PRICED. A dollar figure needs a rate table that goes stale silently;
+        # tokens are the measurement and the multiplication belongs in the report.
+        # READ THE MODULE CAPTURE FIRST, turn record second -- same reason as the canned-turn
+        # attribution directly above: `begin_turn` is never called on this door, so `payload.llm`
+        # is always empty here. Measured, not assumed: the first version of this read only the
+        # turn record and returned `usage: null` on a turn that had just made a live Sonnet call.
+        try:
+            from services.llm import persona_client as _pc
+
+            _cap_call = _pc.LAST_CALL_CAPTURE if isinstance(_pc.LAST_CALL_CAPTURE, dict) else {}
+        except Exception:  # noqa: BLE001
+            _cap_call = {}
+        _llm_call = _cap_call or (_pl.get("llm") if isinstance(_pl.get("llm"), dict) else {})
+        _usage = {
+            k: _llm_call.get(k)
+            for k in ("input_tok", "output_tok", "cache_read", "cache_write", "model", "provider")
+            if _llm_call.get(k) is not None
+        }
     except Exception:  # noqa: BLE001 — a diagnostic must never break a turn
         _ordering = None
+        _err = {}
+        _usage = {}
 
     out = {
         "user_id": user_id,
@@ -831,6 +880,11 @@ async def send_message(
         # ABSENT on a turn that ran no reasoner, the same contract `verdict` uses: an absent key
         # means "she did not look this turn", where a 0 would mean "looking was free".
         **({"reasoner_ms": _reasoner_ms, "a_ms": _a_ms, "b_ms": _b_ms} if _reasoner_ms is not None else {}),
+        # W0.3 — ABSENT unless this turn shipped a canned apology. See the collection above.
+        **({"controller_error": _err} if _err else {}),
+        # ABSENT on a turn that made no coaching call, the same contract as the rest of this
+        # dict: a missing key means "no model call", where zeros would mean "a free one".
+        **({"usage": _usage} if _usage else {}),
         # ABSENT unless the reasoner actually failed, the same contract as the timings above.
         # The turn is still answered — this says the LOOK failed, not that the turn did, and a
         # reader that saw only a spoken line would otherwise book a repair as a normal read.

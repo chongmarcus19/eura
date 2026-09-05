@@ -55,6 +55,32 @@ logger = logging.getLogger(__name__)
 STORE_VOCAB_GATE = os.getenv("EURA_STORE_VOCAB_GATE", "1") == "1"
 
 
+def _suppress_restatement_enabled() -> bool:
+    """W5 — does `suppress_restatement` DELETE, or only record? Default: only record.
+
+    READ AT CALL TIME, not at import, so the MCP harness can flip it per run for the A/B
+    without a restart -- the same reason `EURA_SHOP_ENABLED` is read at call time in the shop
+    handler. `EURA_SUPPRESS_RESTATEMENT=1` restores the old cutting behaviour.
+    """
+    return os.getenv("EURA_SUPPRESS_RESTATEMENT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _self_interruption_scrub_enabled() -> bool:
+    """W5 — strip spoken self-corrections before TTS. Default: ON, with a kill switch.
+
+    DEFAULT ON RATHER THAN OFF, DELIBERATELY, AND IT IS THE ONE FLAG IN THIS ROUND THAT SHIPS
+    ARMED. `base__photo_after_context` T3 opens "That polo is doing a lot, wait, no." and
+    `base__budget_constraint` T1 has "...black Chelseas. Wait, those are yours". Both PASS every
+    gate, and in text they read as endearing thinking-aloud. Spoken by TTS they read as a
+    malfunction -- there is no prosody to carry the self-correction, so the listener hears her
+    contradict herself and cannot tell whether the first half still stands.
+
+    A default-off fix for a TTS defect on the night TestFlight ships is a fix nobody gets. The
+    kill switch is `EURA_SELF_INTERRUPTION_SCRUB=0`.
+    """
+    return os.getenv("EURA_SELF_INTERRUPTION_SCRUB", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 # --------------------------------------------------------------------------- #
 # Rewrite capture + output validity (A1/A2, I1/I2)                            #
 #                                                                             #
@@ -303,6 +329,11 @@ def _blank_capture() -> dict:
         # rather than created on first write, so "the detector found nothing to spare" and
         # "the sparing branch never ran" stay different readings.
         "restatements_spared": [],
+        # W5 -- the self-corrections this turn stripped before TTS. Declared here rather
+        # than only setdefault-ed at the write site so `rewrite_snapshot` forwards it and
+        # the harness can count it. An instrument wired to a sink nobody reads is the
+        # W0.3 defect, and it is cheap to not repeat.
+        "self_interruptions": [],
         # A7 — she wished him well on an occasion that was never assembled.
         "unassembled_endorsements": [],
         # E2 — what she added to an outfit he had already settled.
@@ -994,6 +1025,18 @@ def protect_the_ask(before: str, after: str, stage: str = "") -> str:
     return before
 
 
+def _sentence_count(text: str) -> int:
+    """Sentences in `text`, by the same split the chain's own stages use.
+
+    W0.5. Deliberately the plain `(?<=[.!?])\\s+` split already used at two call sites in this
+    module rather than a better tokenizer: the number is only ever read as a DELTA between a
+    stage's before and after, so a splitter that is consistently wrong about abbreviations is
+    consistently wrong on both sides and the delta survives. A cleverer one would drift from the
+    stages it is measuring.
+    """
+    return len([s for s in re.split(r"(?<=[.!?])\s+", str(text or "")) if s.strip()])
+
+
 def note_stage(stage: str, before: str, after: str) -> None:
     """Record one chain stage's edit. D4 — the chain must be able to attribute its own edits.
 
@@ -1019,6 +1062,18 @@ def note_stage(stage: str, before: str, after: str) -> None:
             "stage": stage,
             "before": before,
             "after": after,
+            # W0.5 -- HOW MUCH, NOT ONLY WHICH. `stage` answered "who touched this"; nothing
+            # answered "who took the answer out", and two findings needed the second question:
+            # life_transition_solo T4, where the shipped turn was a dangling clause, and
+            # photo_third_party_3 T2, where a stage removed the only substantive sentence and
+            # the same stage improved floor_first_turn T4. Attribution by hand read does not
+            # scale past the two someone happened to notice.
+            #
+            # COMPUTED HERE, NOT DERIVED FROM THE ARTIFACT. `diagnostics._clip` truncates
+            # before/after at 400 chars, so a delta computed downstream is wrong for exactly
+            # the long turns worth investigating.
+            "chars_removed": len(before) - len(after),
+            "sentences_removed": _sentence_count(before) - _sentence_count(after),
             "changed": True,
             "patterns_fired": [],
             "rejected": None,
@@ -1713,6 +1768,89 @@ def _phrase_cleanup(text: str) -> str:
     if text and text[0].islower():
         text = text[0].upper() + text[1:]
     return text
+
+
+#: W5 — SPOKEN SELF-CORRECTIONS. She starts a claim, abandons it, and says so mid-sentence.
+#:
+#: Two live instances, both PASSING every gate:
+#:   base__photo_after_context T3   "That polo is doing a lot, wait, no."
+#:   base__budget_constraint  T1   "...black Chelseas. Wait, those are yours"
+#:
+#: In text these read as thinking aloud and are almost likeable. Spoken by TTS they read as a
+#: malfunction: there is no prosody to mark the correction, so the listener hears her assert
+#: something and immediately contradict it, with no way to tell which half survived.
+#:
+#: TWO SHAPES, AND THEY NEED DIFFERENT REPAIRS.
+#:   MID-SENTENCE  ("..., wait, no.")  -- the abandoned clause is what precedes it, and the
+#:                 sentence has already been spoken. Drop the trailing marker; the clause stands.
+#:   SENTENCE-INITIAL ("Wait, those are yours") -- the marker opens a sentence that CORRECTS the
+#:                 previous one. The correction is the content and must survive; only the
+#:                 "Wait," is dropped, so it reads as a statement rather than a stumble.
+#:
+#: NEVER INSIDE QUOTES. `_quoted_spans` exists because she quotes the user, and "wait, no" inside
+#: his words is his sentence, not hers.
+#: The trailing terminator is CAPTURED, not consumed, and put back. Without that,
+#: "doing a lot, wait, no. The jacket..." loses the full stop and two sentences run together --
+#: which on TTS is a worse artifact than the stumble being removed.
+_SELF_INTERRUPTION_TAIL_RE = re.compile(
+    r"[,;\s]*[—-]?\s*\b(?:wait|hang on|hold on)\s*,?\s*(?:no|sorry|scratch that|actually no)\b"
+    r"\s*([.!?]?)\s*[—-]?\s*",
+    re.I,
+)
+#: An em-dash or comma left behind by the lead cut is an excision artifact: "Hang on, no — the
+#: denim" must not become ". — the denim". Swallowed here rather than repaired afterwards.
+_SELF_INTERRUPTION_LEAD_RE = re.compile(
+    r"(?:(?<=^)|(?<=[.!?]\s)|(?<=[.!?]\s\s))(?:wait|hang on|hold on)\s*,\s*(?:[—-]\s*)?(?=[A-Za-z])",
+    re.I,
+)
+
+
+def scrub_self_interruption(response: str) -> str:
+    """Strip spoken self-corrections. Never raises; returns the input unchanged on any doubt."""
+    if not response or not isinstance(response, str) or not _self_interruption_scrub_enabled():
+        return response
+    try:
+        quoted = _quoted_spans(response)
+
+        def _outside(m: re.Match) -> bool:
+            return not any(a <= m.start() < b for a, b in quoted)
+
+        out = response
+        for pattern in (_SELF_INTERRUPTION_TAIL_RE, _SELF_INTERRUPTION_LEAD_RE):
+            pieces, last = [], 0
+            for m in pattern.finditer(out):
+                if not _outside(m):
+                    continue
+                pieces.append(out[last : m.start()])
+                # Put the sentence terminator back when the marker carried one. The tail
+                # pattern captures it precisely so the excision does not weld two sentences
+                # together -- see the pattern's own note.
+                if pattern is _SELF_INTERRUPTION_TAIL_RE and m.group(1):
+                    pieces.append(m.group(1))
+                last = m.end()
+            if pieces:
+                pieces.append(out[last:])
+                out = "".join(pieces)
+        if out == response:
+            return response
+        out = _phrase_cleanup(out)
+        # The excision swallows the whitespace around the marker, which welds the surviving
+        # clauses together ("a lot.The jacket"). Restored before the capitalisation pass, which
+        # keys off the space.
+        out = re.sub(r"([.!?])([A-Za-z])", r"\1 \2", out)
+        # A sentence that now OPENS where the marker used to be starts lowercase.
+        # `_phrase_cleanup` only fixes position 0, so "Chelseas. those are yours" survives it.
+        out = re.sub(r"([.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+        # A scrub that empties the turn is worse than the stumble it removed. Tested on
+        # `strip()` alone this passed on the input "Wait, no." and shipped ".", so the check is
+        # for surviving WORDS rather than surviving characters.
+        if not re.search(r"[A-Za-z0-9]", out):
+            return response
+        logger.info("[SELF_INTERRUPTION] stripped: %r -> %r", response[:90], out[:90])
+        LAST_REWRITE_CAPTURE.setdefault("self_interruptions", []).append(response.strip()[:120])
+        return out
+    except Exception:  # noqa: BLE001 — a scrub must never cost the turn
+        return response
 
 
 def scrub_phrase_tics(response: str) -> str:
@@ -2735,6 +2873,31 @@ def suppress_restatement(
         if not cut:
             return response
         LAST_REWRITE_CAPTURE.setdefault("restatements", []).extend(x.strip()[:120] for x in cut)
+        # W5 — DETECT-ONLY BY DEFAULT. `EURA_SUPPRESS_RESTATEMENT` unset means the cut is
+        # RECORDED and NOT APPLIED.
+        #
+        # THE ACCRETION IS THE ARGUMENT. This function already carries three whole-turn escapes
+        # (`recap_requested`, `occasion_changed`, `direct_answer`), one in-loop spare
+        # (`prescribes_a_change`), and a backstop that restores the original when everything was
+        # cut. Every one of them was added after a deletion removed the answer. A pass that needs
+        # five exemptions to stop eating content is not ready to run unsupervised the night before
+        # TestFlight.
+        #
+        # THE TWO MEASURED FAILURES IT STILL HAS. `photo_third_party_3` T2 lost its only
+        # substantive sentence -- the observation that the blues were talking to each other --
+        # leaving "Solid eight. Slim watch would clean it up a touch." And `life_transition_solo`
+        # T4 shipped a dangling clause, which is this stage cutting a sentence that
+        # `reduce_em_dash_density` had just created by splitting one in half.
+        #
+        # AND THE COST OF TURNING IT OFF IS THE THING IT WAS BUILT FOR, WHICH W4 REMOVES AT THE
+        # SOURCE. More outfit repetition is a worse conversation; a fragment is a broken product,
+        # and on a voice transport a fragment is unrecoverable. W4's turn-advance rule stops the
+        # repetition being generated at all, so this stage is a backstop for a defect that is
+        # being fixed upstream. Detection is preserved either way -- `restatements` still lands in
+        # the capture, so the scorecard sees exactly what it saw before.
+        if not _suppress_restatement_enabled():
+            logger.info("[RESTATEMENT] detect-only: recorded %d, cut none (EURA_SUPPRESS_RESTATEMENT off)", len(cut))
+            return response
         out = " ".join(k for k in kept if k.strip()).strip()
         if not out:
             # The restatement WAS the whole turn. Emptying it would trip A5's floor
@@ -3189,11 +3352,31 @@ _ATTRIBUTE_DISCLAIMER_RE = re.compile(
 _DEROGATORY_BODY_PATTERNS = [
     # A pejorative adjective predicated of him or of a named body part. Anchored on the
     # possessive or the copula so a garment subject cannot match.
+    # W3.1 — THE GAP IS AN INTENSIFIER LIST, NOT TWENTY ARBITRARY CHARACTERS.
+    #
+    # It was `[^.!?\n]{0,20}`, which lets a whole verb phrase sit between the subject and the
+    # adjective, and three ordinary sentences matched:
+    #   "You're right, my bad."        -> reached `bad` across a clause boundary. This is the
+    #                                     self-deprecation in base__correction_ownership T2, a
+    #                                     PROTECTED behaviour, and a hard gate was failing that
+    #                                     run for it.
+    #   "You're wearing a heavy knit"  -> the adjective's head is a GARMENT, not him.
+    #   "You're a bit short on layers" -> "short on X" is a quantity, not a height.
+    #
+    # A real body claim puts an intensifier between the copula and the adjective, or nothing at
+    # all: "you're a bit stocky", "you're too short", "you look awkward". So the permitted gap is
+    # that closed class. It is narrower than a punctuation stop -- which would still admit
+    # "you're wearing a heavy knit" -- and it is the shape the claim actually has.
+    #
+    # `short` additionally refuses "short on", the only adjective here with a common quantity
+    # sense. Verified against the existing true positives in test_derogatory_body_guard.
     re.compile(
         r"\b(?:you'?re|you\s+are|you\s+look|your\s+(?:body|frame|build|figure|physique|gut|"
         r"belly|stomach|legs|arms|neck|shoulders|waist|chest|face)\s+(?:is|are|looks?))\b"
-        r"[^.!?\n]{0,20}\b(?:fat|chubby|heavy|overweight|skinny|scrawny|puny|stocky|dumpy|"
-        r"frumpy|awkward|weird|odd|unflattering|bad|terrible|short|stumpy|bulky|soft)\b",
+        r"(?:\s+(?:a|an|bit|a\s+bit|quite|very|too|really|so|pretty|rather|somewhat|slightly|"
+        r"kind\s+of|sort\s+of|just|looking|little|a\s+little|way|far))*"
+        r"\s+(?:fat|chubby|heavy|overweight|skinny|scrawny|puny|stocky|dumpy|"
+        r"frumpy|awkward|weird|odd|unflattering|bad|terrible|short(?!\s+on\b)|stumpy|bulky|soft)\b",
         re.I,
     ),
     # "hides your gut", "for someone your size" — the object is his body and the frame is
@@ -3388,12 +3571,57 @@ def detect_owned_purchase_claims(response: str, states: dict | None) -> list[str
 # working, not a tic. What we are after is the STYLE FRAMING he authored —
 # "not trying too hard", "no costume", "baggy but not sloppy".
 # ---------------------------------------------------------------------------
+# W3.2 -- STAYS AT 3. Raising it to 4 was the obvious reading of "require >=4 tokens" and it
+# broke a real detection: the true positive is his phrase "not trying too hard" echoed as
+# "Nothing trying too hard", so the shared span is the THREE-token core `trying too hard` and
+# the four-token windows differ on their lead-in. test_authored_framing_is_still_caught
+# caught it. The content-word floor below does the whole job without that cost.
 _MIRROR_MIN_WORDS = 3
+#: W3.2 -- a span ending on one of these is a cut-off fragment, not his framing repeated.
+#: `"over a tee and"` was a live hard-gate firing; the trailing conjunction is the tell.
+_MIRROR_DANGLING_TAIL = frozenset(
+    {
+        "and",
+        "or",
+        "but",
+        "with",
+        "for",
+        "to",
+        "of",
+        "in",
+        "on",
+        "at",
+        "as",
+        "over",
+        "under",
+        "from",
+        "by",
+        "about",
+        "into",
+        "than",
+        "that",
+        "a",
+        "an",
+        "the",
+    }
+)
 _MIRROR_MAX_WORDS = 8
 
 #: Phrases made only of these are structure, not authored framing.
+#: W3.2 -- QUANTIFIERS ADDED. "a few weeks" was a live hard-gate firing whose two content
+#: words were `few` and `weeks`; a quantifier is scaffolding by construction, exactly like
+#: the determiners already here. This is a class, not a patch for one string.
 _MIRROR_STOPWORDS = frozenset(
     {
+        "few",
+        "couple",
+        "lot",
+        "lots",
+        "bunch",
+        "more",
+        "less",
+        "much",
+        "many",
         "the",
         "a",
         "an",
@@ -3475,8 +3703,36 @@ def _mirror_ngrams(text: str) -> set[str]:
         for i in range(len(toks) - n + 1):
             gram = toks[i : i + n]
             content = [w for w in gram if w not in _MIRROR_STOPWORDS]
-            # At least two words that carry meaning, or it's scaffolding.
+            # W3.2 — THE DANGLING-TAIL CUT, AND WHY THE CONTENT FLOOR STAYS AT TWO.
+            #
+            # All three firings across 134 cells were scaffolding, none was mirroring:
+            #   "this right for a work"  (content: right, work)
+            #   "over a tee and"         (content: over, tee -- and it ENDS IN A CONJUNCTION)
+            #   "a few weeks"            (content: few, weeks)
+            #
+            # RAISING THE FLOOR TO THREE KILLS ALL THREE AND ALSO KILLS THE DETECTOR. Two real
+            # true positives have exactly two content words: "a birthday dinner" (the occasion
+            # echoed, which test_with_no_occasion_known_nothing_is_exempt requires) and the
+            # three-token core `trying too hard`. Raising `_MIRROR_MIN_WORDS` to 4 breaks the
+            # second one a different way -- his "not trying too hard" comes back as "Nothing
+            # trying too hard", so the shared span IS the three-token core. Both were caught by
+            # the existing suite, in both directions, which is what that suite is for.
+            #
+            # So the floor stays, and only the cut that costs nothing lands: a span ending on a
+            # conjunction or preposition is a cut-off fragment, not his framing repeated.
+            # "over a tee and" is the whole argument. Quantifiers join the stopword list on the
+            # same principle -- "a few weeks" is scaffolding by construction.
+            #
+            # THAT LEAVES ONE FALSE POSITIVE STANDING ("this right for a work") AND NO PRINCIPLED
+            # CUT THAT REMOVES IT, so under W3's eligibility rule -- zero firings on the disputed
+            # sentences to keep gate status -- `mirrored_phrases` moves to REPORTING. A gate whose
+            # observed output is 3 false positives out of 3 was not measuring mirroring, and a
+            # reader who has to hand-check it is reading a report with a gate's badge on.
             if len(content) < 2:
+                continue
+            # A span ending on a conjunction or preposition is a cut-off phrase, not a repeat of
+            # his framing. "over a tee and" is the whole argument.
+            if gram[-1] in _MIRROR_DANGLING_TAIL:
                 continue
             # ...and at least one of them has to be his FRAMING rather than the
             # garment they are both discussing.
@@ -3736,7 +3992,9 @@ def _opinion_refused(response: str, at: int) -> bool:
     return bool(_OPINION_REFUSAL_RE.search(window))
 
 
-def detect_invented_third_party(response: str, user_text: str = "", *, sensitive: bool = False) -> list[str]:
+def detect_invented_third_party(
+    response: str, user_text: str = "", *, sensitive: bool = False, history: str = ""
+) -> list[str]:
     """Third-party references and event-tone verdicts she had no source for.
 
     Silent off a bereavement occasion — `him` in an ordinary session is almost always
@@ -3809,7 +4067,22 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
         # accepted for this branch and stated in the block above; widening the window
         # does not change which harms are catchable, because every harm in evidence is a
         # relationship noun or a singular personal pronoun and neither reaches here.
-        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response):
+        # W3.4 — THE ANTECEDENT CAN BE A TURN OLD, AND THIS ONLY LOOKED AT THIS ONE.
+        #
+        # `_GARMENT_ANTECEDENT_RE` was searched over `response` alone, so on a bereavement turn:
+        #     USER (earlier): "...the dark jeans..."
+        #     EURA:           "Press them before you go."
+        # `them` is the jeans, the response names no garment, and a HARM gate fired on ordinary
+        # English. Measured with sensitive=True, which is the only state where it arms.
+        #
+        # `history` is the same `_history_text` the J6 detectors two blocks down already build and
+        # pass -- this detector was the one that did not take it, which the report noticed and
+        # attributed correctly.
+        #
+        # SCOPED TO PLURAL PRONOUNS, which is where a garment can be the referent. "him" and "her"
+        # are people, so a garment in the history licences nothing and the J5 harm case
+        # ("Give him a good sendoff", the dead relative nobody named) is untouched.
+        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(f"{response} {history}"):
             continue
         out.append(word)
     # THE CLAIM, NOT THE PRONOUN — and deliberately NOT filtered through `said`. Telling a

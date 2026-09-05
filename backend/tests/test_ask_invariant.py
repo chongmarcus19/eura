@@ -99,10 +99,20 @@ class TestTheChainCanAttributeItsOwnEdits:
         what the two measured shapes needed ("That\'s it. Have fun tonight." three times, and
         "Take care of yourself Saturday." -> "Take care Saturday."). Both keep their own flag so
         they stay independently bisectable.
+
+        THIRTEEN SINCE W5: `scrub_self_interruption` joined between the tic scrub and the
+        em-dash pass. It strips spoken self-corrections ("..., wait, no.", "Wait, those are
+        yours") that pass every gate in text and read as a malfunction on TTS. This assertion
+        failed on the first run and sent me back to confirm the new stage carries the full
+        guard chain, which is the decision the docstring above says the count exists to force.
+
+        ITS POSITION IS LOAD-BEARING: it must run BEFORE `reduce_em_dash_density`, because that
+        stage turns a dash into a sentence boundary and "Hang on, no -- the denim" would then
+        be two sentences with the marker stranded as its own clause.
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        assert code.count("_rw.note_stage(") == 12, code.count("_rw.note_stage(")
+        assert code.count("_rw.note_stage(") == 13, code.count("_rw.note_stage(")
 
     def test_every_instrumented_stage_also_enforces_the_invariant(self):
         """Twelve chain stages (nine, plus Phase J's `suppress_repeat_sendoff`, plus board
@@ -128,7 +138,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         )
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
-        assert code.count("_rw.protect_the_ask(") == 12 + outside
+        assert code.count("_rw.protect_the_ask(") == 13 + outside  # W5 added scrub_self_interruption
 
     def test_the_guard_runs_before_the_stage_is_recorded(self):
         """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.

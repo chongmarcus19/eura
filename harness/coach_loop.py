@@ -299,6 +299,22 @@ class CoachTurn:
     # 1b's exit is unreadable without it: a fire where the stage refuses every time reads
     # "15/15 terminal" while never exercising the arm that fabricates.
     read_outcome: str = ""
+    # W0.3 — WHY THIS TURN SHIPPED A CANNED APOLOGY, when it did.
+    #
+    # The 2026-09-04 round found 8 hiccups in 142 runs, 5 of them on turn 1, and could not name
+    # the cause of ONE. `_note_canned_turn` had been writing `controller_error` to the DB turn
+    # record since R1 — the instrument existed and stopped one layer short of every reader, which
+    # is the same shape as the two comments directly above this one.
+    #
+    # Carries the whole dict (site, exception type, intent, and whether the turn REACHED THE
+    # MODEL) rather than a rate. `controller_error_reached_model` is the split the turn-1 probe
+    # exists to make: absent model leg means it failed before the call, present means after, and
+    # cold-pool / prompt-cache-miss are only testable once those two populations separate.
+    controller_error: dict[str, Any] = field(default_factory=dict)
+    #: COST CAPTURE — input_tok / output_tok / cache_read / cache_write for this turn's coaching
+    #: call. The backend has recorded these since the cache-thrash work and nothing carried them
+    #: out, so no wave has ever been able to say what it cost. Empty on a turn that made no call.
+    usage: dict[str, Any] = field(default_factory=dict)
     # WORKSTREAM B — which format instruction THIS turn carried, stamped from the pack rather
     # than inferred from her reply. Inferring the instruction out of the user's phrasing is a
     # second detector that can be wrong, and a grid whose rows are wrong grades the wrong thing
@@ -1025,6 +1041,10 @@ async def run_coach_loop(
                     turn.state_diff = sdiff if isinstance(sdiff, dict) else {}
                     turn.reasoner_error = str(result.get("reasoner_error") or "")
                     turn.read_outcome = str(result.get("read_outcome") or "")
+                    cerr = result.get("controller_error")
+                    turn.controller_error = cerr if isinstance(cerr, dict) else {}
+                    _u = result.get("usage")
+                    turn.usage = _u if isinstance(_u, dict) else {}
                     prods = result.get("products")
                     turn.products = prods if isinstance(prods, list) else []
                     grade = result.get("shop_grade")

@@ -69,7 +69,19 @@ class TestOwnedPurchaseGate:
 
 
 class TestMirroringGate:
-    def test_a_second_echo_fails_the_gate(self):
+    """W3.2 — `mirrored_phrases` REPORTS now, it does not gate.
+
+    Every firing it produced across 134 cells was a false positive ("this right for a work",
+    "over a tee and", "a few weeks"), and the one that survives the principled cuts has no cut
+    that removes it without also removing real detections. So it failed W3's eligibility bar and
+    moved to REPORTED.
+
+    THE DETECTION IS STILL ASSERTED, deliberately. Demoting a gate must not quietly stop it
+    measuring — that is how a dead detector and a healthy system come to look identical. What
+    changed is the consequence, and only that.
+    """
+
+    def test_a_second_echo_is_detected_and_reported(self):
         card = score_coach_run(
             _run(
                 [
@@ -88,8 +100,10 @@ class TestMirroringGate:
             )
         )
         assert card.mirrored_phrases == ['T2: "no tie no pocket square no costume"']
-        assert "FAIL" in card.render()
         assert any("second time" in n for n in card.notes)
+        # The consequence changed, and this is the half that says so: it is no longer a gate.
+        assert "mirrored_phrases" not in card.gate_failures()
+        assert "mirrored_phrases" not in type(card).GATE_FIELDS
 
     def test_the_first_echo_is_not_a_finding(self):
         """Mirroring once is the deliberate register, not the defect."""

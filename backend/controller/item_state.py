@@ -2295,12 +2295,57 @@ def purchase_claims_for_owned(text: str, states: dict[str, ItemState]) -> list[s
     for sentence in re.split(r"(?<=[.!?])\s+", text):
         if not _PURCHASE_FRAME_RE.search(sentence):
             continue
-        for phrase, pos in extract_item_phrases(sentence):
-            st = owned.get(_phrase_key(phrase))
-            if st is not None and _is_duplicate_purchase(phrase, st, sentence, pos):
-                hits.append(sentence.strip()[:160])
-                break
+        # W3.3 — THE VERB GOVERNS ITS OWN CLAUSE, NOT THE WHOLE SENTENCE.
+        #
+        # This used to test `_PURCHASE_FRAME_RE` over the sentence and then check EVERY garment
+        # the sentence contained, so one purchase verb bound to every noun downstream of it:
+        #
+        #     "Grab a belt, and the navy polo you already have works under it."
+        #
+        # `grab` governs the belt. The polo is named as something he OWNS, in a clause that says
+        # so in as many words -- and the gate read it as her telling him to re-buy it. That is the
+        # opposite of what A6 exists to catch, and it is a hard gate.
+        #
+        # SPLIT ON CLAUSE BOUNDARIES AND KEEP ONLY THE SPANS THAT CARRY THE VERB. Coordinators and
+        # semicolons are where English changes subject; the purchase frame has to appear in the
+        # same span as the garment for the two to be about each other. Offsets are preserved so
+        # `_is_duplicate_purchase` still reads its backscan window from the real sentence -- the
+        # variant discrimination it does ("bold graphic tee" vs "plain tee") depends on that.
+        for span_text, span_start in _purchase_spans(sentence):
+            for phrase, pos in extract_item_phrases(span_text):
+                st = owned.get(_phrase_key(phrase))
+                if st is not None and _is_duplicate_purchase(phrase, st, sentence, span_start + pos):
+                    hits.append(sentence.strip()[:160])
+                    break
+            else:
+                continue
+            break
     return hits
+
+
+#: W3.3 — where English changes what it is talking about. A coordinator or a semicolon ends the
+#: reach of the verb before it. Deliberately NOT a comma alone: "grab a plain, dark tee" is one
+#: noun phrase with a comma in it, and splitting there would cut a garment in half.
+_CLAUSE_BOUNDARY_RE = re.compile(r"(?:;|\s+(?:and|but|or|then|while|whereas|although|though)\s+)", re.I)
+
+
+def _purchase_spans(sentence: str) -> list[tuple[str, int]]:
+    """(clause, offset) for every clause of `sentence` that carries a purchase frame.
+
+    Offsets are into the original sentence so callers can keep reading the real backscan window.
+    A sentence with no boundary is one span, which is the common case and costs nothing.
+    """
+    spans: list[tuple[str, int]] = []
+    cursor = 0
+    for m in _CLAUSE_BOUNDARY_RE.finditer(sentence):
+        chunk = sentence[cursor : m.start()]
+        if chunk.strip():
+            spans.append((chunk, cursor))
+        cursor = m.end()
+    tail = sentence[cursor:]
+    if tail.strip():
+        spans.append((tail, cursor))
+    return [(t, o) for t, o in (spans or [(sentence, 0)]) if _PURCHASE_FRAME_RE.search(t)]
 
 
 #: Words that carry no distinguishing information in a garment phrase.

@@ -470,6 +470,19 @@ class TestAsksForRecap:
         assert not asks_for_recap(text)
 
 
+@pytest.fixture
+def _cutting(monkeypatch):
+    """W5 — opt back into the DELETION.
+
+    `suppress_restatement` is detect-only by default now: it records the cut and ships the text
+    unchanged, because five accreted exemptions and two measured content-losses say it is not
+    ready to run unsupervised. These tests are about the CUT itself, so they arm it explicitly
+    rather than being re-pinned to the new behaviour — the deletion logic still has to be correct
+    for the day the flag goes back on.
+    """
+    monkeypatch.setenv("EURA_SUPPRESS_RESTATEMENT", "1")
+
+
 class TestRestatement:
     """Board #20. Three consecutive turns restating the same outfit in near-identical
     words, on turns where he had said something DIFFERENT each time."""
@@ -480,7 +493,7 @@ class TestRestatement:
         "cleanest boots. That's your interview outfit."
     )
 
-    def test_an_unasked_restatement_is_cut(self):
+    def test_an_unasked_restatement_is_cut(self, _cutting):
         out = suppress_restatement(self._AGAIN, self._PRIOR)
         assert "flannel" not in out
         assert "Fair." in out

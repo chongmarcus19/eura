@@ -841,6 +841,19 @@ class TestOutsideOpinion:
         assert "He's not wrong that it's a traditional pairing" in section
 
 
+@pytest.fixture
+def _cutting(monkeypatch):
+    """W5 — opt back into the DELETION.
+
+    `suppress_restatement` is detect-only by default now: it records the cut and ships the text
+    unchanged, because five accreted exemptions and two measured content-losses say it is not
+    ready to run unsupervised. These tests are about the CUT itself, so they arm it explicitly
+    rather than being re-pinned to the new behaviour — the deletion logic still has to be correct
+    for the day the flag goes back on.
+    """
+    monkeypatch.setenv("EURA_SUPPRESS_RESTATEMENT", "1")
+
+
 class TestRestatementIsOccasionScoped:
     """P0-1, from CD's live pass 1. A turn broken for the user, green on every gate.
 
@@ -869,7 +882,7 @@ class TestRestatementIsOccasionScoped:
         out = suppress_restatement(self._RESP, self._PRIOR, occasion_changed=True)
         assert out == self._RESP
 
-    def test_the_same_occasion_still_cuts_a_real_restatement(self):
+    def test_the_same_occasion_still_cuts_a_real_restatement(self, _cutting):
         """The V-item this must not regress: reciting the outfit unasked, same
         occasion, is still a restatement."""
         from controller.response_rewriter import suppress_restatement
