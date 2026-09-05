@@ -125,95 +125,98 @@ export function useBridgeTTS() {
     if (isCurrentPlayer) playerRef.current = null;
   }, []);
 
-  const createPlayer = useCallback(async (source: any) => {
-    if (audioUnavailableRef.current) return null;
+  const createPlayer = useCallback(
+    async (source: any) => {
+      if (audioUnavailableRef.current) return null;
 
-    // `createAudioPlayer` / `setAudioModeAsync`, NOT `AudioPlayer` / `AudioModule.setAudioMode`.
-    // expo-audio exports the AudioPlayer CLASS as a type only — at runtime it is undefined, so the
-    // old `new AudioPlayer(null)` read `.prototype` off undefined and every beat threw. The
-    // constructor actually lives on the native module (`AudioModule.AudioPlayer`); createAudioPlayer
-    // is the public wrapper that resolves the source and passes the full constructor arity.
-    if (!audioModuleRef.current) {
-      try {
-        audioModuleRef.current = require("expo-audio");
-      } catch (err) {
+      // `createAudioPlayer` / `setAudioModeAsync`, NOT `AudioPlayer` / `AudioModule.setAudioMode`.
+      // expo-audio exports the AudioPlayer CLASS as a type only — at runtime it is undefined, so the
+      // old `new AudioPlayer(null)` read `.prototype` off undefined and every beat threw. The
+      // constructor actually lives on the native module (`AudioModule.AudioPlayer`); createAudioPlayer
+      // is the public wrapper that resolves the source and passes the full constructor arity.
+      if (!audioModuleRef.current) {
+        try {
+          audioModuleRef.current = require("expo-audio");
+        } catch (err) {
+          audioUnavailableRef.current = true;
+          console.warn(
+            "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
+              "Check that modules/audio's expo-module.config.json does not claim a class name " +
+              "that expo-audio also uses, then re-run pod install.",
+            err,
+          );
+          return null;
+        }
+      }
+      const { createAudioPlayer, setAudioModeAsync } = audioModuleRef.current;
+
+      // An API mismatch must latch like a missing module, not throw once per beat.
+      if (typeof createAudioPlayer !== "function" || typeof setAudioModeAsync !== "function") {
         audioUnavailableRef.current = true;
         console.warn(
-          "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
-            "Check that modules/audio's expo-module.config.json does not claim a class name " +
-            "that expo-audio also uses, then re-run pod install.",
-          err,
+          "[BridgeTTS] expo-audio present but its API is not what we expect — staying silent.",
         );
         return null;
       }
-    }
-    const { createAudioPlayer, setAudioModeAsync } = audioModuleRef.current;
 
-    // An API mismatch must latch like a missing module, not throw once per beat.
-    if (typeof createAudioPlayer !== "function" || typeof setAudioModeAsync !== "function") {
-      audioUnavailableRef.current = true;
-      console.warn(
-        "[BridgeTTS] expo-audio present but its API is not what we expect — staying silent.",
-      );
-      return null;
-    }
-
-    if (!audioModeConfiguredRef.current) {
-      await setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldRouteThroughEarpiece: false,
-      });
-      audioModeConfiguredRef.current = true;
-    }
-
-    // Never reuse an AVPlayer across onboarding beats. The animation cue is
-    // 44.1 kHz stereo while Eura's speech is 48 kHz mono; replacing the item on
-    // one player intermittently stalls the first speech clip on physical iOS.
-    // Giving every source its own native player also prevents stale status
-    // events from the previous beat satisfying this beat's readiness check.
-    releasePlayer();
-    const player = createAudioPlayer(source);
-    playerRef.current = player;
-
-    subscriptionRef.current = player.addListener("playbackStatusUpdate", (status: any) => {
-      // Fires on finish AND on pause. Only resolve when playback actually ended.
-      if (status.didJustFinish) {
-        setIsSpeaking(false);
-        clearPlaybackTimeline();
-        audioLevel.value = withTiming(0, { duration: 90 });
-        const resolve = finishResolverRef.current;
-        finishResolverRef.current = null;
-        if (resolve) resolve();
-      } else if (status.playing === false && !status.didJustFinish) {
-        setIsSpeaking(false);
-        audioLevel.value = withTiming(0, { duration: 90 });
+      if (!audioModeConfiguredRef.current) {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldRouteThroughEarpiece: false,
+        });
+        audioModeConfiguredRef.current = true;
       }
-    });
 
-    if (player.isAudioSamplingSupported) {
-      player.setAudioSamplingEnabled(true);
-      sampleSubscriptionRef.current = player.addListener("audioSampleUpdate", (sample: any) => {
-        // Fixed clips use a precomputed envelope tied to the exact asset. Do not
-        // let a device-dependent sampling callback overwrite that clock.
-        if (timelineDrivenRef.current) return;
-        const frames: number[] = sample?.channels?.[0]?.frames ?? [];
-        if (!frames.length) return;
-        let sum = 0;
-        let count = 0;
-        const stride = Math.max(1, Math.floor(frames.length / 160));
-        for (let i = 0; i < frames.length; i += stride) {
-          sum += frames[i] * frames[i];
-          count += 1;
+      // Never reuse an AVPlayer across onboarding beats. The animation cue is
+      // 44.1 kHz stereo while Eura's speech is 48 kHz mono; replacing the item on
+      // one player intermittently stalls the first speech clip on physical iOS.
+      // Giving every source its own native player also prevents stale status
+      // events from the previous beat satisfying this beat's readiness check.
+      releasePlayer();
+      const player = createAudioPlayer(source);
+      playerRef.current = player;
+
+      subscriptionRef.current = player.addListener("playbackStatusUpdate", (status: any) => {
+        // Fires on finish AND on pause. Only resolve when playback actually ended.
+        if (status.didJustFinish) {
+          setIsSpeaking(false);
+          clearPlaybackTimeline();
+          audioLevel.value = withTiming(0, { duration: 90 });
+          const resolve = finishResolverRef.current;
+          finishResolverRef.current = null;
+          if (resolve) resolve();
+        } else if (status.playing === false && !status.didJustFinish) {
+          setIsSpeaking(false);
+          audioLevel.value = withTiming(0, { duration: 90 });
         }
-        const rms = Math.sqrt(sum / Math.max(1, count));
-        const normalized = Math.max(0, Math.min(1, (rms - 0.012) * 5.5));
-        const smoothing = normalized > audioLevel.value ? 0.58 : 0.22;
-        audioLevel.value += (normalized - audioLevel.value) * smoothing;
       });
-    }
 
-    return player;
-  }, [audioLevel, clearPlaybackTimeline, releasePlayer]);
+      if (player.isAudioSamplingSupported) {
+        player.setAudioSamplingEnabled(true);
+        sampleSubscriptionRef.current = player.addListener("audioSampleUpdate", (sample: any) => {
+          // Fixed clips use a precomputed envelope tied to the exact asset. Do not
+          // let a device-dependent sampling callback overwrite that clock.
+          if (timelineDrivenRef.current) return;
+          const frames: number[] = sample?.channels?.[0]?.frames ?? [];
+          if (!frames.length) return;
+          let sum = 0;
+          let count = 0;
+          const stride = Math.max(1, Math.floor(frames.length / 160));
+          for (let i = 0; i < frames.length; i += stride) {
+            sum += frames[i] * frames[i];
+            count += 1;
+          }
+          const rms = Math.sqrt(sum / Math.max(1, count));
+          const normalized = Math.max(0, Math.min(1, (rms - 0.012) * 5.5));
+          const smoothing = normalized > audioLevel.value ? 0.58 : 0.22;
+          audioLevel.value += (normalized - audioLevel.value) * smoothing;
+        });
+      }
+
+      return player;
+    },
+    [audioLevel, clearPlaybackTimeline, releasePlayer],
+  );
 
   // Play a source and return a Promise that resolves when it finishes naturally.
   // If another play is triggered or stop() is called, the Promise resolves

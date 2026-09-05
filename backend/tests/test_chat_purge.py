@@ -71,12 +71,12 @@ def test_record_targets_the_users_row_and_binds_the_chat_id():
 @pytest.mark.parametrize(
     "user_id,chat_id",
     [
-        (None, "chat-1"),          # missing user
-        ("user-1", None),          # missing chat
-        ("", "chat-1"),            # empty user
-        ("user-1", ""),            # empty chat
-        (123, "chat-1"),           # non-string user
-        ("user-1", 456),           # non-string chat
+        (None, "chat-1"),  # missing user
+        ("user-1", None),  # missing chat
+        ("", "chat-1"),  # empty user
+        ("user-1", ""),  # empty chat
+        (123, "chat-1"),  # non-string user
+        ("user-1", 456),  # non-string chat
     ],
 )
 def test_record_is_a_no_op_on_bad_inputs(user_id, chat_id):

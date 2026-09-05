@@ -226,7 +226,6 @@ async def test_an_empty_turn_short_circuits_before_the_limiter(limiter):
     assert not fake.calls
 
 
-
 @pytest.mark.asyncio
 async def test_utterance_content_is_not_logged_on_the_clm_door(monkeypatch, caplog):
     """H3 (audit): the per-turn `Last (role): <content[:100]>` log line at

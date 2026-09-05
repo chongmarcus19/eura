@@ -193,9 +193,7 @@ class TestMartBookmarks:
         response = client.delete("/mart/bookmarks/simple-product-id")
 
         assert response.status_code == 200
-        mock_db.remove_mart_bookmark.assert_called_once_with(
-            _FAKE_USER["user_id"], "simple-product-id"
-        )
+        mock_db.remove_mart_bookmark.assert_called_once_with(_FAKE_USER["user_id"], "simple-product-id")
 
 
 # ===========================================================================

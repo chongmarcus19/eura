@@ -149,7 +149,7 @@ class TestExplicitPhotoHandoffIsSingleTurn:
         bridge_at = src.index("_pending_read = (", wait_at)
         assert wait_at < bridge_at
         assert "if not _photo_read_ready:" in src[wait_at:bridge_at]
-        assert "self.state.frame_seen_this_turn" in src[wait_at - 700:wait_at]
+        assert "self.state.frame_seen_this_turn" in src[wait_at - 700 : wait_at]
         assert "_is_explicit_photo_handoff" not in src
 
 

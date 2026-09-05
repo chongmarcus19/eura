@@ -47,7 +47,9 @@ def _spoken(raw: str) -> str:
 @pytest.fixture(autouse=True)
 def stub_identity(monkeypatch):
     # The two-value form is what `generate_live_response` calls — see test_clm_hardening.
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid, voice_ticket=None: ("user-under-test", "token"))
+    monkeypatch.setattr(
+        hume, "_resolve_turn_user_id_with_source", lambda token, sid, voice_ticket=None: ("user-under-test", "token")
+    )
 
 
 @pytest.mark.asyncio
@@ -118,6 +120,7 @@ async def test_greeting_prefix_does_not_swallow_real_user_speech(monkeypatch, co
     """A prepended chat-start instruction must not erase later device speech."""
     monkeypatch.setattr(hume, "_controllers", {})
     built = []
+
     async def _explode_on_acquire(*a, **k):
         built.append(a)
         raise RuntimeError("controller reached")

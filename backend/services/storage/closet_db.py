@@ -39,6 +39,7 @@ class MartStateMutation:
     state: dict | None
     affects_next_drop: bool = False
 
+
 # Module-level connection pool (shared across all ClosetDatabase instances)
 _pool: psycopg2.pool.ThreadedConnectionPool | None = None
 _pool_config: dict | None = None
@@ -1219,9 +1220,7 @@ class ClosetDatabase:
             # Conviction sidecar timestamp/confidence maintenance below is not itself
             # recommendation input.
             mart_projection_changed = (
-                merged_style != existing_style
-                or merged_color != existing_color
-                or merged_dislikes != existing_dislikes
+                merged_style != existing_style or merged_color != existing_color or merged_dislikes != existing_dislikes
             )
 
             # --- Conviction sidecar: stamp/reinforce confidence on this write's terms.

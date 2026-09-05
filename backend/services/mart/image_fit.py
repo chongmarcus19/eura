@@ -37,9 +37,7 @@ def classify_image_fit(image_bytes: bytes) -> str:
         image.crop((0, 0, width, band)),
         image.crop((0, height - band, width, height)),
         image.crop((0, band, band, height - band)).resize((side_length, band)),
-        image.crop((width - band, band, width, height - band)).resize(
-            (side_length, band)
-        ),
+        image.crop((width - band, band, width, height - band)).resize((side_length, band)),
     ]
     edge = Image.new("RGB", (sum(strip.width for strip in strips), band))
     x = 0
