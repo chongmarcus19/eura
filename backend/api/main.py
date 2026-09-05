@@ -108,6 +108,7 @@ from api.routes import (
     bridge_router,
     color_analysis_router,
     conversation_router,
+    feedback_router,
     hume_router,
     mart_router,
     onboarding_router,
@@ -611,12 +612,12 @@ async def general_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-
 # Include routers
 app.include_router(auth_router)
 app.include_router(bridge_router)
 app.include_router(color_analysis_router)
 app.include_router(conversation_router)
+app.include_router(feedback_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
 app.include_router(onboarding_router)

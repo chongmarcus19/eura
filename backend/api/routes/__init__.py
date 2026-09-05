@@ -6,6 +6,7 @@ from .auth import router as auth_router
 from .bridge import router as bridge_router
 from .color_analysis import router as color_analysis_router
 from .conversation import router as conversation_router
+from .feedback import router as feedback_router
 from .hume import router as hume_router
 from .mart import router as mart_router
 from .onboarding import router as onboarding_router
@@ -24,6 +25,7 @@ __all__ = [
     "bridge_router",
     "color_analysis_router",
     "conversation_router",
+    "feedback_router",
     "hume_router",
     "mart_router",
     "onboarding_router",
