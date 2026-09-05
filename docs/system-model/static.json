@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 36,
-    "columns": 404,
-    "files_parsed": 1021
+    "tables": 37,
+    "columns": 415,
+    "files_parsed": 1052
   },
   "schema": {
     "users": {
@@ -588,6 +588,22 @@
         "user_id"
       ],
       "defined_in": "migrations/068_voice_tickets.sql"
+    },
+    "user_feedback": {
+      "columns": [
+        "app_version",
+        "body",
+        "category",
+        "created_at",
+        "flags",
+        "id",
+        "platform",
+        "session_id",
+        "source",
+        "turn_id",
+        "user_id"
+      ],
+      "defined_in": "migrations/070_add_user_feedback.sql"
     }
   },
   "columns": {
@@ -2145,7 +2161,7 @@
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
         "services/outfit_candidates/collage_render.py:109",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:2295",
@@ -2195,7 +2211,7 @@
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:2295",
@@ -2263,7 +2279,7 @@
       ],
       "readers": [
         "scripts/simulate_closet_ingest.py:186",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -2644,7 +2660,7 @@
         "services/memory/divestment.py:216",
         "services/memory/divestment.py:223",
         "services/memory/predication.py:120",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:1884",
         "services/storage/closet_db.py:1951",
@@ -2700,7 +2716,7 @@
         "services/storage/closet_db.py:1884"
       ],
       "readers": [
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2452",
         "services/storage/closet_db.py:2491",
         "services/storage/closet_db.py:2554",
@@ -2741,7 +2757,7 @@
       ],
       "readers": [
         "controller/taste_context.py:883",
-        "services/reasoner/retriever.py:47"
+        "services/reasoner/retriever.py:123"
       ],
       "select_star": [
         "api/models.py",
@@ -2923,7 +2939,7 @@
         "controller/taste_context.py:893",
         "eura_mcp/server.py:299",
         "services/memory/divestment.py:169",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2779",
         "services/storage/closet_db.py:2976",
         "services/storage/closet_db.py:3064",
@@ -3071,7 +3087,7 @@
         "services/pinterest/profile_computer.py:55",
         "services/pinterest/profile_computer.py:99",
         "services/pinterest/profile_computer.py:110",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:2295",
         "services/storage/closet_db.py:2340",
@@ -3187,7 +3203,7 @@
         "eura_mcp/profiles.py:346",
         "scripts/phase_a_taste_identity_test.py:312",
         "services/memory/conversational_entry_service.py:282",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -3223,7 +3239,7 @@
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:2295",
@@ -3270,7 +3286,7 @@
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/outfit_candidates/collage_render.py:110",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2452",
         "services/storage/closet_db.py:2491",
         "services/storage/closet_db.py:2554",
@@ -3422,7 +3438,7 @@
         "services/memory/conversational_entry_service.py:282",
         "services/memory/divestment.py:169",
         "services/pinterest/profile_computer.py:55",
-        "services/reasoner/retriever.py:47",
+        "services/reasoner/retriever.py:123",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:2007",
         "services/storage/closet_db.py:2037",
@@ -4899,7 +4915,7 @@
         "services/storage/closet_db.py:2996"
       ],
       "readers": [
-        "api/routes/mart.py:934",
+        "api/routes/mart.py:944",
         "services/storage/closet_db.py:3017"
       ],
       "select_star": [
@@ -6810,7 +6826,7 @@
         "services/storage/closet_db.py:1261"
       ],
       "readers": [
-        "controller/handlers/chat_handlers.py:3342",
+        "controller/handlers/chat_handlers.py:3485",
         "controller/taste_context.py:140",
         "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:516",
@@ -7260,7 +7276,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662"
+        "controller/mira_controller.py:3807"
       ],
       "readers": [],
       "select_star": [
@@ -7279,7 +7295,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7300,7 +7316,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -7328,14 +7344,16 @@
         "memory"
       ],
       "read_by": [
+        "api",
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
+        "api/routes/feedback.py:144",
         "probes/distillation/ordering.py:30",
         "services/memory/distillation_service.py:486",
         "tests/test_onboarding_finalize.py:419"
@@ -7349,11 +7367,13 @@
       "verdict": "live",
       "written_by": [],
       "read_by": [
+        "api",
         "memory"
       ],
       "star_only_in": [],
       "writers": [],
       "readers": [
+        "api/routes/feedback.py:144",
         "services/memory/distillation_service.py:486"
       ],
       "select_star": [
@@ -7372,7 +7392,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7390,14 +7410,16 @@
         "memory"
       ],
       "read_by": [
+        "api",
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
+        "api/routes/feedback.py:144",
         "services/memory/distillation_service.py:486"
       ],
       "select_star": [
@@ -7416,7 +7438,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3662",
+        "controller/mira_controller.py:3807",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -8594,11 +8616,11 @@
       "star_only_in": [],
       "writers": [
         "scripts/sync_shopify_products.py:177",
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177",
-        "tests/test_shopify_local_index.py:769"
+        "tests/test_shopify_local_index.py:848"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -8611,7 +8633,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8625,7 +8647,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8639,7 +8661,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8677,7 +8699,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8727,7 +8749,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8753,7 +8775,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -8767,10 +8789,10 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -8795,15 +8817,15 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177",
-        "tests/test_shopify_local_index.py:667",
-        "tests/test_shopify_local_index.py:672",
-        "tests/test_shopify_local_index.py:687",
-        "tests/test_shopify_local_index.py:760",
-        "tests/test_shopify_local_index.py:769"
+        "tests/test_shopify_local_index.py:746",
+        "tests/test_shopify_local_index.py:751",
+        "tests/test_shopify_local_index.py:766",
+        "tests/test_shopify_local_index.py:839",
+        "tests/test_shopify_local_index.py:848"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -8816,7 +8838,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177"
@@ -8844,7 +8866,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:687"
+        "tests/test_shopify_local_index.py:766"
       ],
       "readers": [],
       "select_star": [
@@ -9869,6 +9891,152 @@
         "services/voice/voice_ticket.py:69"
       ],
       "select_star": []
+    },
+    "user_feedback.app_version": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.body": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.category": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.created_at": {
+      "table": "user_feedback",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.flags": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.id": {
+      "table": "user_feedback",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/routes/feedback.py:173"
+      ],
+      "select_star": []
+    },
+    "user_feedback.platform": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.session_id": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.source": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.turn_id": {
+      "table": "user_feedback",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "user_feedback.user_id": {
+      "table": "user_feedback",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/feedback.py:173"
+      ],
+      "readers": [],
+      "select_star": []
     }
   },
   "fresh_db_tables": [
@@ -9908,6 +10076,7 @@
     "style_signals",
     "turn_prompt_prefixes",
     "turn_records",
+    "user_feedback",
     "user_memories",
     "user_style_dna",
     "users",
