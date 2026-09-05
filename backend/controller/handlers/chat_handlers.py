@@ -2912,7 +2912,9 @@ Top colors: {color_summary}.
         state.shop_pending_item = phrase
         state.shop_pending_offered = True
 
-    async def _maybe_reference_cards(self, response_text: str, user_input: str) -> list[dict]:
+    async def _maybe_reference_cards(
+        self, response_text: str, user_input: str, *, deferred: bool = False
+    ) -> list[dict]:
         """Visual reference cards for the pieces Eura just NAMED, head-to-toe. Never raises.
 
         Called at the return of the coaching handlers that recommend a specific garment. The
@@ -2929,7 +2931,60 @@ Top colors: {color_summary}.
         four pieces.
 
         Returns [] on every failure path. A card must never cost the answer.
+
+        ON VOICE THIS RETURNS [] AND SCHEDULES INSTEAD (`deferred=False`, the normal call).
+        Measured in prod 2026-09-05, an "old money outfit" turn: the lookups below cost 2.03s
+        of a 6.35s handler, and the whole 6.35s sat in front of the first word Hume was given
+        to speak. Hume discards a response it is still waiting for when the user's final
+        transcript lands, so those two seconds were the difference between an answer and dead
+        air on a turn whose cards arrived fine.
+
+        THE WAITING WAS ALWAYS POINTLESS. The strip does not travel with her words — it goes to
+        the phone as its own `reference_card` frame over the sidecar socket, and the phone
+        renders whatever arrives whenever it arrives (`useEuraSidecar.ts`, no turn coupling).
+        So the resolve moves behind the response and the strip lands a beat into her sentence
+        instead of just before it. This is the "visual artifacts are fire-and-forget — never
+        block voice on card rendering" rule in CLAUDE.md, finally true on this path.
+
+        TEXT IS UNCHANGED and must stay that way: there the cards ride home in the same HTTP
+        response (`api/routes/conversation.py` attaches `data["reference_cards"]`), so there is
+        no second channel to defer to and nothing to gain by trying.
+
+        `deferred=True` is the scheduled run calling back in — see
+        `MiraController._schedule_reference_cards`, which is the only caller that passes it.
+
+        DEFERRAL REQUIRES A PHONE TO DEFER TO, and that is the whole condition — not the modality
+        alone. `_card_deliver` is injected by `api/routes/hume._new_controller` and by nothing
+        else, so prod voice defers and the harness, the sims, `evals/` and `eura_mcp` (all of
+        which build a `modality="voice"` controller with no handset) keep resolving inline and
+        keep returning the strip in `data["reference_cards"]`, which is the only place their
+        card assertions can read it from. Same posture `shop_transport` takes on a None sender:
+        no phone attached is not an error, it is the other door.
+
+        The cost of that split is honest and worth naming: a harness run does NOT reproduce
+        prod's turn latency on a carding turn, because it is still paying for the lookups inline.
+        Injecting a `_card_deliver` on a pool controller is what buys the prod shape back.
         """
+        if not deferred and getattr(self, "modality", "text") == "voice" and getattr(self, "_card_deliver", None):
+            from services.mart.reference_card import begin_card_turn, cards_outrank_shop
+
+            # The outcome record for this turn is honestly empty — nothing was decided here — and
+            # `begin_card_turn` is what keeps `_reference_card_outcomes()` from reporting whatever
+            # a previous turn left in this context.
+            begin_card_turn()
+            # Remember the USER's text, not hers: the deferred run re-reads the final response
+            # after the rewrite chain, and that is strictly better than what this call could
+            # have offered — the gates get the words the user will actually hear, which is what
+            # `reconcile_cards` was invented to approximate after the fact.
+            #
+            # AND THE RULING THAT CARDS WIN, read NOW. `cards_outrank_shop_offer()` is a context
+            # manager scoped to the handler call (`_handle_complementary` wraps
+            # `_handle_fashion_question` in it), so by the time the deferred run starts it has
+            # been reset — and the armed-shop-offer gate would blank the strip on exactly the
+            # "what goes with this?" turn Marcus ruled it must not (2026-09-02). Carried as a
+            # value and re-established inside the task; see `_schedule_reference_cards`.
+            self._deferred_card_input = {"user_input": user_input, "cards_win": cards_outrank_shop()}
+            return []
         try:
             from services.mart.reference_card import recent_user_text, resolve_reference_cards
 

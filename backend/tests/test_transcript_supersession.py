@@ -193,6 +193,21 @@ def wired(monkeypatch):
     return controller
 
 
+def _she_has_been_talking_for(seconds: float) -> None:
+    """Age the last answer's stream-close stamp, as if TTS has been playing it for `seconds`.
+
+    The REAL_PAIRS resends arrived 3-7s after the first request (17:36:25 / 17:36:30) — while
+    she was still speaking. The generator's replay-on-duplicate branch exists for the OTHER
+    case, where Hume dropped an unspoken slow answer and re-asked ~110ms later; it keys on the
+    duplicate landing inside `_REPLAY_WINDOW_SEC` of our stream closing. Two back-to-back calls
+    in a test land inside that window by construction, so a silence test has to say out loud
+    what the prod logs say: the resend came seconds later. Nothing here is faked but the clock.
+    """
+    record = hume._last_response.get(USER)
+    if isinstance(record, dict):
+        record["finished_at"] -= seconds
+
+
 def _messages(text, count):
     """A CLM body whose `messages` array is `count` long and ends with `text`.
 
@@ -217,6 +232,7 @@ async def test_supersession_cannot_be_disabled(wired, monkeypatch):
     """Revised Hume transcripts are transport artifacts, so protection is unconditional."""
     first, second, _, _ = REAL_PAIRS[0]
     await _spoken(hume.generate_live_response(_messages(first, 117), "s"))
+    _she_has_been_talking_for(5.0)
     said_second = await _spoken(hume.generate_live_response(_messages(second, 117), "s"))
     assert said_second == ""
     assert wired.asked == [first]
@@ -232,6 +248,7 @@ async def test_an_exact_revision_is_answered_once(wired, monkeypatch):
     first, second, count, _ = REAL_PAIRS[0]
 
     said_first = await _spoken(hume.generate_live_response(_messages(first, count), "s"))
+    _she_has_been_talking_for(5.0)  # 17:36:25 -> 17:36:30: the resend landed mid-utterance
     said_second = await _spoken(hume.generate_live_response(_messages(second, count), "s"))
 
     assert said_first, "the first half must still be answered"
@@ -405,14 +422,10 @@ async def test_explicit_cancel_acks_immediately_and_silences_inflight_answer(mon
 
     monkeypatch.setattr(hume, "_acquire_live_controller", _acquire)
 
-    stale_task = asyncio.create_task(
-        _spoken(hume.generate_live_response(_messages("analyze this photo", 4), "s"))
-    )
+    stale_task = asyncio.create_task(_spoken(hume.generate_live_response(_messages("analyze this photo", 4), "s")))
     await started.wait()
 
-    cancel_said = await asyncio.wait_for(
-        _spoken(hume.generate_live_response(_messages("stop", 6), "s")), timeout=0.25
-    )
+    cancel_said = await asyncio.wait_for(_spoken(hume.generate_live_response(_messages("stop", 6), "s")), timeout=0.25)
     release.set()
     stale_said = await stale_task
 
@@ -473,6 +486,9 @@ async def test_the_per_user_state_is_evicted_with_the_controller(monkeypatch):
             raise RuntimeError("distillation exploded")
 
     monkeypatch.setattr(hume, "_last_utterance", {USER: {"text": "x", "messages": 3, "at": 0.0}})
+    monkeypatch.setattr(
+        hume, "_last_response", {USER: {"user_text": "x", "response_text": "y", "finished_at": 0.0, "replays": 0}}
+    )
     monkeypatch.setattr(hume, "_user_locks", {USER: asyncio.Lock()})
     monkeypatch.setattr(hume, "_utterance_events", {(USER, "x"): asyncio.Event()})
     monkeypatch.setattr(hume, "_controllers", {USER: _Exploding()})
@@ -482,5 +498,6 @@ async def test_the_per_user_state_is_evicted_with_the_controller(monkeypatch):
 
     assert USER not in hume._controllers
     assert USER not in hume._last_utterance, "the utterance store leaked past the session"
+    assert USER not in hume._last_response, "the last-answer store leaked past the session"
     assert USER not in hume._user_locks, "the lock store leaked past the session"
     assert not hume._utterance_events, "in-flight utterance events leaked past the session"
