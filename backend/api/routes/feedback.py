@@ -25,6 +25,12 @@ else. `app_version` and `platform` are accepted but recorded as CLAIMS — the
 server has no way to know the installed build, so they are evidence, not facts,
 and never reach an authorization decision.
 
+NO NOTIFICATION LAYER, ON PURPOSE. There is no Slack webhook and no outbound
+Twilio text: reports land in `user_feedback` and are read by query alongside the
+transcript review they point at. That is a deliberate choice, not a gap to fill —
+adding a push channel is a separate decision, and the table is the record either
+way.
+
 OUT OF SCOPE, DELIBERATELY (#221). No ratings, NPS or CSAT — at TestFlight cohort
 size a quantitative score is noise. No voice-path intent: feedback text must
 never reach the coaching prompt, because a user saying "that was wrong" making
@@ -37,7 +43,6 @@ import logging
 import os
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 
@@ -47,30 +52,6 @@ from api.schemas import ApiResponse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/feedback", tags=["Feedback"])
-
-# HELD OFF UNTIL A REPORT HAS SOMEWHERE TO LAND. Not the usual rollout caution —
-# this endpoint is authed, rate limited, additive, and can't touch the voice path,
-# so the code risk was never the reason. The reason is a promise: the Settings
-# sheet answers a submission with "Stay tuned for future updates", and until a
-# notification surface exists nobody is watching the table, so that sentence is
-# one we can't keep. Collecting feedback into a place no one reads is worse than
-# not asking — it spends a tester's goodwill exactly once.
-#
-# TO TURN IT ON, both halves, or neither:
-#   1. set FEEDBACK_WEBHOOK_URL (Slack incoming webhook), or wire the Twilio
-#      outbound path — TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN and the founder
-#      phone map (VISUAL_QA_FOUNDER_PHONES) already exist for visual QA, so only
-#      a `messages.create` call is missing.
-#   2. set EURA_FEEDBACK_CAPTURE=1, and re-add <FeedbackRow /> to ProfileScreen.
-#
-# UNSET fails OFF — that is the hold. A value that is SET but unrecognised fails
-# ON, so a typo in the var on the day we enable it cannot silently leave the
-# feature dark while everyone believes it shipped.
-_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() not in ("0", "false", "no", "off", "")
-
-# Unset is a SUPPORTED STATE, not a misconfiguration: the row is still written and
-# we log a warning. Delivery must never be the reason a tester's report is lost.
-_WEBHOOK_URL = os.getenv("FEEDBACK_WEBHOOK_URL", "").strip()
 
 _MAX_BODY_CHARS = 2000
 _CATEGORIES = ("coaching", "shopping", "voice", "bug", "other")
@@ -82,14 +63,8 @@ _RECENT_SESSIONS = 3
 # Substrings that disqualify an env var from the attached flag snapshot even if it
 # is named EURA_*. The snapshot is by prefix so it cannot drift out of date as
 # flags are added — this is the guard that keeps a future EURA_SOMETHING_KEY from
-# riding into the database and a Slack channel. Audit K6 was exactly this shape.
+# riding into the database. Audit K6 was exactly this shape.
 _SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "URL", "DSN")
-
-# Fire-and-forget delivery tasks. HELD, because asyncio keeps only a weak
-# reference to a bare create_task and an un-held task can be collected in flight.
-# Discarded on completion so this cannot become the unbounded anchor the cost
-# audit found on _ingest_tasks.
-_webhook_tasks: set[asyncio.Task] = set()
 
 
 class FeedbackSubmission(BaseModel):
@@ -204,53 +179,12 @@ def _insert_feedback(
         return str(cursor.fetchone()["id"])
 
 
-async def _deliver_to_slack(
-    *, feedback_id: str, user_id: str, submission: FeedbackSubmission, sessions: list[str]
-) -> None:
-    """Post one report to the Slack incoming webhook. Never raises.
-
-    Feedback that lands somewhere we have to remember to check becomes write-only
-    within two weeks (#221), which is why delivery exists at all — but a failed
-    delivery must never cost the row, so this runs detached and swallows
-    everything. The database is the record; Slack is the reminder.
-    """
-    # ESCAPE THE BODY. Slack parses control sequences out of `text`, so an
-    # unescaped `<!channel>` typed into the feedback box notifies everyone in the
-    # channel — a tester could ring the founders' phones at will, and the 10/hour
-    # limiter bounds that to annoying rather than preventing it. Escaping `&`, `<`
-    # and `>` is Slack's own documented fix, and `&` must go first or it
-    # double-escapes the entities the other two produce.
-    body = submission.body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    lines = [
-        f"*Feedback* ({submission.category or 'uncategorised'}) from `{user_id}`",
-        f"> {body}",
-        f"_sessions:_ {', '.join(f'`{s}`' for s in sessions) if sessions else 'none on record'}",
-        f"_client-asserted:_ {submission.platform or '?'} {submission.app_version or '?'} · _id:_ `{feedback_id}`",
-    ]
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(_WEBHOOK_URL, json={"text": "\n".join(lines)})
-        if resp.status_code >= 400:
-            logger.warning(
-                f"[FEEDBACK] webhook rejected delivery: {resp.status_code} — row {feedback_id} is still stored"
-            )
-    except Exception as e:
-        logger.warning(f"[FEEDBACK] webhook delivery failed ({type(e).__name__}) — row {feedback_id} is still stored")
-
-
 @router.post("", response_model=ApiResponse)
 async def submit_feedback(
     submission: FeedbackSubmission,
     current_user: dict = Depends(get_current_user),
 ):
     """Store one tester report, with the user's recent sessions attached server-side."""
-    if not _ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Feedback capture is not available.",
-            headers={"X-Error-Code": "FEEDBACK_DISABLED"},
-        )
-
     user_id = current_user["user_id"]
 
     # UNPACK THE TUPLE. `is_rate_limited` returns (is_limited, remaining, reset),
@@ -300,14 +234,5 @@ async def submit_feedback(
         ) from None
 
     logger.info(f"[FEEDBACK] stored id={feedback_id} category={submission.category} sessions_attached={len(sessions)}")
-
-    if _WEBHOOK_URL:
-        task = asyncio.create_task(
-            _deliver_to_slack(feedback_id=feedback_id, user_id=user_id, submission=submission, sessions=sessions)
-        )
-        _webhook_tasks.add(task)
-        task.add_done_callback(_webhook_tasks.discard)
-    else:
-        logger.warning(f"[FEEDBACK] FEEDBACK_WEBHOOK_URL unset — row {feedback_id} stored with no notification")
 
     return {"success": True, "data": {"id": feedback_id, "sessions_attached": len(sessions)}}
