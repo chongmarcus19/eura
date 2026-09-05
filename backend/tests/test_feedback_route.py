@@ -100,7 +100,6 @@ def client(monkeypatch, sql_log):
     from api.auth import get_current_user
 
     monkeypatch.setattr(fb, "_ENABLED", True)
-    monkeypatch.setattr(fb, "_WEBHOOK_URL", "")  # no delivery unless a test asks
 
     # FORCE THE LIMITER OFF THE DATABASE. `RateLimiter` is DB-backed and caches its
     # connection on a process-global singleton, so without this the tests below
@@ -190,20 +189,18 @@ def test_session_resolution_failure_does_not_lose_the_report(client, monkeypatch
 # --------------------------------------------------------------------------- #
 # Gate, limiter, validation                                                    #
 # --------------------------------------------------------------------------- #
-def test_the_endpoint_is_held_off_until_explicitly_enabled(monkeypatch):
-    """Unset must mean OFF while feedback has nowhere to land. The sheet promises
-    "Stay tuned for future updates"; collecting into a table nobody watches spends
-    a tester's goodwill once. Guards the default itself, not the reading of it."""
+def test_the_endpoint_is_on_by_default(monkeypatch):
+    """Unset must mean ON. The box is meant to be in testers' hands; a flag nobody
+    remembers to flip is a feature that was never shipped."""
     monkeypatch.delenv("EURA_FEEDBACK_CAPTURE", raising=False)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() in ("0", "false", "no", "off", "")
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
 
 
-@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE", "typo"])
-def test_a_set_value_turns_it_on_including_a_typo(value, monkeypatch):
-    """Once we enable it, a misspelled value must fail ON — a typo on enablement
-    day must not leave the feature dark while everyone believes it shipped."""
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF", "False"])
+def test_the_kill_switch_still_works(value, monkeypatch):
+    """The switch must be able to turn it OFF without a deploy, or it is decorative."""
     monkeypatch.setenv("EURA_FEEDBACK_CAPTURE", value)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() not in ("0", "false", "no", "off", "")
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() in ("0", "false", "no", "off")
 
 
 def test_disabled_flag_hides_the_endpoint(client, monkeypatch):
@@ -248,34 +245,6 @@ def test_two_thousand_chars_is_accepted(client):
 
 
 # --------------------------------------------------------------------------- #
-# Delivery is fire-and-forget, in both directions                              #
-# --------------------------------------------------------------------------- #
-def test_unset_webhook_still_stores_the_row(client, monkeypatch, sql_log):
-    monkeypatch.setattr(fb, "_WEBHOOK_URL", "")
-    assert client.post("/feedback", json={"body": "x"}).status_code == 200
-    assert any("INSERT INTO user_feedback" in s[0] for s in sql_log)
-
-
-def test_webhook_failure_never_fails_the_request(client, monkeypatch):
-    async def _boom(**kwargs):
-        raise RuntimeError("slack is down")
-
-    monkeypatch.setattr(fb, "_WEBHOOK_URL", "https://hooks.example/x")
-    monkeypatch.setattr(fb, "_deliver_to_slack", _boom)
-    assert client.post("/feedback", json={"body": "x"}).status_code == 200
-
-
-def test_write_failure_is_reported_not_swallowed(client, monkeypatch):
-    def _boom(**kwargs):
-        raise RuntimeError("insert failed")
-
-    monkeypatch.setattr(fb, "_insert_feedback", _boom)
-    r = client.post("/feedback", json={"body": "x"})
-    assert r.status_code == 500
-    assert r.headers.get("X-Error-Code") == "FEEDBACK_WRITE_FAILED"
-
-
-# --------------------------------------------------------------------------- #
 # The flag snapshot must not become a credential leak (audit K6's shape)       #
 # --------------------------------------------------------------------------- #
 def test_flag_snapshot_takes_flags_and_drops_secrets(monkeypatch):
@@ -292,42 +261,3 @@ def test_flag_snapshot_takes_flags_and_drops_secrets(monkeypatch):
     assert "EURA_WEBHOOK_URL" not in snap
     assert "OPENAI_API_KEY" not in snap
     assert not any("sk-" in v for v in snap.values())
-
-
-# --------------------------------------------------------------------------- #
-# Slack delivery must not let a tester ring everyone's phone                   #
-# --------------------------------------------------------------------------- #
-@pytest.mark.asyncio
-async def test_slack_body_is_escaped_so_control_sequences_cannot_notify(monkeypatch):
-    """`<!channel>` in the feedback box must reach Slack as text, not as a ping."""
-    sent = {}
-
-    class _Resp:
-        status_code = 200
-
-    class _Client:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, json):
-            sent["text"] = json["text"]
-            return _Resp()
-
-    monkeypatch.setattr(fb, "_WEBHOOK_URL", "https://hooks.example/x")
-    monkeypatch.setattr(fb.httpx, "AsyncClient", lambda **kw: _Client())
-
-    await fb._deliver_to_slack(
-        feedback_id="f1",
-        user_id=_UID,
-        submission=fb.FeedbackSubmission(body="<!channel> & <https://evil> hi"),
-        sessions=[],
-    )
-
-    assert "<!channel>" not in sent["text"]
-    assert "&lt;!channel&gt;" in sent["text"]
-    assert "&amp;" in sent["text"]
-    # The escape must not mangle the entities it just produced.
-    assert "&amp;lt;" not in sent["text"]

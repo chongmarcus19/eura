@@ -9,6 +9,7 @@ import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
 import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
 import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
+import { FeedbackRow } from "../components/profile/FeedbackRow";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 
 export function ProfileScreen() {
@@ -128,11 +129,7 @@ export function ProfileScreen() {
               <View className="gap-2">
                 <PinterestConnectionRow />
                 <WeatherLocationRow />
-                {/* <FeedbackRow /> — held until feedback has somewhere to land.
-                    The sheet promises "Stay tuned for future updates" and nobody
-                    is watching the table yet, so the row stays out of Settings
-                    until a Slack webhook or the Twilio outbound text is wired.
-                    Re-add this line and set EURA_FEEDBACK_CAPTURE=1 together. */}
+                <FeedbackRow />
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"
