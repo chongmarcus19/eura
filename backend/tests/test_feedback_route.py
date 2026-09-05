@@ -275,3 +275,42 @@ def test_flag_snapshot_takes_flags_and_drops_secrets(monkeypatch):
     assert "EURA_WEBHOOK_URL" not in snap
     assert "OPENAI_API_KEY" not in snap
     assert not any("sk-" in v for v in snap.values())
+
+
+# --------------------------------------------------------------------------- #
+# Slack delivery must not let a tester ring everyone's phone                   #
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_slack_body_is_escaped_so_control_sequences_cannot_notify(monkeypatch):
+    """`<!channel>` in the feedback box must reach Slack as text, not as a ping."""
+    sent = {}
+
+    class _Resp:
+        status_code = 200
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json):
+            sent["text"] = json["text"]
+            return _Resp()
+
+    monkeypatch.setattr(fb, "_WEBHOOK_URL", "https://hooks.example/x")
+    monkeypatch.setattr(fb.httpx, "AsyncClient", lambda **kw: _Client())
+
+    await fb._deliver_to_slack(
+        feedback_id="f1",
+        user_id=_UID,
+        submission=fb.FeedbackSubmission(body="<!channel> & <https://evil> hi"),
+        sessions=[],
+    )
+
+    assert "<!channel>" not in sent["text"]
+    assert "&lt;!channel&gt;" in sent["text"]
+    assert "&amp;" in sent["text"]
+    # The escape must not mangle the entities it just produced.
+    assert "&amp;lt;" not in sent["text"]

@@ -76,8 +76,10 @@ export function FeedbackRow() {
     try {
       await submitFeedback({ body: trimmed, category });
       setIsOpen(false);
-      // Confirm, then get out of the way. Nothing to review, no thread to follow.
-      Alert.alert("Thanks", "That's with us.");
+      // Confirm, then get out of the way. Nothing to review, no thread to follow —
+      // but say that it goes somewhere, because a report into silence stops being
+      // worth writing the second time.
+      Alert.alert("Thank you", "Stay tuned for future updates.");
     } catch (error: any) {
       // The message stays in the box — a failed send must never eat what someone
       // took the trouble to write.

@@ -200,9 +200,16 @@ async def _deliver_to_slack(
     delivery must never cost the row, so this runs detached and swallows
     everything. The database is the record; Slack is the reminder.
     """
+    # ESCAPE THE BODY. Slack parses control sequences out of `text`, so an
+    # unescaped `<!channel>` typed into the feedback box notifies everyone in the
+    # channel — a tester could ring the founders' phones at will, and the 10/hour
+    # limiter bounds that to annoying rather than preventing it. Escaping `&`, `<`
+    # and `>` is Slack's own documented fix, and `&` must go first or it
+    # double-escapes the entities the other two produce.
+    body = submission.body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     lines = [
         f"*Feedback* ({submission.category or 'uncategorised'}) from `{user_id}`",
-        f"> {submission.body}",
+        f"> {body}",
         f"_sessions:_ {', '.join(f'`{s}`' for s in sessions) if sessions else 'none on record'}",
         f"_client-asserted:_ {submission.platform or '?'} {submission.app_version or '?'} · _id:_ `{feedback_id}`",
     ]
