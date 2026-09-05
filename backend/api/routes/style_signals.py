@@ -83,7 +83,12 @@ async def upload_signal(
     """
     user_id = current_user["user_id"]
 
-    if rate_limiter.is_rate_limited(f"signal_upload:{user_id}", 10, 60):
+    # UNPACK. `is_rate_limited` returns (is_limited, remaining, reset) and a
+    # populated tuple is always truthy, so testing the call directly limited every
+    # upload on the first request — this endpoint has been returning 429 to
+    # everyone since the limiter landed.
+    is_limited, _, _ = rate_limiter.is_rate_limited(f"signal_upload:{user_id}", 10, 60)
+    if is_limited:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many uploads — please wait a moment.",

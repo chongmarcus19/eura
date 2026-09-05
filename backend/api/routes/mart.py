@@ -76,6 +76,7 @@ _BUILD_FAILURES: set[str] = set()
 
 _DROP_META_KEY = "_eura_drop_meta"
 
+
 def _drop_stale_gender(user_id: str, state: dict[str, Any] | None) -> dict[str, Any] | None:
     """Discard a stored drop that was built for the WRONG GENDER, keeping the ledger.
 
@@ -252,7 +253,12 @@ async def get_feed(
         # whole build again. An explicit UI retry clears the latch and permits exactly one new
         # attempt; the in-flight guard below still deduplicates concurrent taps.
         if retry:
-            if rate_limiter.is_rate_limited(f"mart_retry:{user_id}", 3, 60):
+            # UNPACK. `is_rate_limited` returns (is_limited, remaining, reset) and a
+            # populated tuple is always truthy, so testing the call directly refused
+            # EVERY retry — the human-override door this limiter guards could never
+            # be opened, leaving the failure latch permanently stuck.
+            is_limited, _, _ = rate_limiter.is_rate_limited(f"mart_retry:{user_id}", 3, 60)
+            if is_limited:
                 return {
                     "success": True,
                     "data": build_app_feed_response(
@@ -292,9 +298,7 @@ async def get_feed(
 
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:
-            task = asyncio.create_task(
-                _build_drop_in_background(user_id, state, profile_version, baseline_revision)
-            )
+            task = asyncio.create_task(_build_drop_in_background(user_id, state, profile_version, baseline_revision))
             _BUILDS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
         building = True
         logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, building=True")
@@ -807,11 +811,7 @@ async def post_drop(
     user_id = current_user["user_id"]
     try:
         get_daily_context = getattr(db, "get_mart_daily_context", None)
-        context = (
-            await asyncio.to_thread(get_daily_context, user_id)
-            if callable(get_daily_context)
-            else None
-        )
+        context = await asyncio.to_thread(get_daily_context, user_id) if callable(get_daily_context) else None
         state = context.get("mart_state") if context else await asyncio.to_thread(db.get_mart_state, user_id)
         if not (isinstance(state, dict) and state.get("feed")):
             # There is nothing to refresh yet. The FEED route owns the first build (it holds the
@@ -1133,7 +1133,6 @@ async def image_proxy(
 
     # Download with streaming size limit (already off event loop)
     try:
-
         image_bytes, content_type, dl_status = await asyncio.to_thread(_download_image, url)
 
         if dl_status == "bad_type":
