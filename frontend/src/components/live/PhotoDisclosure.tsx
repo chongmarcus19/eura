@@ -65,19 +65,15 @@ export function PhotoDisclosure() {
               className="font-display text-2xl mb-4"
               style={{ color: colors.popoverForeground }}
             >
-              Before she looks
+              How photos work
             </Text>
             <Text className="text-base mb-3" style={{ color: colors.popoverForeground }}>
-              When Eura looks, she keeps a cutting of each garment she can make out, and a numeric
-              fingerprint of it. The photo itself is discarded.
-            </Text>
-            <Text className="text-base mb-3" style={{ color: colors.popoverForeground }}>
-              That happens in the background every time she looks, without asking again — so she can
-              recognise your clothes later instead of asking you what you own.
+              When you show Eura a photo, she saves a small image of each garment she recognizes,
+              plus data that helps her remember it. The full photo is discarded.
             </Text>
             <Text className="text-base mb-6" style={{ color: colors.mutedForeground }}>
-              There is nothing to manage: no wardrobe screen, no inventory, nothing to upload.
-              Deleting your account deletes all of it.
+              This happens each time you share a photo. Deleting your account deletes the saved
+              garment data.
             </Text>
             <Button
               onPress={handleAcknowledge}
