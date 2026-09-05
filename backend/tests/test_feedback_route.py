@@ -190,19 +190,20 @@ def test_session_resolution_failure_does_not_lose_the_report(client, monkeypatch
 # --------------------------------------------------------------------------- #
 # Gate, limiter, validation                                                    #
 # --------------------------------------------------------------------------- #
-def test_the_endpoint_is_on_by_default(monkeypatch):
-    """No env var set must mean ON. A feedback box nobody remembers to switch on
-    is a feature that was never shipped — the reason #223's default-off was
-    reversed. This guards the default itself, not the reading of it."""
+def test_the_endpoint_is_held_off_until_explicitly_enabled(monkeypatch):
+    """Unset must mean OFF while feedback has nowhere to land. The sheet promises
+    "Stay tuned for future updates"; collecting into a table nobody watches spends
+    a tester's goodwill once. Guards the default itself, not the reading of it."""
     monkeypatch.delenv("EURA_FEEDBACK_CAPTURE", raising=False)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() in ("0", "false", "no", "off", "")
 
 
-@pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF", "False"])
-def test_the_kill_switch_still_works(value, monkeypatch):
-    """The switch has to be able to turn it OFF without a deploy, or it is decorative."""
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE", "typo"])
+def test_a_set_value_turns_it_on_including_a_typo(value, monkeypatch):
+    """Once we enable it, a misspelled value must fail ON — a typo on enablement
+    day must not leave the feature dark while everyone believes it shipped."""
     monkeypatch.setenv("EURA_FEEDBACK_CAPTURE", value)
-    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() in ("0", "false", "no", "off")
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() not in ("0", "false", "no", "off", "")
 
 
 def test_disabled_flag_hides_the_endpoint(client, monkeypatch):

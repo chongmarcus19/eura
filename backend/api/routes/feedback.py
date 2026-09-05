@@ -48,18 +48,25 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/feedback", tags=["Feedback"])
 
-# KILL SWITCH, DEFAULT ON. #223 specified default-off, and that was the wrong
-# default for THIS feature: a feedback box exists to catch the TestFlight cohort's
-# first reactions, and a flag nobody remembers to flip is a feature that was never
-# shipped. The risk default-off usually buys is absent here — the endpoint is
-# authed, rate limited, additive, and touches neither the voice path nor any
-# existing table, so the worst case is unread rows.
+# HELD OFF UNTIL A REPORT HAS SOMEWHERE TO LAND. Not the usual rollout caution —
+# this endpoint is authed, rate limited, additive, and can't touch the voice path,
+# so the code risk was never the reason. The reason is a promise: the Settings
+# sheet answers a submission with "Stay tuned for future updates", and until a
+# notification surface exists nobody is watching the table, so that sentence is
+# one we can't keep. Collecting feedback into a place no one reads is worse than
+# not asking — it spends a tester's goodwill exactly once.
 #
-# The var stays because a SERVER-side switch is a real one: if a tester floods it
-# or the webhook misbehaves, this turns the endpoint off without a deploy. Set it
-# to any of 0/false/no/off. Its frontend counterpart was deleted rather than
-# flipped — a build-time constant cannot be a kill switch, only a thing to forget.
-_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
+# TO TURN IT ON, both halves, or neither:
+#   1. set FEEDBACK_WEBHOOK_URL (Slack incoming webhook), or wire the Twilio
+#      outbound path — TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN and the founder
+#      phone map (VISUAL_QA_FOUNDER_PHONES) already exist for visual QA, so only
+#      a `messages.create` call is missing.
+#   2. set EURA_FEEDBACK_CAPTURE=1, and re-add <FeedbackRow /> to ProfileScreen.
+#
+# UNSET fails OFF — that is the hold. A value that is SET but unrecognised fails
+# ON, so a typo in the var on the day we enable it cannot silently leave the
+# feature dark while everyone believes it shipped.
+_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() not in ("0", "false", "no", "off", "")
 
 # Unset is a SUPPORTED STATE, not a misconfiguration: the row is still written and
 # we log a warning. Delivery must never be the reason a tester's report is lost.
