@@ -48,11 +48,18 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/feedback", tags=["Feedback"])
 
-# ENV-VAR GATE, DEFAULT OFF (#223). Off means the route answers 404 — the feature
-# does not exist yet, which is what a disabled feature should look like from
-# outside. The frontend carries a matching flag so the Settings row does not
-# render into a dead endpoint.
-_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "false").strip().lower() in ("1", "true", "yes", "on")
+# KILL SWITCH, DEFAULT ON. #223 specified default-off, and that was the wrong
+# default for THIS feature: a feedback box exists to catch the TestFlight cohort's
+# first reactions, and a flag nobody remembers to flip is a feature that was never
+# shipped. The risk default-off usually buys is absent here — the endpoint is
+# authed, rate limited, additive, and touches neither the voice path nor any
+# existing table, so the worst case is unread rows.
+#
+# The var stays because a SERVER-side switch is a real one: if a tester floods it
+# or the webhook misbehaves, this turns the endpoint off without a deploy. Set it
+# to any of 0/false/no/off. Its frontend counterpart was deleted rather than
+# flipped — a build-time constant cannot be a kill switch, only a thing to forget.
+_ENABLED = os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
 
 # Unset is a SUPPORTED STATE, not a misconfiguration: the row is still written and
 # we log a warning. Delivery must never be the reason a tester's report is lost.

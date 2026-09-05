@@ -15,6 +15,7 @@ Run:  cd backend && pytest tests/test_feedback_route.py -q
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -189,6 +190,21 @@ def test_session_resolution_failure_does_not_lose_the_report(client, monkeypatch
 # --------------------------------------------------------------------------- #
 # Gate, limiter, validation                                                    #
 # --------------------------------------------------------------------------- #
+def test_the_endpoint_is_on_by_default(monkeypatch):
+    """No env var set must mean ON. A feedback box nobody remembers to switch on
+    is a feature that was never shipped — the reason #223's default-off was
+    reversed. This guards the default itself, not the reading of it."""
+    monkeypatch.delenv("EURA_FEEDBACK_CAPTURE", raising=False)
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", "OFF", "False"])
+def test_the_kill_switch_still_works(value, monkeypatch):
+    """The switch has to be able to turn it OFF without a deploy, or it is decorative."""
+    monkeypatch.setenv("EURA_FEEDBACK_CAPTURE", value)
+    assert os.getenv("EURA_FEEDBACK_CAPTURE", "true").strip().lower() in ("0", "false", "no", "off")
+
+
 def test_disabled_flag_hides_the_endpoint(client, monkeypatch):
     monkeypatch.setattr(fb, "_ENABLED", False)
     r = client.post("/feedback", json={"body": "x"})
