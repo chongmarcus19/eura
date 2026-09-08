@@ -30,6 +30,46 @@ CLM requests show `session: None` in production. This breaks the entire memory p
 
 ---
 
+## Open — P2 (real gap, no fire)
+
+### F-026 · `services/outfit_candidates/` is now fully orphaned (511 lines, tracked)
+**Source:** post-TestFlight repo cleanup, 2026-09-08 · **Owner:** UNOWNED
+
+`discovery.py` (164) + `preferences.py` (148) + `selector.py` (190) + `__init__.py` have **zero
+importers**. The cleanup deleted its last three reachers (`collage_render.py`,
+`scripts/test_collage_quality.py`, `scripts/test_outfit_candidates.py` — the last of which could
+not even import). The only surviving mention repo-wide is a prose comment at
+`services/mart_cache/pipeline.py:15`.
+
+Beware two false positives when checking this: `methods/retrieval.py:466` **defines its own**
+`get_user_preferences`, and `format_outfit_candidates_toon` lives in `utils/toon_encoder.py`.
+Neither is this package.
+
+*Not a regression:* it was already reachable only from dead scripts, so it is equally dead
+before and after — the cleanup just made that unambiguous. `selector.py` self-describes as
+"placeholder logic — the REAL selector lives in `methods/generation/*`", which is why it belongs
+with the deferred generation/inspo bundle rather than in a mechanical delete.
+
+### F-027 · `visualize_outfit` is a dangling client/server contract
+**Source:** post-TestFlight repo cleanup, 2026-09-08 · **Owner:** UNOWNED
+
+`frontend/src/hooks/useEuraSidecar.ts:667` sends
+`{ type: "visualize_outfit", item_ids, mannequin_gender }`. `backend/api/routes/hume.py:268`
+admits it into `INBOUND_TYPES` and `:312` handles it — with a single `logger.info` and nothing
+else. The renderer it was named for (`methods/visualization.py`, `services/visualization/`) and
+every mannequin asset that `mannequin_gender` selected are now deleted.
+
+*Checked:* that branch has been **log-only since the commit that mounted the CLM routes**
+(`a0e59f8a`) — it never called the renderer. So the deletion broke nothing; the app has been
+sending this message into a void the whole time. `mannequin_gender` in particular has never
+selected anything.
+
+*Why it is parked and not fixed:* removing it means editing `api/routes/hume.py`, which is on
+the **"Do Not Modify Without Explicit Ask"** list in CLAUDE.md (production CLM endpoint). Both
+ends should go together — the `sendJSON` call, the `INBOUND_TYPES` entry, and the branch.
+
+---
+
 ## Open — P1 (invalidates signal)
 
 ### F-025 · The brand-graph vouch rate is zero, and the gate that produced it is gone
