@@ -104,8 +104,14 @@ frontend/
 - Reanimated plugin must be **last** in `babel.config.js` plugins array
 - NativeWind: not all Tailwind classes work in RN (no `hover:`, limited `grid`)
 - `frontend/tests/` holds 16 `node:test` suites (voice/mic state machines, thinkingAck gate,
-  auth route). Run them with `npm test`; CI runs them in the **Frontend Tests** job. They were
-  previously wired to neither, so they could only rot.
+  auth route). Run them with `npm test`.
+- **They need Node 22.6+ and are NOT in CI.** 11 of the 16 `import` a `.ts` source file
+  directly, which only works where node can strip types (`--experimental-strip-types`, Node
+  22.6+; default in 23+). CI pins Node 20 to match the app, so a **Frontend Tests** job was
+  added and then removed after it failed on exactly this: `ERR_UNKNOWN_FILE_EXTENSION ".ts"`.
+  Wiring them up needs either a CI Node bump or a transpiler dependency — a deliberate
+  decision, not a passing side-effect of a cleanup. Until then `npm test` is a local gate,
+  so run it by hand when you touch the voice/mic or artifact logic.
 - Anything device-shaped (audio, camera, native modules) is still manual on the iOS Simulator.
 - `metro.config.js` sets `resetCache = false` (changed 2026-05-28) — `true` was wiping Metro's transform cache on every start, forcing a full rebundle each launch
 - Auth tokens are in `expo-secure-store` (Keychain), not AsyncStorage — migrated via `secureStorage.ts`
