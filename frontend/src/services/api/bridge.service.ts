@@ -146,14 +146,3 @@ export async function synthesizeBridgeTTS(text: string): Promise<string> {
 
   return fileUri;
 }
-
-/**
- * Generate a mannequin visualization (collage) of the current bridge outfit.
- * Returns base64 image string.
- */
-export async function visualizeBridgeOutfit(params: {
-  itemIds: string[];
-  gender: string;
-}): Promise<{ image: string }> {
-  return http.post<{ image: string }>(`${BRIDGE_API}/visualize`, params);
-}

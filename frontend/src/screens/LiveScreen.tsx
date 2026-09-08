@@ -359,7 +359,6 @@ export function LiveScreen() {
     thinkingAck,
     shopDoneBeat,
     referenceCards,
-    visualizationResult,
     dismissReferenceCards,
     dismissShopProducts,
     sendInvocationFrame,
@@ -649,19 +648,6 @@ export function LiveScreen() {
       createdAt: Date.now(),
     });
   }, [nextArtifactId, recordArtifact, referenceCards]);
-
-  useEffect(() => {
-    if (!visualizationResult?.success || !visualizationResult.image) return;
-    const image = visualizationResult.image;
-    recordArtifact({
-      id: nextArtifactId("visualization"),
-      signature: `visualization:${image.length}:${image.slice(0, 48)}`,
-      kind: "visualization",
-      title: "Eura's visualization",
-      image,
-      createdAt: Date.now(),
-    });
-  }, [nextArtifactId, recordArtifact, visualizationResult]);
 
   // Session artifacts are a live-call workspace. A parked socket does not clear
   // them because isSessionActive remains true; an intentional hang-up does.

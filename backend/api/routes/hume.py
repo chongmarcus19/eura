@@ -257,7 +257,6 @@ OUTBOUND_TYPES = {
     "outfit_header",
     "outfit_item",
     "shop_products",
-    "visualization_result",
     "auto_snap_request",
     "auto_snap_confirmed",
     "auto_snap_rejected",
@@ -265,7 +264,7 @@ OUTBOUND_TYPES = {
     "auto_capture_summary",
 }
 
-INBOUND_TYPES = {"mic_muted", "auto_mode", "visualize_outfit"}
+INBOUND_TYPES = {"mic_muted", "auto_mode"}
 
 BINARY_CAMERA_FRAME = 0x01
 BINARY_ADD_TO_CLOSET = 0x02
@@ -308,9 +307,6 @@ async def handle_inbound(session: Session, message: dict) -> None:
 
     elif msg_type == "auto_mode":
         logger.info(f"[{session.session_id}] Auto-capture {'enabled' if message.get('enabled') else 'disabled'}")
-
-    elif msg_type == "visualize_outfit":
-        logger.info(f"[{session.session_id}] Visualize request: {len(message.get('item_ids', []))} items")
 
     elif msg_type == "camera_feedback":
         # The flag+trail writes live in controller/camera_transport so the sim writes them too —

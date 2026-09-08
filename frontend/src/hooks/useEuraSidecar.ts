@@ -2,7 +2,7 @@
  * useEuraSidecar — Data channel hook (replaces LiveKit data channel)
  *
  * Connects to the WebSocket sidecar on our backend for all non-voice data:
- * outfit cards, camera invocation frames, visualization results, etc.
+ * outfit cards, shop products, reference cards, camera invocation frames, etc.
  *
  * Voice flows through Hume EVI (useHumeEVI).
  * Data flows through this WebSocket (useEuraSidecar).
@@ -135,11 +135,9 @@ interface UseEuraSidecarReturn {
   dismissReferenceCards: () => void;
 
   // Visualization
-  visualizationResult: { success: boolean; image?: string; error?: string } | null;
 
   // Frontend → backend commands
   sendMicMuted: (muted: boolean) => void;
-  sendVisualizeOutfit: (itemIds: string[], gender: string) => void;
   sendAddToCloset: (imageBytes: Uint8Array) => void;
   /** Report what only the phone knows: camera permission, and a declined look. */
   sendCameraFeedback: (feedback: CameraFeedback) => void;
@@ -237,11 +235,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
   // Visualization
-  const [visualizationResult, setVisualizationResult] = useState<{
-    success: boolean;
-    image?: string;
-    error?: string;
-  } | null>(null);
 
   /** Resolve the in-flight invocation wait, if any. Returns whether there was one to settle. */
   const settleInvocation = useCallback((ack: InvocationAck): boolean => {
@@ -493,14 +486,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           break;
         }
 
-        case "visualization_result":
-          setVisualizationResult({
-            success: msg.success,
-            image: msg.image,
-            error: msg.error,
-          });
-          break;
-
         default:
           console.log("[Sidecar] Unknown message type:", msg.type);
       }
@@ -612,7 +597,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     staleAcksRef.current = 0;
     // Every visual belongs to the conversation that produced it. Without this,
     // hanging up and starting a new call can republish the prior session's
-    // outfit/visualization as soon as LiveScreen mounts its artifact observers.
+    // outfit/shop cards as soon as LiveScreen mounts its artifact observers.
     setShopProducts(null);
     setShopProductsResolved(null);
     setShopProductsLabel(null);
@@ -623,7 +608,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setActiveOutfitIndex(0);
     setIsOutfitLoading(false);
     setOutfitLoadingTimedOut(false);
-    setVisualizationResult(null);
     pendingItemsRef.current = [];
     pendingGroupsRef.current.clear();
     if (outfitLoadingTimer.current) {
@@ -638,7 +622,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setActiveOutfitIndex(0);
     setIsOutfitLoading(false);
     setOutfitLoadingTimedOut(false);
-    setVisualizationResult(null);
     pendingItemsRef.current = [];
     pendingGroupsRef.current.clear();
   }, []);
@@ -658,13 +641,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   const sendMicMuted = useCallback(
     (muted: boolean) => {
       sendJSON({ type: "mic_muted", muted });
-    },
-    [sendJSON],
-  );
-
-  const sendVisualizeOutfit = useCallback(
-    (itemIds: string[], gender: string) => {
-      sendJSON({ type: "visualize_outfit", item_ids: itemIds, mannequin_gender: gender });
     },
     [sendJSON],
   );
@@ -760,9 +736,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     dismissShopProducts,
     referenceCards,
     dismissReferenceCards,
-    visualizationResult,
     sendMicMuted,
-    sendVisualizeOutfit,
     sendAddToCloset,
     sendCameraFeedback,
     settlePhotoContext,
