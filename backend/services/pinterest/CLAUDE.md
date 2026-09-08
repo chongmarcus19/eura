@@ -1,12 +1,13 @@
 # Backend Services — Pinterest Integration
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 Pinterest is the cold-start input for Eura's Style DNA. Users connect their Pinterest during onboarding (optional) → boards → fashion-only pins → FashionCLIP embeddings → K-Means clusters → GPT-4V semantic analysis of representatives → Style DNA stored on the user. This gives Eura something to work with on day one before sessions accumulate.
 
 ## Layout
 ```
 pinterest/
-├── sync.py              (1,387)  — 🟡 PinterestSyncService — full pipeline orchestrator
+├── sync.py                       — 🟡 PinterestSyncService — full pipeline orchestrator
+├── vocabulary.py                 — 🟡 Pinterest vocabulary
 ├── style_extractor.py     (552)  — Option B: clustering + GPT-4V → StyleProfile
 ├── client.py              (481)  — Pinterest API v5 wrapper (httpx async)
 ├── board_filter.py        (445)  — Fashion vs non-fashion board detection
@@ -22,7 +23,7 @@ OAuth → access_token
   → fetch boards
   → BoardFilter: keep fashion boards (keyword + exclusion list, confidence threshold)
   → fetch pins (cap ~100 total)
-  → AsyncFashionCLIP: embed images, drop low-fashion-similarity (<0.12) — NOTE: currently broken. `sync.py` imports `AsyncFashionCLIP` from `services.fashionclip.async_fashionclip`, a module that doesn't exist anywhere in the repo; wrapped in try/except, it silently falls back to `fashionclip = None`, making this step a no-op in production (see `services/computer_vision/CLAUDE.md`)
+  → async FashionCLIP: embed images, drop low-fashion-similarity (<0.12). **This step is LIVE.** An earlier version of this doc said it was "currently broken" because `sync.py` imported `AsyncFashionCLIP` from a non-existent `services.fashionclip.async_fashionclip`. That import was fixed — `sync.py:499` now reads `from services.computer_vision import get_async_fashionclip` and resolves. Verify with `python -c "from services.computer_vision import get_async_fashionclip"` before believing any claim that it is dead.
   → KMeans (6 clusters) → 2 representatives per cluster (12 images)
   → GPT-4V analyzes representatives → overall_style, color_palette, keywords
   → Aggregate embeddings (mean + L2 normalize) → 512-dim Style DNA vector
