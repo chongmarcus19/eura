@@ -1,5 +1,5 @@
 # Backend Controller — Eura's Orchestration Layer
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 The controller is Eura's "brain": a thin async router that classifies user intent, delegates to handler mixins, and formats responses for voice/text. This is what every coaching turn flows through — both the API `/conversation/*` routes and the Hume CLM endpoint call `MiraController.process_user_request()`.
 
@@ -57,3 +57,16 @@ User input (text/voice) → process_user_request()
 - Session state is in-memory (per-process). Multi-instance deploys would lose context — Railway is single-instance for now.
 - `intent_classifier.py` regex fast-path skips ~30% of LLM calls — beware that adding intents only to the prompt without regex coverage doubles latency on common phrases.
 - The `requires_4o` flag is already live (`intent_classifier.py`), not a future N2 item — it routes simple intents to gpt-4o-mini; when uncertain, default to `True` — false positives waste cents, false negatives waste user trust.
+
+## This layout is incomplete — `controller/` is 41 modules, not 11
+Numbers previously quoted in this file were 2-5x low; check with `wc -l`. Load-bearing modules
+that had no entry here at all:
+
+- `fsm_session.py` + `intent_to_state.py` — the `EuraState` FSM. **This is a whole stage that
+  "How a Request Flows" above does not show.**
+- `response_rewriter.py` — post-processes every coaching response. The largest file in the repo.
+- `coaching_keywords.py` — shared keyword surface on the coaching path.
+- Transports: `camera_transport.py` (sets `camera_active` when a frame lands),
+  `shop_transport.py`, `ack_transport.py`.
+- Per-turn state: `item_state.py`, `look_state.py`, `occasion_state.py`, `constraint_ledger.py`,
+  `contradiction.py`, `buy_verdict.py`, `sensory_truth.py`, `mechanism.py`.

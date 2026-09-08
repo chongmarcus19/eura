@@ -196,7 +196,17 @@ async def lifespan(app: FastAPI):
         # Run migration scripts from migrations directory
         migrations_dir = Path(__file__).parent.parent / "migrations"
         if migrations_dir.exists():
-            # List of migrations to run in order
+            # List of migrations to run in order.
+            #
+            # Two entries here have no .sql on disk (002_add_ai_quality_tracking,
+            # 024_add_image_urls). That is deliberate, not rot: both were applied to every
+            # environment long ago and their files were later removed. The
+            # `migration_path.exists()` guard below skips them. The reasons live in
+            # tests/test_migration_registry.py::KNOWN_ABSENT, which also fails the build if a
+            # .sql lands in migrations/ without being registered here — the guard that would
+            # have caught 003_pinterest_taste_profile sitting unregistered for months.
+            #
+            # This is the ONLY migrations directory the app reads. Do not add a second one.
             migration_files = [
                 "001_add_style_profile.sql",
                 "002_add_ai_quality_tracking.sql",

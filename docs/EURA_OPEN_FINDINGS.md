@@ -32,6 +32,31 @@ CLM requests show `session: None` in production. This breaks the entire memory p
 
 ## Open — P1 (invalidates signal)
 
+### F-025 · The brand-graph vouch rate is zero, and the gate that produced it is gone
+**Source:** post-TestFlight repo cleanup, 2026-09-08 · **Owner:** UNOWNED
+
+`backend/services/fashion/data/brand_graph.jsonl` is 156 rows: **105 `unvetted`, 51
+`cc_generated`, 0 vetted.** No row has ever carried `vetted_by`/`vetted_at`. The hand re-vet
+(`python -m services.fashion.brand_provenance --list` is the worklist) has not started.
+
+Separately, the mechanism that was supposed to force the vetting is no longer in place. The
+documented gate was "PRs #215 and #246 stay open until a human has vetted the additions" —
+**both PRs are now closed.** What survives is the `.githooks/pre-commit` hook and the CI
+**Curated Data Guard** job, which enforce *data travels alone*; neither asserts that a human
+ever looked at a row.
+
+*Why it invalidates signal:* product docs describe founder-authored Tier 1 brands as the primary
+commerce moat, and the vouched-vs-open-discovery split is the architecture of Intent A. With a 0%
+vouch rate, "vouched" is a schema field with no human behind it — and the mart gate config was
+validated against a graph in exactly this state. Any claim resting on tier-1 quality is currently
+resting on `cc_generated` and `unvetted` rows.
+
+*Not a cleanup item:* the cleanup only corrected the CLAUDE.md text that still described the
+closed-PR gate as live. Deciding what replaces it is the actual work.
+
+---
+
+
 ### F-002 · Existing harness runs have never tested vision
 **Source:** board #769 · **Owner:** UNOWNED
 
@@ -184,6 +209,8 @@ On `drive.file` scope a hand-made folder is invisible to every tool and **fails 
 *Consequence:* `phase2` raises FileNotFoundError inside `compute_verdict_from_photo` on its first photo turn rather than reporting a missing fixture, and `room_matrix.py` cannot start. Neither failure names the real cause.
 
 *Related fix already landed:* `verdict_photo` now accepts a Drive filename, so new callers are machine-independent. The two existing runners still point at the empty local folder — either populate it, or repoint them at the Drive pool.
+
+*Update 2026-09-08 (post-TestFlight cleanup):* Marcus's local checkout had a populated `data/audit_photos/` (98 MB, 63 files) that a fresh clone never gets. **The cleanup deleted it**, so this machine now matches the fresh-checkout state the finding describes. Nothing was lost that git held — the folder is gitignored, and the photos are in the Drive pool — but if `phase2` or `room_matrix.py` used to run here and now does not, this is why. It strengthens the case for repointing both runners at Drive rather than re-downloading into a gitignored folder. Note also that 63 of these photos ARE in git history (committed in `2ec337e2` and `e1f98f8f`) and are targeted by the pending history rewrite.
 
 ### F-019 · Non-engagement is not tracked
 **Source:** standing debt · **Owner:** UNOWNED

@@ -1,5 +1,5 @@
 # Backend API — RESTful Interface
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 The HTTP boundary between the iOS app and Eura's backend logic. FastAPI router-based, JWT-authenticated, Pydantic-validated. **All client-visible behavior flows through here** — breaking schema changes break the iOS app immediately.
 
@@ -23,7 +23,6 @@ api/
     ├── color_analysis.py  (223)  — Selfie → seasonal palette 🟢
     ├── style_signals.py   (206)  — Pinterest-style reference uploads 🟢
     ├── profile.py         (408)  — Extended profile 🟢
-    ├── ec2_proxy.py       (130)  — Proxy to EC2_ML_HOST (Modal/EC2 CV) 🟢
     └── waitlist.py         (87)  — Waitlist signup 🟢
 ```
 
@@ -45,7 +44,6 @@ api/
 - **Coaching first.** Endpoints that serve the Eura Live screen (voice CLM, sidecar, frame ingest) are highest priority — first-session quality is the #1 metric.
 - **Closet endpoints support passive accumulation**, not upload-first onboarding. Don't introduce flows that require a populated closet to function.
 - The `bridge.py` route serves the post-onboarding flow's non-generation support surface (mock-closet image serving + Eura-voice TTS). It queries a *mock* user's closet items while authenticated as the real user — by design. The outfit-generation beat was removed in the taste-first cut.
-- The `ec2_proxy.py` route fronts CV calls; `EC2_ML_HOST` env var routes between EC2 and Modal (track N0.1 in `EURA_CLAUDE_CODE_PLAN.md`).
 
 ## Pitfalls
 - Rate limiter is in-memory: meaningless on multi-worker deploys (Railway runs one worker — fine for now).

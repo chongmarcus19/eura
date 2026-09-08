@@ -1,5 +1,5 @@
 # Backend Services — LLM (OpenAI Wrapper)
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 OpenAI client + per-task model router. GPT-4o / GPT-4o-mini / Vision API calls flow through `openai_client.py`; `model_router.py` also routes several coaching/knowledge tasks (`persona_response`, `coaching_read`, `knowledge_rule_sourcing`, `brand_intake_research`, `need_generation`, `feed_judge`, `sim_coaching_judge`) to Anthropic's `claude-sonnet-4-6` — this layer is not OpenAI-only. Used by the controller (intent classification, response combining, persona), the methods layer (generation, rating), the API layer (image analysis), and the Hume CLM endpoint.
 
@@ -60,3 +60,15 @@ Storage layer expects the 13 semantic fields — removing any breaks the CV→DB
 - The "13 semantic fields" contract is enforced by the database schema (`semantic_data` JSONB) and several downstream readers (`generation/`, `closet_analysis.py`). Adding fields is safe; removing/renaming is not.
 - `model_router.py` is the in-process replacement for the originally-planned MCP server. Don't reintroduce a separate process for routing — it's just a config dict + function call.
 - Hume EVI uses BYOLLM via the CLM endpoint — that endpoint calls back into `MiraController` which calls back into this client. Don't introduce circular imports.
+
+## Routes worth knowing (check `model_router.py`, don't trust this list to stay current)
+- `persona_response` and `coaching_read` -> **claude-sonnet-4-6**. `persona_client.py` is the
+  client that carries them and is one of the largest files in `services/` — an order of
+  magnitude bigger than any figure previously quoted in this doc.
+- `need_generation` -> **gpt-5.6-terra**, moved off Sonnet in the Mart cost pass. Terra
+  **rejects `temperature != 1`** — see the note at the call site before reusing that route.
+- Intent classification, memory extraction and `onboarding_anchor` -> gpt-4o-mini.
+
+`services/llm/phases.py` was **deleted** in the post-TestFlight cleanup. It had been
+unimportable for an unknown length of time (`from .config import ...`, and `services/llm/config.py`
+never existed) and was a truncated fork of `services/reasoner/phases.py`, which is the real one.

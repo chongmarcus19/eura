@@ -1,5 +1,5 @@
 # Eura Backend
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
 
@@ -7,10 +7,11 @@ FastAPI backend for Eura, the voice-first, taste-first AI style coach. The produ
 
 ## Running
 ```bash
-source .venv/bin/activate               # If using venv
-uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
-pytest tests/                            # Run tests
-python -c "from api.main import app"     # Quick import check
+.venv311/bin/python -m uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
+.venv311/bin/python -m pytest tests/     # ~13,200 tests, against a REAL db
+.venv311/bin/python -c "from api.main import app"   # quick import check
+# backend/.venv311 is Python 3.11 and is the interpreter the Makefile and CI use.
+# The old backend/.venv was Python 3.9 and silently failed; it has been deleted.
 ```
 
 ## Import Paths
@@ -51,7 +52,7 @@ New routes MUST be imported and registered in `api/main.py` (`app.include_router
 
 ## Database Access Pattern
 ```python
-db = ClosetDatabase()  # Uses module-level ThreadedConnectionPool (min=2, max=20)
+db = ClosetDatabase()  # Uses module-level ThreadedConnectionPool (minconn=2, maxconn=30)
 with db.get_connection() as conn:
     cursor = conn.cursor()  # RealDictCursor by default
     cursor.execute("SELECT ... WHERE user_id = %s", (user_id,))
@@ -72,14 +73,14 @@ def some_method(...) -> dict:
 
 ## Key Rules
 - Prompt templates live in `methods/prompts/*.txt` and `services/llm/prompts/*.txt` — prefer editing prompts over code
-- `controller/handlers/` (6 mixins + `__init__`, ~4,917 lines) is the largest live surface. `controller/mira_controller.py` is 1,874 lines.
+- `controller/handlers/` (6 mixins + `__init__`) is the largest live surface, and `controller/mira_controller.py` is the largest single module in `controller/`. Both are far bigger than any line count previously quoted here — check with `wc -l` rather than trusting a number in a doc.
 - `methods/generation/` and the closet/scheduling handlers are routing-severed Phase 0 — files stay, no live entry points. Do not extend.
 - Tests in `tests/` use real DB (no test database) — be careful with test data
 - Test imports: `sys.path.insert(0, str(Path(__file__).parent.parent))`
 
 ## File Risk Levels
-**CRITICAL** (breaks multiple systems): `api/main.py`, `controller/mira_controller.py`, `controller/handlers/chat_handlers.py`, `controller/handlers/rating_handlers.py`, `controller/handlers/selection_handlers.py`, `controller/image_processing.py`, `services/storage/closet_db.py`, `prompts/eura_coaching_system.py`
-**MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`, `services/llm/openai_client.py`
+**CRITICAL** (breaks multiple systems): `api/main.py`, `controller/mira_controller.py`, `controller/response_rewriter.py`, `controller/coaching_keywords.py`, `api/routes/hume.py`, `controller/handlers/chat_handlers.py`, `controller/handlers/rating_handlers.py`, `controller/handlers/selection_handlers.py`, `controller/image_processing.py`, `services/storage/closet_db.py`, `prompts/eura_coaching_system.py`
+**MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`, `services/llm/openai_client.py`, `services/llm/persona_client.py` (the actual coaching client)
 **SAFE** (isolated changes): `api/schemas.py`, `methods/prompts/`, `controller/response_formatter.py`
 **ROUTING-SEVERED Phase 0** (do not extend): `controller/handlers/closet_handlers.py`, `controller/handlers/generation_handlers.py`, `controller/handlers/scheduling_handlers.py`, `methods/generation/`
 

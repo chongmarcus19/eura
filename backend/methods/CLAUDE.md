@@ -1,5 +1,5 @@
 # Backend Methods — Eura's Fashion Intelligence
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 Pure functions for outfit generation, retrieval, scoring, and visualization. Called by the controller and API. Outfit quality lives here — Eura's coaching credibility depends on it. The product around this code (GRWM voice coaching) is the differentiator, but if these functions produce bad outfits, no amount of warm conversation can save it.
 
@@ -65,5 +65,5 @@ Two independent outfit-scoring paths exist. Changes to one do NOT propagate to t
 ## Pitfalls
 - Circular import risk between `generation/` ↔ `rating.py` (worked around with lazy imports — keep doing that).
 - `generation/core.py` is 1,878 lines — splitting it is in scope post-TestFlight, not now.
-- The `accessory` and `bag` sub-categories need a `sub_category` migration before fully working — see "Key technical debt" in `EURA_PRODUCT_REPORT_UPDATED.md`.
+- The `accessory` and `bag` sub-categories need a `sub_category` migration before fully working — see "Key technical debt" in `docs/analysis/EURA_TECHNICAL_DEBT.md`.
 - No automated test suite for outfit quality. Test by running real prompts against a populated user.

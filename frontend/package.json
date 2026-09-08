@@ -11,6 +11,7 @@
     "prebuild": "expo prebuild && (node scripts/check-native-stale.js --update || true)",
     "prebuild:clean": "expo prebuild --clean && (node scripts/check-native-stale.js --update || true)",
     "native:check": "node scripts/check-native-stale.js",
+    "test": "for f in tests/*.mjs; do echo \"--- $f\"; node \"$f\" || exit 1; done",
     "native:stamp": "node scripts/check-native-stale.js --update",
     "run:ios": "expo run:ios",
     "run:android": "expo run:android",

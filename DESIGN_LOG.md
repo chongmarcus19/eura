@@ -5,6 +5,28 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-09-08 — Heard items live on `closet_items source='heard'`, not `conversational_entries`
+
+Recorded because three CLAUDE.md files still described a table that migration 049 dropped, and
+one of them contradicted itself two sections apart. The replacement path was only ever written
+down in the migration headers, which is not where anyone looks.
+
+The heard-items track — the conversation half of the internal wardrobe model, and what backs the
+0.6–0.8 hedged phrasing tier ("I think you have a navy blazer…") — moved to `closet_items` with
+`source='heard'` in PR #308. Those rows carry a `confidence` column with read-time decay and a
+FashionCLIP `text_embedding`. Migration 027 created `conversational_entries`; migration 049
+dropped it after repointing its last reader. `services/closet/{confidence,profile}.py` read the
+new location.
+
+So the confidence-tier discipline in the root CLAUDE.md is intact and has a persistence layer.
+Nothing was lost in the move — only the documentation of it. `known_facts` remains identity-only;
+wardrobe items have never belonged there.
+
+The same round found `inspo_swipes` similarly documented as live after migration 044 dropped it
+along with the whole inspo surface.
+
+---
+
 ## 2026-09-04 — CV runs in-process on Railway; Modal and EC2 proxy are dead code
 
 The plan doc (`EURA_CLAUDE_CODE_PLAN.md`) described a migration path (track N0.1) where

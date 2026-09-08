@@ -1,5 +1,5 @@
 # Eura Frontend (iOS)
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 Native iOS app for Eura — the GRWM voice-first AI stylist. Expo SDK 55 (`expo@55.0.14`) + React Native 0.83.4 + TypeScript strict. The product is **Eura** in all user-facing strings; "Mira" remains in some internal filenames (e.g. `MiraOrb.tsx`) but new user-visible strings should always say Eura.
 
@@ -23,7 +23,7 @@ iOS-only — no Android or web targets in production.
 ```
 index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
                                                       ├── SidebarContext (custom nav, NOT tab bar)
-                                                      ├── Screens (Live, Closet, OutfitLab, Mart, Profile, Onboarding...)
+                                                      ├── Screens (Live, Mart, Onboarding, Profile, TasteProfile*, ColorPalette*)
                                                       └── Hooks (useHumeEVI, useEuraSidecar, useConversation)
 ```
 - **Navigation**: React Navigation 7 (NativeStack + BottomTabs with `tabBarStyle: { display: 'none' }`). Navigation happens via custom Sidebar — edge-swipe (<30px from left) or hamburger icon, not the tab bar.
@@ -38,9 +38,20 @@ frontend/
 ├── App.tsx, app.config.js, eas.json, package.json (name: "ios")
 ├── babel.config.js (reanimated plugin MUST be last), metro.config.js, tailwind.config.js
 └── src/
-    ├── screens/        (LiveScreen — largest, ~1000+ lines; OnboardingScreen, etc.)
-    ├── components/     (MiraOrb, Sidebar, Bridge* (bridge flow), onboarding/, ui/, chat/, live/)
-    ├── hooks/          (useHumeEVI, useEuraSidecar, useConversation, useBridgeTTS, useEuraLocation, usePostOnboardingBridge)
+    ├── screens/        LiveScreen (by far the largest), MartScreen, OnboardingScreen,
+    │                   ProfileScreen. *TasteProfileScreen and ColorPaletteScreen are
+    │                   decommissioned-but-present: nothing routes to them, and
+    │                   screens/index.ts + types/navigation.ts keep them compiling.
+    │                   There is NO ClosetScreen and NO OutfitLabScreen.
+    ├── components/     live/ (18 files — CameraInvocationSheet, LiveArtifactStage,
+    │                   PhotoDisclosure, PhotoReviewSheet, SessionPhotoTray,
+    │                   ShopProductStrip, WeatherGlance, plus the thinkingAck/
+    │                   spokenBeat/voiceStatus logic modules), onboarding/ (8),
+    │                   mart/, profile/, ui/, chat/, ErrorBoundary, Skeleton.
+    │                   Bridge* components no longer exist.
+    ├── hooks/          useHumeEVI, useEuraSidecar, useConversation, useBridgeTTS,
+    │                   useEuraLocation, useOnboardingBeats, useWeatherGlance,
+    │                   useCityPicker, voiceMicHealth. usePostOnboardingBridge is gone.
     ├── services/api/   (client.ts, config.ts, types.ts, *.service.ts per domain)
     ├── contexts/       (AuthContext)
     ├── theme/          (ThemeContext, colors.ts)
@@ -83,7 +94,7 @@ frontend/
 - `app.config.js` — Bundle ID, permissions (camera, mic, speech, background audio), plugins, deep links (`mira://pinterest-success`, `mira://pinterest-error`)
 
 ## Eura context
-- **Closet builds passively** during coaching — the closet screen is a viewer, not a primary upload flow. Don't push users into bulk upload.
+- **The closet is invisible.** It builds passively during coaching and there is no closet screen at all — not a viewer, not an upload flow. This is the taste-first decision made concrete; do not add one.
 - Three modes (Coach Me / Build For This / Inspire Me) blend mid-session under the hood — they're not separate top-level features. The user just talks to Eura.
 - **First session quality is the #1 retention metric.** Don't introduce frictions in the GRWM flow (extra taps, modals, confirmations) without coordinating.
 - The post-onboarding **bridge** flow (Style Read → First Outfit → Handoff) lives in dedicated bridge components and pre-generates an outfit during onboarding for instant gratification on session 1. Backed by `api/routes/bridge.py`.
@@ -92,7 +103,10 @@ frontend/
 - Hume EVI **requires a dev client build** (not Expo Go) — `npx expo run:ios` with the native audio module
 - Reanimated plugin must be **last** in `babel.config.js` plugins array
 - NativeWind: not all Tailwind classes work in RN (no `hover:`, limited `grid`)
-- No automated tests — manual testing on iOS Simulator only
+- `frontend/tests/` holds 16 `node:test` suites (voice/mic state machines, thinkingAck gate,
+  auth route). Run them with `npm test`; CI runs them in the **Frontend Tests** job. They were
+  previously wired to neither, so they could only rot.
+- Anything device-shaped (audio, camera, native modules) is still manual on the iOS Simulator.
 - `metro.config.js` sets `resetCache = false` (changed 2026-05-28) — `true` was wiping Metro's transform cache on every start, forcing a full rebundle each launch
 - Auth tokens are in `expo-secure-store` (Keychain), not AsyncStorage — migrated via `secureStorage.ts`
-- LiveScreen is ~1000+ lines — read carefully before refactoring; many subtle state interactions
+- LiveScreen and MartScreen are both very large — read carefully before refactoring; many subtle state interactions

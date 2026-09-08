@@ -1,5 +1,5 @@
 # Backend Utils — Configuration & Image Helpers
-<!-- Last verified: 2026-07-06 -->
+<!-- Last verified: 2026-09-08 -->
 
 Foundational utilities used across the backend. **Leaf module — no imports from other backend packages.** This is the first thing that loads, so keep it dependency-light.
 
@@ -8,7 +8,6 @@ Foundational utilities used across the backend. **Leaf module — no imports fro
 utils/
 ├── config.py            (326 lines)  — 🔴 .env loader, DATABASE_CONFIG, PINTEREST_CONFIG, STYLE_DNA_CONFIG
 ├── image_utils.py       (377 lines)  — 🟢 JPEG compression, format conversion, metadata
-├── cache.py             (112 lines)  — In-process TTL cache (LRUCacheTTL class + closet-version helpers)
 ├── s3_uploader.py       (228 lines)  — Temporary presigned-URL uploads for reverse image search (300s TTL, auto-deleted). Keys are user-scoped (`reverse-search/{user_id}/`) so account deletion can sweep them; boto3 is a LAZY import so `reverse_search_user_prefix` stays callable from an exception handler
 ├── toon_encoder.py      (154 lines)  — TOON (Token-Oriented Object Notation) text encoding for LLM prompts — not image-related
 ├── prompt_guard.py       (75 lines)  — Prompt-injection sanitization for user-supplied text
@@ -42,6 +41,9 @@ utils/
 - [ ] `compress_image()` is called from many places — changing the default quality affects existing stored items only on re-upload
 
 ## Pitfalls
-- `cache.py` is process-local. On Railway (single worker) that's fine; multi-worker would need Redis.
 - `image_utils.py` uses Pillow — keep the version pinned in requirements (older Pillows have CVEs and behavior changes around EXIF rotation).
 - `prompt_guard.py` is intentionally simple; it's not a substitute for proper input validation at API boundary.
+
+- `utterance.py` — utterance helpers. `cache.py` was deleted in the post-TestFlight cleanup;
+  its `LRUCacheTTL` scored `wardrobe_integration`, a surface removed in the convergence cleanup.
+  (`methods/generation/targets.py` has its own private `_LRUCacheTTL` — unrelated.)
