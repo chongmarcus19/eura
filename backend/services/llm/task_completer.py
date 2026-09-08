@@ -62,7 +62,7 @@ async def complete(
     #     call_openai_adaptive answers the API's own error rather than carrying a model list
     #     that rots silently (which is the worse failure — it looks like it still works).
     #   * get_client's default 20.0s ceiling is tuned for chat-sized calls. A reasoning model's
-    #     measured tail on a comparable stage is 11.7-18.8s (services/llm/phases.py), so a slow
+    #     measured tail on a comparable stage is 11.7-18.8s (services/reasoner/phases.py), so a slow
     #     run does not fail fast, it times out and RETRIES: the #505/#506 regression, which
     #     presents as a hang. 60s reuses _TIMEOUT_SEC instead of inventing a second number.
     #

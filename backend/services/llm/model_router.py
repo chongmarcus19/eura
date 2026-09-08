@@ -330,7 +330,7 @@ def get_client(task: str, *, timeout: float | None = None) -> Any:
 
     # 20.0s is tuned for chat-sized gpt-4o-mini calls and is NOT universal: a newer/reasoning model
     # on a longer stage times out and RETRIES rather than failing, which reads as a hang (the
-    # #505/#506 regression, written up in services/llm/phases.py). Callers on those routes pass
+    # #505/#506 regression, written up in services/reasoner/phases.py). Callers on those routes pass
     # their own ceiling; nobody who does not gets a behaviour change.
     kwargs: dict[str, Any] = {"api_key": api_key, "timeout": timeout if timeout is not None else 20.0}
     if provider_config["base_url"]:
