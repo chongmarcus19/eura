@@ -284,7 +284,13 @@ hume/.env
 test_result.txt
 *.tmp
 
-# User data (large binary files only)
+# User data (large binary files only). These rules stop NEW ad-hoc images and vectors
+# landing; two sets already in the index predate them and are deliberately kept:
+#   - backend/data/clothing_images/ (27 on-person shots) is the taste-calibration fixture
+#     set. It is the default folder for board_mcp/server.py and is read by
+#     probes/vision_content_type/build_frames.py — tracked on purpose, do not untrack.
+#   - backend/data/{embeddings,text_embeddings}/ are 2025-10 orphans of a pre-DB local CV
+#     pipeline with no reader in the codebase. Untracked in the post-TestFlight cleanup.
 backend/data/embeddings/*.npy
 backend/data/text_embeddings/*.npy
 backend/data/clothing_images/*.jpg
@@ -396,3 +402,69 @@ harness/taste_labels/scores.json
 # harness.probes.phase_j_wave_report. Phase I did not track its equivalent.
 evals/phase_j_wave_report.json
 evals/phase_j_wave_logs/
+
+# ---------------------------------------------------------------------------
+# Post-TestFlight cleanup, 2026-09-08. Everything below was untracked AND
+# uncovered by any rule above, so a single `git add backend/` or `git add evals/`
+# would have committed ~750 MB of run output — and, worse, photos of real people.
+# The sibling rules (evals/shop/, evals/run_state/, backend/evals/sandbox/,
+# backend/data/audit_photos/, backend/data/reddit_source/) already say run output
+# and third-party images do not belong in git; these paths were simply never added.
+# ---------------------------------------------------------------------------
+
+# Mart feed reports and sim output — one HTML per run, 8-40 MB each.
+evals/feed_report_*.html
+evals/mart_sim_*.jsonl
+
+# Per-round sweep and wave directories. Durable findings live in docs/plans/*_REPORT.md;
+# these are the raw pools and per-turn logs behind them.
+evals/*_sweep_*/
+evals/*_logs/
+evals/predication_*/
+evals/pass_e_*/
+evals/shopify_sweep/
+
+# Reasoner/audit eval output. backend/evals/sandbox/ and coach_one_log.jsonl are
+# already ignored for exactly this reason; k*.json and audit/ are the same class.
+backend/evals/audit/
+backend/evals/reasoner/k*.json
+backend/evals/reasoner/fork_seam_latency.jsonl
+
+# Shopify catalog probe output — a single 106-brand sweep. COVERAGE_MAP.md is the
+# readable summary and is deliberately NOT ignored.
+backend/probes/shopify_catalog/*.json
+backend/probes/shopify_catalog/*.jsonl
+backend/probes/shopify_catalog/*.html
+
+# Verdict photo cache — regenerable, and the same class of content as the already
+# ignored backend/data/reddit_source/ ("real people's images, never committed").
+backend/data/_verdict_photo_cache/
+
+# Cached LLM responses from the knowledge-layer density/latency probes.
+backend/tests/knowledge_layer/raw_responses/
+
+# Canary reruns — same shape as harness/runs/, which is already ignored. WHY.md carries the
+# rationale for the round and is kept, so this needs the /* + negation form (a bare directory
+# ignore stops git descending, and the un-ignore would never be reached).
+harness/runs_canary/*
+!harness/runs_canary/WHY.md
+
+# Raw VO audition takes. The chosen take is committed under onboarding/; the
+# alternates are source material, not app assets.
+frontend/assets/audio/eura/onboarding/_takes/
+
+# Snapshots of curated data taken before a merge. The curated files themselves are
+# tracked and travel alone (see "Curated data" in CLAUDE.md) — their .bak copies must not.
+*.jsonl.bak
+
+# Per-developer Claude Code settings. .claude/settings.json IS tracked.
+.claude/settings.local.json
+
+# Loose per-run JSON at the evals/ root. Deliberately enumerated rather than a blanket
+# `evals/*.json`, because evals/state_wave*.json and evals/h2_drops_*.txt ARE tracked.
+evals/cd_wave.json
+evals/feed_calibration.jsonl
+evals/j05_*.json
+evals/j6c_*.json
+evals/phase_i_*.json
+evals/s0b_*.txt
