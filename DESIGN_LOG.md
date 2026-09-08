@@ -70,6 +70,59 @@ Closed with its gaps named rather than closed clean, which is the honest version
 
 ---
 
+## 2026-08-25 — One account in voice on two devices is one session, and that is deliberate
+_code · 2026-08-25 (predication round, X2)_
+
+The 08-25 batch showed occasion bleed between harness runs. The harness cause is
+settled: `coach_drive` derived the test user from the persona, and `ControllerPool` is
+keyed on `(user_id, modality)`, so two concurrent same-persona runs were one user
+holding one `MiraController`. Fixed — the id now carries the run's stamp and pid.
+
+Fixing only that would have hidden the production question, so it was asked. The two
+doors into a session disagree, and the disagreement is on purpose:
+
+    api/routes/conversation.py:44   `_controllers` keyed on user_id + session_id
+    api/routes/hume.py:604          `_controllers` keyed on user_id ALONE
+
+`hume.py` is production. So one account in voice on two devices shares one controller:
+one FSM, one `fsm.occasion`, one item-state map, one closure flag. A funeral on one
+device and a date on the other are the same conversation, and the last device to speak
+sets the occasion for both.
+
+The voice keying's reason is good and is written in its own docstring: Hume mints a
+fresh chatId on every reconnect, so keying on it would spawn a controller per reconnect
+and lose all in-session state. Reconnects are common; two simultaneous devices are not.
+The current keying trades the rare failure for the common one, which is the right
+direction — it is just undocumented as a trade rather than as a fact.
+
+**Decision: not fixed in the predication round.** A rekey needs a session identity that
+survives a reconnect and does not survive a second device, which is a CLM
+session-contract change, not predication work. Scoping this out is the round grant being
+used as intended; landing it quietly inside a state-semantics round is not.
+
+**What ships instead.** `backend/tests/test_session_isolation.py` writes the contract
+down — durable closet, taste and `known_facts` SHARED; occasion, outfit, item state and
+closure SCOPED — and asserts it on both doors. Text passes. Voice ships as
+`xfail(strict=True)`.
+
+The third option matters more than the finding. A test asserting today's behaviour would
+have ratified the defect and made the fix look like a regression. A plain failing test
+would have redded the suite for something deliberately deferred, and a red suite that is
+"expected" stops being read. Strict xfail documents the contract, stays quiet while the
+defect stands, and fails the moment someone fixes it — at which point the marker comes
+off and the assertion is simply true.
+
+The durable half is safe by construction and the test says so: nothing durable lives on
+the controller, so two controllers for one user read the same rows. Whoever takes the
+fix is not risking the closet. But do not ship a rekey without a reconnect test — the
+reconnect case is what the current keying exists for.
+_Promoted from the local-only `planning/DESIGN_LOG.md` on 2026-09-08. It held standing,
+cross-cutting rules that never reached a tracked file — the same omission this entry's own
+"Paired implementations" note records against itself. Round-specific Mart R3 ratified
+decisions stay in the local log._
+
+---
+
 ## 2026-08-24 — D18 retired for THE READ, and why a rule that was right stopped being right
 
 THE READ moved from `gpt-5.6-terra` to `gpt-4o` (board #153). That required retiring **D18 —
@@ -114,7 +167,6 @@ measured better there (5/6 alignment cells vs 3/6) but on six cells that is one 
 
 ---
 
-
 ## 2026-08-22 — STANDING TASTE DECISION: she does not sell you something
 
 Board #775/#776, Wahab's call, Marcus ratified. Recorded here rather than in a docstring because
@@ -139,6 +191,67 @@ does not, unless the user opened that door.
 **Not covered by this.** I2-almost-verdict — the 30-word displacement problem on near-misses — is
 still its own open item. This ruling closed I2 only for the clean-yes branch, which is now merged
 into F-021 (#776 ruling 1).
+
+---
+
+## 2026-08-10 — Standing rule: a channel that cannot be read off the report is not finished
+_desktop · 2026-08-10_
+
+Established across three instances in R5, each costing at least one arc or one held verdict before the instrument was built.
+
+1. R5 Pass A / Pass C: the register axis. Counters existed on disk but the renderer did not show them. A full validation arc was spent before the renderer was added. Then a second gap: diagnostics=False on the Mart-backed arc path meant per_need was never populated, so multi-week arcs rendered nothing while single drops rendered correctly. E0 fixed this.
+
+2. R5 Pass F, F0: routed terms. A term that routed to a slot and a term that routed nowhere both rendered as UNRESOLVED. Every F probe produced routed-but-unresolved terms that the founder could not judge.
+
+3. R5 Pass F, F5: adjacency asks. The adjacency channel had no line on the report. A probe showed neighbour brands appearing after an adjacency ask, but the brands were also in the persona's lane. The mechanism could not be verified and the verdict was held.
+
+The rule: the instrument is part of the mechanism, not a follow-up to it. A channel ships with its report line or it is not finished. This applies to any new signal path, feedback channel, or scoring axis added in future rounds.
+
+The corollary, from the same evidence: a counter or line that was never computed must not be made to look like a measurement. Absent data renders as absent, not as zero. This is the PRESENT-vs-ZERO rule applied at F0a, F5, and E0.
+
+---
+
+## 2026-08-10 — Logging is not instrumenting
+_desktop · 2026-08-10_
+
+Corollary to the standing rule that a channel which cannot be read off the report is not finished.
+
+A log line is readable by whoever is attached to the process at the moment it fires. Every consumer on this project — CD, Marcus, a validation arc read after the fact — reads an artifact. logger.info produces a string containing the value, and that resemblance is exactly what makes it dangerous: it feels like instrumentation because the value provably left the function.
+
+Established on F4 (R5 Pass F). The resolver recorded which of nine failure paths fired and stamped latency_ms on every one. Both were true statements. Neither reached the report, so a live probe could not distinguish "F4 never ran" from "Shopify has no products for this brand" from "our lexicons could not read a lane" — four different findings with four different fixes, rendered as one string. The mechanism was correct and unverifiable at the same time.
+
+Two things make this worth a log entry rather than a bug fix. First, it landed in the same pass as the rule about it, one commit after the rule was restated in a PR description. Second, the seam it failed at is the same one seven other R5 findings failed at: a value computed, correct, and stopped one layer short of where it was needed.
+
+The test: name the artifact a reviewer will open, and confirm the value appears in it. Not "is the value recorded" but "is it rendered where the person who needs it will be looking."
+
+Applies beyond reports. A counter computed and never surfaced, a reason stamped on a dict nobody serialises, a diagnostic behind a flag that defaults false (E0) are all the same defect.
+
+---
+
+## 2026-08-03 — Paired implementations — the recurring defect shape across Passes C and D
+_code · 2026-08-03_
+
+Written late. This entry was drafted at Pass D board 22 and never landed in either DESIGN_LOG; Pass E Step 0.2 caught the omission. Recorded now against the Pass C and D evidence rather than reconstructed later.
+
+THE SHAPE. One behaviour has two implementations. They drift. The mismatch surfaces as a NO-MATCH rather than as an error, so every instrument downstream reports a clean zero and the defect survives a full round undetected. This is distinct from an ordinary bug: the code does exactly what it says at both sites, and no exception is ever raised. The only witness is a number that is plausibly zero for innocent reasons.
+
+FOUR INSTANCES, three of them shipped defects.
+
+C3, identity keys. Two normalizations of the same match key. Fixed with a registry test that enumerates the key-producing sites rather than trusting a hand-maintained list.
+
+P-D9, look selection. `select_looks_for_taste` has two callers. The fix reached `mart_factory.build_mart` only. The other, `feed_blend.build_blended_feed`, is the door `mart_mcp`'s blended_feed tool runs through, and because that tool passes the raw look set it was the ONLY taste filter on that path. Through `Mart` the second pass is idempotent, which hid the gap instead of exposing it. The fix would have been invisible to the exact run that validates it - jules would have fallen back to all looks and the acceptance slice would have failed a fix that was present. Worth keeping: `build_mart`'s tag pass is dead code whenever a caller supplies `looks` explicitly, which `mart_surface`, `mart_sim` and `sandbox` all do, so the whole behaviour rests on the `feed_blend` site for every harness path.
+
+P-D1, taste vocabulary. `brand_gate._GRAPH_TAGS` is a hardcoded literal duplicate of `taste_direction_vocabulary()`. It is deliberately frozen (the A/B path depends on its exact behaviour), so it cannot simply be deleted, and that is precisely what makes it the shape: a second definition that is allowed to drift, whose drift reads as a taste term resolving to nothing. Pinned by test rather than unified. Verified identical as of Pass E Step 0.
+
+The near-miss, Pass E Step 0. The toward/away ledger. `_clean_term` truncates at 80 characters and HTML-unescapes on WRITE; no reader does either, and two writers - `recommend.py`'s synthetic toward and the harness-supplied signal dicts - bypass `_clean_term` entirely. Case is safe only by accident: the writer preserves case deliberately and every reader happens to lowercase. Not yet a shipped defect, recorded so it is not discovered as one.
+
+WHY IT KEEPS HAPPENING. Every instance sits on a path where the correct output for a genuinely-absent signal is also empty. A lane that resolves to no tags, a look set that matches no lane, a term that maps to no brand - all legitimately produce zero. So the instrument that would catch the drift is the same instrument that reports healthy behaviour, and no threshold can separate them.
+
+WHAT TO DO ABOUT IT, ratified in practice by C3 and P-D9. Do not maintain a list of call sites; enumerate them from the AST and assert the contract at every one, so a site added by hand fails the test rather than silently opting out. A registry test that cannot be made to fail is decoration - plant a violating call site and confirm it goes red with a file:line before trusting it. Where unification is blocked (the frozen A/B path), pin the two implementations against each other instead, so drift fails a test rather than a feed. And where a zero is ambiguous, make the instrument say WHICH zero it is: an empty index and a failed injection must not print the same number.
+_Promoted from the local-only `planning/DESIGN_LOG.md` on 2026-09-08. It held standing,
+cross-cutting rules that never reached a tracked file — the same omission this entry's own
+"Paired implementations" note records against itself. Round-specific Mart R3 ratified
+decisions stay in the local log._
 
 ---
 
