@@ -490,6 +490,24 @@ EURA_MART_SURFACE_ENABLED = os.getenv("EURA_MART_SURFACE_ENABLED", "").strip().l
     "on",
 )
 
+# EURA_INSTRUMENTATION_ENABLED gates the session_activity / engagement writes.
+#
+# NOTE THE INVERTED DEFAULT. Every other EURA_* flag in this file defaults OFF and is
+# flipped on once validated. This one defaults ON, and the difference is not an
+# oversight: a dark instrument measures nothing, and the metric it feeds (W4 retention)
+# cannot be reconstructed after the fact — every week it stays off is a cohort week
+# that is gone. The flag exists as a KILL SWITCH, for the single case where the write
+# is found to cost a turn, not as a rollout gate. Do not "fix" it to match its
+# neighbours.
+#
+# Read at call time so it can be monkeypatched per test/run, same as the flags below.
+EURA_INSTRUMENTATION_ENABLED = os.getenv("EURA_INSTRUMENTATION_ENABLED", "on").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+
 # Daily Mart releases are independently gated so schema/revision writes can land before
 # candidate generation and promotion are enabled in an environment.
 EURA_DAILY_MART_REFRESH_ENABLED = os.getenv("EURA_DAILY_MART_REFRESH_ENABLED", "").strip().lower() in (

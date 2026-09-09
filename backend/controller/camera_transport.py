@@ -34,6 +34,37 @@ logger = logging.getLogger(__name__)
 DeliverFn = Callable[[], Awaitable[bool]]
 
 
+# Strong references to in-flight milestone writes. asyncio holds only a WEAK reference
+# to a running task, so without this the write can be garbage-collected mid-flight and
+# the milestone silently never lands — the same reason `turn_record_store._INFLIGHT` and
+# `MiraController._pending_bg_tasks` exist.
+_MILESTONE_TASKS: set = set()
+
+
+def _note_first_camera_use(state) -> None:
+    """Record `first_camera_use` off the voice path. Never raises, never blocks.
+
+    Fire-and-forget on a thread: this runs inside the invoke settle, which is on the
+    turn's critical path, and a funnel row must never add a DB round-trip to it.
+    """
+    try:
+        import asyncio
+
+        from services.observability import session_activity
+        from services.storage.closet_db import ClosetDatabase
+
+        user_id = getattr(state, "user_id", None)
+        if not user_id:
+            return
+        task = asyncio.create_task(
+            asyncio.to_thread(session_activity.record_milestone, ClosetDatabase(), user_id, "first_camera_use")
+        )
+        _MILESTONE_TASKS.add(task)
+        task.add_done_callback(_MILESTONE_TASKS.discard)
+    except Exception:  # pragma: no cover — telemetry never gates the camera
+        pass
+
+
 async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str = "") -> str | None:
     """Turn HER decision to look into the record of what actually happened to it.
 
@@ -66,6 +97,15 @@ async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str =
     if delivered:
         logger.info(f"{prefix}Eura invoked the camera -> pushed to the phone")
         state.record_camera_event("invoke_pushed")
+        # THE FIRST DURABLE CAMERA SIGNAL. Until now camera invokes existed only as
+        # in-memory `camera_events` and log lines, which is why "camera invocation is
+        # tracked" and "camera invocation reads zero" were both true.
+        #
+        # ON `invoke_pushed` ONLY — the one outcome that means a live phone took it and
+        # the camera actually opened. `invoke_skipped` is already-open and
+        # `invoke_undelivered` is the #385 shape, nobody listening; counting either would
+        # credit the user with a camera use they never saw.
+        _note_first_camera_use(state)
         return "invoke_pushed"
 
     logger.warning(f"{prefix}Eura invoked the camera but NO live phone was listening (#385 shape)")

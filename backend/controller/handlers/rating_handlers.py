@@ -1154,6 +1154,13 @@ def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False, r
         )
         state.look_state = st.value
         logger.info("[LOOK_STATE] %s | reasoner_failed=%s | refused=%s", st.value, reasoner_failed, refused)
+        # THE SESSION-LEVEL TALLY, taken here because this is already the one writer that
+        # can tell "it failed" from "it has not finished" — the distinction the rest of
+        # this file exists to preserve. A refusal is NOT a failure: the reasoner worked and
+        # declined, so counting it as a failure would report a reliability problem where
+        # there was a correctness decision. Flushed to session_activity by the turn upsert.
+        if not refused:
+            state.note_quality("reasoner_failures" if reasoner_failed else "reasoner_completions")
         return st.value
     except Exception:  # noqa: BLE001 — an observation about the look must not cost the turn
         logger.debug("[LOOK_STATE] not recorded", exc_info=True)
@@ -2190,6 +2197,11 @@ class RatingHandlersMixin:
                     # build the UX on a scorer that is being deleted, and would hide fork failures
                     # behind a plausible answer — the exact thing that makes a bad brain survive.
                     logger.warning("[REASONER_TEXT] stage=text_sync | no verdict — reporting the failure to the user")
+                    # A CANNED TURN, and it never said so. `_note_canned_turn` has recorded
+                    # apologies since R1, but the three FORK_READ_FAILED_LINE sites never
+                    # called it — so canned READS, the most common kind, were invisible to
+                    # the one instrument built to count them, and the rate read near zero.
+                    getattr(self, "_note_canned_turn", lambda *_a, **_k: None)("fork:text_sync", None)
                     return {"response": FORK_READ_FAILED_LINE, "data": None}
 
                 # Y1 (fable review, board #497): ASK AFTER THE READ, NOT BEFORE IT.
@@ -2768,6 +2780,10 @@ class RatingHandlersMixin:
         # The suppression belongs UPSTREAM, where the turn can still be routed to
         # `_coach_rating_blind` -- the path built for exactly this, coaching from a description.
         # See the `supplied_the_outfit` branch at the no-voiceable-verdict return.
+        # BOTH ARMS ARE CANNED TURNS. The voice line is gentler than the text one but it
+        # is the same event — a read that did not come together — and counting only the
+        # text arm would make voice look more reliable than it is.
+        getattr(self, "_note_canned_turn", lambda *_a, **_k: None)("fork:narration", None)
         if getattr(self, "modality", "voice") == "text":
             return FORK_READ_FAILED_LINE
         return "Give me another second on that one — my read didn't come together."

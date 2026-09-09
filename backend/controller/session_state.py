@@ -229,6 +229,20 @@ class SessionState:
     both the shuffled distillation transcript and the missing shop-context recency bound.
     Session-only; incremented in `add_to_history`, reset with the rest of the temporary state."""
 
+    quality_counters: dict[str, int] = field(default_factory=dict)
+    """Per-session quality tallies, flushed to `session_activity` by the per-turn upsert.
+
+    IN MEMORY BECAUSE THE WRITE ALREADY EXISTS. `_log_raw_session_turn` upserts this
+    session's row once per turn (migration 071); carrying these along costs no extra
+    round-trip and no new call site on the turn path. Bumping is `note_quality`, which
+    never raises — an observation about a turn must not cost the turn.
+
+    Keys are the `session_activity` column names: canned_turns, reasoner_completions,
+    reasoner_failures, reconnect_count, total_latency_ms. Absent means zero.
+
+    Session-only, like everything else here. The DB row is the durable copy, and it is
+    written every turn, so a lost process loses at most the final turn's tally."""
+
     last_shop_turn: int | None = None
     """`turns_elapsed` at the most recent successful shop narration. Written beside
     `last_shop_query`; read only through `shop_context_fresh`."""
@@ -939,6 +953,18 @@ class SessionState:
 
     # ---- camera trail ----
     _CAMERA_EVENTS_MAX = 60
+
+    def note_quality(self, key: str, amount: int = 1) -> None:
+        """Bump a per-session quality counter. NEVER RAISES.
+
+        Called from failure paths (a canned turn, a reasoner failure) and from the turn's
+        `finally` — the three places where an exception is least affordable. A telemetry
+        bump must not be the reason a turn that already went wrong goes wronger.
+        """
+        try:
+            self.quality_counters[key] = self.quality_counters.get(key, 0) + int(amount)
+        except Exception:  # pragma: no cover — telemetry never gates a turn
+            pass
 
     def record_camera_event(self, kind: str) -> None:
         """Append to the camera trail. Never raises — observability must not break the feature."""

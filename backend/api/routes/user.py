@@ -428,6 +428,21 @@ async def complete_onboarding(
                 headers={"X-Error-Code": "USER_NOT_FOUND"},
             )
 
+        # FUNNEL: onboarding_complete. Recorded HERE as well as in the voice store,
+        # because this is the door the shipping beats arc (useOnboardingBeats) comes
+        # through — instrumenting only the voice arc would report near-zero completion
+        # while most users were completing. Idempotent at the table (composite PK +
+        # ON CONFLICT DO NOTHING), so two doors setting it is one row either way.
+        try:
+            import asyncio
+
+            from services.observability import session_activity
+            from services.storage.closet_db import ClosetDatabase
+
+            await asyncio.to_thread(session_activity.record_milestone, ClosetDatabase(), user_id, "onboarding_complete")
+        except Exception:
+            logger.debug("[MILESTONE] onboarding_complete not recorded (non-fatal)", exc_info=True)
+
         # Return updated status
         updated_status = user_model.get_onboarding_status(user_id)
 

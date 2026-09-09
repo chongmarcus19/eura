@@ -1,4 +1,6 @@
 import { AppText as Text } from "../components/ui/AppText";
+import { PmfSurvey } from "../components/pmf/PmfSurvey";
+import { usePmfSurvey } from "../hooks/usePmfSurvey";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View,
@@ -651,6 +653,15 @@ export function LiveScreen() {
 
   // Session artifacts are a live-call workspace. A parked socket does not clear
   // them because isSessionActive remains true; an intentional hang-up does.
+  // The PMF survey rides THIS transition, not a mount or a focus: a parked socket keeps
+  // isSessionActive true, so this is the one place that knows the viewer actually hung
+  // up. Everything else about whether to ask lives in usePmfSurvey.
+  const {
+    visible: pmfVisible,
+    onDone: pmfOnDone,
+    notifySessionEnded: pmfNotifySessionEnded,
+  } = usePmfSurvey(isSessionActive);
+
   useEffect(() => {
     if (wasSessionActiveRef.current && !isSessionActive) {
       setSessionArtifacts([]);
@@ -659,9 +670,10 @@ export function LiveScreen() {
       setActiveArtifactId(null);
       artifactSequenceRef.current = 0;
       lastArtifactSignatureRef.current = null;
+      pmfNotifySessionEnded();
     }
     wasSessionActiveRef.current = isSessionActive;
-  }, [isSessionActive]);
+  }, [isSessionActive, pmfNotifySessionEnded]);
 
   const [voiceSubtitle, setVoiceSubtitle] = useState<string | null>(null);
   const [ackSubtitle, setAckSubtitle] = useState<string | null>(null);
@@ -1320,6 +1332,7 @@ export function LiveScreen() {
 
   return (
     <View style={{ flex: 1 }}>
+      <PmfSurvey visible={pmfVisible} onDone={pmfOnDone} />
       <View
         style={{
           flex: 1,

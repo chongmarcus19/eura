@@ -50,9 +50,13 @@ class TestTheTurnNumberIsACounter:
         assert len(state.conversation_history) == 5
 
     def test_the_writer_emits_the_counter(self):
-        """Bound to a stub rather than a constructed controller: the method reads five
+        """Bound to a stub rather than a constructed controller: the method reads six
         attributes and writes one row, and this asserts the turn numbers that reach the INSERT
-        across eight turns are the ones a reader can order by."""
+        across eight turns are the ones a reader can order by.
+
+        `modality` is the sixth, added when the method also began upserting `session_activity`
+        (migration 071). The stub deliberately mirrors exactly what the method reads, so a new
+        attribute failing here is this test working — extend the stub, don't defend the read."""
         written: list[int] = []
 
         class _Cur:
@@ -82,7 +86,14 @@ class TestTheTurnNumberIsACounter:
         stub = type(
             "Stub",
             (),
-            {"state": state, "fsm": _Fsm(), "camera_active": False, "db": _Db(), "user_id": "u"},
+            {
+                "state": state,
+                "fsm": _Fsm(),
+                "camera_active": False,
+                "db": _Db(),
+                "user_id": "u",
+                "modality": "voice",
+            },
         )()
 
         for i in range(8):

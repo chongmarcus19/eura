@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 37,
-    "columns": 415,
-    "files_parsed": 1048
+    "tables": 40,
+    "columns": 435,
+    "files_parsed": 1053
   },
   "schema": {
     "users": {
@@ -604,6 +604,41 @@
         "user_id"
       ],
       "defined_in": "migrations/070_add_user_feedback.sql"
+    },
+    "session_activity": {
+      "columns": [
+        "canned_turns",
+        "ended_at",
+        "last_turn_at",
+        "modality",
+        "reasoner_completions",
+        "reasoner_failures",
+        "reconnect_count",
+        "session_id",
+        "started_at",
+        "total_latency_ms",
+        "turn_count",
+        "user_id"
+      ],
+      "defined_in": "migrations/071_session_activity.sql"
+    },
+    "user_milestones": {
+      "columns": [
+        "first_at",
+        "milestone",
+        "user_id"
+      ],
+      "defined_in": "migrations/073_user_milestones.sql"
+    },
+    "pmf_survey": {
+      "columns": [
+        "alternative_text",
+        "disappointment_level",
+        "id",
+        "responded_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/074_pmf_survey.sql"
     }
   },
   "columns": {
@@ -628,6 +663,7 @@
         "api/models.py:160"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -656,6 +692,7 @@
         "api/models.py:366"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -691,6 +728,7 @@
         "services/outfit_candidates/preferences.py:95"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -718,6 +756,7 @@
         "api/models.py:665"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -746,6 +785,7 @@
         "api/models.py:619"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -770,7 +810,8 @@
         "api/models.py:72",
         "api/models.py:199",
         "scripts/seed_test_data.py:89",
-        "scripts/user_journey_harness.py:83"
+        "scripts/user_journey_harness.py:83",
+        "tests/test_pmf_survey.py:59"
       ],
       "readers": [
         "api/models.py:72",
@@ -780,11 +821,13 @@
         "api/models.py:160",
         "api/models.py:199",
         "api/models.py:281",
+        "api/routes/pmf.py:94",
         "scripts/cleanup_test_users.py:80",
         "scripts/cleanup_test_users.py:133",
         "scripts/test_inspo_routes.py:65"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -812,6 +855,7 @@
         "api/models.py:458"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -827,6 +871,7 @@
       ],
       "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
@@ -835,6 +880,7 @@
       ],
       "readers": [],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -863,6 +909,7 @@
         "api/models.py:479"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -911,6 +958,7 @@
         "scripts/seed_test_data.py:51"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -928,6 +976,7 @@
         "memory"
       ],
       "star_only_in": [
+        "api",
         "storage"
       ],
       "writers": [
@@ -938,6 +987,7 @@
         "services/memory/session_memory.py:184"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -966,6 +1016,7 @@
         "api/models.py:143"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -983,6 +1034,7 @@
         "coaching"
       ],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
@@ -994,6 +1046,7 @@
         "services/hume/chat_purge.py:88"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1014,6 +1067,7 @@
         "other"
       ],
       "star_only_in": [
+        "api",
         "storage"
       ],
       "writers": [
@@ -1042,6 +1096,7 @@
         "tests/test_onboarding_finalize.py:345"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1057,6 +1112,7 @@
       ],
       "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
@@ -1065,6 +1121,7 @@
       ],
       "readers": [],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1082,6 +1139,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1096,6 +1154,7 @@
         "services/storage/closet_db.py:691"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1113,6 +1172,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1127,6 +1187,7 @@
         "services/storage/closet_db.py:691"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1144,6 +1205,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1159,6 +1221,7 @@
         "services/storage/closet_db.py:615"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1176,6 +1239,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1191,6 +1255,7 @@
         "services/storage/closet_db.py:614"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1208,6 +1273,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1222,6 +1288,7 @@
         "services/storage/closet_db.py:581"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1239,6 +1306,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1257,6 +1325,7 @@
         "services/storage/closet_db.py:606"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1275,6 +1344,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1295,6 +1365,7 @@
         "services/storage/closet_db.py:581"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1312,6 +1383,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1325,6 +1397,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1342,6 +1415,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1354,6 +1428,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1371,6 +1446,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1382,6 +1458,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1399,6 +1476,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1411,6 +1489,7 @@
         "services/storage/closet_db.py:594"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1429,6 +1508,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1441,6 +1521,7 @@
         "services/storage/closet_db.py:356"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1458,6 +1539,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1471,6 +1553,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1488,6 +1571,7 @@
         "storage"
       ],
       "star_only_in": [
+        "api",
         "memory"
       ],
       "writers": [
@@ -1509,6 +1593,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1570,6 +1655,7 @@
         "scripts/repopulate_with_real_pipeline.py:73"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1600,6 +1686,7 @@
         "services/storage/closet_db.py:420"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1628,6 +1715,7 @@
         "api/models.py:483"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1658,6 +1746,7 @@
         "api/models.py:160"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1687,6 +1776,7 @@
         "api/routes/pinterest.py:380"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1723,6 +1813,7 @@
         "services/memory/session_memory.py:169"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1754,6 +1845,7 @@
         "services/memory/session_memory.py:176"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1774,7 +1866,9 @@
         "other",
         "storage"
       ],
-      "star_only_in": [],
+      "star_only_in": [
+        "api"
+      ],
       "writers": [
         "eura_mcp/profiles.py:276",
         "scripts/phase_a_taste_identity_test.py:286",
@@ -1797,6 +1891,7 @@
         "tests/test_onboarding_finalize.py:349"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1845,6 +1940,7 @@
         "api/models.py:281"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -1911,6 +2007,7 @@
         "api/models.py:837",
         "api/models.py:863",
         "api/routes/pinterest.py:380",
+        "api/routes/pmf.py:94",
         "controller/taste_context.py:959",
         "eura_mcp/profiles.py:261",
         "eura_mcp/profiles.py:276",
@@ -1994,9 +2091,13 @@
         "tests/test_onboarding_accumulator.py:311",
         "tests/test_onboarding_accumulator.py:472",
         "tests/test_onboarding_finalize.py:316",
-        "tests/test_onboarding_finalize.py:345"
+        "tests/test_onboarding_finalize.py:345",
+        "tests/test_pmf_survey.py:47",
+        "tests/test_pmf_survey.py:59",
+        "tests/test_session_activity.py:48"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -2028,6 +2129,7 @@
         "api/models.py:325"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -2056,6 +2158,7 @@
         "api/models.py:325"
       ],
       "select_star": [
+        "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
         "scripts/run_003_migration.py",
         "scripts/run_pinterest_migration.py",
@@ -4804,7 +4907,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "readers": [],
       "select_star": []
@@ -4818,7 +4921,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "readers": [],
       "select_star": []
@@ -4833,7 +4936,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "select_star": []
     },
@@ -4846,7 +4949,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "readers": [],
       "select_star": []
@@ -4860,7 +4963,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "readers": [],
       "select_star": []
@@ -4874,7 +4977,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:92"
+        "api/routes/tracking.py:93"
       ],
       "readers": [],
       "select_star": []
@@ -4891,19 +4994,19 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:288"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:306"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:187",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:261",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:321",
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:205",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:279",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:339",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -4919,16 +5022,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149"
+        "api/routes/tracking.py:167"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:183",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:257",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:317"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:201",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:275",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:335"
       ],
       "select_star": []
     },
@@ -4942,10 +5045,10 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:288"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:306"
       ],
       "select_star": []
     },
@@ -4961,16 +5064,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149"
+        "api/routes/tracking.py:167"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:182",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:256",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:316",
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:200",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:274",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:334",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -4986,16 +5089,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149"
+        "api/routes/tracking.py:167"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:184",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:258",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:318"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:202",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:276",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:336"
       ],
       "select_star": []
     },
@@ -5011,14 +5114,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:288",
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:306",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -5034,16 +5137,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149"
+        "api/routes/tracking.py:167"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:185",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:259",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:319"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:203",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:277",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:337"
       ],
       "select_star": []
     },
@@ -5059,19 +5162,19 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:288"
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:306"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:186",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:260",
-        "api/routes/tracking.py:288",
-        "api/routes/tracking.py:320",
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:204",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:278",
+        "api/routes/tracking.py:306",
+        "api/routes/tracking.py:338",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -5088,13 +5191,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/routes/tracking.py:149"
+        "api/routes/tracking.py:167"
       ],
       "readers": [
-        "api/routes/tracking.py:149",
-        "api/routes/tracking.py:213",
-        "api/routes/tracking.py:228",
-        "api/routes/tracking.py:288",
+        "api/routes/tracking.py:167",
+        "api/routes/tracking.py:231",
+        "api/routes/tracking.py:246",
+        "api/routes/tracking.py:306",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -7082,7 +7185,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911"
+        "controller/mira_controller.py:3970"
       ],
       "readers": [],
       "select_star": [
@@ -7101,7 +7204,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7122,7 +7225,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -7155,7 +7258,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7198,7 +7301,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7221,7 +7324,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7244,7 +7347,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3911",
+        "controller/mira_controller.py:3970",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -8916,7 +9019,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:356"
+        "services/onboarding/voice/store.py:372"
       ],
       "readers": [],
       "select_star": [
@@ -8935,7 +9038,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:356"
+        "services/onboarding/voice/store.py:372"
       ],
       "readers": [],
       "select_star": [
@@ -8954,7 +9057,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:442",
+        "services/onboarding/voice/store.py:461",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
@@ -8998,10 +9101,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:306"
+        "services/onboarding/voice/store.py:322"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:306"
+        "services/onboarding/voice/store.py:322"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
@@ -9019,13 +9122,13 @@
       "writers": [],
       "readers": [
         "services/onboarding/voice/store.py:258",
-        "services/onboarding/voice/store.py:292",
-        "services/onboarding/voice/store.py:306",
-        "services/onboarding/voice/store.py:328",
-        "services/onboarding/voice/store.py:356",
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:442",
-        "services/onboarding/voice/store.py:509",
+        "services/onboarding/voice/store.py:308",
+        "services/onboarding/voice/store.py:322",
+        "services/onboarding/voice/store.py:344",
+        "services/onboarding/voice/store.py:372",
+        "services/onboarding/voice/store.py:421",
+        "services/onboarding/voice/store.py:461",
+        "services/onboarding/voice/store.py:528",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
@@ -9063,15 +9166,15 @@
       "star_only_in": [],
       "writers": [
         "services/onboarding/voice/store.py:258",
-        "services/onboarding/voice/store.py:328",
-        "services/onboarding/voice/store.py:356"
+        "services/onboarding/voice/store.py:344",
+        "services/onboarding/voice/store.py:372"
       ],
       "readers": [
         "services/onboarding/voice/store.py:239",
-        "services/onboarding/voice/store.py:328",
-        "services/onboarding/voice/store.py:356",
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:509"
+        "services/onboarding/voice/store.py:344",
+        "services/onboarding/voice/store.py:372",
+        "services/onboarding/voice/store.py:421",
+        "services/onboarding/voice/store.py:528"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
@@ -9093,12 +9196,12 @@
       ],
       "readers": [
         "services/onboarding/voice/store.py:239",
-        "services/onboarding/voice/store.py:292",
-        "services/onboarding/voice/store.py:306",
-        "services/onboarding/voice/store.py:328",
-        "services/onboarding/voice/store.py:356",
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:509",
+        "services/onboarding/voice/store.py:308",
+        "services/onboarding/voice/store.py:322",
+        "services/onboarding/voice/store.py:344",
+        "services/onboarding/voice/store.py:372",
+        "services/onboarding/voice/store.py:421",
+        "services/onboarding/voice/store.py:528",
         "tests/test_onboarding_accumulator.py:477"
       ],
       "select_star": [
@@ -9115,7 +9218,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9132,7 +9235,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/onboarding/voice/store.py:509"
+        "services/onboarding/voice/store.py:528"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -9147,7 +9250,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:485"
       ],
       "readers": [],
       "select_star": [
@@ -9163,7 +9266,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:485"
       ],
       "readers": [],
       "select_star": [
@@ -9181,10 +9284,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:485"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:509"
+        "services/onboarding/voice/store.py:528"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -9199,7 +9302,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:485"
       ],
       "readers": [],
       "select_star": [
@@ -9216,8 +9319,8 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/onboarding/voice/store.py:412",
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:431",
+        "services/onboarding/voice/store.py:485"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -9232,7 +9335,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9248,7 +9351,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9264,7 +9367,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9282,13 +9385,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:412",
-        "services/onboarding/voice/store.py:435",
-        "services/onboarding/voice/store.py:486",
-        "services/onboarding/voice/store.py:509",
+        "services/onboarding/voice/store.py:431",
+        "services/onboarding/voice/store.py:454",
+        "services/onboarding/voice/store.py:505",
+        "services/onboarding/voice/store.py:528",
         "tests/test_onboarding_accumulator.py:374"
       ],
       "select_star": [
@@ -9306,12 +9409,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:412",
-        "services/onboarding/voice/store.py:435",
-        "services/onboarding/voice/store.py:486"
+        "services/onboarding/voice/store.py:431",
+        "services/onboarding/voice/store.py:454",
+        "services/onboarding/voice/store.py:505"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -9326,7 +9429,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9342,7 +9445,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [],
       "select_star": [
@@ -9358,7 +9461,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:466"
+        "services/onboarding/voice/store.py:485"
       ],
       "readers": [],
       "select_star": [
@@ -9376,10 +9479,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:412"
+        "services/onboarding/voice/store.py:431"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:509",
+        "services/onboarding/voice/store.py:528",
         "tests/test_onboarding_accumulator.py:475"
       ],
       "select_star": [
@@ -9825,6 +9928,412 @@
       ],
       "readers": [],
       "select_star": []
+    },
+    "session_activity.canned_turns": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.ended_at": {
+      "table": "session_activity",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:186"
+      ],
+      "readers": [
+        "services/observability/session_activity.py:186",
+        "tests/test_session_activity.py:131"
+      ],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.last_turn_at": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.modality": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.reasoner_completions": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.reasoner_failures": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.reconnect_count": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.session_id": {
+      "table": "session_activity",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [
+        "scripts/backfill_session_activity.py:78",
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127",
+        "services/observability/session_activity.py:186",
+        "tests/test_session_activity.py:59"
+      ],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.started_at": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.total_latency_ms": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.turn_count": {
+      "table": "session_activity",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "session_activity.user_id": {
+      "table": "session_activity",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/backfill_session_activity.py:88",
+        "services/observability/session_activity.py:127"
+      ],
+      "readers": [
+        "api/routes/pmf.py:94",
+        "tests/test_session_activity.py:66"
+      ],
+      "select_star": [
+        "api/routes/pmf.py",
+        "scripts/backfill_session_activity.py",
+        "tests/test_session_activity.py"
+      ]
+    },
+    "user_milestones.first_at": {
+      "table": "user_milestones",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "scripts/backfill_session_activity.py:127"
+      ],
+      "readers": [
+        "tests/test_session_activity.py:251"
+      ],
+      "select_star": [
+        "scripts/backfill_session_activity.py"
+      ]
+    },
+    "user_milestones.milestone": {
+      "table": "user_milestones",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/backfill_session_activity.py:127",
+        "services/observability/session_activity.py:243"
+      ],
+      "readers": [
+        "scripts/backfill_session_activity.py:116",
+        "services/observability/session_activity.py:243",
+        "tests/test_session_activity.py:251"
+      ],
+      "select_star": [
+        "scripts/backfill_session_activity.py"
+      ]
+    },
+    "user_milestones.user_id": {
+      "table": "user_milestones",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/backfill_session_activity.py:127",
+        "services/observability/session_activity.py:243"
+      ],
+      "readers": [
+        "scripts/backfill_session_activity.py:116",
+        "services/observability/session_activity.py:243",
+        "tests/test_session_activity.py:251"
+      ],
+      "select_star": [
+        "scripts/backfill_session_activity.py"
+      ]
+    },
+    "pmf_survey.alternative_text": {
+      "table": "pmf_survey",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/pmf.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_pmf_survey.py"
+      ]
+    },
+    "pmf_survey.disappointment_level": {
+      "table": "pmf_survey",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/pmf.py:127"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_pmf_survey.py"
+      ]
+    },
+    "pmf_survey.id": {
+      "table": "pmf_survey",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/routes/pmf.py:127"
+      ],
+      "select_star": [
+        "tests/test_pmf_survey.py"
+      ]
+    },
+    "pmf_survey.responded_at": {
+      "table": "pmf_survey",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_pmf_survey.py"
+      ]
+    },
+    "pmf_survey.user_id": {
+      "table": "pmf_survey",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/pmf.py:127"
+      ],
+      "readers": [
+        "api/routes/pmf.py:94",
+        "api/routes/pmf.py:127",
+        "tests/test_pmf_survey.py:53"
+      ],
+      "select_star": [
+        "tests/test_pmf_survey.py"
+      ]
     }
   },
   "fresh_db_tables": [
@@ -9854,6 +10363,7 @@
     "password_reset_tokens",
     "pinterest_board_scans",
     "pinterest_connections",
+    "pmf_survey",
     "product_library",
     "rate_limit_buckets",
     "raw_session_logs",
@@ -9861,11 +10371,13 @@
     "sandbox_state",
     "scheduled_outfits",
     "schema_migrations",
+    "session_activity",
     "style_signals",
     "turn_prompt_prefixes",
     "turn_records",
     "user_feedback",
     "user_memories",
+    "user_milestones",
     "user_style_dna",
     "users",
     "verdict_artifacts",

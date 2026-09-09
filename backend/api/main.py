@@ -114,6 +114,7 @@ from api.routes import (
     onboarding_router,
     photo_grading_router,
     pinterest_router,
+    pmf_router,
     profile_router,
     style_signals_router,
     tracking_router,
@@ -346,6 +347,19 @@ async def lifespan(app: FastAPI):
                 # Tester feedback capture (board #221/#223). One table, Settings is the
                 # only writer today; session attachment is resolved server-side.
                 "070_add_user_feedback.sql",
+                # The durable record that a session EXISTED, so W4 retention becomes
+                # computable. Written from the TURN path, not session end — a Railway
+                # redeploy takes the end write with it and text has no session end at all.
+                "071_session_activity.sql",
+                # Per-session quality counters on the 071 row. No new write: they are held
+                # on SessionState and flushed by the upsert 071 already does each turn.
+                "072_session_quality_columns.sql",
+                # Onboarding funnel, first-write-wins. Server-owned: every writer is an
+                # existing backend chokepoint, so nothing here is client-asserted.
+                "073_user_milestones.sql",
+                # PMF survey (Sean Ellis), once per user. Eligibility is computed at read
+                # time from session_activity + users.created_at, never stored.
+                "074_pmf_survey.sql",
             ]
 
             with db.get_connection() as conn:
@@ -633,6 +647,7 @@ app.include_router(mart_router)
 app.include_router(onboarding_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
+app.include_router(pmf_router)
 app.include_router(profile_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)

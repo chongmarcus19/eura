@@ -2155,6 +2155,24 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     session.user_id = token_user
     session.id_source = id_source_label
 
+    # RECONNECT COUNT. A new socket landing on a controller that ALREADY EXISTS is a
+    # reconnect — Hume mints a fresh chatId every time, which is why `_controllers` is
+    # keyed by user_id in the first place. The first connect of a session finds no
+    # controller and correctly counts zero.
+    #
+    # NOT in `_get_or_create_controller`: both doors into a session (a spoken CLM turn
+    # and a camera frame) call that on EVERY turn, so a cache hit there is the normal
+    # case and the counter would have measured turns while being read as instability.
+    #
+    # Voice-only by construction — text reconnects over stateless HTTP and never reaches
+    # this file — so every aggregate over the column must filter to modality='voice'.
+    _reconnecting = _controllers.get(token_user)
+    if _reconnecting is not None:
+        try:
+            _reconnecting.state.note_quality("reconnect_count")
+        except Exception:  # pragma: no cover — telemetry never gates a connection
+            pass
+
     logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
     await session.send({"type": "agent_ready"})
 

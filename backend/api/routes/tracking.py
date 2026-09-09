@@ -5,6 +5,7 @@ Endpoints for logging Mart interactions and outfit generations
 to improve personalization and recommendation quality.
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -110,6 +111,23 @@ async def log_mart_events_batch(
             cursor.close()
 
         logger.info(f"[Mart Batch] User {user_id}: Logged {len(batch.events)} events")
+
+        # FUNNEL: first_mart_interaction. The gate — which event types count as the user
+        # having DONE something, rather than a card having rendered — lives in
+        # `record_mart_interaction`, so this endpoint stays a dumb pipe and there is one
+        # definition of "interaction". Best-effort: a funnel row must never fail a
+        # tracking POST the client will retry.
+        try:
+            from services.observability import session_activity
+
+            await asyncio.to_thread(
+                session_activity.record_mart_interaction,
+                db,
+                user_id,
+                [e.event_type.value for e in batch.events],
+            )
+        except Exception:
+            logger.debug("[Mart Batch] milestone not recorded (non-fatal)", exc_info=True)
 
         return {"events_logged": len(batch.events), "event_ids": event_ids}
 

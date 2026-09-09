@@ -882,6 +882,9 @@ class MiraController(
              the drain those turns are absent from the transcript and their
              signals (preference facts, life context, rejections) silently go
              missing from the summary.
+          2b. stamp `session_activity.ended_at` — a refinement, not a dependency,
+             and it must follow the drain: those tasks bump `last_turn_at`, so
+             stamping earlier yields ended_at < last_turn_at.
           3. forced taste sweep over the final turn — a taste stated on a turn
              the extraction cadence debounced would otherwise be lost. Uses the
              SAME extraction path as an in-session turn, with force=True.
@@ -926,6 +929,41 @@ class MiraController(
                 await asyncio.gather(*pending, return_exceptions=True)
         except Exception as e:
             logger.warning(f"Session-end background drain failed (non-fatal): {e}")
+
+        # 2b. Stamp the clean close on `session_activity`.
+        #
+        # AFTER THE DRAIN, NOT BEFORE IT, and the ordering is the whole point. The drain
+        # above finishes the in-flight `_log_raw_session_turn` tasks, and each of those
+        # bumps `last_turn_at`. Stamping first therefore produced rows where
+        # `ended_at < last_turn_at` — which reads as a negative tail and makes
+        # `ended_at - started_at` quietly short. A NULL `ended_at` is documented and
+        # expected; a present-but-wrong one is the kind of number nobody re-checks.
+        #
+        # Still ahead of every EXPENSIVE stage (the taste sweep, distillation and the
+        # identity dispatch all make model calls), so a caller timeout on those cannot
+        # cost the stamp. And it stays a REFINEMENT either way: the row was written from
+        # the turn path, so losing this leaves `last_turn_at` bounding the session.
+        # Non-fatal like every stage here.
+        try:
+            from services.observability import session_activity
+
+            # FLUSH FIRST, THEN STAMP. The per-turn upsert snapshots the counters when its
+            # task runs, which is BEFORE this turn's `finally` adds its latency — so the
+            # final turn's tally would otherwise never reach the row. This is the flush
+            # that closes that gap, and it is also why `total_latency_ms` can be trusted
+            # to cover every turn rather than every turn but the last.
+            await asyncio.to_thread(
+                session_activity.upsert_turn,
+                self.db,
+                session_id=self.state.session_id,
+                user_id=self.user_id,
+                modality=self.modality,
+                turn_count=self.state.turns_elapsed,
+                quality=dict(self.state.quality_counters),
+            )
+            await asyncio.to_thread(session_activity.mark_ended, self.db, self.state.session_id)
+        except Exception as e:
+            logger.warning(f"Session-end activity stamp failed (non-fatal): {e}")
 
         # Read the consultation capture (Phase A §2.6) before anything can tear
         # in-session state down; stage 5 needs it. None if the consultation gate
@@ -1443,6 +1481,11 @@ class MiraController(
             # attribution now survives on both doors. Prod keeps the turn-record note; it works
             # there and it is what the DB queries read.
             self._last_canned_turn = dict(_fields)
+            # AND ON THE SESSION, for the aggregate. `_last_canned_turn` answers "why did
+            # THIS turn ship an apology"; `canned_turns` answers "how often does this user
+            # get one", which is the reliability question and needs a denominator that
+            # outlives the turn. Flushed to `session_activity` by the per-turn upsert.
+            self.state.note_quality("canned_turns")
         except Exception:  # pragma: no cover — telemetry never gates coaching
             pass
 
@@ -2359,6 +2402,10 @@ class MiraController(
                         self.state.context.get("weather", "mild"),
                     )
                     if not _photo_read_ready:
+                        # The third FORK_READ_FAILED_LINE site, and the third that never
+                        # reported itself. He handed over a photo and got an apology; that
+                        # is a canned turn whatever door it came through.
+                        self._note_canned_turn("fork:voice_photo", None)
                         responses.append({"response": FORK_READ_FAILED_LINE, "data": None})
                         intents = []
 
@@ -3276,6 +3323,13 @@ class MiraController(
             )
             _m["coaching_latency_ms"] = round(_coaching_ms, 1) if _coaching_ms is not None else None
             _m["controller_total_ms"] = round(_total_ms, 1)
+            # SUM, so the read is total/turn_count. Averaging per-session averages is only
+            # the population average when every session has the same turn count, which is
+            # exactly what varies. Lands one turn late — this `finally` runs after the
+            # upsert task for this turn was scheduled — and the session-end flush in
+            # `_run_session_end` stage 2b catches the last one, which is why that flush
+            # exists. Not worth restructuring the turn path for.
+            self.state.note_quality("total_latency_ms", int(_total_ms))
             logger.info(
                 f"[PIPELINE] stage=summary | session={self.state.session_id} | user={self.user_id} | "
                 f"intent={_m.get('intent')} | memory_loaded={bool(self._tier1_memory)} | "
@@ -3903,6 +3957,11 @@ class MiraController(
             camera = self.camera_active
             session_id = self.state.session_id
             user_id = self.user_id
+            modality = self.modality
+            # Snapshot, not the live dict: the closure runs on a worker thread while the
+            # loop may still be bumping counters, and iterating a dict during mutation is
+            # a RuntimeError on a path that must never raise.
+            quality = dict(self.state.quality_counters)
             db = self.db
 
             def _sync_log():
@@ -3917,6 +3976,35 @@ class MiraController(
                         """,
                         (session_id, user_id, turn_number, user_input, response, fsm_state, camera),
                     )
+
+                # SESSION ACTIVITY — the durable record that this session EXISTED.
+                #
+                # It rides THIS task, on purpose. This is the one chokepoint that fires on
+                # every turn through BOTH doors (the voice CLM path and the text path), and
+                # it is already drained by `_run_session_end` before distillation reads. A
+                # session-end write instead would be lost to a Railway redeploy (the lifespan
+                # never drains the controllers, and `_finalize_session_end` sleeps 10s first)
+                # and would never fire at all for text, whose controllers are evicted from a
+                # TTLCache without ending. Writing here means any session with one turn is on
+                # disk however the process died.
+                #
+                # A SEPARATE CONNECTION, NOT THIS TRANSACTION. Sharing the block above would
+                # let an instrumentation failure roll back the transcript row that distillation
+                # depends on — a diagnostic must never cost the thing it is diagnosing. Its own
+                # try for the same reason.
+                try:
+                    from services.observability import session_activity
+
+                    session_activity.upsert_turn(
+                        db,
+                        session_id=session_id,
+                        user_id=user_id,
+                        modality=modality,
+                        turn_count=turn_number,
+                        quality=quality,
+                    )
+                except Exception as e:
+                    logger.debug(f"Session activity upsert failed (non-fatal): {e}")
 
             await asyncio.to_thread(_sync_log)
         except Exception as e:

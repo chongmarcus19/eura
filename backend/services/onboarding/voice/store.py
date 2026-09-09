@@ -277,7 +277,23 @@ def start_or_resume_run(
             f"[ONB:{user_id[:8]}] started run {created.run_id[:8]} "
             f"(prompt_set=v{prompt_set_version} manifest={audio_manifest_version})"
         )
+        _note_milestone(user_id, "onboarding_started")
         return created, False
+
+
+def _note_milestone(user_id: str, milestone: str) -> None:
+    """Record a funnel milestone. Blocking but tiny; never raises.
+
+    Called on the two boundaries this module already owns — a run opening and a run
+    closing — because they are the only places the server witnesses them. An onboarding
+    turn must never fail because a funnel row did not write.
+    """
+    try:
+        from services.observability import session_activity
+
+        session_activity.record_milestone(_db(), user_id, milestone)
+    except Exception:  # pragma: no cover — telemetry never gates onboarding
+        pass
 
 
 def get_run(run_id: str, user_id: str) -> OnboardingRun:
@@ -365,6 +381,9 @@ def complete_run(run_id: str, user_id: str, finalize_result: dict[str, Any]) -> 
         won = cursor.fetchone() is not None
     if won:
         logger.info(f"[ONB:{user_id[:8]}] run {run_id[:8]} complete | wrote={finalize_result}")
+        # On the CAS WINNER only. complete_run is at-least-once by design (see the
+        # docstring), so the loser of a repeat is not a second completion.
+        _note_milestone(user_id, "onboarding_complete")
     return won
 
 
