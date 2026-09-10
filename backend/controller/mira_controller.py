@@ -4478,6 +4478,36 @@ class MiraController(
             history[-1]["mira"] = resp
         return {"products": products, "response": resp}
 
+    def _timeout_keep_shop_products(self) -> dict | None:
+        """The products a timed-out shop turn already has, as a handler-style result. Never raises.
+
+        None when there is nothing to keep -- no slot, no products yet, or a slot the bridge path
+        has already delivered (`cards_delivered` / `narrated`), which must not be shown twice.
+
+        A PLAIN REVEAL, NOT A NARRATION: the narration is the thing that ran out of time. Same
+        shape and same trade as the text door's narration-failure fallback -- the cards ship, the
+        P5 auto-offer and `last_shop_products` stash do not -- and the slot is consumed so the next
+        turn does not narrate these same products a second time.
+        """
+        try:
+            pending = getattr(self, "_pending_shop", None)
+            if not pending or pending.get("cards_delivered") or pending.get("narrated"):
+                return None
+            products = pending.get("products") or []
+            if not products:
+                return None
+            query = pending.get("query") or "that"
+            budget_max = pending.get("budget_max")
+            self._drop_pending_shop()
+            logger.info("shop_async: handler timed out with %d products in hand -- shipping them plain", len(products))
+            return {
+                "response": f"That took longer than it should. Here's what I found for {query}.",
+                "data": {"products": products, "query": query, "budget_max": budget_max},
+            }
+        except Exception:  # noqa: BLE001 -- a salvage must never make the timeout worse
+            logger.warning("shop_async: timeout salvage failed", exc_info=True)
+            return None
+
     def _drop_pending_shop(self) -> None:
         """Cancel an in-flight background shop search (reset / eviction / session end).
         No-op if absent or already done."""
@@ -5635,6 +5665,14 @@ class MiraController(
             )
         except TimeoutError:
             logger.error(f"Handler '{intent}' timed out after {timeout}s")
+            # A SHOP TURN THAT TIMED OUT WITH RESULTS IN HAND SHIPS THEM. The search is a
+            # background task on `_pending_shop`; a handler killed during the narration that
+            # follows it (prod 2026-09-10: search landed at 22.9s of 25) still has the products.
+            # Dropping them here for a canned apology is the one outcome worse than the wait.
+            if intent == "shop_for_item":
+                kept = self._timeout_keep_shop_products()
+                if kept is not None:
+                    return kept
             # S7 -- THE FALLBACK KEEPS THE REQUEST. Flagged, default OFF.
             #
             # The line below discards what he said and asks him to start over. It cost three

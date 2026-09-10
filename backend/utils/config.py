@@ -593,6 +593,21 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 # MiraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 
+# THE TEXT DOOR'S TWO RESERVES, carved out of the shop_for_item handler budget
+# (mira_controller._HANDLER_TIMEOUTS). Text has no second channel, so it waits for the search
+# inside the one HTTP response -- but the wait used to be EURA_SHOP_SEARCH_TIMEOUT + 0.5 = 25.5s
+# inside a handler that is killed at 25s, so a cold SerpAPI query (prod 2026-09-10: two 11s read
+# timeouts, 22.9s) could never be narrated: the search landed 5 products at second 23, the
+# coaching model got 2s, the handler died and threw them away.
+#
+# NARRATION_RESERVE is what the first peek leaves for the coaching model's narration (measured
+# 4.7-9.4s). A search that lands inside `budget - NARRATION_RESERVE` is narrated in her voice.
+# REVEAL_RESERVE is what the second peek leaves for a canned reveal (no model call): a search that
+# lands between the two marks still ships its products, with a plain line instead of a narrated
+# one. Past the second mark, the turn deflects as before. Read in chat_handlers._handle_shop_for_item.
+EURA_SHOP_TEXT_NARRATION_RESERVE_SEC = float(os.getenv("EURA_SHOP_TEXT_NARRATION_RESERVE_SEC", "11"))
+EURA_SHOP_TEXT_REVEAL_RESERVE_SEC = float(os.getenv("EURA_SHOP_TEXT_REVEAL_RESERVE_SEC", "2.5"))
+
 
 # EURA_MART_REGISTER_TOWARD (brand-diversity H2): give the register axis a POSITIVE half, so a
 # candidate whose own title claims a style register the user is moving toward can earn taste

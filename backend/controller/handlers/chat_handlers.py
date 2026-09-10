@@ -3583,14 +3583,39 @@ Top colors: {color_summary}.
                 over_cap=shop_over_cap,
                 gender=gender,
             )
-            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC, EURA_SHOP_SEARCH_TIMEOUT
+            from utils.config import (
+                EURA_SHOP_INFLIGHT_AWAIT_SEC,
+                EURA_SHOP_SEARCH_TIMEOUT,
+                EURA_SHOP_TEXT_NARRATION_RESERVE_SEC,
+                EURA_SHOP_TEXT_REVEAL_RESERVE_SEC,
+            )
 
             # Voice has a second delivery channel: after a short peek it can speak a bridge and
             # push the finished narration/cards over the sidecar. Text has only this HTTP response,
             # so returning that bridge would terminate the request with no way for the result to
-            # replace it. Wait through the search's existing hard ceiling on text; TypingIndicator
-            # covers the longer request in the app.
-            _peek_timeout = EURA_SHOP_SEARCH_TIMEOUT + 0.5 if self.modality == "text" else EURA_SHOP_INFLIGHT_AWAIT_SEC
+            # replace it. Text therefore waits for the search here; TypingIndicator covers the
+            # longer request in the app.
+            #
+            # BUT THE WAIT LIVES INSIDE THE HANDLER'S BUDGET, and used to exceed it: 25.5s of peek
+            # inside a 25s handler meant a cold search could land its products and still lose the
+            # turn, because nothing was left for the narration that follows (prod 2026-09-10,
+            # "uniqlo shirts": search 22.9s, 5 products, handler killed at 25.0s, cards dropped).
+            # Two marks now, both carved from the same budget the dispatcher enforces:
+            #   first peek  -> budget - NARRATION_RESERVE : lands here and she narrates it
+            #   second peek -> budget - REVEAL_RESERVE    : lands here and the cards ship plain
+            # Read from `_HANDLER_TIMEOUTS` rather than restated, so the two cannot drift apart
+            # again. Function-local import: the handlers are mixins OF that module.
+            if self.modality == "text":
+                from controller.mira_controller import _HANDLER_TIMEOUTS
+
+                _shop_budget = float(_HANDLER_TIMEOUTS.get("shop_for_item", 25))
+                _peek_timeout = max(
+                    0.0, min(EURA_SHOP_SEARCH_TIMEOUT + 0.5, _shop_budget - EURA_SHOP_TEXT_NARRATION_RESERVE_SEC)
+                )
+                _text_reveal_deadline = time.monotonic() + max(0.0, _shop_budget - EURA_SHOP_TEXT_REVEAL_RESERVE_SEC)
+            else:
+                _peek_timeout = EURA_SHOP_INFLIGHT_AWAIT_SEC
+                _text_reveal_deadline = 0.0
             products = await self.peek_pending_shop(_peek_timeout)  # non-consuming
             # The report is filled in place by the background task, so by the time the peek
             # returns products it is populated. Read from the SLOT, not from session state — the
@@ -3649,8 +3674,32 @@ Top colors: {color_summary}.
                 # Text cannot bridge: there is no sidecar to deliver a second response after this
                 # request closes. Preserve any products if only their narration failed; otherwise
                 # the background task has reached its hard timeout or returned no usable products.
+                if not products:
+                    # THE SECOND MARK. The search is still running and there is no longer time to
+                    # narrate what it returns -- but there is time to SHOW it. Wait up to the reveal
+                    # deadline; a hit here ships the cards under a plain line instead of losing them.
+                    _second = _text_reveal_deadline - time.monotonic()
+                    if _second > 0:
+                        logger.info(
+                            "shop_for_item: text peek missed at %.1fs, holding %.1fs more for a plain reveal",
+                            _peek_timeout,
+                            _second,
+                        )
+                        products = await self.peek_pending_shop(_second)  # non-consuming
+                        _peek_report = (getattr(self, "_pending_shop", None) or {}).get("report") or {}
+                        if not products and _peek_report.get("brand_unreachable"):
+                            _brand = _peek_report["brand_unreachable"]
+                            self.state.shop_brand_unreachable = _brand
+                            self._drop_pending_shop()
+                            logger.info("shop_for_item: brand_unreachable (late peek) brand=%r query=%r", _brand, query)
+                            return {
+                                "response": f"I can't get you {_brand} right now — want the closest thing?",
+                                "data": None,
+                            }
                 self._drop_pending_shop()
                 if products:
+                    self.state.shop_result_misses = _peek_report.get("misses") or {}
+                    self.state.shop_result_unverified = _peek_report.get("unverified") or {}
                     return {
                         "response": f"I found a few options for {query}.",
                         "data": {"products": products, "query": query, "budget_max": budget_max},
