@@ -20,6 +20,13 @@ from services.reasoner.pipeline import _map_situation_block, run_ab
 from services.reasoner.prompts import build_situation_prompt, build_verdict_prompt
 from services.reasoner.schema import PhaseRun, RawRef, SituationBlock, SubjectBlock, artifact_to_dict
 
+
+async def _no_fit_read(image_bytes, model=None):
+    """K12's focused fit call, stubbed to 'no fit data'. Flag-gated off by default, but a double that
+    leaves it live reaches the API the day someone runs with EURA_K1_FOCUSED_FIT=1 and keys set."""
+    return {}, PhaseRun("fit_read", "stub", "fitread-1", 0, 0, 0)
+
+
 _PERCEPTION = {
     "garments": [{"role": "top", "description": "linen shirt", "colors": ["white"]}],
     "palette": ["white"],
@@ -212,6 +219,7 @@ def _stub_phases(monkeypatch, seen: dict):
         return None, None
 
     monkeypatch.setattr(phases_mod, "run_floor", fake_floor)
+    monkeypatch.setattr(phases_mod, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)  # still the c2 refine path

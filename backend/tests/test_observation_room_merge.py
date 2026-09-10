@@ -36,6 +36,15 @@ from services.reasoner.prompts import (
 )
 from services.reasoner.schema import RawRef, SubjectBlock
 
+
+async def _no_fit_read(image_bytes, model=None):
+    """K12's focused fit call, stubbed to 'no fit data'. Flag-gated off by default, but a double that
+    leaves it live reaches the API the day someone runs with EURA_K1_FOCUSED_FIT=1 and keys set."""
+    from services.reasoner.schema import PhaseRun
+
+    return {}, PhaseRun("fit_read", "stub", "fitread-1", 0, 0, 0)
+
+
 _JSON_TAIL = "You always answer in strict JSON with exactly the requested keys and nothing else."
 
 _OBS = {
@@ -382,6 +391,7 @@ def test_run_ab_puts_the_cost_on_one_row_and_names_it_on_the_other(monkeypatch):
         return None, None
 
     monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
+    monkeypatch.setattr(pipeline.phases, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_verdict", fake_verdict)
 
@@ -437,6 +447,7 @@ def test_the_cold_path_is_the_merged_call_and_nothing_else(monkeypatch):
         return None, None
 
     monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
+    monkeypatch.setattr(pipeline.phases, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_perception", unreachable)
     monkeypatch.setattr(pipeline.phases, "run_situation", unreachable)

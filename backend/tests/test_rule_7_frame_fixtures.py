@@ -25,7 +25,10 @@ from pathlib import Path
 import pytest
 
 _BACKEND = Path(__file__).resolve().parents[1]
-HELD_GARMENT = _BACKEND / "data" / "_verdict_photo_cache" / "IMG_3819"
+# TRACKED, unlike the verdict photo cache it came from: `data/_verdict_photo_cache/` is gitignored,
+# so CI never had the frame. This is the 1024px copy `probes/vision_content_type/build_frames.py`
+# makes of the same photo.
+HELD_GARMENT = _BACKEND / "tests" / "fixtures" / "rule_7_held_grey_tee_IMG_3819.jpg"
 NOT_CLOTHING = _BACKEND / "data" / "diagnostic_nonfashion" / "screenshot_notes_not_a_product.jpg"
 
 

@@ -193,7 +193,10 @@ def test_verdict_active_is_excluded_from_the_backwards_compat_blob():
 
 
 def test_core_sections_are_untouched_by_convergence():
-    """The behavior register's thirteen, in order. Convergence adds a CONDITIONAL section only."""
+    """The behavior register's fourteen, in order. Convergence adds a CONDITIONAL section only.
+
+    `question_cap` is the fourteenth: S2 (dd15a390) split the one-question cap out of the
+    conditional `low_verbal_probe` and made it core on purpose."""
     assert ecs._CORE_SECTIONS == [
         "identity",
         "personality",
@@ -207,6 +210,7 @@ def test_core_sections_are_untouched_by_convergence():
         "body_rule",
         "messy_user_resilience",
         "never_does",
+        "question_cap",
         "phrase_suppression",
     ]
 

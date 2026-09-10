@@ -627,6 +627,11 @@ def _wire_hume(monkeypatch, controller):
     monkeypatch.setitem(hume._controllers, USER, controller)
     persisted = []
     monkeypatch.setattr(hume, "persist_in_background", persisted.append)
+    # The revised-transcript detector remembers the last utterance and answer per user. These tests
+    # send the same line for the same user, so without a clean slate the second turn reads as Hume
+    # re-sending the first and takes the exact-replay path instead of the one under test.
+    monkeypatch.setattr(hume, "_last_utterance", {})
+    monkeypatch.setattr(hume, "_last_response", {})
     return hume, persisted
 
 

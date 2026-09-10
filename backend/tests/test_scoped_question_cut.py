@@ -234,11 +234,12 @@ class TestTheClosingQuestionWaiver:
         )
         rows = rewrite_capture().get("meaning_waived") or []
         fields = {r["field"] for r in rows}
-        # BOTH waived fields are recorded, not just the first. `brand` is here because
-        # `_brands_in`'s capitalised-token fallback reads the "What" this stage deletes as a
-        # brand; `closing_question` is the stage's actual job. Asserted as a set so the order the
-        # fields happen to be checked in is not part of the contract.
-        assert fields == {"closing_question", "brand"}, rows
+        # Only `closing_question`, the stage's actual job. `brand` used to be recorded as well,
+        # because `_brands_in`'s capitalised-token fallback read the sentence-initial "What" this
+        # stage deletes as a brand; #722 stopped that scan counting sentence-initial tokens, so no
+        # brand is lost and nothing is waived for one. Asserted as a set so the order the fields
+        # happen to be checked in is not part of the contract.
+        assert fields == {"closing_question"}, rows
         assert all(r["stage"] == "suppress_redundant_scoped_question" for r in rows)
 
     def test_the_waiver_does_not_relax_the_other_four_fields(self):

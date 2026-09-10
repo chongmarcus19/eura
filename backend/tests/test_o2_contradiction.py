@@ -199,7 +199,8 @@ class TestI4TheSelfCollisionGuard:
         applications. The guard is built against a defect seen once, in a wave, whose local
         archive rate is zero — and this is what stops it costing anything meanwhile."""
         runs = _REPO / "harness" / "runs"
-        if not runs.is_dir():
+        # harness/runs/ is gitignored bar a .gitkeep, so CI has the directory and no archive.
+        if not any(runs.glob("*/run.json")):
             pytest.skip("no local archive")
         examined = 0
         fires = []

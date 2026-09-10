@@ -16,6 +16,13 @@ from services.reasoner import artifact_to_dict
 from services.reasoner.pipeline import run_outfit_photo, run_taste_fit
 from services.reasoner.schema import PhaseRun, RawRef, SubjectBlock
 
+
+async def _no_fit_read(image_bytes, model=None):
+    """K12's focused fit call, stubbed to 'no fit data'. Flag-gated off by default, but a double that
+    leaves it live reaches the API the day someone runs with EURA_K1_FOCUSED_FIT=1 and keys set."""
+    return {}, PhaseRun("fit_read", "stub", "fitread-1", 0, 0, 0)
+
+
 _PERCEPTION = {
     "garments": [
         {"role": "top", "description": "oxford shirt", "colors": ["white"], "fit_descriptors": ["slim"]},
@@ -112,6 +119,7 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
         return None, None
 
     monkeypatch.setattr(phases_mod, "run_floor", fake_floor)
+    monkeypatch.setattr(phases_mod, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)
@@ -233,6 +241,7 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
         return None, None
 
     monkeypatch.setattr(phases_mod, "run_floor", fake_floor)
+    monkeypatch.setattr(phases_mod, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)

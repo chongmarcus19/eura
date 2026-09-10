@@ -25,7 +25,9 @@ from services.reasoner import phases, pipeline
 
 # Every phase call run_ab can make. A new entry point added to the pipeline belongs in this list AND
 # in the test doubles — that is the pairing this file exists to enforce.
-_PHASE_ENTRY_POINTS = ("run_verdict", "run_observation_room", "run_floor")
+# run_fit_read (K12) only runs behind EURA_K1_FOCUSED_FIT, default off — but a dev machine with the
+# flag on and keys set would reach the live API from every double that did not stub it.
+_PHASE_ENTRY_POINTS = ("run_verdict", "run_observation_room", "run_floor", "run_fit_read")
 
 # ...and run_c's. THE GUARD WATCHED ONE FAN-OUT AND THERE ARE TWO. run_ab was where the bug happened,
 # so it is where the guard was pointed — but run_c reaches the API on exactly the same terms, and

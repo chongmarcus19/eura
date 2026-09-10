@@ -383,6 +383,8 @@ def rewrite_snapshot() -> dict:
         "self_repetition": [],
         "personal_attribute_claims": [],
         "derogatory_body_claims": [],
+        # S6 — a visual claim with no frame behind it. Detect-only.
+        "unsighted_visual_claims": [],
         "rule_31_arms_live": None,
         "camera_frames_seen": 0,
         #: D4 — stages refused permission to delete the ask. [] not None: a turn where the
@@ -502,6 +504,9 @@ def rewrite_snapshot() -> dict:
             # HUMAN-1's guard, forwarded on the same channel. A detector whose value never
             # reaches the harness is the round's signature failure, ten times over.
             "derogatory_body_claims": list(cap.get("derogatory_body_claims") or []),
+            # S6 — she described how something looks with no frame seen. Shipped in the capture
+            # without a forward here, so it never left the process until the parity test caught it.
+            "unsighted_visual_claims": list(cap.get("unsighted_visual_claims") or []),
             # R1 per turn. A zero from a dark arm is not a measurement, and with the body arm
             # now turn-scoped the run-level answer cannot say which turns were which.
             "rule_31_arms_live": cap.get("rule_31_arms_live"),

@@ -184,7 +184,11 @@ def stub_identity(monkeypatch):
     # Patches the two-value resolver, which is what `generate_live_response` calls: it needs the
     # id AND how the id was reached (the revised-transcript detector may not act on a guessed
     # identity). `_resolve_turn_user_id` is still the single-value wrapper over this.
-    monkeypatch.setattr(hume, "_resolve_turn_user_id_with_source", lambda token, sid: ("user-under-test", "token"))
+    # `voice_ticket` is passed by keyword since voice tickets (de50db8e); a stub without it raises
+    # before the limiter is ever reached.
+    monkeypatch.setattr(
+        hume, "_resolve_turn_user_id_with_source", lambda token, sid, voice_ticket=None: ("user-under-test", "token")
+    )
 
 
 @pytest.mark.asyncio

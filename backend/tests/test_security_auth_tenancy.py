@@ -76,7 +76,10 @@ def test_image_proxy_source_pins_allow_redirects():
 
     import api.routes.mart as mart
 
-    source = inspect.getsource(mart.image_proxy)
+    # The fetch moved into `_download_image` (65a85f0b, shared with /image-fit), so pin both ends:
+    # image_proxy goes through the helper, and the helper refuses redirects.
+    assert "_download_image" in inspect.getsource(mart.image_proxy), "image_proxy must fetch via _download_image"
+    source = inspect.getsource(mart._download_image)
     assert "allow_redirects=False" in source, "the outbound fetch in image_proxy must not follow redirects"
 
 

@@ -76,7 +76,8 @@ class TestTheDeltaIsTight:
         """MEASURED, not asserted. If a future edit widens this further, this test says what it
         cost: the newly recognised set must stay short and must stay closure-shaped."""
         runs = _REPO / "harness" / "runs"
-        if not runs.is_dir():
+        # harness/runs/ is gitignored bar a .gitkeep, so CI has the directory and no archive.
+        if not any(runs.glob("*/run.json")):
             pytest.skip("no local archive")
         hits = 0
         total = 0

@@ -21,6 +21,13 @@ from services.reasoner import pipeline
 from services.reasoner.prompts import build_verdict_prompt
 from services.reasoner.schema import PhaseRun, SubjectBlock
 
+
+async def _no_fit_read(image_bytes, model=None):
+    """K12's focused fit call, stubbed to 'no fit data'. Flag-gated off by default, but a double that
+    leaves it live reaches the API the day someone runs with EURA_K1_FOCUSED_FIT=1 and keys set."""
+    return {}, PhaseRun("fit_read", "stub", "fitread-1", 0, 0, 0)
+
+
 PERCEPTION_D = {
     "garments": [{"role": "top", "description": "charcoal overshirt", "colors": ["charcoal"]}],
     "palette": ["charcoal"],
@@ -73,6 +80,7 @@ def _patch(monkeypatch, *, on_verdict=None, on_room=None):
         return None, None
 
     monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
+    monkeypatch.setattr(pipeline.phases, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
 
 
@@ -138,6 +146,7 @@ def test_observation_and_read_actually_overlap(monkeypatch):
         return None, None
 
     monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
+    monkeypatch.setattr(pipeline.phases, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_verdict", fake_verdict)
 

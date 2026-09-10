@@ -27,6 +27,12 @@ from services.reasoner.pipeline import run_ab
 from services.reasoner.schema import PhaseRun, RawRef, SubjectBlock
 
 
+async def _no_fit_read(image_bytes, model=None):
+    """K12's focused fit call, stubbed to 'no fit data'. Flag-gated off by default, but a double that
+    leaves it live reaches the API the day someone runs with EURA_K1_FOCUSED_FIT=1 and keys set."""
+    return {}, PhaseRun("fit_read", "stub", "fitread-1", 0, 0, 0)
+
+
 # --- FIX A: new frame supersedes a stale verdict -----------------------------------------------
 def test_new_invocation_frame_supersedes_stale_verdict():
     seen = {"verdict_set_to": "UNSET", "frame": None}
@@ -122,6 +128,7 @@ def _install(monkeypatch, situation_flag):
         return None, None
 
     monkeypatch.setattr(phases_mod, "run_floor", fake_floor)
+    monkeypatch.setattr(phases_mod, "run_fit_read", _no_fit_read)
     monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
 
 
