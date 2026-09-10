@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Alert,
   FlatList,
+  ScrollView,
   Keyboard,
   type KeyboardEvent,
   Linking,
@@ -530,7 +531,15 @@ export function LiveScreen() {
       ? (sessionArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? null)
       : null;
   const hasActiveArtifact = activeArtifact != null;
+  const voiceStageScrollRef = useRef<ScrollView>(null);
   const artifactOrbProgress = useSharedValue(hasActiveArtifact ? 1 : 0);
+
+  useEffect(() => {
+    // A newly surfaced artifact should always begin with Eura and its title in view. Without
+    // resetting this, a scroll position from a taller previous artifact can strand the next one
+    // halfway down the screen.
+    voiceStageScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activeArtifact?.id]);
 
   useEffect(() => {
     artifactOrbProgress.value = withTiming(hasActiveArtifact ? 1 : 0, {
@@ -1639,7 +1648,8 @@ export function LiveScreen() {
                 owns the empty state; artifacts reflow beneath Eura instead of
                 covering her and the call controls with a bottom sheet. */}
             {interactionMode === "voice" && (!areBeatsActive || isHandoffBeatActive) && (
-              <Animated.View
+              <Animated.ScrollView
+                ref={voiceStageScrollRef}
                 entering={
                   isHandoffBeatActive
                     ? FadeIn.duration(350)
@@ -1651,8 +1661,9 @@ export function LiveScreen() {
                         })
                 }
                 exiting={reduceMotion ? FadeOut.duration(1) : FadeOutLeft.duration(150)}
-                style={{
-                  flex: 1,
+                style={{ flex: 1, width: "100%" }}
+                contentContainerStyle={{
+                  flexGrow: 1,
                   alignItems: "center",
                   justifyContent: activeArtifact ? "flex-start" : "center",
                   // Pull Eura into the unused upper space when an artifact is
@@ -1665,15 +1676,21 @@ export function LiveScreen() {
                   paddingBottom:
                     (sidebarContext.beatsActive ? MAIN_TAB_BAR_HEIGHT + insets.bottom : 0) +
                     // The session buttons are absolutely positioned in the
-                    // large empty area below this stage, so merely starting a
-                    // call must not re-center the orb upward. Artifacts do use
-                    // that lower space and retain the larger safety clearance.
+                    // large empty area below this stage. Artifacts use that
+                    // lower space as scroll clearance, so large Dynamic Type
+                    // content can move fully above the controls instead of
+                    // being clipped behind them.
                     (isSessionActive && activeArtifact
                       ? sessionPhotos.length > 0
                         ? 132
                         : 88
                       : 28),
                 }}
+                scrollEnabled={hasActiveArtifact}
+                showsVerticalScrollIndicator={hasActiveArtifact}
+                directionalLockEnabled
+                alwaysBounceVertical={false}
+                contentInsetAdjustmentBehavior="never"
               >
                 <Animated.View
                   layout={artifactLayoutTransition}
@@ -1904,7 +1921,7 @@ export function LiveScreen() {
                     setActiveArtifactId(null);
                   }}
                 />
-              </Animated.View>
+              </Animated.ScrollView>
             )}
 
             {/* A denied microphone is not a connection error — it's a settled OS decision, and the
