@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+
 import sys
 from pathlib import Path
 
@@ -502,6 +503,24 @@ _PURCHASE_INTENT_RE = re.compile(
 _PURCHASE_NEW_SEARCH_WORDS = frozenset({"more", "other", "another", "else", "different", "instead", "similar"})
 
 
+#: Round 2 (P4, fifth seam) — asking to source, price or identify what he is showing her. Only
+#: consulted when a frame landed this turn (see `_try_regex_fast_path`).
+_CAM_SOURCING_RE = re.compile(
+    r"\b(?:"
+    r"how\s+much\s+(?:is|are|does|do|would)\s+(?:this|that|these|those|it|they)"
+    r"|who\s+makes\s+(?:this|that|these|those|it|them)"
+    r"|what\s+brand\s+(?:is|are)\s+(?:this|that|these|those|it)"
+    r"|where\s+(?:do|would|could|can|should)\s+i\s+(?:buy|get|find|order|grab)\s+"
+    r"(?:this|that|these|those|it|them|one|this\s+one|that\s+one)"
+    r"|what\s+(?:does|do|would)\s+(?:this|that|these|those|it)\s+(?:run|cost|go\s+for)"
+    r"|(?:is|are)\s+(?:this|that|these|those|it)\s+worth\s+it"
+    r"|anything\s+like\s+(?:this|that|these|those)\s+(?:for\s+less|cheaper|but\s+cheaper)"
+    r"|(?:this|that)\s+(?:but\s+)?(?:for\s+less|cheaper)"
+    r")\b",
+    re.I,
+)
+
+
 def _is_purchase_facilitation(text: str) -> bool:
     """True for an anaphoric purchase request on a product Eura just showed. The caller gates this
     on products_shown; a match force-routes to general_chat (no new search) so the commerce_purchase
@@ -522,6 +541,7 @@ def _try_regex_fast_path(
     shop_offer_pending: bool = False,
     products_shown: bool = False,
     shop_awaiting_item: bool = False,
+    frame_seen: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -560,8 +580,31 @@ def _try_regex_fast_path(
     # "how do I buy it" would fall to the LLM. Force it to general_chat so the commerce_purchase
     # prompt section directs the user to the pick already on screen. Gated on products_shown so a
     # bare "how do I buy a good jacket" with nothing shown stays a normal shop request.
-    if products_shown and _is_purchase_facilitation(text):
+    # W1 SEAM 1 (2026-09-05) — A FRESH FRAME OUTRANKS THE ON-SCREEN CARDS.
+    #
+    # This intercept is right about its own case and wrong about one: "where can i get this"
+    # matches `_PURCHASE_OBJ` (which includes a bare "this"), so once ANY prior turn narrated
+    # products, a sourcing question about a garment HE IS HOLDING UP is force-routed to
+    # general_chat and the shop handler is never invoked at all. Before the regex table, and
+    # regardless of flow state -- which is why the two seams the report named could not explain
+    # the failure on their own.
+    #
+    # `shop_cam_source_it` T1 is exactly this: product-page screenshot plus "where can i get
+    # this", answered with "I'm not seeing an outfit here. Show me what you're wearing."
+    #
+    # NARROW ON PURPOSE. The exemption needs a frame THIS TURN, so "how do I buy the second one"
+    # over a card grid still routes here, which is the case the intercept was built for. The
+    # deictic referent moves to the thing in front of the camera only when there is one.
+    if products_shown and _is_purchase_facilitation(text) and not frame_seen:
         return [{"intent": "general_chat", "params": {"product_purchase_intent": True}, "priority": 1}]
+
+    # Round 2 (P4, fifth seam) — SOURCING WHAT HE IS HOLDING UP. The shop_for_item table only
+    # covers "where can i get / buy / find / shop for"; these phrasings routed to unclear or
+    # fashion_question in both Round 1 arms. Frame-gated: without a photo this turn, "how much is
+    # this" or "is this worth it" is a question about something on screen or in conversation, and
+    # routing is unchanged.
+    if frame_seen and _CAM_SOURCING_RE.search(text):
+        return [{"intent": "shop_for_item", "params": {"item": "this"}, "priority": 1}]
 
     # Board id 8 — ADJUSTING the picks she just showed ("more fitted", "cheaper", "in olive",
     # "any others?"). The shop handler has had `_maybe_adjust_prior_query` for this since board
@@ -628,7 +671,13 @@ def _try_regex_fast_path(
 
     for intent, config in _REGEX_INTENTS.items():
         # Skip idle-only patterns during active flows
-        if is_active_flow and not config["flow_aware"]:
+        #
+        # W1 SEAM 3 — `shop_for_item` IS FLOW-AWARE WHEN A FRAME JUST LANDED. "Where can I get
+        # this" is not ambiguous mid-flow; it is the least ambiguous thing he says all session.
+        # Losing the deterministic path here does not block the intent (the LLM prompt still
+        # describes shop_for_item) -- it makes it non-deterministic, which is how the same
+        # utterance got a different answer on two runs of one pack.
+        if is_active_flow and not config["flow_aware"] and not (intent == "shop_for_item" and frame_seen):
             continue
         for pattern in config["patterns"]:
             if pattern.search(text):
@@ -671,6 +720,7 @@ async def classify_intents(
     fsm_state: str | None = None,
     camera_active: bool = False,
     in_session_state: dict | None = None,
+    frame_seen: bool = False,
 ) -> list[dict]:
     """
     Classify user intent(s) using OpenAI.
@@ -775,6 +825,7 @@ async def classify_intents(
         shop_offer_pending=shop_offer_pending,
         products_shown=products_shown,
         shop_awaiting_item=shop_awaiting_item,
+        frame_seen=frame_seen,
     )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).

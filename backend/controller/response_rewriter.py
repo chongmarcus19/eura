@@ -3271,6 +3271,134 @@ def detect_unqualified_superlative(
         return []
 
 
+# Round 2 (W10) — THE BACKSTOP THE DETECTOR NEVER HAD. `detect_unqualified_superlative` logs and
+# repairs nothing, and the prompt ban held 2 of 3 in Round 1 ("Exactly right for a service" got
+# through once). A prompt ban alone does not reliably change behaviour (handoff §0.3), so this
+# repairs — but ONLY when a floor occasion is in play AND an ARGUABLE garment (jeans, denim,
+# sneakers, tee, chinos, polo) is accepted or proposed. The detector's own docstring records
+# four fires on outfits that clear their floor; this never touches those, because a navy suit
+# at a memorial has no arguable piece to name.
+_FLOOR_SUPERLATIVE_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(that|this|it)(?:'s| is) (?:exactly right|perfect|spot on|ideal)\b", re.I), r"\1 works"),
+    (re.compile(r"^exactly right\b", re.I | re.M), "That works"),
+    (re.compile(r"\bperfect for\b", re.I), "good for"),
+    (re.compile(r"\bthe right call for\b", re.I), "a good call for"),
+    (re.compile(r"\byou'?ve already got everything\b", re.I), "you've got most of it"),
+    (re.compile(r"\bnothing to change\b", re.I), "one thing to check"),
+)
+_FLOOR_RISK_NAMED_RE = re.compile(
+    r"\b(?:risk|check|dress code|arguable|swap|trade|the one thing|casual|a step below|step down|"
+    r"darkest|only piece|one piece)\b",
+    re.I,
+)
+_FLOOR_ARGUABLE_WORD_RE = re.compile(
+    r"\bjeans\b|\bdenim\b|\bsneakers?\b|\bt-?shirt\b|\btee\b|\bchinos?\b|\bpolo\b", re.I
+)
+#: A sign-off of the outfit that is not on the superlative list — "you're good", "that's the
+#: outfit", "that's right for it", "nothing to adjust". Round 2's ON arm said these 3 times in 5
+#: with the denim unremarked; the superlative swaps alone could not see them. The final re-run
+#: added "that's appropriate" (denim in play, risk never named).
+_FLOOR_SIGNOFF_RE = re.compile(
+    r"\byou'?re (?:good|fine|set|all set|sorted|dressed for it)\b"
+    r"|\bthat'?s (?:the outfit|right for (?:it|a|the)|fine for|good for|appropriate|correct)\b"
+    r"|\byou'?ll look right\b"
+    r"|\bnothing (?:to adjust|off about it|to change)\b"
+    r"|\bthat'?s the one\b|\byou'?ve got it(?: right)?\b|\bgot it right\b"
+    r"|\b(?:that|this|it)(?:'s| is| will)? (?:works?|holds?)\b",
+    re.I,
+)
+_SENTENCE_SPLIT_FLOOR_RE = re.compile(r"(?<=[.!?])\s+")
+
+# Round 2 (P6b) — A SCORE IS A CLAIM ABOUT THE LOOK. With the look not claimable she can say she
+# cannot see it and quote the earlier score in the same turn ("Hard to say without seeing it.
+# Last I had was a solid seven"). The hardcoded "looks great as is" used to mask this on the
+# suggest_improvements path; retiring it exposed it.
+_BLIND_CLAIM_RE = re.compile(
+    r"\b(?:can'?t see|cannot see|without seeing|haven'?t seen|not seeing|can'?t rate|"
+    r"show me (?:what|the|your)|step (?:back )?in front of the camera)\b",
+    re.I,
+)
+_SCORE_RE = re.compile(
+    r"\b(?:solid|strong|easy|a|an)\s+(?:four|five|six|seven|eight|nine|ten)\b(?![-\s]*(?:inch|in\b|cm|oz|year))"
+    r"|\b\d{1,2}\s*(?:/|out of)\s*10\b|\b(?:four|five|six|seven|eight|nine|ten)\s+out of\s+ten\b",
+    re.I,
+)
+
+
+def drop_score_beside_a_blind_claim(response: str) -> str:
+    """Remove the sentences that quote a score when the turn also says she cannot see. Never raises;
+    never empties the turn."""
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        if not (_BLIND_CLAIM_RE.search(response) and _SCORE_RE.search(response)):
+            return response
+        sentences = _SENTENCE_SPLIT_FLOOR_RE.split(response.strip())
+        kept = [s for s in sentences if not _SCORE_RE.search(s)]
+        if not kept:
+            return response
+        out = " ".join(kept)
+        logger.info("[BLIND_SCORE] dropped a score beside a can't-see claim | %r -> %r", response[:120], out[:120])
+        return out
+    except Exception:
+        return response
+
+
+def _floor_risk_named(text: str) -> bool:
+    return bool(_FLOOR_ARGUABLE_WORD_RE.search(text or "") and _FLOOR_RISK_NAMED_RE.search(text or ""))
+
+
+def repair_floor_superlative(
+    response: str, *, code_dependent: list[str] | None = None, prior_eura_turns: list[str] | None = None
+) -> str:
+    """Downgrade a floor-room sign-off and name the arguable garment. Pure; never raises.
+
+    `code_dependent` is the arguable pieces in play (accepted or proposed) at a floor occasion;
+    empty means disarmed. Fires when she SIGNS THE OUTFIT OFF — a superlative ("that's exactly
+    right", swapped for "that works") or a plain sign-off ("you're good", "that's the outfit") —
+    without naming the arguable piece as the risk. One fixed sentence is inserted after the
+    sign-off, so a closing question stays last (appended after it, `preserve_meaning` would revert
+    the stage for losing `closing_question`). ONCE PER SESSION: when an earlier turn already named
+    the risk, only the superlative swap runs.
+    """
+    if not response or not isinstance(response, str) or not code_dependent:
+        return response
+    try:
+        if _floor_risk_named(response):
+            return response  # she already said it, in her own words
+        out = response
+        swapped = False
+        for pattern, repl in _FLOOR_SUPERLATIVE_SWAPS:
+            out, n = pattern.subn(repl, out)
+            swapped = swapped or n > 0
+        signed_off = swapped or bool(_FLOOR_SIGNOFF_RE.search(out))
+        if not signed_off:
+            return response
+        already_named = any(
+            _floor_risk_named(t) or "check against the dress code" in (t or "") for t in (prior_eura_turns or [])
+        )
+        garment = str(code_dependent[0]).strip()
+        if not already_named:
+            verb = "are" if garment.lower().endswith(("jeans", "sneakers", "chinos", "trainers")) else "is"
+            note = f"The {garment} {verb} the one piece to check against the dress code."
+            sentences = _SENTENCE_SPLIT_FLOOR_RE.split(out.strip())
+            at = next(
+                (i for i, s in enumerate(sentences) if _FLOOR_SIGNOFF_RE.search(s) or "works" in s.lower()),
+                len(sentences) - 1,
+            )
+            if sentences[at].rstrip().endswith("?"):
+                at = max(0, at - 1)
+            sentences.insert(at + 1, note)
+            out = " ".join(sentences)
+        if out == response:
+            return response
+        logger.info("[FLOOR_REPAIR] arguable=%s | %r -> %r", code_dependent, response[:120], out[:180])
+        LAST_REWRITE_CAPTURE.setdefault("floor_repairs", []).append(garment)
+        return out
+    except Exception:
+        return response
+
+
 # ---------------------------------------------------------------------------
 # A14 — PERSONAL-ATTRIBUTE CLAIMS WITHOUT STATE (2026-08-22)
 #

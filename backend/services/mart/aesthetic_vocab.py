@@ -60,12 +60,22 @@ AESTHETIC_VOCAB: dict[str, dict] = {
     },
     "old money": {
         "aliases": ("old money", "old-money"),
-        "product_terms": ["heritage prep tailored", "ivy league classic"],
+        # Round 2 (L7): "heritage" is WORKWEAR vocabulary to retrieval. Prod 2026-09-10, "old money
+        # tops" -> "heritage prep tailored top" -> flannels and western shirts, and she rejected
+        # her own results. The general term leads with prep, and the common generic garments
+        # ("top", "shirt", "pants") get the garments old money actually means.
+        "product_terms": ["classic preppy", "ivy league classic"],
         "by_garment": {
             "polo": "pima cotton polo",
             "sweater": "cable knit sweater",
             "blazer": "navy hopsack blazer",
             "chinos": "pleated wool trousers",
+            "top": "fine knit polo",
+            "shirt": "oxford cloth button-down shirt",
+            "pant": "pleated wool trousers",
+            "trousers": "pleated wool trousers",
+            "loafer": "suede penny loafer",
+            "shoe": "suede penny loafer",
         },
         "taste_tags": {"prep", "classic"},
     },

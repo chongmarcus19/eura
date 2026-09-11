@@ -8,6 +8,7 @@ import hashlib
 import logging
 import random
 import re
+
 import time
 
 from controller.coaching_keywords import ADJ_BUDGET_RE, ADJ_GENERAL_RE, ADJ_VIBE_RE
@@ -478,6 +479,70 @@ def _coerce_budget(val: object) -> float | None:
     return amt if amt > 0 else None
 
 
+#: W7 — discourse markers that lead a follow-up query. "now the boots", "ok so the jacket".
+#: CLOSED LIST, HEAD ONLY: a brand can legitimately lead a query ("skims tops"), so this must
+#: never become a general stopword pass.
+_SHOP_LEADING_SCAFFOLD = re.compile(
+    r"^(?:(?:and|also|then|now|next|ok|okay|so|actually|right|well|plus)\b[\s,]*)+"
+    # The determiner goes only AFTER a marker. A bare "the" can open a BRAND ("the north face
+    # jacket"), so stripping it unconditionally would search for a different product.
+    r"(?:(?:the|a|an)\b\s*)?",
+    re.IGNORECASE,
+)
+
+
+def _build_query_from_state(utterance: str) -> str:
+    """W7 — a product query assembled from what resolved, not scraped off the tail.
+
+    THREE SOURCES, IN PRIORITY ORDER, and the order is the argument:
+      1. an extracted garment phrase (head noun + its modifier run)
+      2. a brand token the utterance named
+      3. nothing -- return "" and let the caller keep its existing behaviour
+
+    Returns "" rather than guessing. The caller falls back to the old string on empty, so this is
+    strictly additive: a query it cannot improve is a query it does not touch.
+
+    WHY NOT JUST TAKE THE FIRST GARMENT NOUN. "dark knit sweater" and "sweater" are different
+    searches, and the modifier run is where the taste lives. `extract_item_phrases` keeps it;
+    `first_garment_noun` does not.
+    """
+    try:
+        from controller.item_state import extract_item_phrases
+
+        phrases = [p for p, _pos in extract_item_phrases(utterance or "") if p and p.strip()]
+        if phrases:
+            # Cap at two. A search query is not an outfit, and the second garment is usually
+            # context rather than the subject -- the same reasoning and the same cap as
+            # `_query_from_held_read`.
+            return " ".join(phrases[:2]).strip()
+    except Exception:  # noqa: BLE001 — query construction must never cost the turn
+        logger.debug("shop_for_item: state-built query unavailable", exc_info=True)
+    try:
+        brand = _detect_shop_brand(utterance or "")
+        if brand:
+            return brand
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+#: Words that name no garment and no brand: a request made only of these has nothing to search.
+_GENERIC_SHOP_WORDS = frozenset(
+    "a an the some any me my for to of in on at with and or wear wearing "
+    "clothing clothes clothe stuff things thing items item piece pieces outfit outfits look looks "
+    "fit fits gear apparel attire options option something anything everything "
+    "nice good cool new great cute stylish fashionable trendy decent proper "
+    "men mens men's women womens women's guy guys "
+    "client lunch dinner work office date day night event party occasion wedding weekend".split()
+)
+
+
+def _only_generic_shop_words(text: str) -> bool:
+    """True when every word is generic — "clothing for client lunch", "something nice"."""
+    words = re.findall(r"[a-z0-9'&]+", (text or "").lower())
+    return bool(words) and all(w in _GENERIC_SHOP_WORDS for w in words)
+
+
 def _clean_shop_query(text: str) -> str:
     """Reduce the utterance to the garment phrase: strip budget/lead-in/filler, clip
     the trailing conversational elaboration, and cap the length.
@@ -516,6 +581,52 @@ def _clean_shop_query(text: str) -> str:
     # I can wear over a tee"). No noun in the head -> keep the full stripped string.
     head = re.split(r"[,;.!?]", stripped, maxsplit=1)[0].strip()
     candidate = head if (head and has_garment_noun(head)) else stripped
+
+    # W7 (2026-09-05) — WHEN THE HEAD HAS NO GARMENT NOUN, BUILD THE QUERY; DO NOT KEEP THE TAIL.
+    #
+    # The `else stripped` above is the defect. It fires exactly when the clause-clip could not
+    # find a garment, and its fallback is to keep the WHOLE utterance minus lead-ins, capped at
+    # eight words. That is how a PE associate asking about a client lunch got a chef's jacket, a
+    # Coolchecker chef shirt and black sesame overalls: the query was literally
+    # "clothing for client lunch", and "clothing" plus an occupation-shaped noun is a workwear
+    # search. "clothing" alone returned an Affliction mystery bag.
+    #
+    # NOT A GARMENT-NOUN GATE, and this is the distinction the round has to keep. `has_garment_noun`
+    # WAS the floor and was deliberately removed (board id 8 P5) after deflecting four real prod
+    # requests -- "some Sporty and Rich items", "skims tops", "just tops". Re-imposing it ships a
+    # regression the team already paid for. So this does not REFUSE a noun-less query; it tries to
+    # CONSTRUCT one from resolved state, and only falls back to the old behaviour if it cannot.
+    #
+    # `extract_item_phrases` is the right primitive and already exists: it returns the garment head
+    # noun PLUS its preceding modifier run, refuses to walk across punctuation, and blanks idiom
+    # spans. Same function `_outfit_key` and the below-floor detector already use, so the query and
+    # the gates agree about what a garment phrase is.
+    # W7 — STRIP A LEADING CONVERSATIONAL RUN. "now the boots" is a real query the report caught,
+    # and it survives the clause-clip because it DOES contain a garment noun, so the builder below
+    # never sees it. "now the" is turn-taking, not a search term.
+    #
+    # Scaffolding only, and only at the head. A brand can lead a query ("skims tops") and must not
+    # be eaten, which is why this is a closed list of discourse markers rather than a
+    # stopword pass.
+    candidate = _SHOP_LEADING_SCAFFOLD.sub("", candidate).strip() or candidate
+
+    if not has_garment_noun(candidate):
+        built = _build_query_from_state(stripped)
+        if built and has_garment_noun(built):
+            return built
+        # EMPTY MEANS UNSEARCHABLE, AND EMPTY IS ALREADY SAFE. `_clean_shop_query` returning ""
+        # makes the handler's empty-query deflect fire BEFORE any search -- the contract the
+        # comment at the bottom of this function already relies on for a bare lead-in. So a
+        # request that resolves to no garment and names nothing ("clothing for client lunch")
+        # asks him what he is after instead of spending a search on the word "clothing".
+        #
+        # BUT A NAME IS SEARCHABLE (Round 2). The Round 1 version deflected everything the brand
+        # graph did not know, and SKIMS is not in the graph — "what's skims got" went from a good
+        # search to a question. Board id 8 P5 already paid for that regression once. So only a
+        # request made ENTIRELY of generic words deflects; anything else keeps the old string,
+        # which is how "sporty and rich items" and "skims" already search well.
+        if _only_generic_shop_words(stripped):
+            return ""
 
     words = candidate.split()
     if len(words) > _SHOP_QUERY_MAX_WORDS:
@@ -864,6 +975,34 @@ _DEICTIC_RE = re.compile(
     r"\b(?:like\s+(?:this|that|these|those|it)|similar(?:\s+to\s+(?:this|that|these))?"
     r"|more\s+like\s+(?:this|that|these|it)|same\s+(?:vibe|idea|kind|sort)"
     r"|(?:this|that|the\s+same)\s+(?:vibe|look|style|aesthetic)|along\s+those\s+lines)\b",
+    re.IGNORECASE,
+)
+
+# W1 SEAM 2 (2026-09-05) — A BARE DEMONSTRATIVE IS ALSO A REFERENT, WHEN SHE IS HOLDING A READ.
+#
+# `_DEICTIC_RE` above requires "like this" / "similar" / "this vibe" / "along those lines". It does
+# NOT match a bare "this" -- so "where can i get this", the exact phrasing three shopping-camera
+# packs use, fails the gate that guards `_query_from_held_read` and falls through to
+# `_clean_shop_query(user_input)`.
+#
+# THIS IS THE SEAM THE REPORT MISSED, and it matters because it inverts the report's conclusion.
+# The report says the held-read resolver "is correct and simply never gets control". Half true:
+# with control handed to it, this phrasing would still not reach it.
+#
+# KEPT SEPARATE FROM `_DEICTIC_RE` RATHER THAN WIDENING IT. That expression also drives the
+# "like this" fallback with nothing in front of the camera, and a bare "this" there has no
+# referent at all -- widening it would resolve "where can i get this" against a stale card grid.
+# This one is only ever consulted alongside a fresh, hash-matched read.
+_BARE_DEICTIC_SOURCING_RE = re.compile(
+    r"\b(?:where\s+can\s+i\s+(?:get|buy|find|shop\s+for)|how\s+much\s+(?:is|are|does)"
+    r"|what\s+(?:is|are)|who\s+makes|can\s+i\s+(?:get|buy|find))\s+"
+    # THE DEMONSTRATIVE MUST END THE CLAUSE. Without this, "where can i get that jacket" matches
+    # on "get that" -- and that utterance NAMES its garment, so `_clean_shop_query` already
+    # handles it and the held read is not needed. This path exists only for the case where he
+    # names nothing because he is holding it up. Trailing function words are allowed through
+    # ("where can i get this from") since they add no referent of their own.
+    r"(?:this|that|these|those|it|them)"
+    r"(?:\s+(?:from|at|for|then|please))*\s*[?.!,]*\s*$",
     re.IGNORECASE,
 )
 
@@ -3327,10 +3466,11 @@ Top colors: {color_summary}.
         self.state.shop_pending_item = None
         self.state.shop_pending_offered = False
         segments = split_shop_requests(user_input)
+        _points_at_the_frame = bool(_DEICTIC_RE.search(user_input or "")) or bool(
+            _BARE_DEICTIC_SOURCING_RE.search(user_input or "")
+        )
         held_read_query = (
-            self._query_from_held_read()
-            if _DEICTIC_RE.search(user_input or "") and hasattr(self, "_query_from_held_read")
-            else ""
+            self._query_from_held_read() if _points_at_the_frame and hasattr(self, "_query_from_held_read") else ""
         )
         if held_read_query:
             # "Find me things that are this vibe" names its target through the live photo, not
@@ -3921,6 +4061,19 @@ Top colors: {color_summary}.
                 "them. Do NOT claim the user owns anything. Be specific."
             )
             max_tokens = 180
+        # Round 2 (P8) — THE SPOKEN SHAPE. On voice she narrates exactly N picks, ONE sentence
+        # each, then one short question: prod 2026-09-10 spoke 89 words on a tester's first turn
+        # and got interrupted. `clip_voice_narration` below is the backstop when she runs long.
+        _voice = getattr(self, "modality", "text") != "text"
+        _voice_picks = min(count or 2, max(1, len(products)))
+        if _voice:
+            count_instruction += (
+                f"\n\nTHIS IS SPOKEN ALOUD. Name {_voice_picks} pick"
+                f"{'s' if _voice_picks != 1 else ''}, ONE sentence each, about 12 words apiece (the "
+                "brand, the piece, why it fits), then ONE short question. "
+                "No preamble. If something about the occasion matters (the heat, the venue, the "
+                "dress code), fold it into the pick's own sentence rather than adding one."
+            )
         # WHAT WE COULD NOT FIND — the block that ends the apologising.
         #
         # Without it she gets `brand: title (price)` lines and nothing else, so when the picks
@@ -4034,6 +4187,34 @@ Top colors: {color_summary}.
                 f"I'd start with the {top.get('brand') or 'first option'} — "
                 f"{(top.get('title') or '').strip()[:50]}. Want to see a few more?"
             )
+
+        # Round 2 (P8) — THE SPOKEN BOUND, by picks first and words second. Precedence, written
+        # here once: an explicit count wins (15 words a pick, plus the question); otherwise the
+        # first shop narration of the session may run to 60 words and later ones to 40 — the
+        # CLAUDE.md session-position rule (first answer full, later ones abbreviated).
+        if _voice:
+            try:
+                from controller.shop_transport import clip_voice_narration
+
+                _prior = int(getattr(self.state, "voice_shop_narrations", 0) or 0)
+                _ceiling = 15 * _voice_picks + 12 if count else (60 if _prior == 0 else 40)
+                response_text, _clip = clip_voice_narration(
+                    response_text,
+                    brands=[str(p.get("brand") or "") for p in products[:summary_n]],
+                    n_picks=_voice_picks,
+                    max_words=_ceiling,
+                )
+                self.state.voice_shop_narrations = _prior + 1
+                if _clip.get("clipped"):
+                    logger.info("[VOICE_CLIP] shop narration %s (ceiling=%d)", _clip, _ceiling)
+                try:
+                    from services.observability import turn_record
+
+                    turn_record.note(voice_narration_clip={**_clip, "ceiling": _ceiling})
+                except Exception:  # noqa: BLE001 — telemetry never gates narration
+                    pass
+            except Exception:  # noqa: BLE001 — a bound must never cost the narration
+                logger.debug("P8: voice narration clip skipped", exc_info=True)
 
         # Board Problem 7 — stash the shown picks so the NEXT turn can (a) route a purchase-intent
         # utterance to general_chat instead of a new search, and (b) read back retailer + price

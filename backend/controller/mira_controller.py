@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import re
+
 import sys
 import time
 from datetime import datetime
@@ -373,6 +374,12 @@ _READ_DEPENDENT_INTENTS = _RATING_FLOW_INTENTS | frozenset({"check_compatibility
 #: A2's own instances uncovered. Membership in a set is not evidence that a caller runs.
 _CAMERA_STATE_HANDLED_BY_HANDLER = frozenset({"rate_outfit", "analyze_outfit", "coaching_read"})
 
+#: W1 SEAM 4 — intents whose handler owns the camera-state clarification INSTEAD of the dispatch
+#: seam. Separate from the set above because that one exempts the READ intents and this one exempts
+#: an explicit sourcing request; they are different rules and folding them would hide which member
+#: belongs to which. (Shipped unconditionally in Round 2 — no flag; see test_w1_w7_camera_commerce.)
+_CAM_PRECEDENCE_EXEMPT = frozenset({"shop_for_item"})
+
 # 2026-05-27: Fix 2 — multi-intent → single-intent routing priority. When the
 # classifier returns multiple intents (e.g. ['small_talk', 'fashion_question']),
 # we prefer the fashion-relevant one as primary and run ONE handler. The
@@ -398,6 +405,35 @@ _FASHION_PRIORITY_INTENTS = frozenset(
         "weather_check",
     }
 )
+
+
+def _resolve_primary_intent(intents: list[dict], *, frame_stale: bool) -> tuple[list[dict], str | None]:
+    """Pick the primary intent of a multi-intent turn. Returns (reordered intents, reason or None).
+
+    FASHION PRIORITY (2026-05-27, Fix 2): a fashion intent outranks a co-classified conversational
+    one, so the FSM, flow recovery and the handler loop all read the primary at index 0.
+
+    AN EXPLICIT SHOP REQUEST WITH NO FRAME STAYS A SHOP REQUEST (Round 2, P4 seam 6). Prod
+    2026-09-10, text: a request for nicer, more upscale shirts classified
+    ['shop_for_item', 'suggest_improvements']; fashion priority promoted suggest_improvements,
+    which with no frame reroutes to fashion_question — no search — and she asked a question
+    instead of shopping. `suggest_improvements` needs a look to improve; without one, the request
+    is the search. So when no frame is held, `shop_for_item` wins from any position.
+    """
+    if not intents or len(intents) <= 1:
+        return intents, None
+    if frame_stale:
+        shop = next((i for i in intents if i.get("intent") == "shop_for_item"), None)
+        if shop is not None:
+            if shop is intents[0]:
+                return intents, None
+            return [shop] + [i for i in intents if i is not shop], "shop_without_frame"
+    fashion_first = [i for i in intents if i.get("intent") in _FASHION_PRIORITY_INTENTS]
+    if fashion_first and fashion_first[0] is not intents[0]:
+        primary = fashion_first[0]
+        return [primary] + [i for i in intents if i is not primary], "fashion_priority"
+    return intents, None
+
 
 # Pass 5C routing fix — FSM coaching states in which a casual (general_chat /
 # small_talk) turn should be kept in the coaching handler so the injected 5C
@@ -1866,6 +1902,9 @@ class MiraController(
                                 fsm_state=self.fsm.state.value if self.fsm else None,
                                 camera_active=self.camera_active,
                                 in_session_state=iss_snapshot,
+                                # W1 — a frame landed THIS turn. Distinct from `camera_active`,
+                                # which is a mode; this is the evidence the deictic seams key on.
+                                frame_seen=bool(getattr(self.state, "frame_seen_this_turn", False)),
                             ),
                         ),
                         _timed(
@@ -1915,14 +1954,12 @@ class MiraController(
                 # extraction and the [PIPELINE] log still see count=N.
                 if intents and len(intents) > 1:
                     _original_intents = [i["intent"] for i in intents]
-                    _fashion_first = [i for i in intents if i["intent"] in _FASHION_PRIORITY_INTENTS]
-                    if _fashion_first and _fashion_first[0] is not intents[0]:
-                        _primary = _fashion_first[0]
-                        intents = [_primary] + [i for i in intents if i is not _primary]
+                    intents, _reason = _resolve_primary_intent(intents, frame_stale=self.state.is_frame_stale())
+                    if _reason:
                         logger.info(
                             f"[PIPELINE] stage=multi_intent_resolve | session={self.state.session_id} | "
                             f"original={_original_intents} | selected={intents[0]['intent']} | "
-                            f"reason=fashion_priority"
+                            f"reason={_reason}"
                         )
 
                 # Pass 5C routing fix — a casual turn (general_chat / small_talk)
@@ -2653,6 +2690,23 @@ class MiraController(
                 )
                 final_response = _rw.preserve_no_self_collision(_before, final_response, "defuse_premature_closure")
                 _rw.note_stage("defuse_premature_closure", _before, final_response)
+
+                # Round 2 (W10) — a floor room with an ARGUABLE garment in play (dark jeans at a
+                # funeral) may not be called exactly right. Disarmed unless both hold, so a
+                # compliant floor outfit keeps its praise. See repair_floor_superlative.
+                _before = final_response
+                final_response = _rw.repair_floor_superlative(
+                    final_response,
+                    code_dependent=self._floor_arguable_in_play(),
+                    prior_eura_turns=[h.get("mira", "") for h in (self.state.conversation_history or [])],
+                )
+                final_response = _rw.protect_the_ask(_before, final_response, "repair_floor_superlative")
+                final_response = _rw.preserve_meaning(_before, final_response, "repair_floor_superlative", _mod)
+                final_response = _rw.preserve_consistency(
+                    _before, final_response, "repair_floor_superlative", user_input
+                )
+                final_response = _rw.preserve_no_self_collision(_before, final_response, "repair_floor_superlative")
+                _rw.note_stage("repair_floor_superlative", _before, final_response)
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
                 # it hold. She closed at T4 and sent him off again at T6 and T7 in the
@@ -3642,6 +3696,25 @@ class MiraController(
                 return []
             accepted = [st.name for st in _items.recap_items(self._item_states(), self.fsm.occasion)]
             return below_floor_items(accepted)
+        except Exception:
+            return []
+
+    def _floor_arguable_in_play(self) -> list:
+        """W10 (Round 2) — ARGUABLE pieces (jeans, denim, sneakers, tee, chinos, polo) he has
+        accepted or she has proposed, at an occasion with a floor. Empty otherwise. Never raises.
+
+        The categorical list (`_below_floor_accepted`) deliberately leaves these out; that is the
+        population the near-miss hid in — navy blazer, white oxford, dark jeans at a funeral.
+        """
+        if not self.fsm:
+            return []
+        try:
+            if not _occasion_has_floor(self.fsm.occasion):
+                return []
+            from prompts.eura_coaching_system import code_dependent_items
+
+            summary = _items.state_summary(self._item_states(), self.fsm.occasion)
+            return code_dependent_items(list(summary.get("accepted") or []) + list(summary.get("you_proposed") or []))
         except Exception:
             return []
 
@@ -5401,6 +5474,24 @@ class MiraController(
                     logger.debug("[LOOK_STATE] unstamped-frame check skipped", exc_info=True)
 
             if intent in _CAMERA_STATE_HANDLED_BY_HANDLER:
+                return ""
+            # W1 SEAM 4 (2026-09-05) — NOT_CLOTHING MUST NOT OUTRANK AN EXPLICIT SHOP INTENT.
+            #
+            # `shop_for_item` is in neither exemption set, and `about_the_look` is satisfied by
+            # `frame_seen_this_turn` alone -- so a sourcing question carrying a fresh frame gets
+            # the outfit-check repair returned BEFORE dispatch, 150 lines above the handler loop.
+            # Measured: shop_on__shop_cam_source_it T1, product-page screenshot plus "where can i
+            # get this", answered "I'm not seeing an outfit here. Show me what you're wearing."
+            # And at T4, after "ok, send me the link": "Still not sure what you're after. You
+            # haven't named the piece yet." He named it by holding it up.
+            #
+            # THE CLARIFICATION MOVES, IT DOES NOT DISAPPEAR. When the read genuinely contains no
+            # garment the shop handler owns the repair, and it can say what she DID see rather
+            # than asking him to name a piece he is pointing at. A NOT_CLOTHING frame on a
+            # non-shop turn still routes to the existing repair, which is the behaviour the
+            # camera-state taxonomy exists for and the thing this must not regress.
+            if intent in _CAM_PRECEDENCE_EXEMPT:
+                logger.info("[LOOK_STATE] camera-state repair yields to explicit shop intent")
                 return ""
             if self.modality != "text" and self._evidence_is_pending():
                 return ""

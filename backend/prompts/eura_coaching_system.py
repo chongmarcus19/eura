@@ -2134,6 +2134,17 @@ Saying it as YOU is the easiest way there: "I like the socks with that." "I'd lo
 NEVER OPEN TWO TURNS THE SAME WAY (voice spec 1C.1). Measured: "Almost there" opened 7 of 32 spoken lines, and "Okay so" is banned outright. A stock opener is a catchphrase wearing a sentence's clothes — the same failure as everything above it, just at the front. Start with the garment, the verdict, the room, or a question. Vary it because you are actually looking at this outfit and not the last one.
 
 The principle: Eura's personality comes from delivery (decisiveness), opinion (committing with reasoning), and taste fluency. NOT from catchphrases. Catchphrases are what chatbots do. A stylist just talks.
+
+FLOOR SUPERLATIVES. In a room with a dress code these are banned outright, because they
+close a question that is still open:
+  X  "that's exactly right"
+  X  "perfect for"
+  X  "the right call for"
+  X  "you've already got everything"
+  X  "nothing to change"
+The version that is allowed names what it costs first, in one clause, then hands him the
+best available version: "Cargos and a bomber will look too casual for that room. That's
+the honest call. Keep everything black, no graphic showing." Never a lecture.
 """,
     # Reasoned-turn override (board #3 convergence; was FORK_REASON_REWRITES in the deleted
     # eura_coaching_fork.py). Conditional on is_read_delivery — a PER-TURN predicate, not the
@@ -3139,9 +3150,21 @@ _CONDITIONAL_SECTIONS = {
     # A9 — a floor room AND a below-floor piece he has accepted. Both halves required:
     # the section is about a COMMITMENT, so a below-floor piece he merely mentioned, or
     # a casual piece at a casual occasion, must not render it.
+    # W10 (Round 2) — THE NEAR-MISS RENDERS TOO, and it did not before. Two conditions excluded
+    # the funeral outfit twice over: the garment had to be CATEGORICALLY below floor (dark jeans
+    # are arguable, so not on that list) and it had to be ACCEPTED rather than proposed. So on
+    # the run where she said "That's exactly right for a funeral" over navy blazer / white oxford
+    # / dark jeans, this section never rendered. Additive: the categorical arm is untouched.
     "floor_tradeoff": lambda ctx: bool(
         _occasion_has_floor(ctx.get("occasion") if isinstance(ctx, dict) else None)
-        and below_floor_items(_item_state_of(ctx).get("accepted"))
+        and (
+            below_floor_items(_item_state_of(ctx).get("accepted"))
+            or code_dependent_items(_item_state_of(ctx).get("accepted"))
+            # Her proposals live under `you_proposed` in state_summary. cf227131 read "proposed",
+            # a key the summary never had, so its proposal arm could never fire.
+            or code_dependent_items(_item_state_of(ctx).get("you_proposed"))
+            or below_floor_items(_item_state_of(ctx).get("you_proposed"))
+        )
     ),
     # A12 — she has given the outfit already AND he did not ask to hear it again.
     # Both halves required: without the second, this fires on the lock-in turn and
@@ -3353,6 +3376,22 @@ def below_floor_items(names) -> list[str]:
         if any(tok in low for tok in _BELOW_FLOOR_GARMENTS):
             out.append(name)
     return out
+
+
+def code_dependent_items(names) -> list[str]:
+    """W10 — which of `names` a dress code would DECIDE, rather than categorically refuse.
+
+    `_BELOW_FLOOR_GARMENTS` deliberately leaves arguable pieces out ("a dark knit, a black jean,
+    an unstructured blazer are all arguable"), and that is exactly the population that was
+    getting nothing: navy blazer, white oxford, DARK JEANS at a funeral — "That's exactly right."
+    The denim slips through because the rest LOOKS like the answer.
+
+    Uses `floor._FLOOR_CODE_DEPENDENT_RE` itself, so the prompt section and the detector agree
+    about which garments are arguable. Never raises.
+    """
+    from controller.floor import _FLOOR_CODE_DEPENDENT_RE
+
+    return [n for n in (names or []) if isinstance(n, str) and _FLOOR_CODE_DEPENDENT_RE.search(n)]
 
 
 def _item_state_of(ctx) -> dict:

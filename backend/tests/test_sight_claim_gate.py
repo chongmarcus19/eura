@@ -145,32 +145,30 @@ class TestTheConstantThatAssertsAnOutfitIsGreat:
             encoding="utf-8"
         )
 
-    def test_the_line_is_gated_on_the_same_predicate(self):
+    # ROUND 2 (P6b) RETIRED THE CONSTANT ITSELF. It fired 11 of 12 times on "what would you
+    # change?" / "anything else?" follow-ups in Round 1 — identical every time and dark to every
+    # instrument, exactly as this class's docstring says. The branch keeps its job ("nothing to
+    # change" is still a correct answer on a real outfit); she now says it in her own words.
+
+    def _code(self):
+        return "\n".join(l for l in self._src().splitlines() if not l.lstrip().startswith("#"))
+
+    def test_the_constant_is_gone(self):
+        assert "This outfit looks great as is" not in self._code()
+
+    def test_a_forbidden_look_still_reroutes_on_the_same_predicate(self):
         """A second private notion of "may she claim" is how two spellings of one answer drift
-        apart. This is the third caller of `may_claim_outfit` and it reads the same one."""
-        src = self._src()
-        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        assert "may_claim_outfit" in code
-        assert code.index("may_claim_outfit") < code.index("This outfit looks great as is"), (
-            "the constant is returned before the gate is consulted, so the gate cannot stop it"
-        )
+        apart. The gate still reads `may_claim_outfit`, and a forbidden look reroutes."""
+        code = self._code()
+        assert "_ls is not None and not may_claim_outfit(_ls)" in code
+        window = code[code.index("if not improvements:") :]
+        window = window[: window.index("\n\n    async def ")] if "\n\n    async def " in window else window
+        # Both arms — forbidden look and ordinary turn — go to the coaching handler.
+        assert window.count("_handle_fashion_question") >= 2
 
-    def test_a_forbidden_look_reroutes_instead_of_asserting(self):
-        """It reroutes to the coaching handler rather than returning a different constant --
-        the same move the two reroutes above it already make, and it means she answers the
-        question instead of going silent."""
-        # Comments stripped first: the block comment I added quotes the line verbatim, so an
-        # un-stripped search finds the QUOTE and closes the window before the code it is about.
-        code = "\n".join(l for l in self._src().splitlines() if not l.lstrip().startswith("#"))
-        window = code[code.index("if not improvements:") : code.index("This outfit looks great as is")]
-        assert "_handle_fashion_question" in window
-
-    def test_the_branch_still_speaks_on_an_ordinary_turn(self):
-        """THE RULE THE FIX MUST NOT RETIRE. `_ls is not None and not may_claim_outfit(_ls)` --
-        an absent or claimable look state falls through to the line, which is correct on a real
-        outfit with nothing to change."""
-        src = self._src()
-        assert "_ls is not None and not may_claim_outfit(_ls)" in src, (
-            "the gate no longer requires an explicit forbidding state, so it fires on every "
-            "turn with no look state -- which is every text turn, and retires the branch"
-        )
+    def test_the_branch_still_answers_on_an_ordinary_turn(self):
+        """An absent or claimable look state no longer falls through to a constant; it reaches
+        the coaching handler, which has the read and says 'nothing to change' as herself."""
+        code = self._code()
+        window = code[code.index("if not improvements:") :]
+        assert "no scorer improvements" in window

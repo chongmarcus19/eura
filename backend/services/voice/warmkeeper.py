@@ -1,8 +1,15 @@
 """Shared voice-provider warmup lifecycle.
 
-Startup warming preserves the existing behavior. The optional keepalive repeats
-the exact same byte-identical coaching-core request before its one-hour cache
-entry expires; it is global, never per app open or per user.
+Startup warming preserves the existing behavior. The optional keepalive repeats the
+controller and intent legs on a long interval; it is global, never per user.
+
+THE COACHING CACHE IS WARMED ON APP OPEN, NOT ON THE TIMER (Round 2, L2). The prompt
+cache lives `EURA_PROMPT_CACHE_TTL` (default 5m, persona_client._CACHE_TTL) and the
+keepalive fires every ~45 min, so a timer-driven coaching warm was live for 5 of every
+45 minutes — prod 2026-09-10: the 17:02 warm read nothing, 26 minutes after a coaching
+call on the same core prefix. `warm_coaching_if_cold()` runs from `/voice/prepare`, which
+the app calls on open, so the core is cached exactly when someone is about to talk. The
+timer keeps the coaching leg only when the TTL is 1h, where it actually spans the gap.
 """
 
 from __future__ import annotations
@@ -12,6 +19,7 @@ import contextlib
 import logging
 import os
 import random
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +27,27 @@ _task: asyncio.Task[None] | None = None
 _stop: asyncio.Event | None = None
 _singleflight = asyncio.Lock()
 
+# App-open warming throttle. Under the 5-minute cache TTL, so a warm this recent means the
+# core is still cached. One uvicorn process (the Dockerfile sets no --workers), so one clock.
+_COACHING_WARM_MIN_INTERVAL_SEC = 240.0
+_last_coaching_warm_at: float | None = None
+# Fire-and-forget tasks must be referenced, or the event loop may collect them mid-flight.
+_warm_tasks: set[asyncio.Task[str]] = set()
+
 
 def _enabled() -> bool:
     """On by default. Set EURA_VOICE_WARM_KEEPALIVE=false to stop the periodic refresh."""
     return os.getenv("EURA_VOICE_WARM_KEEPALIVE", "true").strip().lower() in {"1", "true", "yes"}
+
+
+def _cache_ttl_is_long() -> bool:
+    """True when the prompt cache outlives the keepalive interval (EURA_PROMPT_CACHE_TTL=1h)."""
+    try:
+        from services.llm.persona_client import _CACHE_TTL
+
+        return _CACHE_TTL == "1h"
+    except Exception:
+        return False
 
 
 async def warm_controller_import() -> str:
@@ -50,6 +75,7 @@ async def warm_intent_client() -> str:
 
 
 async def warm_coaching_cache() -> str:
+    global _last_coaching_warm_at
     try:
         from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
 
@@ -64,6 +90,7 @@ async def warm_coaching_cache() -> str:
             ),
             timeout=30,
         )
+        _last_coaching_warm_at = time.monotonic()
         logger.info("[VOICE_WARM] stage=coaching outcome=success core_chars=%d", len(core))
         return "success"
     except Exception as exc:
@@ -71,11 +98,37 @@ async def warm_coaching_cache() -> str:
         return "error"
 
 
-async def warm_shared_voice_paths() -> dict[str, str]:
+def warm_coaching_if_cold() -> asyncio.Task[str] | None:
+    """Fire-and-forget coaching-cache warm for an app open. Never raises; never blocks.
+
+    The throttle is CHECKED AND SET before anything awaits, so two app opens landing together
+    cannot both see a cold cache and both pay for a write. Returns the task (for tests) or None
+    when skipped.
+    """
+    global _last_coaching_warm_at
+    try:
+        now = time.monotonic()
+        if _last_coaching_warm_at is not None and now - _last_coaching_warm_at < _COACHING_WARM_MIN_INTERVAL_SEC:
+            return None
+        _last_coaching_warm_at = now
+        task = asyncio.get_running_loop().create_task(warm_coaching_cache(), name="eura-coaching-warm")
+        _warm_tasks.add(task)
+        task.add_done_callback(_warm_tasks.discard)
+        logger.info("[VOICE_WARM] stage=coaching trigger=app_open")
+        return task
+    except Exception as exc:
+        logger.warning("[VOICE_WARM] stage=coaching trigger=app_open outcome=error error=%s", type(exc).__name__)
+        return None
+
+
+async def warm_shared_voice_paths(*, include_coaching: bool = True) -> dict[str, str]:
     """Run one guarded refresh; concurrent startup/periodic calls coalesce."""
     async with _singleflight:
         controller = await warm_controller_import()
-        intent, coaching = await asyncio.gather(warm_intent_client(), warm_coaching_cache())
+        if include_coaching:
+            intent, coaching = await asyncio.gather(warm_intent_client(), warm_coaching_cache())
+        else:
+            intent, coaching = await warm_intent_client(), "skipped"
         return {"controller": controller, "intent": intent, "coaching": coaching}
 
 
@@ -89,8 +142,9 @@ async def _loop() -> None:
             return
         except TimeoutError:
             pass
-        outcomes = await warm_shared_voice_paths()
-        if outcomes.get("coaching") != "success":
+        include_coaching = _cache_ttl_is_long()
+        outcomes = await warm_shared_voice_paths(include_coaching=include_coaching)
+        if include_coaching and outcomes.get("coaching") != "success":
             # A failed provider should get room to recover; the main interval is
             # already long, so no hot retry loop is needed.
             logger.warning("[VOICE_WARM] refresh incomplete outcomes=%s", outcomes)

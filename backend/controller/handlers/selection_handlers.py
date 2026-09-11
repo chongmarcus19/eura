@@ -994,10 +994,24 @@ class SelectionHandlersMixin:
             if _ls is not None and not may_claim_outfit(_ls):
                 logger.info("[SUGGEST] withheld the nothing-to-change line | reason=look_state=%s", _ls)
                 return await self._handle_fashion_question(params, user_input, context)
-            return {
-                "response": "This outfit looks great as is! I don't have any major suggestions.",
-                "data": improvements,
-            }
+            # Round 2 (P6b) — SHE SAYS IT, IN HER WORDS. The constant fired 11 of 12 times on
+            # "what would you change?" / "anything else?" follow-ups in Round 1, identical every
+            # time and blind to the prompt. With a real read and nothing to change, the coaching
+            # handler has the read in context and says so as herself — and it can still say the
+            # one small thing a scorer with no improvements would never surface.
+            logger.info("[SUGGEST] no scorer improvements — coaching the answer instead of the constant")
+            coached = await self._handle_fashion_question(params, user_input, context)
+            # The constant used to mask a second defect on this path: with the look not
+            # claimable she says she cannot see it AND quotes the earlier score ("Hard to say
+            # without seeing it. Last I had was a solid seven"). A score is a claim about the look.
+            try:
+                from controller.response_rewriter import drop_score_beside_a_blind_claim
+
+                if isinstance(coached, dict) and isinstance(coached.get("response"), str):
+                    coached["response"] = drop_score_beside_a_blind_claim(coached["response"])
+            except Exception:  # noqa: BLE001 — a guard never costs the answer
+                pass
+            return coached
 
         # Format suggestions — base response is the template; narrate through
         # coaching prompt so the user hears one punchy fix, not a list.

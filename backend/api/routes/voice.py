@@ -124,6 +124,11 @@ async def prepare_voice(
 
     from api.routes.hume import prepare_voice_controller
     from services.voice.preparation import registry
+    from services.voice.warmkeeper import warm_coaching_if_cold
+
+    # Round 2 (L2): the app calls prepare on open, which is exactly when the coaching core
+    # should be in the prompt cache. Fire-and-forget and throttled; never delays prepare.
+    warm_coaching_if_cold()
 
     user_id = current_user["user_id"]
     location = None

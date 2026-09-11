@@ -112,7 +112,9 @@ class TestTheChainCanAttributeItsOwnEdits:
         """
         src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        assert code.count("_rw.note_stage(") == 13, code.count("_rw.note_stage(")
+        # FOURTEEN SINCE ROUND 2 (W10): `repair_floor_superlative` joined after the closure
+        # defuse — the one mutating stage for a floor room with an arguable garment in play.
+        assert code.count("_rw.note_stage(") == 14, code.count("_rw.note_stage(")
 
     def test_every_instrumented_stage_also_enforces_the_invariant(self):
         """Twelve chain stages (nine, plus Phase J's `suppress_repeat_sendoff`, plus board
@@ -138,7 +140,8 @@ class TestTheChainCanAttributeItsOwnEdits:
         )
         outside = sum(code.count(site) for site in _OUTSIDE_THE_CHAIN)
         assert outside == len(_OUTSIDE_THE_CHAIN), outside
-        assert code.count("_rw.protect_the_ask(") == 13 + outside  # W5 added scrub_self_interruption
+        # W5 added scrub_self_interruption; Round 2 W10 added repair_floor_superlative.
+        assert code.count("_rw.protect_the_ask(") == 14 + outside
 
     def test_the_guard_runs_before_the_stage_is_recorded(self):
         """I1 — `stages` must describe what SHIPPED, not what a reverted stage tried.

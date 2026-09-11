@@ -67,16 +67,37 @@ def test_fashion_priority_set_excludes_conversational_intents(intent):
 # ---------------------------------------------------------------------------
 
 
-def _reorder(intents):
-    """Replicates the inline reorder block. If the controller's algorithm
-    changes, update this function (and the test below will catch any drift)."""
-    if not intents or len(intents) <= 1:
-        return intents
-    fashion_first = [i for i in intents if i["intent"] in _FASHION_PRIORITY_INTENTS]
-    if fashion_first and fashion_first[0] is not intents[0]:
-        primary = fashion_first[0]
-        return [primary] + [i for i in intents if i is not primary]
-    return intents
+def _reorder(intents, *, frame_stale=False):
+    """The REAL resolver (Round 2 extracted it from the inline block, so there is no replica to
+    drift). `frame_stale=False` — a frame held — is the pre-Round-2 behaviour these tests pin."""
+    from controller.mira_controller import _resolve_primary_intent
+
+    return _resolve_primary_intent(intents, frame_stale=frame_stale)[0]
+
+
+# Round 2 (P4 seam 6) — prod 2026-09-10: a text request for nicer, more upscale shirts
+# classified ['shop_for_item', 'suggest_improvements'], fashion priority promoted
+# suggest_improvements, and with no frame that reroutes to fashion_question — no search.
+
+
+@pytest.mark.parametrize(
+    "order", [["shop_for_item", "suggest_improvements"], ["suggest_improvements", "shop_for_item"]]
+)
+def test_without_a_frame_the_shop_request_is_the_primary(order):
+    out = _reorder([{"intent": n, "params": {}} for n in order], frame_stale=True)
+    assert out[0]["intent"] == "shop_for_item"
+    assert sorted(d["intent"] for d in out) == sorted(order), "the full list stays intact"
+
+
+def test_with_a_frame_held_fashion_priority_still_wins():
+    """A frame in hand means there IS a look to improve — the pre-Round-2 rule stands."""
+    out = _reorder([{"intent": "shop_for_item"}, {"intent": "suggest_improvements"}], frame_stale=False)
+    assert out[0]["intent"] == "suggest_improvements"
+
+
+def test_the_controller_uses_the_resolver():
+    src = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+    assert "_resolve_primary_intent(intents, frame_stale=self.state.is_frame_stale())" in src
 
 
 def _i(name):

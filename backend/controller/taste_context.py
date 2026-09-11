@@ -62,6 +62,26 @@ _DISLIKE_SIGNAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Round 2 (L4) — a DIRECTION stated inside a shop request: the positive half of what the
+# ledger captures from speech. Comparatives and registers ("nicer", "more upscale",
+# "something dressier", "less flashy", "more relaxed"), plain liking ("i like / love /
+# prefer"), and a named constraint ("no logos"). Recall-biased like the dislike pattern: the
+# extraction LLM stays the precision gate, and a false positive here only costs the call the
+# gate would otherwise have made.
+_PREFERENCE_CUE_RE = re.compile(
+    r"("
+    r"\b(?:more|less|a\s+bit|a\s+little|slightly|way)\s+(?:\w+\s+)?"
+    r"(?:upscale|dressy|dressier|casual|formal|relaxed|fitted|slim|loose|minimal|bold|subtle|quiet|loud|"
+    r"flashy|classic|modern|elevated|polished|rugged|refined|expensive|premium|structured|tailored)\b"
+    r"|\b(?:nicer|dressier|cleaner|sharper|simpler|smarter|classier|trendier|edgier|slimmer|looser|"
+    r"upscale|elevated|high-?end|premium|minimalist|understated|timeless|old\s+money|quiet\s+luxury)\b"
+    r"|\bi\s+(?:really\s+)?(?:like|love|prefer|want\s+something|go\s+for|lean\s+towards?)\b"
+    r"|\bno\s+(?:big\s+)?(?:logos?|branding|graphics?|prints?|patterns?)\b"
+    r"|\bnothing\s+too\s+\w+"
+    r")",
+    re.IGNORECASE,
+)
+
 
 class TasteContextMixin:
     """Mixin providing taste ledger methods for MiraController."""
@@ -263,6 +283,20 @@ class TasteContextMixin:
                     _record_extraction_trace(
                         branch="intent-filter", intents=intents, counter=self._extraction_turn_counter
                     )
+                    return
+                # Round 2 (L4) — A BARE SHOP REQUEST CARRIES NO TASTE. Prod 2026-09-10: "Find me
+                # zara pants" and the timeout turns after it each wrote color_preferences,
+                # dislikes_constraints and formality_range — the same three keys every time, read
+                # off the recent history rather than the turn. CLAUDE.md: never infer preferences
+                # from a request. A shop turn that STATES a direction ("nicer, more upscale", "no
+                # logos") still extracts; the session-end sweep (force=True) is left ungated.
+                if (
+                    intents
+                    and intents[0] == "shop_for_item"
+                    and not has_dislike_signal
+                    and not _PREFERENCE_CUE_RE.search(user_input or "")
+                ):
+                    _record_extraction_trace(branch="bare-shop", intents=intents, counter=self._extraction_turn_counter)
                     return
 
                 # Advance the cadence counter on EVERY qualifying turn, including the

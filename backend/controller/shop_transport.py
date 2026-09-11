@@ -74,6 +74,141 @@ def clip_for_speech(text: str, limit: int = ASSISTANT_INPUT_LIMIT) -> str:
     return text[:limit].rsplit(" ", 1)[0].strip()
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[\"'“A-Z0-9$])")
+_OCCASION_RISK_RE = re.compile(
+    r"\b(?:steer\s+(?:away|clear)|avoid|skip|careful|watch\s+out|grass|outdoors?|heat|degrees|rain|"
+    r"dress\s+code|venue|black[-\s]tie)\b",
+    re.I,
+)
+
+
+#: A period that does not end a sentence: an initial or a short abbreviation. Splitting at the
+#: "M." of "M. Dumas and Sons" left neither half carrying the brand, so the brand's sentence read
+#: as filler, was dropped, and she said "The M. Which direction…" (Round 2 real-backend probe).
+_NOT_A_SENTENCE_END_RE = re.compile(r"(?:\b[A-Z]|\b(?:Co|St|Mr|Mrs|Ms|Dr|Jr|Sr|No|vs|Inc|Ltd|Bros))\.$")
+#: Where a spoken pick sentence can be cut without cutting a clause in half.
+_CLAUSE_BOUNDARY_RE = re.compile(r",\s+|\s+[—–]\s+|;\s+")
+#: A brand's first word stands for the brand ("Faherty" for "Faherty Brand") unless it is generic.
+_GENERIC_BRAND_WORDS = frozenset({"the", "mens", "men's", "womens", "women's", "classic", "original", "house"})
+
+
+def _words(text: str) -> int:
+    return len(text.split())
+
+
+def _split_sentences(text: str) -> list[str]:
+    out: list[str] = []
+    for part in _SENTENCE_SPLIT_RE.split(text):
+        part = part.strip()
+        if not part:
+            continue
+        if out and _NOT_A_SENTENCE_END_RE.search(out[-1]):
+            out[-1] = f"{out[-1]} {part}"
+        else:
+            out.append(part)
+    return out
+
+
+def _brand_patterns(brands: list[str]) -> dict[str, re.Pattern[str]]:
+    """Each brand's matcher: its full name, or its first word when that is distinctive."""
+    out: dict[str, re.Pattern[str]] = {}
+    for b in brands:
+        full = str(b or "").strip().lower()
+        if len(full) < 2:
+            continue
+        forms = [re.escape(full)]
+        first = full.split()[0]
+        if " " in full and len(first) >= 4 and first not in _GENERIC_BRAND_WORDS:
+            forms.append(rf"\b{re.escape(first)}\b")
+        out[full] = re.compile("|".join(forms))
+    return out
+
+
+def _trim_to_clause(sentence: str, budget: int, keep: set[str], patterns: dict[str, re.Pattern[str]]) -> str:
+    """The longest clause-boundary prefix within `budget` words that still names every brand in
+    `keep` and cuts through no occasion caveat — or the sentence itself when there is none."""
+    if _words(sentence) <= budget:
+        return sentence
+    best = ""
+    for m in _CLAUSE_BOUNDARY_RE.finditer(sentence):
+        head, tail = sentence[: m.start()].rstrip(), sentence[m.start() :]
+        if _words(head) > budget:
+            break
+        if _words(head) < 4 or _OCCASION_RISK_RE.search(tail):
+            continue
+        if all(patterns[b].search(head.lower()) for b in keep):
+            best = head
+    return (best.rstrip(",;:—– ") + ".") if best else sentence
+
+
+def clip_voice_narration(text: str, *, brands: list[str], n_picks: int, max_words: int) -> tuple[str, dict]:
+    """Bound a SPOKEN shop narration by picks first, words second. Pure; never raises.
+
+    Round 2 (P8). Prod 2026-09-10: a tester's first-ever voice turn, a request for wedding
+    shoes, came back as 89 spoken words — two picks, a heat caveat, a closing question — and
+    the tester interrupted at 18.8s. `clip_for_speech` only guards Hume's input limit on the async
+    path; the CLM path had no bound at all.
+
+    THE UNIT IS THE PICK, NOT THE WORD. The cards are already on screen; clipping by words
+    alone could drop pick two while its card still shows — he sees two products and hears
+    about one. So: keep sentences until `n_picks` distinct brands have been named, keep the
+    closing question, and only then trim sentences that name no pick while over `max_words`.
+    A named pick is never dropped to hit the word count.
+    """
+    info = {"pre_words": 0, "post_words": 0, "picks_named": 0, "n_picks": n_picks, "clipped": False}
+    try:
+        text = (text or "").strip()
+        info["pre_words"] = info["post_words"] = _words(text)
+        sentences = _split_sentences(text)
+        if len(sentences) < 2:
+            return text, info
+        question = sentences[-1] if sentences[-1].endswith("?") else ""
+        body = sentences[:-1] if question else sentences
+        patterns = _brand_patterns(brands)
+
+        def named_in(sentence: str) -> set[str]:
+            low = sentence.lower()
+            return {b for b, p in patterns.items() if p.search(low)}
+
+        # An occasion caveat ("it's outdoors at 85 degrees, so steer away from a stiletto on
+        # grass") is her judgment, not filler — protected like a pick.
+        def protected(sentence: str) -> bool:
+            return bool(named_in(sentence)) or bool(_OCCASION_RISK_RE.search(sentence))
+
+        kept: list[str] = []
+        named: set[str] = set()
+        for sentence in body:
+            if len(named) >= n_picks:
+                if _OCCASION_RISK_RE.search(sentence):
+                    kept.append(sentence)
+                continue
+            kept.append(sentence)
+            named |= named_in(sentence)
+
+        # Over the ceiling: drop unprotected sentences, latest first, never the first one.
+        def total(parts: list[str]) -> int:
+            return sum(_words(p) for p in parts) + _words(question)
+
+        i = len(kept) - 1
+        while total(kept) > max_words and i > 0:
+            if not protected(kept[i]):
+                kept.pop(i)
+            i -= 1
+        # Still over: "one sentence each" came back as thirty words apiece, and a pick sentence is
+        # protected whole. Cut each back to a clause boundary — never inside a clause, never past
+        # its brand, never through an occasion caveat.
+        if total(kept) > max_words and kept:
+            budget = max(8, (max_words - _words(question)) // len(kept))
+            kept = [_trim_to_clause(s, budget, named_in(s), patterns) for s in kept]
+        out = " ".join(kept + ([question] if question else [])).strip()
+        info["picks_named"] = len(named)
+        info["post_words"] = _words(out)
+        info["clipped"] = out != text
+        return (out or text), info
+    except Exception:
+        return text, info
+
+
 #: Ceiling on waiting for the background search itself. EURA_SHOP_SEARCH_TIMEOUT already bounds the
 #: search; this only guards against awaiting a task that never settles.
 _DELIVERY_WAIT_SEC = 30.0

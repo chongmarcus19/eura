@@ -199,6 +199,18 @@ def select_knowledge(
     allowed_act = _allowed_actionability_levels(coaching_moment)
     allowed_surfaces = _allowed_coaching_surfaces(context.get("current_state"))
     transcript_keywords = _extract_keywords(context.get("transcript", ""))
+    # Round 2 (P9, 2.7) — A SHOP REQUEST'S SCAFFOLDING IS NOT A TOPIC. Prod 2026-09-10, "can you
+    # find me some uniqlo shirts": the three picks matched on ONE token each — `can` (dry-clean
+    # rule, "can be ignored"), `find` (aesthetic-direction rule), `shirts` (the antiperspirant
+    # rule, sweat stains). On a shopping turn the request verbs carry no fashion meaning, and
+    # grooming/scent rules need grooming words to be relevant, not a garment noun alone.
+    #
+    # KEYED ON THE INTENT AS WELL AS THE MOMENT: `shop_for_item` derives the `general` moment (on
+    # purpose — `shopping` strips education/planning), so a moment-only check never saw it.
+    _turn_intent = context.get("knowledge_intent") or context.get("_primary_intent") or context.get("intent")
+    _shop_turn = coaching_moment == "shopping" or _turn_intent in _LIVE_SHOP_INTENTS
+    if _shop_turn:
+        transcript_keywords = transcript_keywords - _SHOP_SCAFFOLD_TOKENS
 
     # Occasion soft-fallback (2026-08-13). `fsm.occasion` is a freeform classifier
     # extraction — intent_classifier's param spec is `occasion: Event type (date, work,
@@ -238,7 +250,11 @@ def select_knowledge(
             idf_map=idf_map,
             vision_terms=vision_terms,
         )
-        if score > min_relevance and _context_anchor_ok(entry, context_min_coverage):
+        if (
+            score > min_relevance
+            and _context_anchor_ok(entry, context_min_coverage)
+            and not _off_topic_on_a_shop_turn(entry, _shop_turn, transcript_keywords)
+        ):
             scored.append((score, entry))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -378,6 +394,76 @@ _STYLE_EXPLORATION_INTENTS: frozenset[str] = frozenset(
 # are conversational turns that don't reason over curated styling entries, and the
 # keyword matcher otherwise injects incidental matches as noise. Built from the
 # existing fashion-intent sets plus the coaching/improvement intents.
+#: Round 2 (2.7) — request scaffolding on a shopping turn: verbs and fillers that say HOW he is
+#: asking, never WHAT about. Removed from the transcript keywords only when the moment is
+#: shopping, so "how do I find my style" keeps its `find`.
+_SHOP_SCAFFOLD_TOKENS: frozenset[str] = frozenset(
+    {
+        "can",
+        "could",
+        "would",
+        "will",
+        "find",
+        "get",
+        "show",
+        "help",
+        "want",
+        "need",
+        "some",
+        "any",
+        "please",
+        "looking",
+        "pull",
+        "grab",
+        "buy",
+        "shop",
+        "search",
+        "me",
+        "you",
+        "i",
+        "a",
+        "an",
+        "the",
+        "for",
+    }
+)
+#: Domains whose rules need their own vocabulary in the turn to be relevant to a shop request —
+#: a garment noun alone ("shirts") is not a grooming question.
+_SHOP_OFF_TOPIC_DOMAINS: frozenset[str] = frozenset({"grooming", "scent"})
+_GROOMING_CUES: frozenset[str] = frozenset(
+    {
+        "sweat",
+        "sweating",
+        "odor",
+        "odour",
+        "deodorant",
+        "antiperspirant",
+        "stain",
+        "stains",
+        "smell",
+        "scent",
+        "fragrance",
+        "cologne",
+        "perfume",
+        "hair",
+        "beard",
+        "skin",
+        "shave",
+        "grooming",
+        "haircut",
+    }
+)
+
+
+def _off_topic_on_a_shop_turn(entry: dict[str, Any], shop_turn: bool, transcript_keywords: set[str]) -> bool:
+    """True for a grooming/scent rule on a shopping turn that carries no grooming words."""
+    if not shop_turn:
+        return False
+    if entry.get("domain") not in _SHOP_OFF_TOPIC_DOMAINS:
+        return False
+    return not (transcript_keywords & _GROOMING_CUES)
+
+
 _KNOWLEDGE_INTENTS: frozenset[str] = (
     _OUTFIT_CHECK_INTENTS
     | _SHOPPING_INTENTS

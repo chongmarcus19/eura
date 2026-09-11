@@ -38,11 +38,15 @@ def test_keeps_stacked_modifiers_within_cap():
     assert q == "dark olive heavyweight cotton twill chore jacket"
 
 
-def test_noun_less_request_never_empty_or_bare_gender():
-    # A vague request must NOT collapse to "" (which becomes q="mens" downstream).
+def test_noun_less_request_asks_rather_than_searching_a_bare_gender():
+    # A vague request must never become a bare q="mens" search. Since W7 (Round 2) "" is the
+    # handler's empty-query deflect — she asks what he is after — so a request made only of
+    # generic words ("something nice") returns "" on purpose.
     q = _clean_shop_query("find me something nice")
-    assert q != ""
+    assert q == ""
     assert q != "mens"
+    # A NAME is not generic: an unknown brand still searches (SKIMS is not in the graph).
+    assert _clean_shop_query("what's skims got") == "skims"
 
 
 def test_strips_shop_for_a_lead_in():
