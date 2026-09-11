@@ -1466,6 +1466,10 @@ class MiraController(
                 controller_error_cache_write=(_llm or {}).get("cache_write"),
                 controller_error_finish=(_llm or {}).get("finish_reason"),
             )
+            # Set FIRST, before the turn-record note: the rewrite chain reads these on this same
+            # turn, and it must not depend on telemetry succeeding (Round 2, P10).
+            self._last_canned_turn = dict(_fields)
+            self._fixed_line_this_turn = True
             turn_record.note(**_fields)
             # AND ON THE INSTANCE, BECAUSE THE TURN RECORD IS NOT OPEN ON EVERY PATH.
             #
@@ -1479,8 +1483,7 @@ class MiraController(
             #
             # The instance field does not depend on the observability stack being armed, so
             # attribution now survives on both doors. Prod keeps the turn-record note; it works
-            # there and it is what the DB queries read.
-            self._last_canned_turn = dict(_fields)
+            # there and it is what the DB queries read. (Assigned above, before the note.)
             # AND ON THE SESSION, for the aggregate. `_last_canned_turn` answers "why did
             # THIS turn ship an apology"; `canned_turns` answers "how often does this user
             # get one", which is the reliability question and needs a denominator that
@@ -1530,6 +1533,11 @@ class MiraController(
         # turn and book a good answer as a failed one — the stale-read failure `reset_rewrite_capture`
         # exists for, one field over. Blank at the top of the turn, written only if the turn cans.
         self._last_canned_turn = {}
+        # Round 2 (P10) — THIS TURN'S REPLY IS A FIXED LINE (a canned apology or the timeout
+        # line), so the cross-turn repeat-question cut must not touch it: prod 2026-09-10, the
+        # second timeout in a session lost "Want to try again?" because the first had "asked" it,
+        # and the user was left with an apology and nothing to do. Turn-scoped, blanked here.
+        self._fixed_line_this_turn = False
 
         # A2 (Phase F, W1.2) — HAND THE COACHING GATE THIS TURN'S READ.
         #
@@ -2711,33 +2719,36 @@ class MiraController(
                 # "What shoes are you working with?" on T3 and again on T4. This is
                 # the deterministic pass rating_handlers.py:290-307 concluded was the
                 # only thing that would, after three prose attempts at the same shape.
-                _before = final_response
-                final_response = suppress_repeat_question(
-                    final_response,
-                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
-                )
-                final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
-                # CD5 — THE SECOND GUARD THAT WAS REVERTING THIS STAGE. Cutting a repeated ask
-                # loses `closing_question` by definition, so `preserve_meaning` put it straight
-                # back on every turn where the repeat WAS the turn's only question -- which is
-                # every turn in `multi_occasion` that asks for the dress code again. The
-                # precedent is already in this file: `suppress_redundant_scoped_question` passes
-                # `allow_loss=("closing_question", "brand")` at line 2581 for exactly this, and
-                # `preserve_meaning`'s own docstring names it as the reason `allow_loss` exists.
-                # A waived loss is still LOGGED, so a waiver firing where it should not is
-                # visible rather than invisible.
-                final_response = _rw.preserve_meaning(
-                    _before,
-                    final_response,
-                    "suppress_repeat_question",
-                    _mod,
-                    allow_loss=(("closing_question",) if cd_on(CD5_BRAND_TOKEN_GUARD) else ()),
-                )
-                final_response = _rw.preserve_consistency(
-                    _before, final_response, "suppress_repeat_question", user_input
-                )
-                final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_question")
-                _rw.note_stage("suppress_repeat_question", _before, final_response)
+                # Round 2 (P10) — a FIXED LINE (canned apology / timeout line) keeps its recovery
+                # question even when an earlier fixed line already asked it. Turn-scoped flag.
+                if not getattr(self, "_fixed_line_this_turn", False):
+                    _before = final_response
+                    final_response = suppress_repeat_question(
+                        final_response,
+                        [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    )
+                    final_response = _rw.protect_the_ask(_before, final_response, "suppress_repeat_question")
+                    # CD5 — THE SECOND GUARD THAT WAS REVERTING THIS STAGE. Cutting a repeated ask
+                    # loses `closing_question` by definition, so `preserve_meaning` put it straight
+                    # back on every turn where the repeat WAS the turn's only question -- which is
+                    # every turn in `multi_occasion` that asks for the dress code again. The
+                    # precedent is already in this file: `suppress_redundant_scoped_question` passes
+                    # `allow_loss=("closing_question", "brand")` at line 2581 for exactly this, and
+                    # `preserve_meaning`'s own docstring names it as the reason `allow_loss` exists.
+                    # A waived loss is still LOGGED, so a waiver firing where it should not is
+                    # visible rather than invisible.
+                    final_response = _rw.preserve_meaning(
+                        _before,
+                        final_response,
+                        "suppress_repeat_question",
+                        _mod,
+                        allow_loss=(("closing_question",) if cd_on(CD5_BRAND_TOKEN_GUARD) else ()),
+                    )
+                    final_response = _rw.preserve_consistency(
+                        _before, final_response, "suppress_repeat_question", user_input
+                    )
+                    final_response = _rw.preserve_no_self_collision(_before, final_response, "suppress_repeat_question")
+                    _rw.note_stage("suppress_repeat_question", _before, final_response)
 
                 # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
                 # de-duplication and is blind to a turn that asks three fresh questions; there
@@ -5393,10 +5404,15 @@ class MiraController(
                 return ""
             if self.modality != "text" and self._evidence_is_pending():
                 return ""
+            # Round 2 (P6a) — "try again" DOES mean recapture after a bad frame, so the phrase
+            # test stays as it is; but a session that has never held a frame has nothing to
+            # recapture. Prod 2026-09-10 logged new_frame=True on a text "Try again" after a
+            # shop timeout, with the camera never opened.
+            _new_frame = implies_a_new_frame(user_input) and self._frames_seen_count() > 0
             about_the_look = (
                 intent in _READ_DEPENDENT_INTENTS
                 or bool(getattr(self.state, "frame_seen_this_turn", False))
-                or implies_a_new_frame(user_input)
+                or _new_frame
                 or asks_about_her_sight(user_input)
             )
             logger.info(
@@ -5405,7 +5421,7 @@ class MiraController(
                 intent,
                 intent in _READ_DEPENDENT_INTENTS,
                 getattr(self.state, "frame_seen_this_turn", None),
-                implies_a_new_frame(user_input),
+                _new_frame,
                 asks_about_her_sight(user_input),
                 getattr(self.state, "look_state", None),
                 getattr(self.state, "camera_frames_seen", None),
@@ -5683,6 +5699,10 @@ class MiraController(
             # She already knows the occasion. It is on the FSM before the handler is ever
             # dispatched, because the classifier put it there. So the conservative answer costs
             # nothing but the decision to give it.
+            # A fixed line, but NOT a canned turn: `_note_canned_turn` stays off this path on
+            # purpose (test_canned_turn_attribution — a slow handler is a different population
+            # from a crash). The flag only keeps the rewrite chain off its recovery question.
+            self._fixed_line_this_turn = True
             if s_on(S7_TIMEOUT_CARRY):
                 carried = self._timeout_carry_line()
                 if carried:

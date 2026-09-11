@@ -1125,6 +1125,37 @@ def test_resolve_occasion_normalizes_before_matching():
         assert occasion == "smart casual"
 
 
+@pytest.mark.parametrize(
+    "phrase, want",
+    [
+        # Round 2 (P9), prod 2026-09-10: the classifier handed over the sentence, not the occasion.
+        ("find me some shirts for a wedding", "wedding"),
+        ("m heading to my son's wedding", "wedding"),
+        ("a formal dinner next week", "formal"),
+        # Longest wins: a two-word occasion beats a one-word one inside it.
+        ("a smart-casual wedding thing", "smart casual"),
+    ],
+)
+def test_resolve_occasion_recovers_an_occasion_named_inside_a_phrase(phrase, want):
+    corpus = _occ_corpus() + [
+        _entry(rule="wedding_rule", guidance="Wedding pants.", conditions={"occasion": ["wedding"]})
+    ]
+    assert sel.resolve_occasion(phrase, corpus) == (want, False)
+
+
+def test_resolve_occasion_recovery_needs_whole_words_and_one_answer():
+    corpus = [
+        _entry(rule="date_rule", guidance="Date pants.", conditions={"occasion": ["date"]}),
+        _entry(rule="work_rule", guidance="Work pants.", conditions={"occasion": ["work"]}),
+        _entry(rule="formal_rule", guidance="Formal pants.", conditions={"occasion": ["formal"]}),
+    ]
+    # Two different occasions of the same length is ambiguous — stay out-of-vocab.
+    assert sel.resolve_occasion("a date after work", corpus) == (None, True)
+    # Substrings are not words: "informal" does not name "formal", "updated" does not name "date".
+    assert sel.resolve_occasion("something informal", corpus) == (None, True)
+    assert sel.resolve_occasion("an updated look", corpus) == (None, True)
+
+
 def test_resolve_occasion_treats_any_as_out_of_vocab():
     """ "any" is a wildcard on the entry side, not a vocabulary member. A literal "any"
     from the classifier has nothing to gate on, so it degrades like any unmatchable

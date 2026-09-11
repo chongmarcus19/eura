@@ -75,6 +75,56 @@ class TestTheDenialIsRecognised:
         assert not denied_here(t, "brown work boots")
 
 
+class TestWhatMayOverturnTheCloset:
+    """Round 2 (L10), found on the real extractor path: "i don't have a good white oxford, find me
+    one" overturned the closet's owned row and session end archived the shirt he owns."""
+
+    @pytest.mark.parametrize(
+        "t",
+        [
+            "i don't have a good white oxford, find me one",
+            "i don't have a decent white oxford",
+            "i haven't got a proper white oxford",
+            "i need to buy a white oxford",
+            "i'd need to get a white oxford",
+        ],
+    )
+    def test_a_quality_gap_or_a_need_does_not_overturn_the_closet(self, t):
+        assert not denied_here(t, "white oxford shirt", closet=True)
+        assert denied_here(t, "white oxford shirt")  # the heard writer still declines to write it
+
+    @pytest.mark.parametrize(
+        "t",
+        [
+            "i don't have a white oxford",
+            "i don't own a white oxford, find me one",
+            "i don't own a white oxford, i'd need to buy one",
+            "i never owned a white oxford",
+        ],
+    )
+    def test_a_plain_denial_still_corrects_the_closet(self, t):
+        assert denied_here(t, "white oxford shirt", closet=True)
+
+    @pytest.mark.parametrize(
+        "said,still_owned",
+        [
+            ("i don't have a good white oxford, find me one", True),
+            ("i don't have a white oxford", False),
+        ],
+    )
+    def test_the_extractor_seam(self, said, still_owned):
+        """Where the real run went wrong: a model `not_owned` landing on the closet's owned row."""
+        import controller.item_extractor as ie
+        from controller.item_state import NOT_OWNED, OWNED, ItemState
+
+        existing = ItemState(
+            name="white oxford shirt", key="white:oxford:shirt", ownership=OWNED, raised_by=ie.RAISED_BY_CLOSET
+        )
+        row = ItemState(name="white oxford", key="white:oxford:shirt", ownership=NOT_OWNED)
+        ie._apply_ownership(existing, row, said)
+        assert (existing.ownership == OWNED) is still_owned
+
+
 class TestTheWriterActuallyAsks:
     """The half that was missing. The cue could have been perfect and the row would still have
     been written, because this writer only asked about divestment."""

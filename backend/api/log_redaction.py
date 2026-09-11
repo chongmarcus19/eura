@@ -52,6 +52,13 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # is no revocation path. Losing one is losing 30 minutes of that user's session.
     (re.compile(r"(?i)\b(voice_ticket=)[^&\s\"'#?]+"), r"\1<redacted>"),
     (re.compile(r"(?i)(authorization:\s*bearer\s+)\S+"), r"\1<redacted>"),
+    # Round 2 (L8). The same httpx INFO line that leaked the Tomorrow.io key also writes the
+    # user's coordinates (`location=39.7392%2C-104.9847`) for every weather call. Not a
+    # credential, but a precise location in a plain-text log stream is exactly what a
+    # privacy-first product must not keep.
+    (re.compile(r"(?i)\b(location=)[^&\s\"'#?]+"), r"\1<redacted>"),
+    (re.compile(r"(?i)\b(lat(?:itude)?=)[^&\s\"'#?]+"), r"\1<redacted>"),
+    (re.compile(r"(?i)\b(lon(?:g|gitude)?=)[^&\s\"'#?]+"), r"\1<redacted>"),
 ]
 
 

@@ -250,9 +250,31 @@ def test_the_exact_httpx_log_line_from_prod_is_redacted():
     out = redact(line)
     assert TOMORROW_KEY not in out
     assert "apikey=<redacted>" in out
-    # The stuff around the key must survive — the location and other query params are diagnostic.
-    assert "location=30.2672%2C-97.7431" in out
+    # The other query params survive — they are diagnostic. The location does not (Round 2, L8):
+    # it is the user's precise coordinates, in a plain-text log stream.
+    assert "30.2672" not in out
+    assert "location=<redacted>" in out
     assert "fields=temperature" in out
+
+
+@pytest.mark.parametrize(
+    "line,coord",
+    [
+        ("GET https://api.example.com/geo?lat=39.7392&lon=-104.9847&units=metric", "39.7392"),
+        ("GET https://api.example.com/geo?lat=39.7392&lon=-104.9847&units=metric", "-104.9847"),
+        ("GET https://api.example.com/geo?latitude=51.5072&longitude=-0.1276", "51.5072"),
+        ("GET https://api.example.com/geo?latitude=51.5072&longitude=-0.1276", "-0.1276"),
+        ("GET https://api.example.com/geo?lat=35.6762&long=139.6503", "139.6503"),
+    ],
+)
+def test_every_coordinate_parameter_is_redacted(line, coord):
+    """Round 2 (L8): three patterns, one assertion per coordinate, so a typo in one cannot leak."""
+    assert coord not in redact(line)
+
+
+def test_a_parameter_that_merely_ends_in_lat_or_lon_is_left_alone():
+    out = redact("GET https://api.example.com/x?flat=1&salon=2&units=metric")
+    assert out.endswith("flat=1&salon=2&units=metric")
 
 
 def test_apikey_alone_on_a_url_is_redacted():

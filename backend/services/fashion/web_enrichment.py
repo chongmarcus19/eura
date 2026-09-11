@@ -104,7 +104,12 @@ _APOS = "'" + chr(0x2019)  # straight + curly apostrophe (no literal ambiguous c
 # purpose (start tight, log misses, loosen later). Allows ".", apostrophes, and
 # hyphens inside names (A.P.C., O'Connor, Aime). Requires an initial uppercase
 # letter so STT lowercase filler ("look like i tried") does not false-fire.
-_NAME = rf"[A-Z][\w.{_APOS}\-]+(?:\s+[A-Z][\w.{_APOS}\-]+){{0,2}}"
+#
+# A lowercase connector may sit BETWEEN two capitalised tokens ("Tyler the Creator",
+# "Comme des Garcons", "Dries van Noten"). Without it the capture stopped at "Tyler" and
+# "How does Tyler the Creator dress" never matched its pattern at all (Round 2, W8).
+_NAME_CONNECTOR = r"(?:the|of|de|des|du|da|di|del|la|le|van|von)"
+_NAME = rf"[A-Z][\w.{_APOS}\-]+(?:\s+(?:{_NAME_CONNECTOR}\s+){{0,2}}[A-Z][\w.{_APOS}\-]+){{0,2}}"
 
 # Case-insensitive sibling of _NAME for STT-lowercased input. Defined here (before
 # the pattern tuples that reference it) so module load order is satisfied. The
@@ -122,7 +127,8 @@ _LC_NAME = (
 _CELEBRITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"(?:dress|style)\s+(?:like|similar to)\s+(?P<e>{_NAME})"),
     re.compile(rf"(?P<e>{_NAME})[{_APOS}]s\s+(?:style|look|vibe|fit|outfits?|aesthetic|wardrobe)\b"),
-    re.compile(rf"how\s+(?:does|do|did|to)\s+(?:i\s+)?(?P<e>{_NAME})\s+dress"),
+    # `How` is case-insensitive: a sentence-initial capital used to sink the whole pattern.
+    re.compile(rf"(?i:how)\s+(?:does|do|did|to)\s+(?:i\s+)?(?P<e>{_NAME})\s+dress"),
 )
 
 # 2026-05-27: Fix 11 — pronoun/determiner negative lookahead. Live testing showed
@@ -702,8 +708,111 @@ _NON_ENTITY_TOKENS: frozenset[str] = frozenset(
         "okay",
         "sure",
         "cool",
+        # Greeting particles. "Yo, what's up?" matched the lowercase `what is X` pattern as
+        # brand 'up' and fired Tavily on the opener of a live voice session (prod 2026-09-10,
+        # 3.6s, 4.4k chars injected into small talk). "what's new / good / happening / going on"
+        # are the same shape.
+        "up",
+        "new",
+        "good",
+        "next",
+        "wrong",
+        "going",
+        "going on",
+        "happening",
+        "popping",
+        "poppin",
+        "the move",
+        "the plan",
+        "the deal",
     }
 )
+
+# Round 2 (W8) — an entity made ENTIRELY of garment, colour or attribute vocabulary is a
+# question about clothes, not a name. Round 1 measured four such firings as brands ("sleeve
+# length", "colors", "shoes though", "worth buying"), each a ~4s Tavily call. ALL tokens must
+# be generic, so a real name that merely contains one ("Red Wing", "Stone Island", "Black
+# Crows") still passes.
+_ATTRIBUTE_NOUNS: frozenset[str] = frozenset(
+    {
+        "color",
+        "colors",
+        "colour",
+        "colours",
+        "length",
+        "lengths",
+        "fit",
+        "fits",
+        "sleeve",
+        "sleeves",
+        "collar",
+        "collars",
+        "hem",
+        "inseam",
+        "rise",
+        "size",
+        "sizes",
+        "sizing",
+        "cut",
+        "cuts",
+        "fabric",
+        "fabrics",
+        "material",
+        "materials",
+        "texture",
+        "pattern",
+        "patterns",
+        "print",
+        "prints",
+        "shade",
+        "shades",
+        "tone",
+        "tones",
+        "width",
+        "lapel",
+        "lapels",
+        "break",
+        "taper",
+        "drape",
+        "weight",
+        "price",
+        "quality",
+    }
+)
+# Trailing talk that rides along on a lowercase capture ("shoes though", "worth buying").
+_CAPTURE_FILLER: frozenset[str] = frozenset(
+    {
+        "though",
+        "then",
+        "really",
+        "too",
+        "instead",
+        "again",
+        "anyway",
+        "worth",
+        "buying",
+        "wearing",
+        "getting",
+        "going",
+        "looking",
+        "doing",
+        "trying",
+        "shopping",
+        "thinking",
+    }
+)
+
+
+def _looks_like_attribute_phrase(entity: str) -> bool:
+    """True when every token is garment / colour / attribute vocabulary or capture filler."""
+    from services.mart.garment_vocab import COLOR_MODIFIERS, GARMENT_NOUNS
+
+    tokens = [t.strip(".,!?'\"" + chr(0x2019)) for t in entity.lower().split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return False
+    generic = GARMENT_NOUNS | COLOR_MODIFIERS | _ATTRIBUTE_NOUNS | _CAPTURE_FILLER | _COMMON_FASHION_WORDS
+    return all(t in generic for t in tokens)
 
 
 def _clean_entity(raw: str) -> str:
@@ -891,6 +1000,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     entity
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
+                    and not _looks_like_attribute_phrase(entity)
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
@@ -942,7 +1052,10 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                 if (
                     entity
                     and 2 <= len(entity) <= 40
+                    # Was only on the trend branch; "what about there that's…" lands here too.
+                    and not _is_fragment_entity(entity)
                     and entity_lower not in _NON_ENTITY_TOKENS
+                    and not _looks_like_attribute_phrase(entity)
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)
@@ -964,6 +1077,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
                     entity
                     and 2 <= len(entity) <= 40
                     and entity_lower not in _NON_ENTITY_TOKENS
+                    and not _looks_like_attribute_phrase(entity)
                     and not _looks_like_known_brand(entity)
                     and not _looks_like_common_fashion_word(entity)
                     and not _looks_like_common_english_phrase(entity)

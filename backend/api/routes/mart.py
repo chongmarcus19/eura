@@ -10,6 +10,7 @@ starter/gap search builders have been removed.
 import asyncio
 import hashlib
 import logging
+import os
 import sys
 import time
 import uuid
@@ -1052,6 +1053,12 @@ def _evict_stale_cache() -> None:
         for f in IMAGE_CACHE_DIR.iterdir():
             if f.name.endswith(".meta"):
                 continue
+            # An in-flight write's tmp (unique per write) is not a cache entry. A stale one —
+            # a crash between write and replace — is swept once it is clearly abandoned.
+            if f.name.endswith(".tmp"):
+                if now - f.stat().st_mtime > 300:
+                    f.unlink(missing_ok=True)
+                continue
             if now - f.stat().st_mtime > IMAGE_CACHE_TTL:
                 f.unlink(missing_ok=True)
                 (IMAGE_CACHE_DIR / f"{f.name}.meta").unlink(missing_ok=True)
@@ -1142,14 +1149,27 @@ async def image_proxy(
         if image_bytes is None:
             raise HTTPException(status_code=502, detail="Upstream image unavailable")
 
-        # Atomic cache write off event loop (tmp → rename to avoid partial reads)
+        # Atomic cache write off event loop (tmp → replace to avoid partial reads).
+        #
+        # A UNIQUE TMP PER WRITE (Round 2, L6). The tmp name used to be derived from the URL, so
+        # two concurrent requests for the same image — the product gallery asks twice — shared
+        # it: the first writer renamed it away and the second's rename hit ENOENT, which the
+        # generic except below turned into a 502 for an image that had already downloaded
+        # (prod 2026-09-10: 6 of 12 gallery images). The cache is an optimisation; a failed
+        # write must never cost the response, so it is logged and the bytes still ship.
         def _write_cache():
-            tmp = cache_path.with_suffix(".tmp")
-            tmp.write_bytes(image_bytes)
-            tmp.rename(cache_path)
-            meta_path.write_text(content_type)
+            tmp = IMAGE_CACHE_DIR / f"{cache_key}.{uuid.uuid4().hex}.tmp"
+            try:
+                meta_path.write_text(content_type)
+                tmp.write_bytes(image_bytes)
+                os.replace(tmp, cache_path)
+            finally:
+                tmp.unlink(missing_ok=True)
 
-        await asyncio.to_thread(_write_cache)
+        try:
+            await asyncio.to_thread(_write_cache)
+        except Exception as e:
+            logger.warning(f"[Mart] Image cache write failed (served uncached) for {url[:80]}: {e}")
 
         # Periodic cache eviction (~1% of requests, non-blocking)
         import random

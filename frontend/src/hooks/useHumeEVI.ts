@@ -568,13 +568,21 @@ export function useHumeEVI(): UseHumeEVIReturn {
           // Hume can close the interrupted assistant turn before it finalizes the user's new
           // speech. That is not a listening window; keep showing processing until user_message.
           if (dropInterruptedAudioRef.current) setAgentState("thinking");
-          logVoiceFunnel("hume_assistant_end", {
-            chatId: chatIdRef.current,
-            turnId: turnRef.current?.id,
-            audioChunks: turnRef.current?.audioChunks ?? 0,
-            audioBytes: turnRef.current?.audioBytes ?? 0,
-            interrupted: dropInterruptedAudioRef.current,
-          });
+          {
+            // Hume opens every new socket with a silent assistant_end. turnRef survives
+            // reconnects on purpose, so without this the sentinel re-reported the PREVIOUS
+            // chat's turn (id, chunks, bytes, interrupted) under the new chat id and inflated
+            // interruption counts (Round 2, L5). No assistant audio since connect → sentinel.
+            const isSentinel = assistantAudioChunksSinceEndRef.current === 0;
+            logVoiceFunnel("hume_assistant_end", {
+              chatId: chatIdRef.current,
+              turnId: isSentinel ? null : turnRef.current?.id,
+              audioChunks: isSentinel ? 0 : (turnRef.current?.audioChunks ?? 0),
+              audioBytes: isSentinel ? 0 : (turnRef.current?.audioBytes ?? 0),
+              interrupted: isSentinel ? false : dropInterruptedAudioRef.current,
+              sentinel: isSentinel,
+            });
+          }
           {
             const delay = Math.max(0, envelopeCursorRef.current - Date.now());
             const completedTurnId = turnRef.current?.id;
@@ -649,6 +657,10 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setError(null);
     firstPlaybackRearmDoneRef.current = false;
     assistantAudioChunksSinceEndRef.current = 0;
+    // A new socket has no chat until chat_metadata names it. Without this, the silent
+    // assistant_end every socket opens with was logged under the PREVIOUS chat's id on a
+    // resume after an idle suspend, which never passes through disconnect() (Round 2, L5).
+    chatIdRef.current = null;
     connectionRef.current = {
       startedAt: Date.now(),
       firstAppSession: !hasConnectedThisAppProcess,

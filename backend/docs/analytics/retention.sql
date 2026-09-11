@@ -279,3 +279,34 @@ SELECT u.user_id,
 FROM users u
 WHERE u.taste_identity IS NOT NULL
 ORDER BY confidence DESC NULLS LAST;
+
+
+-- ---------------------------------------------------------------------------
+-- VOICE → TEXT SWITCHES (Round 2, L3). A voice session followed by the SAME user's text
+-- session within 10 minutes. On 2026-09-10 both voice users in the Railway logs did exactly
+-- this after friction (a ~26s shop wait; an 89-word answer and a barge-in). A session never
+-- changes modality (it is fixed at birth), so a switch is only visible across sessions.
+--
+-- `last_voice_turns` is the voice session's turn count — a switch after 0-1 turns is a
+-- session that failed to start, one after several is a user who gave up mid-conversation.
+-- Excludes backfilled rows' guessed modality by starting after migration 071 shipped.
+-- Exclude internal accounts by user_id before reading a rate off this.
+-- ---------------------------------------------------------------------------
+WITH ordered AS (
+    SELECT user_id, session_id, modality, turn_count, started_at,
+           COALESCE(ended_at, last_turn_at) AS finished_at,
+           LEAD(modality)   OVER w AS next_modality,
+           LEAD(started_at) OVER w AS next_started_at
+    FROM session_activity
+    WHERE started_at >= DATE '2026-09-09'
+    WINDOW w AS (PARTITION BY user_id ORDER BY started_at)
+)
+SELECT date_trunc('day', started_at)                                        AS day,
+       COUNT(*) FILTER (WHERE modality = 'voice')                            AS voice_sessions,
+       COUNT(*) FILTER (WHERE modality = 'voice' AND next_modality = 'text'
+                          AND next_started_at - finished_at <= INTERVAL '10 minutes') AS switched_to_text,
+       ROUND(AVG(turn_count) FILTER (WHERE modality = 'voice' AND next_modality = 'text'
+                          AND next_started_at - finished_at <= INTERVAL '10 minutes'), 1) AS last_voice_turns
+FROM ordered
+GROUP BY 1
+ORDER BY 1;

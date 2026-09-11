@@ -638,6 +638,56 @@ def test_lowercase_path_silences_generic_phrases(transcript):
     )
 
 
+# Round 2 (W8) — prod 2026-09-10: the opener of a live voice session ("Yo, what's up?") fired
+# Tavily as brand 'up' and injected 4.4k chars into small talk. Plus Round 1's four measured
+# garbage firings — attribute and garment vocabulary captured as a brand.
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "Yo, what's up?",
+        "what's up",
+        "what is up with this jacket",
+        "what's new",
+        "what's good",
+        "what's happening",
+        "yo what's going on",
+        "what about sleeve length",
+        "what about colors",
+        "tell me about colors",
+        "what about shoes though",
+    ],
+)
+def test_greetings_and_attribute_phrases_never_trigger(transcript):
+    assert detect_enrichment_trigger(transcript) is None, (
+        f"garbage firing: {transcript!r} → {detect_enrichment_trigger(transcript)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "transcript,qtype,entity",
+    [
+        # A real name that merely CONTAINS generic vocabulary still fires (all-tokens rule).
+        ("what about Black Crows", "brand", "Black Crows"),
+        ("what is kering", "brand", "kering"),
+        # A lowercase connector between capitalised tokens no longer cuts the name short, and a
+        # sentence-initial "How" no longer sinks the pattern.
+        ("How does Oscar de la Hoya dress", "celebrity", "Oscar de la Hoya"),
+    ],
+)
+def test_attribute_filter_keeps_real_names(transcript, qtype, entity):
+    assert detect_enrichment_trigger(transcript) == (qtype, entity)
+
+
+def test_title_case_celebrity_with_connector_reaches_the_curated_check():
+    """ "Tyler the Creator" now matches the pattern; he's curated, so no fetch (not a miss)."""
+    from services.fashion.web_enrichment import _CELEBRITY_PATTERNS, _is_curated_celebrity
+
+    m = _CELEBRITY_PATTERNS[2].search("How does Tyler the Creator dress")
+    assert m and m.group("e") == "Tyler the Creator"
+    assert _is_curated_celebrity("Tyler the Creator")
+    assert detect_enrichment_trigger("How does Tyler the Creator dress") is None
+
+
 # 2026-05-27: Fix 18 includes seasons (fall, summer, winter, spring) in
 # _COMMON_ENGLISH_STOP. Standalone "what about fall?" should be silenced
 # (seasonal mention, not a brand). But multi-word phrases that happen to

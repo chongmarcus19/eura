@@ -1983,6 +1983,14 @@ def _scrub_once(response: str) -> tuple[str, list[str]]:
 _EM_DASH_RE = re.compile(r"\s*(?:—|--)\s*")
 _TIDY_DOUBLE_PUNCT_RE = re.compile(r"[,.]\s*(?=[.!?])")
 _TIDY_DOUBLE_SPACE_RE = re.compile(r" {2,}")
+# A subjectless finite verb right after the dash continues the clause ("— fits the role").
+_DASH_BARE_VERB_RE = re.compile(r"(?:fits|works|suits|holds|keeps|reads|sits|pairs)\s+\w", re.I)
+# The clause LEFT of a dash, back to the previous sentence end or dash.
+_DASH_LEFT_SEGMENT_RE = re.compile(r"[^.!?—]*$")
+_DASH_LEFT_HAS_VERB_RE = re.compile(r"\b(?:is|are|was|were|'s|’s|has|have|looks|reads|feels|makes|gives)\b", re.I)
+_DASH_SUBORDINATE_LEAD_RE = re.compile(
+    r"\s*(?:before|after|if|when|while|because|since|unless|although|though|until|once)\b", re.I
+)
 
 
 def reduce_em_dash_density(response: str) -> str:
@@ -2027,7 +2035,21 @@ def reduce_em_dash_density(response: str) -> str:
         cursor = 0
         for i, m in enumerate(matches):
             pieces.append(response[cursor : m.start()])
+            left = _DASH_LEFT_SEGMENT_RE.search(response[: m.start()])
             cursor = m.end()
+            # Round 2 (P10) — TWO SHAPES THE PAIRING RULE GETS WRONG. Prod 2026-09-10:
+            # "is the clean, classic move — fits the groomsman role" became a comma splice, and
+            # "Before I pull anything — what kind of shirts…" became a fragment. A subjectless
+            # verb on the right continues the clause; a subordinate clause on the left is not a
+            # sentence on its own.
+            # Only when the left clause already has its verb — "That navy blazer — works…" has
+            # no clause to continue, and "blazer and works" is worse than the comma.
+            if _DASH_BARE_VERB_RE.match(response[cursor:]) and left and _DASH_LEFT_HAS_VERB_RE.search(left.group(0)):
+                pieces.append(" and ")
+                continue
+            if i == break_idx and left and _DASH_SUBORDINATE_LEAD_RE.match(left.group(0)):
+                pieces.append(", ")
+                continue
             if i == break_idx:
                 if cursor < len(response) and response[cursor].isalpha():
                     pieces.append(". ")
@@ -2047,6 +2069,36 @@ def reduce_em_dash_density(response: str) -> str:
         return result
     except Exception:
         return response
+
+
+_OPTION_LIST_BLOCK_RE = re.compile(
+    # A leading conjunction marks a follow-up question ("And is this indoors or out?").
+    r"^\s*(?:and|or|but|so|also|what|which|who|where|when|why|how|is|are|am|do|does|did|can|could|"
+    r"would|should|will|have|has|had|was|were|any|anything|want|shall|may|might)\b",
+    re.I,
+)
+
+
+def _merge_options_into_question(question: str, candidate: str) -> str | None:
+    """Fold a bare options list ("Blouses, button-downs, knits?") into the question it answers.
+
+    None when `candidate` is a real question: more than six words, no list separator, or it
+    opens with a wh-word or an auxiliary ("And is this indoors or out?" stays a question).
+    """
+    body = candidate.strip()
+    words = body.rstrip("?").split()
+    if not words or len(words) > 6:
+        return None
+    if "," not in body and " or " not in f" {body.lower()} ":
+        return None
+    if _OPTION_LIST_BLOCK_RE.match(body):
+        return None
+    first = words[0].strip(",").lower()
+    from services.mart.garment_vocab import COLOR_MODIFIERS, GARMENT_NOUNS
+
+    if first in GARMENT_NOUNS or first in COLOR_MODIFIERS or first.rstrip("s") in GARMENT_NOUNS:
+        body = body[0].lower() + body[1:]  # brand lists keep their case
+    return f"{question.rstrip().rstrip('?').rstrip()}: {body}"
 
 
 def suppress_extra_questions(response: str) -> str:
@@ -2077,8 +2129,18 @@ def suppress_extra_questions(response: str) -> str:
         kept, cut = [], []
         seen_question = False
         just_cut = False
+        merged_options = False
         for sentence in sentences:
             if "?" in sentence:
+                # Round 2 (P10) — AN OPTIONS LIST IS NOT A SECOND QUESTION. Prod 2026-09-10 cut
+                # "Blouses, button-downs, knits?" off "What kind of shirts are we talking?", and
+                # the options were what made the question easy to answer. Merged into it instead.
+                if seen_question and not just_cut and kept and kept[-1].rstrip().endswith("?"):
+                    merged = _merge_options_into_question(kept[-1], sentence)
+                    if merged is not None:
+                        kept[-1] = merged
+                        merged_options = True
+                        continue
                 if seen_question:
                     cut.append(sentence)
                     just_cut = True
@@ -2092,13 +2154,16 @@ def suppress_extra_questions(response: str) -> str:
                 continue
             just_cut = False
             kept.append(sentence)
-        if not cut:
+        if not cut and not merged_options:
             return response
         out = " ".join(k for k in kept if k.strip()).strip()
         if not out:
             # Every sentence was a question and the first was cut with them — impossible by
             # construction, but silence is the one output this may never produce.
             return response
+        if not cut:
+            logger.info("[EXTRA_QUESTION] merged an options list into the first question")
+            return _guard("suppress_extra_questions", response, out, [])
         logger.info("[EXTRA_QUESTION] cut %d question(s) after the first", len(cut))
         LAST_REWRITE_CAPTURE.setdefault("extra_questions", []).extend(x.strip() for x in cut)
         return _guard("suppress_extra_questions", response, out, [x.strip()[:60] for x in cut])
@@ -5231,6 +5296,45 @@ def detect_assumed_gender(response: str, user_text: str = "", history: str = "")
         return []
 
 
+_CAPITALISED_WORD_BEFORE_RE = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Z][\w'’&.-]*\s+$")
+_CAPITALISED_WORD_AFTER_RE = re.compile(r"^\s+[A-Z][\w'’&.-]*")
+_WORD_AFTER_RE = re.compile(r"^\s+([A-Za-z-]+)")
+
+
+def _place_is_part_of_a_name(response: str, match: re.Match) -> bool:
+    """Round 2 (L9) — a place word inside a brand or a garment name is not a location claim.
+
+    Prod 2026-09-10 flagged "the Paradox London Charla" (a shoe) as an invented location, and
+    `Chelsea` is also a boot. Skip the match when it is glued to another capitalised word
+    mid-sentence (a proper-noun compound), when the next word is a garment noun, or when it
+    sits inside a brand the graph recognises. Never raises; on doubt it keeps the hit.
+    """
+    try:
+        before = response[: match.start()]
+        after = response[match.end() :]
+        if _CAPITALISED_WORD_BEFORE_RE.search(before) and not re.search(r"(?:^|[.!?]\s+)\S+\s+$", before):
+            return True
+        if _CAPITALISED_WORD_AFTER_RE.match(after):
+            return True
+        nxt = _WORD_AFTER_RE.match(after)
+        if nxt:
+            from services.mart.garment_vocab import GARMENT_NOUNS
+
+            word = nxt.group(1).lower()
+            if word in GARMENT_NOUNS or word.rstrip("s") in GARMENT_NOUNS:
+                return True
+        # A MULTI-WORD brand that contains the place and is itself in the text. The detector's
+        # token fallback returns the bare place ("london") as a "brand" for "you're in London",
+        # and matching that would silence every real location claim.
+        place = match.group(0).casefold()
+        text = _normalize_for_brand_match(response)
+        return any(
+            brand != place and place in brand.split() and f" {brand} " in f" {text} " for brand in _brands_in(response)
+        )
+    except Exception:
+        return False
+
+
 def detect_invented_environment(
     response: str, user_text: str = "", *, history: str = "", weather: str | None = None
 ) -> list[str]:
@@ -5246,7 +5350,7 @@ def detect_invented_environment(
         said = f"{history or ''} {user_text or ''} {weather or ''}".casefold()
         hits: list[str] = []
         for match in _PLACE_RE.finditer(response):
-            if match.group(0).casefold() not in said:
+            if match.group(0).casefold() not in said and not _place_is_part_of_a_name(response, match):
                 hits.append(match.group(0))
         # A season claim is grounded when the user or the weather channel named that
         # season. Otherwise she has invented the time of year.

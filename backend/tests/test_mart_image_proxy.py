@@ -209,3 +209,68 @@ class TestMissingURL:
     def test_empty_url_returns_400(self, client):
         resp = client.get("/mart/image-proxy", params={"url": ""})
         assert resp.status_code in (400, 422)
+
+
+# ---------------------------------------------------------------------------
+# 7. The cache write never costs the response (Round 2, L6)
+# ---------------------------------------------------------------------------
+
+
+class TestTheCacheWriteNeverCostsTheResponse:
+    """Prod 2026-09-10: the gallery requested each image twice at once; both writers shared a
+    URL-derived tmp name, the second rename hit ENOENT, and the generic except served a 502 for
+    an image that had already downloaded — 6 of 12 gallery images."""
+
+    _BODY = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+
+    @patch("api.routes.mart.http_requests.get")
+    @patch("api.routes.mart._is_safe_url", return_value=True)
+    def test_a_lost_rename_still_serves_the_image(self, _mock_safe, mock_get, client, tmp_path):
+        mock_get.return_value = _make_streaming_response(content_type="image/png", body=self._BODY)
+        with patch("api.routes.mart.os.replace", side_effect=FileNotFoundError("tmp already moved")):
+            resp = client.get("/mart/image-proxy", params={"url": "https://example.com/race.png"})
+        assert resp.status_code == 200
+        assert resp.content == self._BODY
+        assert not list(tmp_path.glob("*.tmp")), "a failed write must not leave its tmp behind"
+
+    @patch("api.routes.mart.http_requests.get")
+    @patch("api.routes.mart._is_safe_url", return_value=True)
+    def test_two_writes_of_one_url_use_two_tmp_files(self, _mock_safe, mock_get, client, tmp_path):
+        import os as _os
+
+        seen: list[str] = []
+        real_replace = _os.replace
+
+        def _record(src, dst):
+            seen.append(str(src))
+            real_replace(src, dst)
+
+        url = "https://example.com/twice.png"
+        with patch("api.routes.mart.os.replace", side_effect=_record):
+            for _ in range(2):
+                mock_get.return_value = _make_streaming_response(content_type="image/png", body=self._BODY)
+                for f in tmp_path.iterdir():  # force a cache miss so both requests write
+                    f.unlink()
+                assert client.get("/mart/image-proxy", params={"url": url}).status_code == 200
+        assert len(seen) == 2 and seen[0] != seen[1]
+
+    def test_eviction_skips_an_in_flight_tmp_and_sweeps_an_abandoned_one(self, tmp_path):
+        import os as _os
+        import time as _time
+
+        from api.routes import mart as mart_module
+
+        fresh = tmp_path / "abc.1111.tmp"
+        stale = tmp_path / "abc.2222.tmp"
+        fresh.write_bytes(b"x")
+        stale.write_bytes(b"x")
+        old = _time.time() - 3600
+        _os.utime(stale, (old, old))
+        original = mart_module.IMAGE_CACHE_DIR
+        mart_module.IMAGE_CACHE_DIR = tmp_path
+        try:
+            mart_module._evict_stale_cache()
+        finally:
+            mart_module.IMAGE_CACHE_DIR = original
+        assert fresh.exists()
+        assert not stale.exists()

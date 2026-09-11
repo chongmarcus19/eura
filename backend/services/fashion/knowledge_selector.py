@@ -713,9 +713,30 @@ def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | N
     norm = _normalize_occasion(value)
     if norm is None:
         return None, False
-    if norm in _corpus_occasion_vocab(entries):
+    vocab = _corpus_occasion_vocab(entries)
+    if norm in vocab:
         return norm, False
+    # THE CLASSIFIER OFTEN HANDS OVER A SENTENCE, NOT AN OCCASION. Prod 2026-09-10: "find me
+    # some shirts for a wedding" and "m heading to my son's wedding" arrived as the occasion,
+    # missed the vocabulary, degraded to None — and the wedding rules lost their gate while
+    # an antiperspirant rule filled the slot. Recover a vocabulary occasion named INSIDE the
+    # phrase, as whole words; the longest wins, and a tie between two different ones is
+    # genuinely ambiguous, so it stays out-of-vocab.
+    recovered = _occasion_named_in(norm, vocab)
+    if recovered is not None:
+        return recovered, False
     return None, True
+
+
+def _occasion_named_in(phrase: str, vocab: frozenset[str]) -> str | None:
+    """The single longest vocabulary occasion appearing as whole words in `phrase`, else None."""
+    padded = f" {phrase} "
+    hits = [v for v in vocab if f" {v} " in padded]
+    if not hits:
+        return None
+    longest = max(len(v.split()) for v in hits)
+    top = {v for v in hits if len(v.split()) == longest}
+    return top.pop() if len(top) == 1 else None
 
 
 def _score_entry(

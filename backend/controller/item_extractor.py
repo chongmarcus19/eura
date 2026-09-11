@@ -719,9 +719,15 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
 
     LAST_EXTRACTION["attempted"] = True
     try:
-        from services.llm.openai_client import OpenAIClient
+        # The CACHED client (Round 2, L1). `OpenAIClient()` built a new client and httpx pool
+        # on every turn. MEASURED, and it is not the latency lever it looked like: 16 calls per
+        # arm, interleaved, median 914ms fresh vs 953ms cached. Kept for reuse, not speed. The
+        # real cost is that this call is usually the slower half of the intent stage (prod:
+        # classify_ms=0 on the regex fast path while extract_ms ran 1.1-1.9s) — a scheduling
+        # question, not a client one. Imported here so tests can patch `services.llm`.
+        from services.llm import get_openai_client
 
-        result = await OpenAIClient().analyze_with_text_async(
+        result = await get_openai_client(model=MODEL).analyze_with_text_async(
             prompt=f"USER: {user_text}",
             system_message=extraction_system_prompt(),
             model=MODEL,
@@ -788,6 +794,12 @@ def merge(
             row.rejection_scope = None
         existing = states.get(row.key) or _merge_target(states, row.key) or _same_session_fold(states, row)
         if existing is None:
+            # Round 2 (L10) — A NEW ROW CARRIES ITS DIVESTMENT EVIDENCE. Durable archiving now
+            # declines a `not_owned` that rests only on a stated need ("find me a white oxford"),
+            # so "i gave away my white oxford, find me a new one" — gone AND wanted, one row — has
+            # to say WHY it is not owned, or the old one would stay ACTIVE and be referenced.
+            if not row.evidence and _divested_here(utterance, row.name):
+                row.evidence = utterance.strip()[:160]
             states[row.key] = row
             touched.append(row.key)
             continue
@@ -1009,8 +1021,9 @@ def _apply_ownership(existing: ItemState, row: ItemState, utterance: str = "") -
         #
         # Still clause-scoped and still garment-scoped, so it cannot be triggered by a
         # denial about some other piece in the same turn. A bare mention still does not
-        # qualify, which is the whole point of the guard.
-        and not _denied_here(utterance, row.name)
+        # qualify, which is the whole point of the guard. Round 2 (L10): the CLOSET-GRADE
+        # question — "i don't have a good white oxford, find me one" is not a correction.
+        and not _denied_here(utterance, row.name, closet=True)
     ):
         return
     existing.ownership = row.ownership

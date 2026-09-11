@@ -650,3 +650,50 @@ class TestApplyDivestments:
                 raise RuntimeError("pool exhausted")
 
         assert apply_divestments(_Broken(), "u", self._states(rows=[("grey hoodie", "gone", "user")]))
+
+
+class TestAShopRequestIsNotADivestment:
+    """Round 2 (L10). A stated NEED is `not_owned` + `shopping_interest` (the extractor prompt
+    says so), and the row is `raised_by="user"` because he named it. `divestments_to_archive`
+    read neither signal, so "find me a white oxford" qualified as "he no longer owns his white
+    oxford" — and the durable fold matches that onto an ACTIVE "white oxford shirt". The session
+    end then archived a garment he owns because he asked to buy another. Prod saw the gate fire
+    ("[DIVEST] ambiguous reference, not archiving: wedding shirts"); only ambiguity saved it."""
+
+    @staticmethod
+    def _extracted(name, *, shopping_interest):
+        return ItemState(
+            name=name,
+            key=_phrase_key(name),
+            ownership=NOT_OWNED,
+            raised_by="user",
+            shopping_interest=shopping_interest,
+        )
+
+    def _merge(self, utterance, name="white oxford", shopping_interest=True):
+        from controller.item_extractor import merge
+
+        states: dict = {}
+        merge(states, [self._extracted(name, shopping_interest=shopping_interest)], turn=1, utterance=utterance)
+        return states
+
+    def test_a_shop_request_does_not_archive_what_he_owns(self):
+        states = self._merge("find me a white oxford")
+        assert divestments_to_archive(states) == []
+
+    def test_a_divestment_still_archives(self):
+        states = self._merge("i gave away my white oxford", shopping_interest=False)
+        assert divestments_to_archive(states) == ["white oxford"]
+
+    def test_gone_and_wanted_in_one_breath_still_archives(self):
+        """Both signals on one row: he gave it away AND wants a new one. The old one is gone —
+        keeping it ACTIVE would have her reference a garment he no longer owns."""
+        states = self._merge("i gave away my white oxford, find me a new one")
+        assert divestments_to_archive(states) == ["white oxford"]
+
+    def test_the_regex_shopping_frame_is_not_a_divestment_either(self):
+        from controller.item_state import observe_user_turn
+
+        states: dict = {}
+        observe_user_turn(states, "i'd need to buy a white oxford for that", turn=1)
+        assert divestments_to_archive(states) == []

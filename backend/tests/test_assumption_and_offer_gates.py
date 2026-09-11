@@ -694,3 +694,27 @@ class TestSpeakingForTheDead:
             "my father's memorial",
             sensitive=True,
         )
+
+
+class TestAPlaceInsideANameIsNotALocationClaim:
+    """Round 2 (L9). Prod 2026-09-10 flagged the shoe "Paradox London Charla" as an invented
+    location, and `Chelsea` is also a boot. A place glued to another capitalised word
+    mid-sentence, or followed by a garment noun, is part of a name."""
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "For a classic look, the Paradox London Charla at $130 is your strongest pick.",
+            "Chelsea boots are the move here.",
+            "Black Chelsea boots work with everything.",
+        ],
+    )
+    def test_brand_and_garment_names_do_not_fire(self, said):
+        assert detect_invented_environment(said, "find me some shoes") == []
+
+    @pytest.mark.parametrize(
+        "said",
+        ["You're in London, so layer up.", "London is rainy this week.", "Brooklyn casual works here."],
+    )
+    def test_a_real_unsourced_location_still_fires(self, said):
+        assert detect_invented_environment(said, "what should i wear")

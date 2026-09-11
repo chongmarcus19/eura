@@ -577,8 +577,25 @@ def divested_here(text: str, garment: str) -> bool:
     return False
 
 
-def denied_here(text: str, garment: str) -> bool:
+#: "i don't have a GOOD white oxford" is about quality, not existence: he has one and wants a
+#: better one. See `denied_here(closet=True)`.
+_QUALIFIED_ABSENCE_RE = re.compile(
+    r"\b(?:(?:don'?t|do\s+not)\s+(?:actually\s+)?(?:own|have)|haven'?t\s+got)\s+(?:a|an|any)\s+"
+    r"(?:good|decent|proper|nice|nicer|real|great|solid|quality|better|new|smart|dressy|dressier|clean|fresh)\b",
+    re.I,
+)
+
+
+def denied_here(text: str, garment: str, *, closet: bool = False) -> bool:
     """Did he explicitly say he does NOT have THIS garment, in the clause naming it?
+
+    `closet=True` is the narrower question asked before a denial may OVERTURN THE SEEDED CLOSET
+    (Round 2 L10, found on the real extractor path): "i don't have a good white oxford, find me
+    one" read as a denial, the closet's owned row went `not_owned`, and session end archived the
+    shirt he owns. A quality gap ("a good one") and a bare stated need ("i need to buy a white
+    oxford") are not claims that the garment is not there, so they do not count. The heard writer
+    keeps the broad question: over-denying is the safe direction there, keeping the row is the
+    safe direction here.
 
     T2 (2026-08-25) — THE CORRECTION THAT ADAPTED HER SPEECH AND NOT HER STATE.
 
@@ -607,6 +624,11 @@ def denied_here(text: str, garment: str) -> bool:
             return False
         for clause in _CLAUSE_SPLIT_RE.split(text or ""):
             if not _NOT_OWN_CUE_RE.search(clause or ""):
+                continue
+            if closet and (
+                _QUALIFIED_ABSENCE_RE.search(clause)
+                or (_SHOPPING_FRAME_RE.search(clause) and not _DENIAL_CUE_RE.search(clause))
+            ):
                 continue
             if any(_phrase_key(p) == target for p, _ in extract_item_phrases(clause)):
                 return True

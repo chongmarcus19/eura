@@ -122,7 +122,7 @@ class TestFallbackGuard:
             async def analyze_with_text_async(self, **kw):
                 raise RuntimeError("credit balance is too low")
 
-        monkeypatch.setattr("services.llm.openai_client.OpenAIClient", lambda *a, **k: _Boom())
+        monkeypatch.setattr("services.llm.get_openai_client", lambda *a, **k: _Boom())
         assert asyncio.run(extract_items("i've got a navy blazer", turn=1)) is None
         snap = extraction_snapshot()
         assert snap["fell_back"] is True and "credit balance" in (snap["error"] or "")
@@ -147,7 +147,7 @@ class TestConversationalGate:
                 calls.append(kw)
                 return {"items": []}
 
-        monkeypatch.setattr("services.llm.openai_client.OpenAIClient", lambda *a, **k: _Tripwire())
+        monkeypatch.setattr("services.llm.get_openai_client", lambda *a, **k: _Tripwire())
         return calls
 
     @pytest.mark.parametrize("utterance", ["hey", "hi there", "thanks", "thank you", "bye", "yeah", "ok", "sure"])
@@ -195,7 +195,7 @@ class TestConversationalGate:
             async def analyze_with_text_async(self, **kw):
                 return {"garments": [], "_finish_reason": "stop"}
 
-        monkeypatch.setattr("services.llm.openai_client.OpenAIClient", lambda *a, **k: _Wrong())
+        monkeypatch.setattr("services.llm.get_openai_client", lambda *a, **k: _Wrong())
         assert asyncio.run(extract_items("i've got a navy blazer", turn=1)) is None
 
     def test_a_well_formed_answer_is_used(self, monkeypatch):
@@ -203,7 +203,7 @@ class TestConversationalGate:
             async def analyze_with_text_async(self, **kw):
                 return {"items": [_row(name="black chelsea boots", stance="rejected", scope="occasion")]}
 
-        monkeypatch.setattr("services.llm.openai_client.OpenAIClient", lambda *a, **k: _Ok())
+        monkeypatch.setattr("services.llm.get_openai_client", lambda *a, **k: _Ok())
         out = asyncio.run(extract_items("i've got black chelseas but not tonight", turn=1))
         assert len(out) == 1
         assert out[0].stance == REJECTED and out[0].ownership == OWNED

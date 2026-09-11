@@ -29,7 +29,15 @@ from __future__ import annotations
 
 import logging
 
-from controller.item_state import NOT_OWNED, OWNED, _family_of, _phrase_key, folding_keys
+from controller.item_state import (
+    _SHOPPING_FRAME_RE,
+    NOT_OWNED,
+    OWNED,
+    _family_of,
+    _phrase_key,
+    folding_keys,
+    is_divestment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +91,16 @@ def divestments_to_archive(states: dict) -> list[str]:
             # Only a row the session actually turned over. A garment he never owned
             # ("I don't own derbies") has no durable row to archive.
             if getattr(st, "raised_by", "") not in ("user", "closet"):
+                continue
+            # Round 2 (L10) — A STATED NEED IS NOT A DIVESTMENT. "find me a white oxford" is
+            # `not_owned` + `shopping_interest` (or, on the regex path, a shopping-frame clause),
+            # and it qualified here as "he no longer owns his white oxford" — the durable fold
+            # then matched it onto the ACTIVE "white oxford shirt" he owns. Declined unless the
+            # row also carries divestment evidence ("gave it away, find me a new one").
+            _evidence = getattr(st, "evidence", "") or ""
+            _needed = bool(getattr(st, "shopping_interest", False)) or bool(_SHOPPING_FRAME_RE.search(_evidence))
+            if _needed and not is_divestment(_evidence):
+                logger.info("[DIVEST] a stated need, not a divestment: %s", getattr(st, "name", key))
                 continue
             if not _unambiguous(states, key):
                 logger.info("[DIVEST] ambiguous reference, not archiving: %s", getattr(st, "name", key))
