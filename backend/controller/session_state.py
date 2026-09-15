@@ -213,6 +213,17 @@ class SessionState:
     the previous referent standing, because a coaching turn with no illustration does not mean the
     last one stopped being what he is pointing at. Session-only, never persisted."""
 
+    last_shop_queries: list[str] = field(default_factory=list)
+    """EVERY query the most recent shop turn searched, primary first (the search planner can run up
+    to three for a multi-item or broad ask). `last_shop_query` stays the primary for its existing
+    readers; the planner reads this list so a "cheaper" / "show me more" refines what was actually
+    searched. Session-only."""
+
+    shop_plan_interpretation: str = ""
+    """The planner's one-line reading of THIS shop turn, set only when it searched a different item
+    than the garment word the user used ("cover for the beach" -> linen camp shirt). The narrator
+    may say it in one clause. Reset at the start of every shop turn. Session-only."""
+
     last_shop_query: str | None = None
     """The cleaned garment phrase of the most recent NON-EMPTY shop turn (board R3 P2). Written
     at narration (alongside last_shop_products) so only successful searches carry forward, and
@@ -1143,6 +1154,8 @@ class SessionState:
         # her open a fresh turn apologising for a search that expired.
         self.shop_result_misses = {}
         self.shop_brand_unreachable = None
+        self.shop_plan_interpretation = ""
+        self.last_shop_queries = []
         # Reset the shop narration count (board commerce P4) to the curated default
         self.shop_product_count = 3
         # Clear any pending second-item offer (board Problem 5) so a fresh session starts clean

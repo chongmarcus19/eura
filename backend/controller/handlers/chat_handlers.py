@@ -1978,10 +1978,12 @@ def _closest_brand(products: list | None) -> str | None:
     Read off the CARD (`recommend_products` stamps `closest_to_brand` when nothing verified as the
     named brand) so every narration door — same-turn, next-turn, voice delivery, harness — sees it
     without a report threaded through."""
-    for p in products or []:
-        if isinstance(p, dict) and p.get("closest_to_brand"):
-            return str(p["closest_to_brand"])
-    return None
+    # EVERY card, not the first: a planner fan-out can interleave a primary's real on-brand cards
+    # with an extra query's stand-ins, and one stamped card must not relabel the whole strip.
+    cards = [p for p in (products or []) if isinstance(p, dict)]
+    if not cards or not all(p.get("closest_to_brand") for p in cards):
+        return None
+    return str(cards[0]["closest_to_brand"])
 
 
 def _ensure_brand_lead(text: str, brand: str | None) -> str:
@@ -3531,6 +3533,89 @@ Top colors: {color_summary}.
             logger.debug("shop_for_item: held-read query unavailable", exc_info=True)
             return ""
 
+    async def _plan_shop_search(self, user_input: str, current_query: str, handler_started_at: float):
+        """Run the search planner with this turn's context. None on any failure — never raises.
+
+        Voice gets 1.3s and text 2.0s, and only asks that carry context pay either. Both are clipped so the
+        planner can never eat the time the search and its reveal need inside the handler budget.
+        Inputs are text only (profile facts, weather, occasion, recent turns, taste anchor) — no
+        brand affinities, so a liked brand cannot enter a query the user did not name.
+        """
+        try:
+            from controller.mira_controller import _HANDLER_TIMEOUTS
+            from services.mart import query_planner
+
+            state = self.state
+            _fresh = _shop_context_is_fresh(state)
+            _reason = query_planner.planning_reason(
+                user_input, current_query, has_prior=bool(_fresh and getattr(state, "last_shop_query", None))
+            )
+            if not _reason:
+                # A plain ask ("navy blazer", "patagonia fleece"): the rules query already says it,
+                # and voice would pay ~0.8s for nothing.
+                logger.info("[PIPELINE] stage=shop_plan skipped=plain_ask query=%r", current_query)
+                return None
+
+            # Voice 1.3s: the reused-client p90 on the box. 0.8s sat below the ~1.0s median, so voice
+            # could almost never get a plan. Only the gated (context-carrying) asks pay it.
+            timeout = 1.3 if getattr(self, "modality", "text") != "text" else 2.0
+            budget = float(_HANDLER_TIMEOUTS.get("shop_for_item", 25))
+            remaining = budget - (time.monotonic() - handler_started_at)
+            timeout = min(timeout, max(0.0, remaining - 15.0))
+            if timeout < 0.2:
+                logger.info("[PIPELINE] stage=shop_plan skipped=no_budget remaining_s=%.1f", remaining)
+                return None
+
+            known: dict = {}
+            try:
+                await self._ensure_tier1_loaded()
+                known = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
+            except Exception:  # noqa: BLE001
+                pass
+            taste_anchor = ""
+            try:
+                ti = self.db.get_taste_identity(self.user_id)
+                if isinstance(ti, dict):
+                    taste_anchor = str(ti.get("synthesized_anchor") or "").strip()
+            except Exception:  # noqa: BLE001
+                pass
+            ctx = getattr(state, "context", None) or {}
+            fsm = getattr(self, "fsm", None)
+            occasion = ""
+            try:
+                if fsm is not None and _occasion_is_live(fsm):
+                    occasion = str(getattr(fsm, "occasion", "") or "")
+            except Exception:  # noqa: BLE001
+                pass
+            prior_queries: list[str] = []
+            if _fresh:
+                prior_queries = list(getattr(state, "last_shop_queries", None) or []) or (
+                    [state.last_shop_query] if getattr(state, "last_shop_query", None) else []
+                )
+            seen = [
+                str(p.get("title") or "")
+                for p in (getattr(state, "last_shop_products", None) or [])
+                if isinstance(p, dict)
+            ]
+            return await query_planner.plan_shop_search(
+                user_input,
+                timeout=timeout,
+                current_query=current_query,
+                prior_queries=prior_queries,
+                seen_titles=seen,
+                history=list(getattr(state, "conversation_history", None) or [])[-4:],
+                gender=normalize_gender(known.get("clothing_gender")) or "men",
+                age=known.get("age"),
+                location=str(known.get("location") or ""),
+                weather=str(ctx.get("weather") or ""),
+                season=str(ctx.get("calendar_season") or ""),
+                occasion=occasion,
+                taste_anchor=taste_anchor,
+            )
+        except Exception:  # noqa: BLE001 — the rules-based query still searches
+            logger.warning("shop_for_item: search planner failed", exc_info=True)
+            return None
+
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under
         $300', 'recommend me a crewneck'.
@@ -3580,6 +3665,7 @@ Top colors: {color_summary}.
         self.state.shop_result_misses = {}
         self.state.shop_result_unverified = {}
         self.state.shop_brand_unreachable = None
+        self.state.shop_plan_interpretation = ""
         # Board id 8 P5 — we are searching, so nothing is awaiting an answer any more.
         self.state.shop_awaiting_item = False
         # Board Problem 7 — FIRE-TIME clear of the shown-products stash. The moment a new
@@ -3647,6 +3733,33 @@ Top colors: {color_summary}.
                 # dropped, then re-cap (the helper can't import the controller-side cap).
                 base = _clean_shop_query(raw_query or user_input)
                 query = _cap_query_words(reinject_modifiers(base, user_input))
+
+        # THE SEARCH PLANNER (commerce probe 2026-09-15). The rules above find the garment noun and
+        # drop everything around it — "Aspen ski trip, what jacket" searched `jacket`, "a tech job
+        # in SF, work shirts" searched `work shirts` and got job-site workwear. The planner reads
+        # the whole ask with the profile, weather and recent turns and writes the searches a
+        # stylist would run. SKIPPED when she is holding a read of the thing he points at: the
+        # verdict path owns that referent. A None plan (timeout, bad output, a stated word dropped)
+        # leaves `query` exactly as the rules produced it.
+        _extra_queries: list[str] = []
+        _plan_audience = "adult"
+        _plan_clarify = ""
+        _planned_item = ""
+        if not held_read_query:
+            _planner = getattr(self, "_plan_shop_search", None)
+            _plan = await _planner(user_input, query, _handler_started_at) if callable(_planner) else None
+            if _plan is not None and _plan.action == "search" and _plan.queries:
+                query = _plan.queries[0].query
+                _planned_item = query
+                _extra_queries = [q.query for q in _plan.queries[1:]]
+                _plan_audience = _plan.audience
+                if _extra_queries:
+                    # The planner already covers the second item; do not also offer it later.
+                    self.state.shop_pending_item = None
+                if _plan.category_changed and _plan.interpretation:
+                    self.state.shop_plan_interpretation = _plan.interpretation
+            elif _plan is not None and _plan.action == "clarify":
+                _plan_clarify = _plan.clarify_question
         # Board id 8 P5: the gate is a FLOOR, not a vocabulary. It was `has_garment_noun(query)`
         # — a hand-maintained word list — and it deflected four real prod requests whose queries
         # the engine answers well: "some Sporty and Rich items", "skims tops", "just tops". The
@@ -3714,7 +3827,7 @@ Top colors: {color_summary}.
             # turn of memory turns a dead end into a conversation.
             self.state.shop_awaiting_item = True
             return {
-                "response": _deflect_line(self.state),
+                "response": _plan_clarify or _deflect_line(self.state),
                 "data": None,
             }
 
@@ -3754,7 +3867,7 @@ Top colors: {color_summary}.
             # guards.
             held_read=(self._query_from_held_read() if hasattr(self, "_query_from_held_read") else ""),
             prior_query=getattr(self.state, "last_shop_query", None),
-            extracted_item=raw_query,
+            extracted_item=raw_query or _planned_item,
         ):
             logger.info(
                 "shop_for_item: VETOED — no resolved referent (utterance=%r inferred=%r)",
@@ -3866,7 +3979,12 @@ Top colors: {color_summary}.
                 narrate_count=requested_count,
                 over_cap=shop_over_cap,
                 gender=gender,
+                # Passed only when the planner produced them, so the call is unchanged otherwise.
+                **({"extra_queries": _extra_queries} if _extra_queries else {}),
+                **({"audience": _plan_audience} if _plan_audience != "adult" else {}),
             )
+            _all_queries = [query] + _extra_queries
+            self.state.last_shop_queries = _all_queries
             from utils.config import (
                 EURA_SHOP_INFLIGHT_AWAIT_SEC,
                 EURA_SHOP_TEXT_SEARCH_TIMEOUT,
@@ -4276,6 +4394,13 @@ Top colors: {color_summary}.
                 "Say in ONE short clause that you could not confirm it from the listings — NOT "
                 "that they lack it, which you do not know — and point them at the product page. "
                 "Then recommend as normal."
+            )
+
+        _interp = str(getattr(self.state, "shop_plan_interpretation", "") or "").strip()
+        if _interp:
+            miss_block += (
+                f"\n\nHOW YOU READ THE ASK: {_interp}. If it helps him follow the picks, say that reading "
+                "in ONE short clause inside your usual length — never as a separate explanation."
             )
 
         user_msg = (

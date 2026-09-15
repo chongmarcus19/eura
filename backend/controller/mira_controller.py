@@ -4136,6 +4136,8 @@ class MiraController(
         narrate_count: int | None = None,
         over_cap: bool = False,
         gender: str | None = "men",
+        extra_queries: list[str] | None = None,
+        audience: str = "adult",
     ) -> None:
         """Fire a background product search and store it on self._pending_shop so a later
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
@@ -4151,7 +4153,11 @@ class MiraController(
         `gender` (board R3 P1): the effective account gender for the search — the shop handler
         threads the profile's clothing_gender here (men-first fallback). Additive; defaults to
         "men" so existing callers/tests are unchanged. resolve_query_gender still applies any
-        cross-gender utterance override downstream."""
+        cross-gender utterance override downstream.
+
+        `extra_queries` (search planner): up to two more searches for a multi-item or broad ask,
+        run CONCURRENTLY with the primary and interleaved into one strip. The primary's report is
+        the slot's report; the extras only add products."""
         from services.mart.recommend import recommend_products
         from utils.config import EURA_SHOP_SEARCH_TIMEOUT, EURA_SHOP_TEXT_SEARCH_TIMEOUT
 
@@ -4177,7 +4183,47 @@ class MiraController(
             # async path narrates on a LATER turn, and the state flag by then belongs to whatever
             # turn is running now.
             "report": {},
+            "queries": [query] + list(extra_queries or [])[:2],
         }
+        _extras = list(extra_queries or [])[:2]
+
+        async def _one(q: str, report: dict) -> list:
+            # EACH query carries the ceiling, not the gather: one hung extra must not cancel a
+            # primary that already landed (pre-PR review).
+            return await asyncio.wait_for(_reco(q, report), timeout=_search_ceiling)
+
+        async def _reco(q: str, report: dict) -> list:
+            return await recommend_products(
+                q,
+                taste_identity=taste_identity,
+                gender=gender,
+                budget_max=budget_max,
+                dislikes=dislikes,
+                away_terms=_away_terms,
+                top_n=5,
+                report=report,
+                audience=audience,
+            )
+
+        async def _gathered() -> list:
+            # One strip from several searches: round-robin so every item the user asked for is
+            # represented near the top, deduped on the card's URL or brand+title.
+            results = await asyncio.gather(
+                _one(query, pending["report"]), *(_one(q, {}) for q in _extras), return_exceptions=True
+            )
+            lists = [r for r in results if isinstance(r, list)]
+            if isinstance(results[0], Exception) and not any(lists):
+                raise results[0]
+            merged, seen = [], set()
+            for i in range(max((len(x) for x in lists), default=0)):
+                for lst in lists:
+                    if i < len(lst):
+                        card = lst[i]
+                        key = str(card.get("product_url") or "") or f"{card.get('brand')}|{card.get('title')}"
+                        if key not in seen:
+                            seen.add(key)
+                            merged.append(card)
+            return merged[:6]
 
         async def _run() -> list:
             # Hard ceiling so the background task can never hang unbounded, regardless of
@@ -4187,6 +4233,8 @@ class MiraController(
             # pushed via push_shop_products (api/routes/hume.py) now carry product_url
             # straight to the user — without resolution that's SerpAPI's raw Google
             # Shopping comparison link, not the retailer's page.
+            if _extras:
+                return await _gathered()
             return await asyncio.wait_for(
                 recommend_products(
                     query,
@@ -4200,6 +4248,7 @@ class MiraController(
                     away_terms=_away_terms,
                     top_n=5,
                     report=pending["report"],
+                    audience=audience,
                 ),
                 timeout=_search_ceiling,
             )

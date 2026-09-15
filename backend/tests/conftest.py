@@ -21,6 +21,22 @@ collect_ignore_glob = ["eval/*"]
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_live_shop_planner(monkeypatch):
+    """The shop search planner calls a live model. No test may reach it by accident: with an
+    OPENAI_API_KEY in the environment a handler test would otherwise make a paid, nondeterministic
+    call. A test that wants a plan injects a completer or stubs `_plan_shop_search`."""
+    try:
+        from services.mart import query_planner
+    except Exception:  # noqa: BLE001
+        return
+
+    async def _refuse(system, user, timeout):
+        raise RuntimeError("live shop planner disabled in tests")
+
+    monkeypatch.setattr(query_planner, "_default_completer", _refuse)
+
+
 def _row(engine: str, **overrides):
     from services.mart.retrieval.base import blank_product
 

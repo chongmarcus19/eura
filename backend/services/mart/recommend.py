@@ -1349,6 +1349,7 @@ async def recommend_products(
     resolve_links: bool = True,
     link_resolver: Any = None,
     report: dict[str, Any] | None = None,
+    audience: str = "adult",
 ) -> list[dict[str, Any]]:
     """Find on-taste, in-budget, gender-correct products for a conversational ask.
 
@@ -1553,7 +1554,8 @@ async def recommend_products(
     # Problem 8 R2, FIX 1: age/kids hard-drop (the only NEW set-size step). Gender is already
     # filtered upstream by the engine; this fills the age gap. Runs after budget, before the
     # source-quality stage. Guarded so it never empties the result.
-    if _cfg.EURA_SHOP_AGE_FILTER:
+    # A search FOR A CHILD must not drop kids' products (search planner audience="kids").
+    if _cfg.EURA_SHOP_AGE_FILTER and audience != "kids":
         products = _drop_age(products)
     _stages["age"] = len(products)
     # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed listings
