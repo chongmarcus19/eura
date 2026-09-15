@@ -2156,7 +2156,18 @@ def run_spec_through_engine(
             reason = "thin_result" if thin else "empty_gated_result"
             counters["gate_open_fallback"] = {"reason": reason, "requeried": True, "vouched_count": len(products)}
             counters.setdefault("queries", []).append({"query": q_fb, "brands": None, "fallback": "empty_gate"})
-        products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
+        fresh = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
+        if thin:
+            # A THIN RESULT IS KEPT, NOT REPLACED. This fallback exists to ADD to a vouched pull that
+            # came back with one or two rows; replacing it threw those rows away and shipped only the
+            # open-web pull (commerce probe 2026-09-15). The vouched rows lead; duplicates of them in
+            # the wider pull are dropped on the normalised title every downstream dedup uses.
+            from services.mart.harness.identity import normalize_key
+
+            seen = {normalize_key(getattr(p, "title", "") or "") for p in products}
+            products = list(products) + [p for p in fresh if normalize_key(getattr(p, "title", "") or "") not in seen]
+        else:
+            products = fresh
         apply_floor = True  # open-web fallback still gets the budget + legitimacy floors
 
     # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a

@@ -94,7 +94,11 @@ def _get_search_fn() -> Any:
     engine = (getattr(_cfg, "EURA_RETRIEVAL_ENGINE", "serpapi") or "serpapi").strip().lower()
     if _search_fn is None or _search_fn_engine != engine:
         from services.mart.retrieval import get_search_fn
-        from utils.config import EURA_SHOP_SERPAPI_MAX_RETRIES, EURA_SHOP_SERPAPI_TIMEOUT
+        from utils.config import (
+            EURA_SHOP_OPENWEB_SOFT_DEADLINE_S,
+            EURA_SHOP_SERPAPI_MAX_RETRIES,
+            EURA_SHOP_SERPAPI_TIMEOUT,
+        )
 
         # Voice-scoped budget: fail fast (5s/1 by default) so a slow SerpAPI call
         # can't blow the spoken-response cap. The feed/fixture paths build their own
@@ -105,7 +109,11 @@ def _get_search_fn() -> Any:
         # with the same timeout budget — byte-identical to what this line did before. The
         # timeouts stay SerpAPI-specific because the Catalog client owns its own budget and
         # its own ~2 calls/sec pacing; a voice-path timeout would not apply to it.
-        _search_fn = get_search_fn(timeout=EURA_SHOP_SERPAPI_TIMEOUT, max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES)
+        _search_fn = get_search_fn(
+            timeout=EURA_SHOP_SERPAPI_TIMEOUT,
+            max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES,
+            openweb_soft_deadline=EURA_SHOP_OPENWEB_SOFT_DEADLINE_S,
+        )
         _search_fn_engine = engine
     return _search_fn
 

@@ -505,7 +505,11 @@ def test_gate_thin_requeries_when_requery_below_3():
     assert counters["search_calls"] == 2  # gated (2 items, thin) + open-web requery
     assert counters["gate_open_fallback"]["reason"] == "thin_result"
     assert counters["gate_open_fallback"]["vouched_count"] == 2
-    assert len(out) == 3  # the open backfill replaced the thin branded result
+    # The open backfill EXTENDS the thin branded result (commerce probe 2026-09-15): the two vouched
+    # rows lead and the three open-web rows follow. It used to replace them.
+    titles = [p.title for p in out]
+    assert len(out) == 5
+    assert titles[:2] == ["White Leather Sneaker", "Minimal Court Sneaker"]
 
 
 def test_gate_thin_does_not_requery_at_default_threshold():

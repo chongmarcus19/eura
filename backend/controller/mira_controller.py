@@ -4153,7 +4153,9 @@ class MiraController(
         "men" so existing callers/tests are unchanged. resolve_query_gender still applies any
         cross-gender utterance override downstream."""
         from services.mart.recommend import recommend_products
-        from utils.config import EURA_SHOP_SEARCH_TIMEOUT
+        from utils.config import EURA_SHOP_SEARCH_TIMEOUT, EURA_SHOP_TEXT_SEARCH_TIMEOUT
+
+        _search_ceiling = EURA_SHOP_TEXT_SEARCH_TIMEOUT if self.modality == "text" else EURA_SHOP_SEARCH_TIMEOUT
 
         self._drop_pending_shop()  # cancel/replace any prior in-flight search
 
@@ -4199,7 +4201,7 @@ class MiraController(
                     top_n=5,
                     report=pending["report"],
                 ),
-                timeout=EURA_SHOP_SEARCH_TIMEOUT,
+                timeout=_search_ceiling,
             )
 
         task = asyncio.create_task(_run())
@@ -4624,6 +4626,13 @@ class MiraController(
         if intent in self._NARRATION_DEFER_INTENTS:
             return None  # this intent gets its own answer; products wait a turn
         task = pending.get("task")
+        if pending.get("deferred_text") and pending.get("products") is None and task is not None and not task.done():
+            # The text door promised these on the next message. Give an almost-landed search a
+            # short wait rather than answer without the cards it said were coming.
+            try:
+                await asyncio.wait({task}, timeout=5.0)
+            except Exception:  # noqa: BLE001 — a wait must never cost the turn
+                pass
         if pending.get("products") is None and (task is None or not task.done()):
             # Board commerce R2 P4 Fix B: the hallucination-window precondition — a
             # narration-compatible turn arrived while the search is still in flight, so

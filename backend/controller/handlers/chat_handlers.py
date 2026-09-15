@@ -3548,6 +3548,11 @@ Top colors: {color_summary}.
         """
         from utils.config import EURA_SHOP_ASYNC  # call-time read (build-loop monkeypatchable)
 
+        # The dispatcher's clock (`_HANDLER_TIMEOUTS["shop_for_item"]`) started here. Every text-door
+        # deadline below is measured from this stamp, so work added above the peek cannot push a
+        # reveal past the kill.
+        _handler_started_at = time.monotonic()
+
         # J6 (2026-08-24), AND IT OUTLIVES THE FLAG THAT USED TO CONTAIN IT.
         #
         # This check sat INSIDE `if not EURA_SHOP_ENABLED`, so deleting the deflection arm
@@ -3864,7 +3869,7 @@ Top colors: {color_summary}.
             )
             from utils.config import (
                 EURA_SHOP_INFLIGHT_AWAIT_SEC,
-                EURA_SHOP_SEARCH_TIMEOUT,
+                EURA_SHOP_TEXT_SEARCH_TIMEOUT,
                 EURA_SHOP_TEXT_NARRATION_RESERVE_SEC,
                 EURA_SHOP_TEXT_REVEAL_RESERVE_SEC,
             )
@@ -3888,10 +3893,19 @@ Top colors: {color_summary}.
                 from controller.mira_controller import _HANDLER_TIMEOUTS
 
                 _shop_budget = float(_HANDLER_TIMEOUTS.get("shop_for_item", 25))
+                # FROM HANDLER START, NOT FROM THE PEEK. The dispatcher's 25s began when this
+                # handler was entered; everything above (taste, dislikes, gender loads) already
+                # spent some of it, so a deadline counted from here could fall after the kill —
+                # "search landed, handler died, products thrown away", the bug the reserves fixed.
+                _elapsed = time.monotonic() - _handler_started_at
                 _peek_timeout = max(
-                    0.0, min(EURA_SHOP_SEARCH_TIMEOUT + 0.5, _shop_budget - EURA_SHOP_TEXT_NARRATION_RESERVE_SEC)
+                    0.0,
+                    min(
+                        EURA_SHOP_TEXT_SEARCH_TIMEOUT + 0.5,
+                        _shop_budget - _elapsed - EURA_SHOP_TEXT_NARRATION_RESERVE_SEC,
+                    ),
                 )
-                _text_reveal_deadline = time.monotonic() + max(0.0, _shop_budget - EURA_SHOP_TEXT_REVEAL_RESERVE_SEC)
+                _text_reveal_deadline = _handler_started_at + max(0.0, _shop_budget - EURA_SHOP_TEXT_REVEAL_RESERVE_SEC)
             else:
                 _peek_timeout = EURA_SHOP_INFLIGHT_AWAIT_SEC
                 _text_reveal_deadline = 0.0
@@ -3955,6 +3969,19 @@ Top colors: {color_summary}.
                         )
                         products = await self.peek_pending_shop(_second)  # non-consuming
                         _peek_report = (getattr(self, "_pending_shop", None) or {}).get("report") or {}
+                _slot = getattr(self, "_pending_shop", None) or {}
+                _task = _slot.get("task")
+                if not products and _task is not None and not _task.done():
+                    # STILL SEARCHING, AND NOT CANCELLED. The text door has no second channel, so
+                    # these land on his next message through `_narrate_pending_shop`, which waits a
+                    # few seconds for a deferred slot. Cancelling here is what threw away late
+                    # results at 23s (commerce probe 2026-09-15: 12-15 of 108 turns).
+                    _slot["deferred_text"] = True
+                    logger.info("shop_for_item: text search still running — deferring the reveal to the next message")
+                    return {
+                        "response": "Still pulling those — keep talking and I'll drop them in.",
+                        "data": {"query": query, "shop_deferred": True},
+                    }
                 self._drop_pending_shop()
                 if products:
                     self.state.shop_result_misses = _peek_report.get("misses") or {}

@@ -285,6 +285,14 @@ EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "
 # default is 30s — longer than the whole 25s shop ceiling. It normally answers in ~0.4s, so on the
 # voice/text shop path it gets a short leash and a slow Catalog falls through to SerpAPI in time.
 EURA_SHOP_CATALOG_TIMEOUT = float(os.getenv("EURA_SHOP_CATALOG_TIMEOUT", "3"))
+# SOFT DEADLINE ON THE OPEN-WEB LEG, chat path only. When Shopify Catalog has ALREADY returned rows
+# and the retriever widens to SerpAPI (a brand with no first-party storefront, a thin gated pool),
+# wait this long for SerpAPI and then ship the catalog rows. Brand-named Google Shopping queries
+# measure 9-24s cold, so even the single 18s attempt above leaves a person waiting most of the text
+# door's budget with reseller rows already in hand (commerce probe 2026-09-15: 12-15 of 108 turns
+# ended "Couldn't pull anything clean"). The SerpAPI call is not cancelled — it finishes on its own
+# thread and its result is dropped.
+EURA_SHOP_OPENWEB_SOFT_DEADLINE_S = float(os.getenv("EURA_SHOP_OPENWEB_SOFT_DEADLINE_S", "7"))
 
 # BACKGROUND builds (the Mart feed: first drop, daily cron, harness) — nobody is waiting on a single
 # search, so the budget is set for SerpAPI's behaviour, not a voice turn. 2026-09-15, during SerpAPI's
@@ -604,6 +612,12 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 # NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
 # MiraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
+# THE TEXT DOOR'S CEILING IS LONGER, and only the text door's. A text search that outlives its HTTP
+# response is kept alive and revealed on the user's next message (chat_handlers "deferred_text"),
+# so cancelling it at 25s threw away exactly the results that reveal exists for. Voice keeps 25s:
+# a result spoken 40s later lands after the conversation has moved on, and shop_transport's
+# delivery wait is derived from EURA_SHOP_SEARCH_TIMEOUT.
+EURA_SHOP_TEXT_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_TEXT_SEARCH_TIMEOUT", "40"))
 
 # THE TEXT DOOR'S TWO RESERVES, carved out of the shop_for_item handler budget
 # (mira_controller._HANDLER_TIMEOUTS). Text has no second channel, so it waits for the search
