@@ -84,9 +84,8 @@ class SessionState:
     """The brand the user NAMED when not one returned product could be attributed to it.
 
     Distinct from `shop_search_empty`: the search worked, it just did not reach the brand asked
-    for. Set only when EURA_SHOP_BRAND_UNREACHABLE is on and the products have been dropped, so a
-    truthy value always means zero cards are going out — the flag and the empty result cannot
-    disagree. Session-only."""
+    for. Set by the narrator when it ships that search's closest picks (cards stamped
+    `closest_to_brand`), so a truthy value means the cards on screen are stand-ins. Session-only."""
 
     shop_product_count: int = 3
     """How many products the most recent shop turn intends to narrate (board commerce P4).

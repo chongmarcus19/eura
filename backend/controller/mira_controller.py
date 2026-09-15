@@ -4584,8 +4584,12 @@ class MiraController(
             budget_max = pending.get("budget_max")
             self._drop_pending_shop()
             logger.info("shop_async: handler timed out with %d products in hand -- shipping them plain", len(products))
+            from controller.handlers.chat_handlers import _closest_brand, _ensure_brand_lead
+
             return {
-                "response": f"That took longer than it should. Here's what I found for {query}.",
+                "response": _ensure_brand_lead("That took longer than it should.", _closest_brand(products))
+                if _closest_brand(products)
+                else f"That took longer than it should. Here's what I found for {query}.",
                 "data": {"products": products, "query": query, "budget_max": budget_max},
             }
         except Exception:  # noqa: BLE001 -- a salvage must never make the timeout worse
@@ -4676,20 +4680,6 @@ class MiraController(
         self._pending_shop = None  # consume
 
         _report = pending.get("report") or {}
-        _unreachable = _report.get("brand_unreachable")
-
-        if _unreachable and not products:
-            # WE COULD NOT REACH THE BRAND SHE WAS ASKED FOR. Distinct from empty above: the
-            # search worked fine, it just did not return that brand, and narrating other brands
-            # under the name she was given is what produced "none of these are actually Kapital
-            # pieces, but they're solid alternatives" — an acknowledgement stapled to the very
-            # items being disowned. One clause, one next step, and no cards.
-            self.state.shop_brand_unreachable = _unreachable
-            logger.info("shop_async: brand_unreachable brand=%r query=%r", _unreachable, query)
-            return {
-                "response": f"I can't get you {_unreachable} right now — want the closest thing?",
-                "data": {"shop_narrated": True, "query": query},
-            }
 
         if pending.get("error") or not products:
             # Async path empty (board commerce P2/P3): the background search resolved to

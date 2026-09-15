@@ -450,8 +450,6 @@ EURA_SHOP_AGE_FILTER = os.getenv("EURA_SHOP_AGE_FILTER", "on").strip().lower() i
 #
 # DEFAULT OFF, same "merges to main but stays dark until validated" pattern as EURA_SHOP_ENABLED.
 # OFF -> the stage is a no-op and the shop path is byte-identical to before it existed.
-# Deliberately SEPARATE from EURA_SHOP_BRAND_UNREACHABLE below: dropping an off-colour pick and
-# killing a whole commerce turn are different risk classes and must roll back independently.
 # Call-time read so the build loop can monkeypatch per run.
 EURA_SHOP_CONSTRAINT_ENFORCEMENT = os.getenv("EURA_SHOP_CONSTRAINT_ENFORCEMENT", "").strip().lower() in (
     "1",
@@ -460,22 +458,9 @@ EURA_SHOP_CONSTRAINT_ENFORCEMENT = os.getenv("EURA_SHOP_CONSTRAINT_ENFORCEMENT",
     "on",
 )
 
-# EURA_SHOP_BRAND_UNREACHABLE: when the user NAMED a brand and not one returned product can be
-# verified as that brand, return ZERO products and let Eura say so straight, rather than narrating
-# other brands under the name she was asked for. Measured: "find me some Kapital bandana denim"
-# returned five bandanas from three multi-brand stockists, and Eura opened with "Quick note — none
-# of these are actually Kapital pieces, but they're solid alternatives" — she acknowledged the miss
-# and handed over the items anyway, which is the exact complaint this flag exists to end.
-#
-# DEFAULT OFF, and independent of EURA_SHOP_CONSTRAINT_ENFORCEMENT. OFF still drops off-brand items
-# when on-brand ones exist (low risk); only the zero-match "no cards" turn is gated here, because a
-# false positive kills a working commerce turn outright.
-EURA_SHOP_BRAND_UNREACHABLE = os.getenv("EURA_SHOP_BRAND_UNREACHABLE", "").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
+# EURA_SHOP_BRAND_UNREACHABLE was removed 2026-09-15. A named brand nothing verifies as now ships
+# its closest picks, labelled on every card (`closest_to_brand`) and led with in narration — one
+# behaviour on both doors. See services/mart/recommend.py (brand fidelity) for the history.
 
 # EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
@@ -1094,9 +1079,8 @@ EURA_SOCIAL_MODE = os.getenv("EURA_SOCIAL_MODE", "").strip().lower() in ("1", "t
 # the brand" would reject an SSENSE-sold Our Legacy shirt to stop Goodwill. Ranks always, drops
 # resale only when the pool still has picks without it.
 #
-# DEFAULT ON as of 2026-09-04, and it is EURA_SHOP_BRAND_UNREACHABLE being live in prod that
-# forces it. That flag returns zero cards and says "I can't get you Zara right now" when NOT ONE
-# product verifies as the named brand — but the verification underneath it is `_brand_match`,
+# DEFAULT ON as of 2026-09-04, forced by the (since removed, 2026-09-15) EURA_SHOP_BRAND_UNREACHABLE,
+# which returned zero cards when NOT ONE product verified as the named brand — but the verification underneath it is `_brand_match`,
 # which reads brand + source + TITLE. A tier-2 resale row titled "Zara Men's Wide Leg Trouser"
 # from `wear-forward.myshopify.com` therefore VERIFIES, which both keeps the wrong-brand product
 # and suppresses the unreachable verdict that would have told the user the truth (the hazard

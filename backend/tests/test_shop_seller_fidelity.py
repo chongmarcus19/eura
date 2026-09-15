@@ -212,6 +212,41 @@ async def test_an_unnamed_brand_query_is_untouched(monkeypatch, catalog_row, mak
     assert len(cards) == 2
 
 
+@pytest.mark.asyncio
+async def test_a_brand_nothing_verifies_as_ships_closest_picks_labelled(monkeypatch, catalog_row, make_product):
+    """Commerce probe 2026-09-15: "Find me zara pants" -> "I can't get you Zara right now — want the
+    closest thing?" with nothing to show for a yes. The pool ships, every card says whose stand-in
+    it is, and the report says so."""
+    rows = [
+        catalog_row(tier=2, seller_domain="somestore.com", source="Some Store", title="Wide Leg Trouser"),
+        catalog_row(tier=2, seller_domain="otherstore.com", source="Other Store", title="Pleated Trouser"),
+    ]
+    _install(monkeypatch, [make_product(r) for r in rows])
+
+    report: dict = {}
+    cards = await rec.recommend_products("zara pants", resolve_links=False, report=report)
+
+    assert len(cards) == 2
+    assert all(c["closest_to_brand"] == "Zara" for c in cards)
+    assert report["brand_unreachable"] == "Zara" and report["closest_picks"] is True
+
+
+@pytest.mark.asyncio
+async def test_stage_counts_are_reported_on_every_search(monkeypatch, catalog_row, make_product):
+    rows = [
+        catalog_row(tier=2, seller_domain="somestore.com", source="Some Store", title="Grey Flannel Shirt"),
+        catalog_row(tier=2, seller_domain="otherstore.com", source="Other Store", title="Blue Flannel Shirt"),
+    ]
+    _install(monkeypatch, [make_product(r) for r in rows])
+
+    report: dict = {}
+    cards = await rec.recommend_products("flannel shirts", resolve_links=False, report=report)
+
+    stages = report["stage_counts"]
+    assert stages["raw"] == 2 and stages["final"] == len(cards)
+    assert {"dislikes", "budget", "source_quality", "taste", "brand"} <= set(stages)
+
+
 def test_the_flag_defaults_on_and_the_default_is_the_thing_under_test():
     """THE DEFAULT IS THE PRODUCT DECISION, and nothing else in this file can see it.
 
@@ -219,10 +254,9 @@ def test_the_flag_defaults_on_and_the_default_is_the_thing_under_test():
     whole suite stays green whichever way the default falls — which is exactly how the flip could
     be reverted by a refactor, a merge, or an `.env` line without one test going red.
 
-    It defaults ON (2026-09-04) because `EURA_SHOP_BRAND_UNREACHABLE` is live in prod: that flag
-    returns zero cards and says "I can't get you Zara right now" when nothing verifies as the
-    named brand, but `_brand_match` verifies on brand + source + TITLE, so a resale row titled
-    "Zara Men's Wide Leg Trouser" passes and suppresses the honest verdict. Seller fidelity is
+    It defaults ON (2026-09-04) because a named brand nothing verifies as ships closest picks
+    labelled as stand-ins, but `_brand_match` verifies on brand + source + TITLE, so a resale row
+    titled "Zara Men's Wide Leg Trouser" passes and suppresses the honest label. Seller fidelity is
     what rejects it. Read from the raw env expression rather than the imported module attribute,
     so a stray env var in the developer's shell cannot make this pass for the wrong reason.
     """

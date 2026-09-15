@@ -56,7 +56,11 @@ _SHOP_LEAD_INS = re.compile(
     r"help me find|hook me up with|where can i (?:get|buy|find)|point me to|"
     r"find|get|show|recommend|suggest|look for|look up|look at|pull up|search for|shop for|"
     r"buy|purchase|cop|pick up|i need|i want|i'?d like|i'?m after|i'?m looking for)"
-    r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
+    # The determiner must be a WHOLE WORD. Without the trailing \b, "find me arket trousers"
+    # matched " a" off the brand and searched "rket trousers"; and with `a` tried before `an`,
+    # "find me an h&m shirt" left "n h&m shirt". Commerce probe 2026-09-15: Arket, Aritzia, H&M
+    # and Hermès all reached SerpAPI with their first letter missing.
+    r"\b(?:\s+me)?(?:\s+(?:an|a|some|the)\b)?\s*",
     re.IGNORECASE,
 )
 # Quantifier head left behind once the lead-in's determiner is consumed: "…find me a PAIR OF
@@ -199,10 +203,18 @@ _SHOP_BUDGET = re.compile(
     # then said the budget was unset rather than that the parse had failed.
     r"|nothing (?:over|above|past|more than)|no(?:t)? (?:over|above|past)"
     r"|keep it (?:under|below|to)|stay (?:under|below)|cap it at|top(?:ping)? out at"
-    r"|budget (?:is|of)|my budget)\s*"
+    # "Budget's 300" / "my budget's 300" / "budget is around 300" (commerce probe 2026-09-15: the
+    # Aspen ski ask parsed no ceiling and shipped a $348 jacket).
+    # A bare "budget 3 pack" is an adjective, so without "my" the verb/possessive is required.
+    r"|my\s+budget(?:'s|\s+is|\s+of|:)?(?:\s+(?:around|about|like))?"
+    r"|budget(?:'s|\s+is|\s+of|:)(?:\s+(?:around|about|like))?)\s*"
     r"\$?\s*(\d[\d,]*)\b",
     re.IGNORECASE,
 )
+# "100 total" / "150 all in" — a basket ceiling said after the number. Separate from the post-cue
+# below because "total" is ordinary English ("I'm 30 total"): it only counts when the amount is a
+# plausible budget AND the utterance is about clothes or money (see `_parse_shop_budget`).
+_SHOP_BUDGET_TOTAL_CUE = re.compile(r"\b(\d[\d,]*)\s*(?:total|all[\s-]in)\b", re.IGNORECASE)
 # NOT A BUDGET, WHATEVER THE CUE SAYS. `_parse_shop_budget` runs on EVERY turn
 # (mira_controller.py:1009), and `under`/`max`/`about` are ordinary English before ordinary
 # nouns. Two false positives were live before this round and are fixed by it rather than by the
@@ -426,12 +438,23 @@ def _parse_shop_budget(text: str) -> float | None:
     # so this branch needs no unit guard.
     mp = _SHOP_BUDGET_POST_CUE.search(text)
     if mp:
-        return _to_float(mp.group(1))
+        # Floored like the range branch: "2 tops" is a count of garments ("find me two tops"), not a
+        # $2 ceiling. No clothing budget is realistically under ~$25.
+        amt = _to_float(mp.group(1))
+        if amt is not None and amt >= _MIN_PLAUSIBLE_BUDGET:
+            return amt
     # Pre-positioned cue — "under 150", "nothing over 200".
     m = _SHOP_BUDGET.search(text)
     if m:
         amt = _amount(m)
         if amt is not None:
+            return amt
+    # Basket ceiling — "a shirt and shorts for Cancun, 100 total". Gated twice because "total" is
+    # ordinary English: a plausible amount, and an utterance about clothes or money.
+    mt = _SHOP_BUDGET_TOTAL_CUE.search(text)
+    if mt:
+        amt = _to_float(mt.group(1))
+        if amt is not None and amt >= _MIN_PLAUSIBLE_BUDGET and (_MONEY_SIGNAL.search(text) or has_garment_noun(text)):
             return amt
     # Bare price — "$200" / "200 dollars".
     m2 = _SHOP_PRICE_PLAIN.search(text)
@@ -543,6 +566,75 @@ def _only_generic_shop_words(text: str) -> bool:
     return bool(words) and all(w in _GENERIC_SHOP_WORDS for w in words)
 
 
+_MONEY_UNIT = r"(?:\s*(?:dollars?|bucks?|usd))?"
+# The whole budget clause as it sits in a QUERY, unit and leading "for" included. `_SHOP_BUDGET`
+# stops at the number (the parser needs nothing more), so stripping with it alone left the unit
+# behind: "linen shirt under 60 dollars" searched `linen shirt dollars`, and "zara pants for less
+# than 100 dollars" searched `zara pants for dollars` (commerce probe 2026-09-15).
+_SHOP_BUDGET_CLAUSE = re.compile(r"(?:\bfor\s+)?(?:" + _SHOP_BUDGET.pattern + r")" + _MONEY_UNIT, re.IGNORECASE)
+# A money range as it sits in a query. Stripped only when it is visibly money — "between",
+# a "$", or a unit — so a size range ("10 to 11") stays in the search.
+_SHOP_RANGE_CLAUSE = re.compile(
+    r"(?:\bfor\s+)?(?:\bbetween\s+\$?\s*\d[\d,]*\s*(?:and|to|-)\s*\$?\s*\d[\d,]*"
+    + _MONEY_UNIT
+    + r"|\$\s*\d[\d,]*\s*(?:to|-)\s*\$?\s*\d[\d,]*"
+    + _MONEY_UNIT
+    + r"|\b\d[\d,]*\s*(?:to|-)\s*\d[\d,]*\s*(?:dollars?|bucks?|usd)\b)",
+    re.IGNORECASE,
+)
+_SHOP_POST_CUE_CLAUSE = re.compile(
+    r"\b\d[\d,]*\s*(?:max|maximum|tops|ceiling|or less|or under|or below|total|all[\s-]in)\b", re.IGNORECASE
+)
+# Spoken numbers are rewritten to digits ONLY where a budget cue or a money unit touches them.
+# Normalizing the whole utterance would turn "one piece swimsuit" into "1 piece swimsuit" and
+# "five pocket jeans" into "5 pocket jeans" — the search would carry the damage.
+_BUDGET_CUE_WORDS = (
+    r"under|below|less than|max(?:imum)?|up to|around|about|no more than|cheaper than|can do|could do"
+    r"|spend(?:\s+up\s+to)?|over|above|past|cap it at|out at|budget(?:'s|\s+is|\s+of)?"
+)
+_SPOKEN_BUDGET_SPAN = re.compile(
+    r"(\b(?:" + _BUDGET_CUE_WORDS + r")\s+)(" + _NUM_RUN.pattern + r")"
+    r"|(" + _NUM_RUN.pattern + r")(?=\s*(?:dollars?|bucks?|usd|max|tops|total)\b)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_budget_spans(text: str) -> str:
+    """Digits for spoken numbers that sit in a budget clause; every other word untouched."""
+
+    def _num(run: str) -> str:
+        # Only a plausible AMOUNT becomes digits — "two tops" is two garments, and rewriting it to
+        # "2 tops" would hand the post-cue strip a garment word to delete.
+        val = _words_to_number(re.split(r"[\s-]+", run.lower()))
+        return str(val) if val is not None and val >= _MIN_PLAUSIBLE_BUDGET else run
+
+    def _repl(m: re.Match) -> str:
+        if m.group(2) is not None:
+            return m.group(1) + _num(m.group(2))
+        return _num(m.group(3))
+
+    return _SPOKEN_BUDGET_SPAN.sub(_repl, text)
+
+
+def _strip_budget_clauses(text: str) -> str:
+    """Remove every budget clause from a query, logging a range the parser declined to keep."""
+    had_range = bool(_SHOP_RANGE_CLAUSE.search(text))
+    stripped = _SHOP_RANGE_CLAUSE.sub("", text)
+    stripped = _SHOP_BUDGET_CLAUSE.sub("", stripped)
+    stripped = _SHOP_POST_CUE_CLAUSE.sub(
+        lambda m: (
+            "" if (_to_float(re.match(r"\d[\d,]*", m.group(0)).group(0)) or 0) >= _MIN_PLAUSIBLE_BUDGET else m.group(0)
+        ),
+        stripped,
+    )
+    stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
+    if had_range and _parse_shop_budget(text) is None:
+        # The range left the query and no ceiling reached the filter. Defensible (a bare range is
+        # too often a size), but it has to be countable.
+        logger.info(f"[SHOP] budget_dropped=range query={text[:80]!r}")
+    return stripped
+
+
 def _clean_shop_query(text: str) -> str:
     """Reduce the utterance to the garment phrase: strip budget/lead-in/filler, clip
     the trailing conversational elaboration, and cap the length.
@@ -559,8 +651,7 @@ def _clean_shop_query(text: str) -> str:
     # Lowercase first so lead-in stripping is consistent and the SerpAPI query is clean
     # ("Shop for a Heavyweight Overshirt" -> "heavyweight overshirt"); Google Shopping is
     # case-insensitive, and brand detection runs on result titles, not on the query.
-    stripped = _SHOP_BUDGET.sub("", text.lower())
-    stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
+    stripped = _strip_budget_clauses(_normalize_budget_spans(text.lower()))
     stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
     # Board id 8 P5 — bare openers, stripped whether or not a verb followed them. Run AFTER the
     # lead-in pass so "just find me some tops" and "just tops" converge on the same query.
@@ -1868,6 +1959,54 @@ def _parse_shop_count(text: str) -> tuple[int | None, bool]:
 # fact, and "was this the vouched surface or the open web" is the first question asked of any
 # commerce artifact.
 _SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url", "engine")
+
+
+# Words that say the brand was out of reach. Bare "no" is deliberately absent ("No need to overspend
+# on Zara trousers" does not say Zara was unavailable), and every miss word must sit within three
+# words of the brand mention.
+_BRAND_MISS_WORDS = re.compile(
+    r"\b(?:isn'?t|is not|not|can'?t|cannot|couldn'?t|could not|none|nothing|unavailable|out of reach|"
+    r"doesn'?t|don'?t|didn'?t|won'?t|no longer)\b",
+    re.IGNORECASE,
+)
+_BRAND_TOKEN = "BRANDXQ"
+
+
+def _closest_brand(products: list | None) -> str | None:
+    """The brand the user named when these cards are its closest stand-ins, or None.
+
+    Read off the CARD (`recommend_products` stamps `closest_to_brand` when nothing verified as the
+    named brand) so every narration door — same-turn, next-turn, voice delivery, harness — sees it
+    without a report threaded through."""
+    for p in products or []:
+        if isinstance(p, dict) and p.get("closest_to_brand"):
+            return str(p["closest_to_brand"])
+    return None
+
+
+def _ensure_brand_lead(text: str, brand: str | None) -> str:
+    """Make the FIRST sentence say the named brand was not reachable. Deterministic.
+
+    The prompt asks her to lead with it, but a prompt is guidance and this is the line that
+    decides whether "none of these are actually Kapital, but they're solid alternatives" ships
+    again. When her first sentence already names the brand, her words stand."""
+    if not brand:
+        return text
+    body = (text or "").strip()
+    # The brand is masked BEFORE the sentence split, so a dotted name ("A.P.C.") cannot end the
+    # first sentence early and make an honest lead read as missing.
+    masked = re.sub(re.escape(brand), _BRAND_TOKEN, body, flags=re.IGNORECASE)
+    first = re.split(r"(?<=[.!?])\s", masked, maxsplit=1)[0]
+    # Naming the brand is not enough — "I found a few options for zara pants" names it and says the
+    # opposite of the truth. The first sentence must name it AND say, next to it, that it was out of reach.
+    words = first.split()
+    for i, w in enumerate(words):
+        if _BRAND_TOKEN in w:
+            window = " ".join(words[max(0, i - 3) : i + 4])
+            if _BRAND_MISS_WORDS.search(window):
+                return body
+    lead = f"{brand} isn't somewhere I can buy from, so here's the closest I found."
+    return f"{lead} {body}".strip()
 
 
 def _compact_shop_products(products: list) -> list[dict]:
@@ -3761,17 +3900,6 @@ Top colors: {color_summary}.
             # returns products it is populated. Read from the SLOT, not from session state — the
             # background task cannot know which turn it will land on.
             _peek_report = (getattr(self, "_pending_shop", None) or {}).get("report") or {}
-            if not products and _peek_report.get("brand_unreachable"):
-                # The search finished inside the peek window and reached nothing on-brand. Say it
-                # now rather than sending the bridge line and making her repeat herself next turn.
-                _brand = _peek_report["brand_unreachable"]
-                self.state.shop_brand_unreachable = _brand
-                self._drop_pending_shop()
-                logger.info("shop_for_item: brand_unreachable (peek) brand=%r query=%r", _brand, query)
-                return {
-                    "response": f"I can't get you {_brand} right now — want the closest thing?",
-                    "data": None,
-                }
             if products:
                 self.state.shop_result_misses = _peek_report.get("misses") or {}
                 self.state.shop_result_unverified = _peek_report.get("unverified") or {}
@@ -3827,21 +3955,13 @@ Top colors: {color_summary}.
                         )
                         products = await self.peek_pending_shop(_second)  # non-consuming
                         _peek_report = (getattr(self, "_pending_shop", None) or {}).get("report") or {}
-                        if not products and _peek_report.get("brand_unreachable"):
-                            _brand = _peek_report["brand_unreachable"]
-                            self.state.shop_brand_unreachable = _brand
-                            self._drop_pending_shop()
-                            logger.info("shop_for_item: brand_unreachable (late peek) brand=%r query=%r", _brand, query)
-                            return {
-                                "response": f"I can't get you {_brand} right now — want the closest thing?",
-                                "data": None,
-                            }
                 self._drop_pending_shop()
                 if products:
                     self.state.shop_result_misses = _peek_report.get("misses") or {}
                     self.state.shop_result_unverified = _peek_report.get("unverified") or {}
                     return {
-                        "response": f"I found a few options for {query}.",
+                        "response": _ensure_brand_lead("", _closest_brand(products))
+                        or f"I found a few options for {query}.",
                         "data": {"products": products, "query": query, "budget_max": budget_max},
                     }
                 self.state.shop_search_empty = True
@@ -3896,17 +4016,6 @@ Top colors: {color_summary}.
             logger.error(f"shop_for_item search failed for {query!r}: {e}")
             return {
                 "response": f"I couldn't pull options for {query} right now — want to try again in a sec?",
-                "data": None,
-            }
-
-        if _report.get("brand_unreachable") and not products:
-            # WE COULD NOT REACH THE BRAND SHE WAS ASKED FOR — not the same as an empty search.
-            # The mirror of the async branch in _narrate_pending_shop; see it for the reasoning.
-            _brand = _report["brand_unreachable"]
-            self.state.shop_brand_unreachable = _brand
-            logger.info("shop_for_item: brand_unreachable brand=%r query=%r", _brand, query)
-            return {
-                "response": f"I can't get you {_brand} right now — want the closest thing?",
                 "data": None,
             }
 
@@ -4098,6 +4207,15 @@ Top colors: {color_summary}.
             )
 
         miss_block = ""
+        _closest = _closest_brand(products)
+        if _closest:
+            self.state.shop_brand_unreachable = _closest
+            miss_block = (
+                f"\n\nTHE BRAND WAS NOT REACHABLE: nothing that came back is {_closest}. These are the "
+                f"closest matches from other brands. Your FIRST sentence says {_closest} isn't somewhere "
+                f"you can buy from and that these are the closest — then recommend as normal. Never "
+                f"call any of these {_closest}."
+            )
         misses = getattr(self.state, "shop_result_misses", None) or {}
         if misses:
             bits = []
@@ -4108,7 +4226,7 @@ Top colors: {color_summary}.
             if misses.get("subtype"):
                 bits.append(f"no actual {misses['subtype']}")
             if bits:
-                miss_block = (
+                miss_block += (
                     "\n\nWHAT YOU COULD NOT FIND: " + "; ".join(bits) + ". "
                     "These picks are the closest available, not what was asked for. Lead with that "
                     "in ONE short clause before your first pick — do not apologise for it after, "
@@ -4215,6 +4333,9 @@ Top colors: {color_summary}.
                     pass
             except Exception:  # noqa: BLE001 — a bound must never cost the narration
                 logger.debug("P8: voice narration clip skipped", exc_info=True)
+
+        # After the voice bound, so the clip can never cut the one clause that must be said.
+        response_text = _ensure_brand_lead(response_text, _closest)
 
         # Board Problem 7 — stash the shown picks so the NEXT turn can (a) route a purchase-intent
         # utterance to general_chat instead of a new search, and (b) read back retailer + price

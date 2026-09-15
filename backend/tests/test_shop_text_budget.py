@@ -134,21 +134,14 @@ async def test_a_search_that_never_lands_still_deflects(shop_on):
 
 
 @pytest.mark.asyncio
-async def test_a_late_brand_unreachable_says_so(shop_on):
-    """The late peek must read the report the same way the early one does, or the honest line
-    ("I can't get you Uniqlo") degrades to the generic empty one."""
-    s = _text_self(peeks=[None, None])
-
-    async def _peek(timeout):
-        s.peek_timeouts.append(timeout)
-        if len(s.peek_timeouts) == 2:
-            s._pending_shop["report"]["brand_unreachable"] = "Uniqlo"
-        return None
-
-    s.peek_pending_shop = _peek
+async def test_a_late_closest_pick_reveal_names_the_missing_brand(shop_on, monkeypatch):
+    """Closest picks for a brand nothing verified as ship on the plain reveal too, and the plain
+    line must still lead with the miss — the reveal is exactly the path with no narrator."""
+    closest = [{**PRODUCTS[0], "brand": "Muji", "closest_to_brand": "Uniqlo"}]
+    s = _text_self(peeks=[None, closest], monkeypatch=monkeypatch)
     out = await _turn(s)
-    assert "can't get you Uniqlo" in out["response"]
-    assert s.state.shop_brand_unreachable == "Uniqlo"
+    assert out["response"].startswith("Uniqlo isn't somewhere I can buy from"), out
+    assert out["data"]["products"] == closest
 
 
 @pytest.mark.asyncio
