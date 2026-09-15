@@ -161,6 +161,44 @@ curl http://localhost:8000/health
 ./build_and_run.sh start
 ```
 
+## Testing against the real backend (MCP servers + EC2 harness)
+Unit tests are not the only gate. Every session can exercise the **real Eura backend** — prefer
+that over reasoning from code when validating a fix.
+
+- **`backend/.env` points at the production database.** Python run with `backend/.venv311/bin/python`
+  from `backend/` reads real users, drops and sessions. Reads are safe; any write is a prod write —
+  confirm before writing, and pin writes to the row version you read.
+- **MCP servers** (configured in Claude Desktop, `~/Library/Application Support/Claude/claude_desktop_config.json`,
+  all `backend/.venv311/bin/python -m <pkg>.server` with `PYTHONPATH=backend/`):
+  - `eura-profile-injection` (`eura_mcp`) — drive the real `MiraController`: `set_profile`,
+    `set_scenario`, `send_message`, `inspect_state`, `set_camera`, `inject_verdict`, `end_session`.
+  - `eura-sandbox` (`sandbox_mcp`) — sandbox users over multi-day arcs: `sandbox_create`,
+    `sandbox_coach`, `sandbox_feed`, `sandbox_react`, `sandbox_arc_report`.
+  - `eura-mart-harness` (`mart_mcp`) — the Mart engine: `run_spec`, `compare_engines`, `feed`,
+    `blended_feed`, `mart_surface`, `mart_sim`, shop/feed reports.
+  - `eura-board` (`board_mcp`) — the planning board, Drive, and `inspect_*` pipeline probes.
+  - `eura-harness` (`harness/remote_mcp`) — the EC2 box: `start_ec2`, `run_coach`, `run_scenario`,
+    `run_onboarding`, `run_latency_trial`, `list_runs`, `get_transcript`, `release_box`, `stop_ec2`.
+- **Claude Code sessions do not get these as tools** unless the repo has an `.mcp.json`. Without
+  one, import the tool function and call it directly — the `@mcp.tool()` functions are plain
+  (mostly async) functions: from the repo root, `PYTHONPATH=backend:. backend/.venv311/bin/python`
+  then `from eura_mcp import server` / `from harness.remote_mcp import server`. Same code, same data.
+- **Two traps.** The MCP servers run the **main tree** and snapshot code at process start, so they
+  never see a worktree branch or an edit made after they started — check before trusting a result.
+  And they reach production data: read PR #720 (`security/mcp-prod-write-guard`) before extending them.
+
+### EC2 harness — bigger tests without spending Claude tokens
+The box (`harness/`, instance in `.env.harness`) runs the same harness available locally; its
+advantage is **token economy**: a local persona model (Qwen3-VL 8B on vLLM) plays the user, so a
+multi-turn wave costs only Eura's own model spend. Use it for multi-turn coaching arcs, onboarding
+runs, latency trials and anything with many turns; iterate on single turns locally.
+- `run_coach(ref=...)` checks out a **pushed branch** (`git checkout -B <ref> origin/<ref>`) — not a
+  tag, not local-only commits. Push first, then verify the box's checkout before trusting a wave.
+- The box stays on whatever ref it last fetched; the next run inherits it.
+- Results land in **Drive**, not `harness/runs/`: `list_runs` + `get_transcript(run_id, "scorecard.json")`.
+  Read the shipped scorecard; never re-derive it locally.
+- `release_box` / `stop_ec2` when done.
+
 ## Critical Conventions
 
 ### API Response Contract
