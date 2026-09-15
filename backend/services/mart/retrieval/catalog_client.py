@@ -111,6 +111,12 @@ _VALID_GENDER_VALUES = frozenset({"male", "female", "unisex"})
 _DEFAULT_GENDER_VALUES = ["male"]
 
 
+CATALOG_NOT_CONFIGURED = (
+    "Shopify Catalog credentials are not configured: set SHOPIFY_CATALOG_CLIENT_ID and "
+    "SHOPIFY_CATALOG_CLIENT_SECRET in this service's environment"
+)
+
+
 class CatalogError(RuntimeError):
     """Transport or protocol failure. Never raised for a legitimately empty result set —
     an empty Catalog response is DATA (it means the gated shop has no such product) and is
@@ -211,6 +217,11 @@ class CatalogClient:
         return bool(self._id and self._secret)
 
     def token(self) -> str:
+        # No credentials is a CONFIGURATION failure, not a transient one: say so without a network
+        # round trip. The daily Mart cron ran for two weeks without them — every call spent a token
+        # exchange on an HTTP 400 and fell back to SerpAPI, and the drops shipped 1-6 cards.
+        if not self.configured:
+            raise CatalogError(CATALOG_NOT_CONFIGURED)
         with _TOKEN_LOCK:
             cached, expires_at = _TOKEN_CACHE.get(self._id, ("", 0.0))
             if cached and time.time() < expires_at - _TOKEN_SKEW:

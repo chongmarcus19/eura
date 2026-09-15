@@ -64,6 +64,7 @@ import { MartProductCard } from "../components/mart/MartProductCard";
 import { ProductImageCarousel } from "../components/mart/ProductImageCarousel";
 import { EuraOrbMark } from "../components/MiraOrb";
 import { errorHaptic, lightImpactHaptic, selectionHaptic } from "../utils/haptics";
+import { BUILD_POLL_MS, nextBuildPollAction, shouldPollAfterError } from "../utils/martBuildPoll";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -120,11 +121,11 @@ export function MartScreen() {
   // (the build is ~50s, past our HTTP timeout). Keep the skeleton up and poll until it lands.
   const [isBuilding, setIsBuilding] = useState(false);
   const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const buildAttemptsRef = useRef(0);
+  // When the current wait for a first drop began (null = not waiting). A wall-clock anchor,
+  // not a poll count: focus refetches and retries must not spend or strand the budget.
+  const buildWaitStartedAtRef = useRef<number | null>(null);
   const buildShownAtRef = useRef<number | null>(null);
   const fetchFeedRef = useRef<(options?: FetchFeedOptions) => void>(() => {});
-  const BUILD_POLL_MS = 4000;
-  const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
 
   // Pagination — refs avoid stale closures in onEndReached
   const [hasMore, setHasMore] = useState(false);
@@ -344,6 +345,13 @@ export function MartScreen() {
   // Fetch feed (page 1 or reset)
   const fetchFeed = useCallback(
     async ({ retryBuild = false, silent = false }: FetchFeedOptions = {}) => {
+      // Exactly one poll loop: any fetch supersedes a pending poll (focus refetch, Retry).
+      if (buildPollRef.current) {
+        clearTimeout(buildPollRef.current);
+        buildPollRef.current = null;
+      }
+      // An explicit Retry starts a fresh wait instead of inheriting an exhausted one.
+      if (retryBuild) buildWaitStartedAtRef.current = null;
       if (!silent) {
         setIsLoading(true);
         setError(null);
@@ -378,20 +386,29 @@ export function MartScreen() {
 
         // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
         setIsBuilding(!!response.building);
-        if (response.build_failed) {
-          buildAttemptsRef.current = 0;
+        const now = Date.now();
+        const action = nextBuildPollAction({
+          building: !!response.building,
+          buildFailed: !!response.build_failed,
+          waitStartedAt: buildWaitStartedAtRef.current,
+          now,
+        });
+        if (action === "failed") {
+          buildWaitStartedAtRef.current = null;
           setIsBuilding(false);
           setError(response.message || "Eura couldn't build your drop. Tap Retry to try again.");
-        } else if (response.building) {
-          if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
-            buildAttemptsRef.current += 1;
-            buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
-          } else {
-            setIsBuilding(false);
-            setError("Your drop is taking longer than usual. Tap Retry to try again.");
-          }
+        } else if (action === "poll") {
+          buildWaitStartedAtRef.current ??= now;
+          buildPollRef.current = setTimeout(
+            () => fetchFeedRef.current({ silent: true }),
+            BUILD_POLL_MS,
+          );
+        } else if (action === "timeout") {
+          buildWaitStartedAtRef.current = null;
+          setIsBuilding(false);
+          setError("Your drop is taking longer than usual. Tap Retry to try again.");
         } else {
-          buildAttemptsRef.current = 0;
+          buildWaitStartedAtRef.current = null;
         }
 
         // Prefetch first batch of product images so they appear instantly
@@ -404,7 +421,19 @@ export function MartScreen() {
         }
       } catch (err: any) {
         console.error("Error fetching mart feed:", err);
-        if (!silent) setError(err.message || "Failed to load Mart feed");
+        if (shouldPollAfterError(buildWaitStartedAtRef.current, Date.now())) {
+          // One dropped request mid-build must not strand the loader — keep waiting.
+          buildPollRef.current = setTimeout(
+            () => fetchFeedRef.current({ silent: true }),
+            BUILD_POLL_MS,
+          );
+        } else if (!silent) {
+          setError(err.message || "Failed to load Mart feed");
+        } else if (buildWaitStartedAtRef.current !== null) {
+          buildWaitStartedAtRef.current = null;
+          setIsBuilding(false);
+          setError("Your drop is taking longer than usual. Tap Retry to try again.");
+        }
       } finally {
         if (!silent) setIsLoading(false);
       }

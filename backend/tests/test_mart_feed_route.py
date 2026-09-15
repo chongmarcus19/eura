@@ -327,6 +327,148 @@ def test_background_build_failure_latches_until_explicit_retry(route):
     asyncio.run(go())
 
 
+class _CasDb(_FakeDb):
+    """A fake with the real compare-and-set install and a revision that coaching turns move.
+
+    `moves` is a list of callables run once each, in order, just before an install is
+    attempted — each simulates something that happened while the build was in flight."""
+
+    def __init__(self, *, moves=(), **kw):
+        super().__init__(**kw)
+        self.input_revision = 5
+        self.last_built_revision = None
+        self.active_drop_id = None
+        self.moves = list(moves)
+        self.install_attempts = 0
+
+    def get_mart_build_context(self, user_id: str):
+        return {
+            "ready": self.onboarding_ready,
+            "profile_version": self.profile_version,
+            "input_revision": self.input_revision,
+            "active_drop_id": self.active_drop_id,
+        }
+
+    def save_initial_mart_state_if_current(
+        self, user_id, baseline_revision, state, drop_id, drop_date, built_from_revision=None
+    ):
+        self.install_attempts += 1
+        if self.moves:
+            self.moves.pop(0)(self)
+        if self.input_revision != baseline_revision:
+            return False
+        self.state = state
+        self.saved.append(state)
+        self.active_drop_id = drop_id
+        self.last_built_revision = baseline_revision if built_from_revision is None else built_from_revision
+        return True
+
+
+def _taste_turn(db):  # taste extraction on a live coaching turn: revision only
+    db.input_revision += 1
+
+
+def test_first_drop_survives_a_revision_move_during_the_build_without_rebuilding(route):
+    """THE BUG: a finished first drop was discarded when a coaching turn moved the revision,
+    the in-flight guard cleared, and the next poll restarted the whole build — so the client's
+    "building your Mart" loader timed out while the server kept starting over."""
+    db = _CasDb(state=None, moves=[_taste_turn])
+    mart_module, calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert len(calls) == 1, "a revision-only move must not cost a second SerpAPI+LLM build"
+    assert len(db.saved) == 1 and db.state.get("feed")
+    assert db.last_built_revision == 5, "the drop records the input it was built from"
+    assert db.input_revision == 6, "so the daily refresh still sees the newer input"
+    assert _UID not in mart_module._BUILD_FAILURES
+
+    # and the next poll serves it rather than starting another build
+    served = asyncio.run(mart_module.get_feed(current_user=_FAKE_USER))
+    assert served["data"]["building"] is False and served["data"]["items"]
+    assert _UID not in mart_module._BUILDS_IN_FLIGHT, "serving hydrates the stored drop, no build task"
+    assert len(db.saved) == 1
+
+
+def test_first_drop_rebuilds_once_when_the_profile_changed_during_the_build(route):
+    def profile_write(db):
+        db.input_revision += 1
+        db.profile_version += 1
+
+    db = _CasDb(state=None, moves=[profile_write], profile_version=1)
+    mart_module, calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert len(calls) == 2, "a real profile change makes the drop stale: rebuild inside the same task"
+    assert db.state["_eura_drop_meta"]["profile_version"] == 2
+    assert db.last_built_revision == 6
+
+
+def test_first_drop_rebuilds_from_the_new_ledger_when_the_ledger_changed_during_the_build(route):
+    """A revision move that DID write the stored ledger (e.g. a Mart signal from chat) makes the built
+    drop stale even with an unchanged profile: installing it would overwrite that write. Rebuild from
+    the ledger as it now is."""
+
+    def ledger_write(db):
+        db.input_revision += 1
+        db.state = {**(db.state or {}), "brand_scores": {"filson": 1.0}}
+
+    db = _CasDb(state={}, moves=[ledger_write])
+    mart_module, calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert len(calls) == 2, "a ledger change is a real change: rebuild, never install over it"
+    assert calls[1]["state"].get("brand_scores") == {"filson": 1.0}, "the rebuild starts from the new ledger"
+    assert db.last_built_revision == 6
+
+
+def test_first_drop_does_not_overwrite_a_drop_installed_by_another_path(route):
+    def other_install(db):
+        db.input_revision += 1
+        db.active_drop_id = "someone-else"
+
+    db = _CasDb(state=None, moves=[other_install])
+    mart_module, calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert db.saved == [] and db.active_drop_id == "someone-else"
+    assert _UID not in mart_module._BUILD_FAILURES
+    assert len(calls) == 1
+
+
+def test_first_drop_latches_failure_when_input_never_settles(route):
+    def profile_write(db):
+        db.input_revision += 1
+        db.profile_version += 1
+
+    db = _CasDb(state=None, moves=[profile_write] * 10)
+    mart_module, calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert len(calls) == mart_module._FIRST_BUILD_MAX_BUILDS, "bounded — never an unbounded paid loop"
+    assert db.saved == []
+    assert _UID in mart_module._BUILD_FAILURES, "the client gets build_failed + Retry, not a silent restart"
+
+
 # --------------------------------------------------------------------------- #
 # 2. Stored drop: served verbatim, no rebuild, no re-save                      #
 # --------------------------------------------------------------------------- #

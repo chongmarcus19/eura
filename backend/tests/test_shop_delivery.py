@@ -242,6 +242,32 @@ def test_the_serpapi_budget_fits_under_the_cancel_ceiling():
     )
 
 
+def test_the_whole_shop_retrieval_leg_fits_under_the_cancel_ceiling():
+    """The SerpAPI arithmetic above leaves out what runs BEFORE and AROUND the read on the hybrid
+    engine prod runs: the Catalog call (its client default is 30s — longer than the ceiling alone)
+    and the connect budget `search_service` now splits from the read. Worst case, every attempt:
+    Catalog timeout + (connect + read) per SerpAPI attempt + backoff."""
+    from services.mart import search_service
+
+    attempts = cfg.EURA_SHOP_SERPAPI_MAX_RETRIES + 1
+    backoff = sum(0.6 * (i + 1) for i in range(cfg.EURA_SHOP_SERPAPI_MAX_RETRIES))
+    connect = min(cfg.EURA_SHOP_SERPAPI_TIMEOUT, search_service._CONNECT_TIMEOUT_S)
+    worst_case = cfg.EURA_SHOP_CATALOG_TIMEOUT + (connect + cfg.EURA_SHOP_SERPAPI_TIMEOUT) * attempts + backoff
+
+    assert worst_case < cfg.EURA_SHOP_SEARCH_TIMEOUT, (
+        f"catalog + serpapi worst case {worst_case:.2f}s exceeds the {cfg.EURA_SHOP_SEARCH_TIMEOUT}s ceiling"
+    )
+
+
+def test_only_the_budgeted_shop_path_shortens_the_catalog_timeout():
+    """The shop path passes a timeout and gets the short Catalog leash; the feed passes none and keeps
+    the client default, because a feed build is off the request path and a slow Catalog there is fine."""
+    from services.mart.retrieval.catalog_retriever import CatalogRetriever
+
+    assert CatalogRetriever(timeout=cfg.EURA_SHOP_SERPAPI_TIMEOUT).client._timeout == cfg.EURA_SHOP_CATALOG_TIMEOUT
+    assert CatalogRetriever().client._timeout == 30.0
+
+
 def test_the_timeout_still_clears_a_cold_query():
     """utils/config.py measures cold SerpAPI at >10s. A timeout under that guarantees the first
     attempt dies on every cold query, which is the failure the 5s cap originally caused."""

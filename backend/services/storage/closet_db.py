@@ -376,8 +376,16 @@ class ClosetDatabase:
         state: dict,
         drop_id: str,
         drop_date: date,
+        built_from_revision: int | None = None,
     ) -> bool:
-        """Install a first/recovery active drop without overwriting newer Mart input."""
+        """Install a first/recovery active drop without overwriting newer Mart input.
+
+        `baseline_revision` is the compare-and-set guard; `built_from_revision`
+        (default: the baseline) is what the drop records as its input. They differ
+        when a first drop built from revision N is installed against a newer
+        revision whose change did not touch the stored ledger — recording N keeps
+        the daily refresh aware that newer input still needs a build."""
+        built_from = baseline_revision if built_from_revision is None else built_from_revision
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -390,7 +398,7 @@ class ClosetDatabase:
                 WHERE user_id = %s
                   AND mart_input_revision = %s
                 """,
-                (Json(state), drop_id, drop_date, baseline_revision, user_id, baseline_revision),
+                (Json(state), drop_id, drop_date, built_from, user_id, baseline_revision),
             )
             if cursor.rowcount == 0:
                 return False
@@ -401,7 +409,7 @@ class ClosetDatabase:
                 VALUES (%s, %s, %s, %s, 'active', CURRENT_TIMESTAMP)
                 ON CONFLICT (drop_id) DO NOTHING
                 """,
-                (drop_id, user_id, drop_date, baseline_revision),
+                (drop_id, user_id, drop_date, built_from),
             )
             return True
 

@@ -60,6 +60,23 @@ def _parent_taxonomy_ids(taxonomy_ids: list[str]) -> list[str]:
     return out
 
 
+_UNCONFIGURED_LOGGED = False
+
+
+def _log_if_unconfigured(client: Any) -> None:
+    """ERROR once per process when the Catalog engine is selected without credentials.
+
+    Every call would otherwise fail and fall back per need, logged as a per-need warning that
+    reads like a transient blip — the configuration fault itself was never named."""
+    global _UNCONFIGURED_LOGGED
+    if _UNCONFIGURED_LOGGED or getattr(client, "configured", True):
+        return
+    _UNCONFIGURED_LOGGED = True
+    from services.mart.retrieval.catalog_client import CATALOG_NOT_CONFIGURED
+
+    logger.error("catalog_not_configured: %s — every need will fall back to SerpAPI", CATALOG_NOT_CONFIGURED)
+
+
 class CatalogRetriever:
     """Catalog-primary retrieval with an optional SerpAPI fallback.
 
@@ -105,7 +122,15 @@ class CatalogRetriever:
     @property
     def client(self):
         if self._client is None:
-            self._client = CatalogClient()
+            if self._timeout is None:
+                self._client = CatalogClient()
+            else:
+                # A caller-scoped budget (the shop path) bounds the Catalog leg too; its 30s
+                # default alone outlasts the 25s shop ceiling. The feed passes no budget.
+                import utils.config as cfg
+
+                self._client = CatalogClient(timeout=cfg.EURA_SHOP_CATALOG_TIMEOUT)
+            _log_if_unconfigured(self._client)
         return self._client
 
     @property

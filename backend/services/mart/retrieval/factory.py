@@ -33,6 +33,31 @@ def reset_cache() -> None:
     _CATALOG_RETRIEVERS.clear()
 
 
+def retrieval_config_problems() -> list[str]:
+    """What the configured retrieval engine needs and this process does not have. [] when ready.
+
+    For jobs that must refuse to run half-configured (the daily Mart cron) rather than degrade
+    silently. The request path keeps degrading by design — a slow feed beats no feed — but a batch
+    job that builds every user's next drop from a broken retriever ships all of them short.
+    """
+    import os
+
+    import utils.config as cfg
+
+    engine = (getattr(cfg, "EURA_RETRIEVAL_ENGINE", ENGINE_SERPAPI) or ENGINE_SERPAPI).strip().lower()
+    problems: list[str] = []
+    if engine in (ENGINE_CATALOG, _HYBRID):
+        if not (getattr(cfg, "SHOPIFY_CATALOG_CLIENT_ID", "") and getattr(cfg, "SHOPIFY_CATALOG_CLIENT_SECRET", "")):
+            problems.append(
+                f"EURA_RETRIEVAL_ENGINE={engine} needs SHOPIFY_CATALOG_CLIENT_ID and SHOPIFY_CATALOG_CLIENT_SECRET"
+            )
+    if engine != ENGINE_CATALOG:  # serpapi, hybrid, and an unknown value (which falls back to serpapi)
+        # SearchService returns MOCK products without a key — never acceptable for a real drop.
+        if not os.getenv("SERPAPI_KEY"):
+            problems.append(f"EURA_RETRIEVAL_ENGINE={engine} needs SERPAPI_KEY")
+    return problems
+
+
 def get_retriever(*, timeout: float | None = None, max_retries: int | None = None) -> Retriever:
     """The engine named by EURA_RETRIEVAL_ENGINE. Unknown value -> SerpAPI, loudly.
 

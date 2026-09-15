@@ -267,10 +267,24 @@ EURA_GENDER_STRICT = os.getenv("EURA_GENDER_STRICT", "off").strip().lower() in (
 # more than 11s was going to miss the peek window regardless, and the background delivery now
 # carries it.
 #
-# The invariant is asserted in tests/test_retrieval_factory.py — change either number and the test
+# 2026-09-14 — ONE LONG WAIT, NO RETRY. "find me zara pants" timed out: brand-named Google Shopping
+# queries now measure 9-24s cold (mens zara pants 15.6s, zara pants 16.8s, mens uniqlo shirts
+# 22.8s; unbranded mens navy chinos 4.1s). At 11s both attempts died on every one of them, and a
+# retry after a READ timeout resends the identical query and restarts the clock — the 22.6s went
+# on two waits that could each only fail. 18s in a single attempt clears most of that tail, and
+# still lands before the text path's 22.5s plain-reveal mark and under the 25s cancel ceiling.
+# Connection failures fail in ~3s now (search_service splits connect from read), so dropping
+# the retry costs little. The fallback for a fast "no results" answer spends only what is left
+# of the same 18s (search_service), so it does not add to the worst case.
+#
+# The invariant is asserted in tests/test_shop_delivery.py — change either number and the test
 # recomputes it against EURA_SHOP_SEARCH_TIMEOUT rather than trusting the comment.
-EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "11"))
-EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "18"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "0"))
+# The Shopify Catalog leg runs BEFORE the SerpAPI fallback on the hybrid engine and its client
+# default is 30s — longer than the whole 25s shop ceiling. It normally answers in ~0.4s, so on the
+# voice/text shop path it gets a short leash and a slow Catalog falls through to SerpAPI in time.
+EURA_SHOP_CATALOG_TIMEOUT = float(os.getenv("EURA_SHOP_CATALOG_TIMEOUT", "3"))
 
 # EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate +
 # brand-match-floor) on the VOICE path. DEFAULT ON (board commerce P2/P6): the requery

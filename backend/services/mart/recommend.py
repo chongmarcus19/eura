@@ -1259,7 +1259,7 @@ def _demote_low_credibility(products: list[Any]) -> list[Any]:
 # first), not hard-filtered to the allowlist — a hard drop discarded every good on-style
 # result on mainstream queries (mass-market open-web brands vs a 6-brand taste allowlist).
 # Fall back to the steered query only when the open web comes back essentially empty.
-def _openweb_config(num: int) -> Any:
+def _openweb_config(num: int, *, fit_query_hint: bool = True) -> Any:
     """The ship config MINUS the brand gate, PLUS a wider fetch. brand_gate off ->
     _build_query returns the query untouched (no brand OR-list to dilute the style terms),
     while gender construction, knowledge-layer fit rules and the post-fetch constraint
@@ -1273,7 +1273,19 @@ def _openweb_config(num: int) -> Any:
         constraint_filter=True,
         knowledge_rules=True,
         budget_substitution=True,
+        fit_query_hint=fit_query_hint,
     )
+
+
+def _ship_config(*, fit_query_hint: bool = True) -> Any:
+    """`_SHIP_CONFIG`, with the fit hint dropped for a named-brand query (see EngineConfig)."""
+    if fit_query_hint:
+        return _SHIP_CONFIG
+    from dataclasses import replace
+
+    from services.mart.harness.engine import resolve_config
+
+    return replace(resolve_config(_SHIP_CONFIG), fit_query_hint=False)
 
 
 def _allowlist(spec: Any) -> list[str] | None:
@@ -1445,12 +1457,15 @@ async def recommend_products(
         _search_fn = _brand_steered
         logger.info("[SHOP] named_brand_steer brands=%s query=%r", _named, query)
 
+    # Any named brand — graph or off-graph, GID or not (Zara has no GID, so `_named` misses it).
+    _fit_hint = not (_named or _named_query_brands(query))
+
     async def _steered() -> list[Any]:
         # Today's brand-steered call (the OR-list path). Kept intact as the fallback.
         return await asyncio.to_thread(
             run_spec_through_engine,
             spec,
-            _SHIP_CONFIG,
+            _ship_config(fit_query_hint=_fit_hint),
             _search_fn,
             allow_requery=EURA_SHOP_REQUERY_ENABLED,
             requery_below=3,
@@ -1472,7 +1487,7 @@ async def recommend_products(
         open_products = await asyncio.to_thread(
             run_spec_through_engine,
             spec,
-            _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM),
+            _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM, fit_query_hint=_fit_hint),
             _search_fn,
             allow_requery=False,
         )

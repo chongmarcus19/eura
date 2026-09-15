@@ -154,7 +154,7 @@ def _strip_excluded(query: str, exclude_terms: tuple[str, ...]) -> str:
     return " ".join(kept)
 
 
-def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> ShapedQuery:
+def shape_query(query: str, category: str, gender: str, *, taste: str = "", append_hint: bool = True) -> ShapedQuery:
     """Apply matching rules to a Need's query: STRIP any contradicting dated cut the
     query already carries, then append the rule's query_hint, and collect its
     exclude_terms for the post-fetch drop. No matching rule -> the query is returned
@@ -173,7 +173,13 @@ def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> S
     skinny. So he loses the straight-fit steer and keeps the anti-skinny floor.
 
     Defaults to `taste=""` -> no cut named -> nothing suppressed, so every existing caller and
-    the frozen fixtures are byte-identical."""
+    the frozen fixtures are byte-identical.
+
+    `append_hint=False` keeps everything EXCEPT the appended query_hint: the exclude strip, the
+    exclude_terms and fit_default (so the post-fetch fit guard still arms). Used when the user
+    named a brand — "zara pants" became "mens zara pants straight fit", a query Google Shopping
+    has no results for, and a zero-result SerpAPI search is its slowest (measured 54s against a
+    25s shop budget), so the turn timed out instead of shopping."""
     matched = rules_for(category, gender)
     if not matched:
         return ShapedQuery(query=query)
@@ -210,7 +216,7 @@ def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> S
     excludes_t = tuple(dict.fromkeys(excludes))
     q = _strip_excluded(query, excludes_t)  # (b) remove the contradicting cut first
     q_lower = q.lower()
-    for hint in dict.fromkeys(hints):
+    for hint in dict.fromkeys(hints) if append_hint else ():
         if hint.lower() not in q_lower:
             q = f"{q} {hint}".strip()
             q_lower = q.lower()

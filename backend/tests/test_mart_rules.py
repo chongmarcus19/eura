@@ -82,3 +82,15 @@ def test_fit_guidance_gender_scoped():
     men = mart_rules.fit_guidance("men")
     assert "straight" in men.lower() and "skinny" in men.lower()
     assert mart_rules.fit_guidance("women") == ""
+
+
+def test_append_hint_false_keeps_excludes_and_fit_default_but_not_the_hint():
+    """A named brand + fit hint ("mens zara pants straight fit") is a zero-result Google
+    Shopping query — SerpAPI's slowest kind (54s measured). The shop path drops the HINT only;
+    the exclude floor and fit_default (which arms the post-fetch fit guard) survive."""
+    hinted = mart_rules.shape_query("mens zara pants", "trousers", "men")
+    bare = mart_rules.shape_query("mens zara pants", "trousers", "men", append_hint=False)
+    assert hinted.query != "mens zara pants"
+    assert bare.query == "mens zara pants"
+    assert bare.exclude_terms == hinted.exclude_terms and bare.exclude_terms
+    assert bare.fit_default == hinted.fit_default and bare.fit_default

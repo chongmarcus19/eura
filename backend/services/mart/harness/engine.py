@@ -214,6 +214,11 @@ class EngineConfig:
     drop_low_credibility: bool = False
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
+    # Append the knowledge rule's fit hint ("straight fit") to the search string. The shop path
+    # turns it off when the user NAMED a brand: brand + fit hint is a near-zero-result query,
+    # and SerpAPI's zero-result searches are its slowest. Excludes and the fit guard still run.
+    # Not in describe(): every registered config keeps the default, so fixtures are unchanged.
+    fit_query_hint: bool = True
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -2078,7 +2083,13 @@ def run_spec_through_engine(
         # Without it, the men's straight-fit trousers rule appends "straight fit" to a baggy
         # query — a self-contradicting search string.
         taste = (getattr(spec, "user_context", None) or {}).get("taste_identity", "")
-        shaped = shape_query(q_sent, getattr(spec, "category", "") or "", gender or "", taste=taste)
+        shaped = shape_query(
+            q_sent,
+            getattr(spec, "category", "") or "",
+            gender or "",
+            taste=taste,
+            append_hint=cfg.fit_query_hint,
+        )
         q_sent = shaped.query
         rule_excludes = shaped.exclude_terms
         fit_default = shaped.fit_default
