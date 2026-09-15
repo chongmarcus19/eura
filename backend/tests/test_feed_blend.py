@@ -2097,3 +2097,140 @@ def test_the_widening_line_names_the_door_instead_of_assuming_the_garment_cap():
     assert isinstance(w["refused_by"], dict)
     line = _short_line(blend)
     assert "refused_by" in line
+
+
+# --------------------------------------------------------------------------- #
+# 2026-09-15 — empty needs get one more try; widening asks for what can land   #
+# --------------------------------------------------------------------------- #
+# Prod drops shipped short because a need came back EMPTY (SerpAPI false "no results" or a timeout
+# during its Google-side incident) and because widening asked for a second bottom the drop refuses.
+
+
+def _flaky_search(fail_first_for):
+    """Empty the first time a query containing `fail_first_for` is searched, real after that."""
+    seen: dict[str, int] = {}
+
+    def _search(query, brands, max_results, start, max_price=None):
+        if fail_first_for in query:
+            seen[query] = seen.get(query, 0) + 1
+            if seen[query] == 1:
+                return []
+        return _query_search(query, brands, max_results, start, max_price)
+
+    return _search
+
+
+def _two_needs():
+    from services.mart.harness.specs import ProductSpec
+
+    ctx = {"gender": "men", "taste_identity": "rugged-casual menswear"}
+    return [
+        ProductSpec(spec_id="n1", query="field jacket", category="outerwear", user_context=ctx),
+        ProductSpec(spec_id="n2", query="field watch", category="watches", user_context=ctx),
+    ]
+
+
+def _build(delay, search):
+    from services.mart.harness.feed import build_feed
+
+    return asyncio.run(
+        build_feed(
+            _two_needs(),
+            "raw_serpapi",
+            search_fn=search,
+            with_taste=False,
+            resolve_links=False,
+            max_size=2,
+            empty_need_retry_delay_s=delay,
+        )
+    )
+
+
+def test_an_empty_need_is_retried_once_and_recovers_its_slot(monkeypatch):
+    import services.mart.harness.feed as feed_mod
+
+    slept = []
+
+    async def _no_wait(s):
+        slept.append(s)
+
+    monkeypatch.setattr(feed_mod.asyncio, "sleep", _no_wait)
+    out = _build(15.0, _flaky_search("watch"))
+    assert slept == [15.0], "one pause, then the empty needs re-run together"
+    assert out["empty_need_retry"] == {"retried": ["watches"], "recovered": ["watches"]}
+    assert {c["category"] for c in out["feed"]} == {"outerwear", "watches"}
+    assert out["serp_calls"] == 3, "the failed first attempt stays on the meter"
+
+
+def test_retry_off_by_default_keeps_the_build_unchanged():
+    out = _build(0.0, _flaky_search("watch"))
+    assert "empty_need_retry" not in out
+    assert {c["category"] for c in out["feed"]} == {"outerwear"}
+
+
+def test_a_need_still_empty_after_the_retry_is_reported_not_recovered(monkeypatch):
+    import services.mart.harness.feed as feed_mod
+
+    async def _no_wait(s):
+        return None
+
+    monkeypatch.setattr(feed_mod.asyncio, "sleep", _no_wait)
+
+    def _never_watches(query, brands, max_results, start, max_price=None):
+        return [] if "watch" in query else _query_search(query, brands, max_results, start, max_price)
+
+    out = _build(15.0, _never_watches)
+    assert out["empty_need_retry"] == {"retried": ["watches"], "recovered": []}
+
+
+def test_only_real_engine_builds_turn_the_retry_on(monkeypatch):
+    """Production passes no search_fn (the real engine); every injected search_fn — the frozen harness,
+    fixtures, tests — must keep a sleep-free build."""
+    import services.mart.harness.feed as feed_mod
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_MART_EMPTY_NEED_RETRY_DELAY_S", 15.0, raising=False)
+    seen = []
+    real_build_feed = feed_mod.build_feed
+
+    async def _spy(needs, config, **kw):
+        seen.append(kw.get("empty_need_retry_delay_s", 0.0))
+        kw["search_fn"] = _query_search  # never reach the network from a test
+        kw["empty_need_retry_delay_s"] = 0.0
+        return await real_build_feed(needs, config, **kw)
+
+    monkeypatch.setattr(feed_mod, "build_feed", _spy)
+    base = dict(
+        looks_count=0,
+        standalone_count=3,
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        resolve_links=False,
+        use_vision=False,
+        need_completer=_fake_completer(_NEEDS_PAYLOAD),
+        widen=False,
+    )
+    asyncio.run(build_blended_feed(_PROFILE, [], search_fn=_query_search, **base))
+    asyncio.run(build_blended_feed(_PROFILE, [], search_fn=None, **base))
+    assert seen == [0.0, 15.0]
+
+
+def test_widening_does_not_ask_for_a_second_bottom_or_a_full_family():
+    from services.mart.harness.feed_blend import _widen_categories
+
+    with_bottom = {"items": [{"category": "trousers", "title": "wool trousers"}], "feed": []}
+    cats = _widen_categories(with_bottom, [], 4)
+    assert not set(cats) & {"denim", "trousers", "chinos", "sweatpants", "shorts"}, cats
+
+    no_bottom = {"items": [{"category": "tees", "title": "white tee"}], "feed": []}
+    assert "denim" in _widen_categories(no_bottom, [], 5), "without a bottom placed, bottoms stay available"
+
+
+def test_a_full_grid_with_no_looks_does_not_widen():
+    """`target_size - size` counted empty LOOK slots, so an 8/8 grid with no looks paid for a widening
+    pass that could place nothing. Widening is for the grid."""
+    blend, completer = _widen_blend(1)
+    assert blend["standalone_included"] == blend["standalone_count"]
+    assert not _widening(blend)
+    assert len(completer.calls) == 1

@@ -2335,11 +2335,18 @@ def default_search_fn(timeout: float | None = None, max_retries: int | None = No
     """The real engine: SearchService.search_products. Imported lazily so the
     harness core stays import-clean (and unit tests need no SerpAPI).
 
-    `timeout`/`max_retries` default to None -> SearchService's own 15s/2 (the feed +
-    fixture-recorder budget). The conversational shop path passes a shorter voice-scoped
-    budget so a slow SerpAPI call fails fast instead of blowing the spoken-response cap.
+    `timeout`/`max_retries` default to None -> the BACKGROUND budget
+    (`EURA_MART_SERPAPI_TIMEOUT` / `_MAX_RETRIES`: the feed, cron and fixture recorder). The
+    conversational shop path passes a shorter voice-scoped budget so a slow SerpAPI call fails
+    fast instead of blowing the spoken-response cap.
     """
+    import utils.config as _cfg
     from services.mart.search_service import SearchService
+
+    if timeout is None:
+        timeout = _cfg.EURA_MART_SERPAPI_TIMEOUT
+    if max_retries is None:
+        max_retries = _cfg.EURA_MART_SERPAPI_MAX_RETRIES
 
     service = SearchService(timeout=timeout, max_retries=max_retries)
 

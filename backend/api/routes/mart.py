@@ -151,6 +151,13 @@ async def _build_drop_in_background(
     baseline_drop_id: str | None = None,
 ) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
+    from services.mart.harness.feed_blend import EMPTY_NEED_RETRY_ENABLED
+
+    # A user is on the loader for this build, and first drops already come back full (7 of the 10
+    # first drops in Sep 2026 shipped 8/8). The end-of-build re-run of empty needs adds 15-75s when it
+    # fires; it stays on for the daily cron, where nobody waits. This task has its own context, so the
+    # switch cannot leak into other requests.
+    EMPTY_NEED_RETRY_ENABLED.set(False)
     started_at = time.monotonic()
     try:
         for build_number in range(1, _FIRST_BUILD_MAX_BUILDS + 1):

@@ -7,6 +7,7 @@ Designed to be easily replaceable with other search providers.
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,18 @@ except ImportError:
 
 # Connection setup budget, separate from the read budget (see `_get_with_retries`).
 _CONNECT_TIMEOUT_S = 3.05
+
+# SerpAPI CACHES a false "no results" for an hour (measured 2026-09-15: the repeat answered in 0.1s
+# with the original 3.27s processing time and the same error). A retry of that query would replay
+# the cached failure, so a query whose last answer was a false empty is re-sent with `no_cache`.
+# A TIMED-OUT search is not recorded: SerpAPI finishes it after we give up, so its cache is useful.
+_FALSE_EMPTY_TTL_S = 3600.0
+_FALSE_EMPTY_AT: dict[tuple, float] = {}
+_FALSE_EMPTY_LOCK = threading.Lock()
+
+
+def _params_key(params: dict[str, Any]) -> tuple:
+    return tuple(sorted((k, str(v)) for k, v in params.items() if k not in ("api_key", "no_cache")))
 
 
 class SearchService:
@@ -229,6 +242,12 @@ class SearchService:
         # holding the whole read budget, while a slow-but-working search keeps its full wait.
         read = self.timeout if read_timeout is None else read_timeout
         timeout = (min(read, _CONNECT_TIMEOUT_S), read)
+        key = _params_key(params)
+        with _FALSE_EMPTY_LOCK:
+            last_false_empty = _FALSE_EMPTY_AT.get(key)
+        if last_false_empty is not None and time.monotonic() - last_false_empty < _FALSE_EMPTY_TTL_S:
+            params = {**params, "no_cache": "true"}
+            logger.info(f"serpapi_no_cache query={query!r}: last answer was a cached false empty")
         # Retry on transient timeout/connection errors: a single slow Google
         # Shopping response otherwise returns an empty feed for that query, and
         # heavier brand-filtered queries time out disproportionately. One retry
@@ -237,7 +256,17 @@ class SearchService:
             try:
                 response = requests.get(self.base_url, params=params, timeout=timeout)
                 response.raise_for_status()
-                return response.json()
+                data = response.json()
+                with _FALSE_EMPTY_LOCK:
+                    if data.get("error") and not data.get("shopping_results"):
+                        now = time.monotonic()
+                        if len(_FALSE_EMPTY_AT) > 2000:  # bounded: drop what the TTL already expired
+                            for stale in [k for k, t in _FALSE_EMPTY_AT.items() if now - t >= _FALSE_EMPTY_TTL_S]:
+                                del _FALSE_EMPTY_AT[stale]
+                        _FALSE_EMPTY_AT[key] = now
+                    else:
+                        _FALSE_EMPTY_AT.pop(key, None)
+                return data
             except requests.exceptions.RequestException as e:
                 # Do NOT fall back to mock data here: with a real API key, returning
                 # placeholder products to a live user is worse than an empty result

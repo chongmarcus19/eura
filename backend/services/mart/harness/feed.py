@@ -628,6 +628,7 @@ async def build_feed(
     max_concurrency: int = 8,
     reserve_per_need: int = 0,
     diagnostics: bool = False,
+    empty_need_retry_delay_s: float = 0.0,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
@@ -702,6 +703,36 @@ async def build_feed(
     # above is pure assembly setup and cannot touch the retriever.
     catalog_before = _catalog_snapshot()
     results = await asyncio.gather(*[_run(need) for need in needs])
+
+    # EMPTY NEEDS GET ONE MORE TRY, at the end of the build (2026-09-15). One need is one slot, and
+    # a need came back empty whenever SerpAPI answered a false "no results" or timed out — clothing,
+    # watches and jewelry alike, and a Catalog-less category (watches, jewelry) has nothing else
+    # behind it. Re-running straight away hits the same failure; after a pause, a timed-out search
+    # has usually finished (and is served from SerpAPI's cache), and a false empty is re-sent fresh
+    # (search_service's no_cache memory). Off by default: callers that inject a search_fn — the
+    # frozen harness, fixtures and tests — keep a byte-identical, sleep-free build.
+    empty_need_retry: dict[str, Any] = {}
+    empty_idx = [i for i, r in enumerate(results) if not r.get("products")]
+    if empty_need_retry_delay_s > 0 and empty_idx:
+        logger.info("empty_need_retry needs=%d delay_s=%.0f", len(empty_idx), empty_need_retry_delay_s)
+        await asyncio.sleep(empty_need_retry_delay_s)
+        retried = await asyncio.gather(*[_run(needs[i]) for i in empty_idx])
+        recovered: list[str] = []
+        for i, again in zip(empty_idx, retried):
+            if again.get("products"):
+                # Keep the first attempt's spend on the meter: the retry replaces the result, not the cost.
+                first_calls = (results[i].get("counters") or {}).get("search_calls", 0)
+                again.setdefault("counters", {})
+                again["counters"]["search_calls"] = again["counters"].get("search_calls", 0) + first_calls
+                results[i] = again
+                recovered.append(needs[i].category)
+            else:
+                first_calls = (results[i].get("counters") or {}).get("search_calls", 0)
+                results[i].setdefault("counters", {})
+                results[i]["counters"]["search_calls"] = first_calls + (again.get("counters") or {}).get(
+                    "search_calls", 0
+                )
+        empty_need_retry = {"retried": [needs[i].category for i in empty_idx], "recovered": recovered}
     catalog = _catalog_delta(catalog_before)
 
     # MERCHANT BREADTH IS A CROSS-NEED FACT (S2). A storefront selling 15 unrelated categories is
@@ -1267,4 +1298,6 @@ async def build_feed(
         # `reserve_per_need` was asked for. Never link-resolved here (only promoted ones are).
         "reserves": reserves,
         "per_need": per_need_rows,
+        # Present only when an empty need was re-run: which categories, and which came back.
+        **({"empty_need_retry": empty_need_retry} if empty_need_retry else {}),
     }

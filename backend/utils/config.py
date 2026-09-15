@@ -286,6 +286,19 @@ EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "
 # voice/text shop path it gets a short leash and a slow Catalog falls through to SerpAPI in time.
 EURA_SHOP_CATALOG_TIMEOUT = float(os.getenv("EURA_SHOP_CATALOG_TIMEOUT", "3"))
 
+# BACKGROUND builds (the Mart feed: first drop, daily cron, harness) — nobody is waiting on a single
+# search, so the budget is set for SerpAPI's behaviour, not a voice turn. 2026-09-15, during SerpAPI's
+# Google-side incident: cold searches took 20-60s, and the feed's inherited 15s x 3 attempts gave up
+# on searches SerpAPI then finished and cached. One 60s wait keeps what arrives; a retry after a read
+# timeout only resends the same search and restarts the clock.
+EURA_MART_SERPAPI_TIMEOUT = float(os.getenv("EURA_MART_SERPAPI_TIMEOUT", "60"))
+EURA_MART_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_MART_SERPAPI_MAX_RETRIES", "0"))
+# A need that came back EMPTY in a background build is re-run once at the end of the build, after
+# this pause, instead of costing its slot. 0 disables. SerpAPI returns intermittent false "no results"
+# (HTTP 200, status Success) and caches them for an hour; search_service forces a fresh search when it
+# repeats a query that last answered with one.
+EURA_MART_EMPTY_NEED_RETRY_DELAY_S = float(os.getenv("EURA_MART_EMPTY_NEED_RETRY_DELAY_S", "15"))
+
 # EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate +
 # brand-match-floor) on the VOICE path. DEFAULT ON (board commerce P2/P6): the requery
 # now fires only on a THIN gated result (recommend.py passes requery_below=3), and the

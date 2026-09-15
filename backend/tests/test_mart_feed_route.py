@@ -433,6 +433,33 @@ def test_first_drop_rebuilds_from_the_new_ledger_when_the_ledger_changed_during_
     assert db.last_built_revision == 6
 
 
+def test_the_first_drop_build_turns_off_the_empty_need_retry_and_nothing_else_does(route, monkeypatch):
+    """A user watches the loader for this build: no 15-75s end-of-build pause. The switch is scoped to
+    the build task, so the request that started it — and every other caller — keeps the default."""
+    import services.mart.mart_factory as factory
+    from services.mart.harness import feed_blend
+
+    db = _FakeDb(state=None)
+    mart_module, _calls = route(db)
+    seen = []
+    inner = factory.build_mart_for_user
+
+    def _record(user_id, *, db=None, state=None):
+        seen.append(feed_blend.EMPTY_NEED_RETRY_ENABLED.get())  # runs in to_thread: the task's context
+        return inner(user_id, db=db, state=state)
+
+    monkeypatch.setattr(factory, "build_mart_for_user", _record)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+        assert feed_blend.EMPTY_NEED_RETRY_ENABLED.get() is True, "must not leak out of the build task"
+
+    asyncio.run(go())
+    assert seen == [False]
+    assert feed_blend.EMPTY_NEED_RETRY_ENABLED.get() is True
+
+
 def test_first_drop_does_not_overwrite_a_drop_installed_by_another_path(route):
     def other_install(db):
         db.input_revision += 1
