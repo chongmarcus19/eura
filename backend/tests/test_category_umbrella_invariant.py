@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import pytest
 
-from services.mart.garment_vocab import GARMENT_NOUNS
+from services.mart.garment_vocab import GARMENT_NOUNS, canonical_garment
 from services.shopify.normalize import (
     _UMBRELLA_CATEGORY,
+    _UMBRELLA_COMPATIBLE_CATEGORIES,
     _UMBRELLA_OVERRIDES_TITLE,
     _resolve_category,
 )
@@ -41,23 +42,28 @@ def test_the_royaleknit_sneaker_is_a_shoe():
     """The regression, named. Three passes of card fixes did not reach it because all three were on
     the phrase side."""
     assert _resolve_category("GREATS Mens RoyaleKnit 2.0", "Shoes", "GREATS") == "shoe"
-    assert _resolve_category("Royale Knit Sneaker", "Footwear", "GREATS") == "shoe"
+    assert _resolve_category("Royale Knit Sneaker", "Footwear", "GREATS") == "sneaker"
 
 
 @pytest.mark.parametrize("product_type", _OVERRIDING_TYPES)
 @pytest.mark.parametrize("noun", sorted(GARMENT_NOUNS)[:60])
-def test_an_overriding_umbrella_always_wins_over_a_title_noun(noun, product_type):
-    """THE INVARIANT. For every garment noun a title could contain, an explicit footwear / bag /
-    headwear / eyewear product_type decides the category. A thing on your feet is not a knit
-    whatever the title says.
+def test_an_overriding_umbrella_corrects_body_region_without_erasing_a_compatible_subtype(noun, product_type):
+    """THE INVARIANT. An explicit footwear / bag / headwear / eyewear product_type corrects a
+    title noun from another body region, but retains a compatible subtype such as `chelsea` or
+    `boot`.
 
     Rows dropped outright (`_DROP_HEADS`, `_NON_GARMENT_PHRASE_RE`) are exempt: None is the
     intended answer there and predates this rule."""
     got = _resolve_category(f"Brandname Mens {noun.title()} 2.0", product_type, "Brandname")
     if got is None:
         return
-    assert got == _UMBRELLA_CATEGORY[product_type], (
-        f"title noun `{noun}` beat product_type `{product_type}` and produced `{got}`"
+    umbrella = _UMBRELLA_CATEGORY[product_type]
+    title_category = canonical_garment(noun)
+    expected = (
+        title_category if title_category in _UMBRELLA_COMPATIBLE_CATEGORIES.get(umbrella, frozenset()) else umbrella
+    )
+    assert got == expected, (
+        f"title noun `{noun}` and product_type `{product_type}` produced `{got}`, expected `{expected}`"
     )
 
 
