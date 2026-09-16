@@ -61,6 +61,15 @@ export function useBridgeTTS() {
   const finishResolverRef = useRef<((natural?: boolean) => void) | null>(null);
   // Cancellation token — incremented on stop() to abort in-flight sequences.
   const runTokenRef = useRef(0);
+  // Deferred teardowns of finished players (see audioPlayerRelease). Flushed before the next clip
+  // starts and on stop(), so a drain can never run on top of the clip that follows it.
+  const pendingReleasesRef = useRef<Set<() => void>>(new Set());
+
+  const flushPendingReleases = useCallback(() => {
+    const pending = [...pendingReleasesRef.current];
+    pendingReleasesRef.current.clear();
+    pending.forEach((flush) => flush());
+  }, []);
 
   const clearPlaybackTimeline = useCallback(() => {
     timelineTimersRef.current.forEach(clearTimeout);
@@ -120,7 +129,13 @@ export function useBridgeTTS() {
     }
     // Clear the ref now so the next clip never touches a draining player.
     if (isCurrentPlayer) playerRef.current = null;
-    releaseNativePlayer(target, finishedNaturally);
+    const flush = releaseNativePlayer(target, finishedNaturally);
+    if (!flush) return;
+    const wrapped = () => {
+      pendingReleasesRef.current.delete(wrapped);
+      flush();
+    };
+    pendingReleasesRef.current.add(wrapped);
   }, []);
 
   const createPlayer = useCallback(
@@ -170,6 +185,8 @@ export function useBridgeTTS() {
       // one player intermittently stalls the first speech clip on physical iOS.
       // Giving every source its own native player also prevents stale status
       // events from the previous beat satisfying this beat's readiness check.
+      // A previous clip's drain must be over before this one starts — see audioPlayerRelease.
+      flushPendingReleases();
       releasePlayer();
       const player = createAudioPlayer(source);
       playerRef.current = player;
@@ -213,7 +230,7 @@ export function useBridgeTTS() {
 
       return player;
     },
-    [audioLevel, clearPlaybackTimeline, releasePlayer],
+    [audioLevel, clearPlaybackTimeline, flushPendingReleases, releasePlayer],
   );
 
   // Play a source and return a Promise that resolves when it finishes naturally.
@@ -379,10 +396,11 @@ export function useBridgeTTS() {
     finishResolverRef.current = null;
     if (resolve) resolve();
     releasePlayer();
+    flushPendingReleases();
     clearPlaybackTimeline();
     setIsSpeaking(false);
     audioLevel.value = withTiming(0, { duration: 90 });
-  }, [audioLevel, clearPlaybackTimeline, releasePlayer]);
+  }, [audioLevel, clearPlaybackTimeline, flushPendingReleases, releasePlayer]);
 
   return { speak, playBundled, playSequence, stop, isSpeaking, audioLevel };
 }
