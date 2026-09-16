@@ -267,3 +267,6 @@ jobs:
         working-directory: frontend
         run: npx tsc --noEmit
 
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test

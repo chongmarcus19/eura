@@ -158,6 +158,113 @@ def query_local_products(
     return [row_to_feed_dict(r) for r in _dedup_colorways(rows, limit)]
 
 
+def batch_query_local_products(
+    slots: list[dict[str, Any]], *, gender: str | None = None, per_slot_limit: int = 40
+) -> dict[int, list[dict[str, Any]]]:
+    """Fetch visual candidates for every outfit slot in one SQL execution.
+
+    This is intentionally separate from ``query_local_products``. Feed callers need
+    SerpAPI-shaped rows and its lane gate; an outfit board needs structured source
+    metadata and must not make one serialized database round trip per garment.
+    """
+    normalized = [
+        (int(s["index"]), str(s["canonical_category"]))
+        for s in slots
+        if s.get("canonical_category") and isinstance(s.get("index"), int)
+    ]
+    if not normalized:
+        return {}
+
+    values_sql = ", ".join(["(%s, %s)"] * len(normalized))
+    params: list[Any] = [part for slot in normalized for part in slot]
+    where = ["p.available = TRUE", "COALESCE(p.image_url, '') <> ''"]
+    if gender in ("men", "women"):
+        import utils.config as _cfg
+
+        if getattr(_cfg, "EURA_GENDER_STRICT", False):
+            where.append("p.gender IN (%s, 'unisex')")
+        else:
+            where.append("p.gender IN (%s, 'unisex', 'unknown')")
+        params.append(gender)
+    params.append(max(1, min(int(per_slot_limit), 80)))
+    sql = f"""
+        WITH requested(slot_index, canonical_category) AS (VALUES {values_sql}),
+        ranked AS (
+            SELECT
+                requested.slot_index,
+                p.shopify_id, p.store_url, p.brand, p.title, p.product_type,
+                p.canonical_category, p.colors, p.gender, p.price_cents, p.currency,
+                p.image_url, p.product_url, p.handle, p.tags,
+                p.materials, p.silhouette_tags, p.formality_tags, p.aesthetic_tags,
+                p.color_image_urls,
+                p.image_quality, p.synced_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY requested.slot_index
+                    ORDER BY p.image_quality DESC, p.synced_at DESC, p.shopify_id ASC
+                ) AS row_number
+            FROM requested
+            JOIN local_products p ON p.canonical_category = requested.canonical_category
+            WHERE {" AND ".join(where)}
+        )
+        SELECT * FROM ranked WHERE row_number <= %s
+        ORDER BY slot_index ASC, row_number ASC
+    """
+
+    # Compatibility for a rolling deploy or an environment where the additive
+    # metadata migration has not landed yet. The normal path remains one query.
+    # The fallback is intentionally less capable (unknown metadata and no
+    # variant-bound color image), but it can still return honest single-color,
+    # title-supported candidates instead of turning the feature into a total miss.
+    legacy_sql = f"""
+        WITH requested(slot_index, canonical_category) AS (VALUES {values_sql}),
+        ranked AS (
+            SELECT
+                requested.slot_index,
+                p.shopify_id, p.store_url, p.brand, p.title, p.product_type,
+                p.canonical_category, p.colors, p.gender, p.price_cents, p.currency,
+                p.image_url, p.product_url, p.handle, p.tags,
+                ARRAY[]::TEXT[] AS materials,
+                ARRAY[]::TEXT[] AS silhouette_tags,
+                ARRAY[]::TEXT[] AS formality_tags,
+                ARRAY[]::TEXT[] AS aesthetic_tags,
+                '{{}}'::JSONB AS color_image_urls,
+                0::SMALLINT AS image_quality,
+                p.synced_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY requested.slot_index
+                    ORDER BY p.synced_at DESC, p.shopify_id ASC
+                ) AS row_number
+            FROM requested
+            JOIN local_products p ON p.canonical_category = requested.canonical_category
+            WHERE {" AND ".join(where)}
+        )
+        SELECT * FROM ranked WHERE row_number <= %s
+        ORDER BY slot_index ASC, row_number ASC
+    """
+    try:
+        db = ClosetDatabase()
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute(sql, tuple(params))
+                rows = [dict(row) for row in cursor.fetchall()]
+            except Exception as exc:
+                if getattr(exc, "pgcode", None) != "42703":  # undefined_column
+                    raise
+                conn.rollback()
+                logger.info("outfit metadata columns unavailable; using legacy local-products projection")
+                cursor = conn.cursor()
+                cursor.execute(legacy_sql, tuple(params))
+                rows = [dict(row) for row in cursor.fetchall()]
+    except Exception as exc:  # visual retrieval is additive and must fail closed
+        logger.warning("batch_query_local_products failed (returning empty): %s", exc)
+        return {}
+    out: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        out.setdefault(int(row.pop("slot_index")), []).append(row)
+    return out
+
+
 def _bump(trace: dict[str, Any] | None, key: str, amount: int) -> None:
     """Accumulate a counter on the optional trace. Accumulates rather than assigns because the
     engine's requery fallbacks call the wrapped search_fn a SECOND time for the same need, and a

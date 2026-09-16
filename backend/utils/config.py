@@ -1018,6 +1018,41 @@ EURA_VISUAL_CARDS_ENABLED = os.getenv("EURA_VISUAL_CARDS_ENABLED", "").strip().l
     "on",
 )
 
+# First-class outfit creation and its coordinated visual surface. Both are read
+# at request/promotion time so an operational rollback takes effect without a
+# deploy. The board remains inert unless visual reference cards are enabled.
+EURA_CREATE_OUTFIT_ENABLED = os.getenv("EURA_CREATE_OUTFIT_ENABLED", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+EURA_LOOK_BOARD_ENABLED = os.getenv("EURA_LOOK_BOARD_ENABLED", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Coordinated outfit retrieval is the shipped default. The environment variables
+# remain only as an immediate operational rollback, consistent with the other
+# runtime flags in this module.
+EURA_OUTFIT_BATCH_RETRIEVAL_ENABLED = os.getenv("EURA_OUTFIT_BATCH_RETRIEVAL_ENABLED", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+EURA_OUTFIT_CATALOG_FILL_ENABLED = os.getenv("EURA_OUTFIT_CATALOG_FILL_ENABLED", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+EURA_OUTFIT_CATALOG_FILL_TIMEOUT_SEC = float(os.getenv("EURA_OUTFIT_CATALOG_FILL_TIMEOUT_SEC", "1.8"))
+EURA_OUTFIT_CATALOG_FILL_MAX_CALLS = int(os.getenv("EURA_OUTFIT_CATALOG_FILL_MAX_CALLS", "2"))
+EURA_OUTFIT_VISUAL_CACHE_TTL_SEC = int(os.getenv("EURA_OUTFIT_VISUAL_CACHE_TTL_SEC", "86400"))
+
 
 # =============================================================================
 # Complementary-search coaching path (controller/handlers/selection_handlers.py)

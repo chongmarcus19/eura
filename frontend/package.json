@@ -11,7 +11,7 @@
     "prebuild": "expo prebuild && (node scripts/check-native-stale.js --update || true)",
     "prebuild:clean": "expo prebuild --clean && (node scripts/check-native-stale.js --update || true)",
     "native:check": "node scripts/check-native-stale.js",
-    "test": "for f in tests/*.mjs; do echo \"--- $f\"; node \"$f\" || exit 1; done",
+    "test": "tsx --test tests/*.mjs",
     "native:stamp": "node scripts/check-native-stale.js --update",
     "run:ios": "expo run:ios",
     "run:android": "expo run:android",
@@ -92,6 +92,7 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "patch-package": "^8.0.1",
     "prettier": "^3.8.1",
+    "tsx": "^4.21.0",
     "typescript": "~5.9.2"
   },
   "private": true,

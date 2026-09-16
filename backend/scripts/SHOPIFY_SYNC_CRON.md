@@ -49,3 +49,21 @@ SELECT brand, COUNT(*) FILTER (WHERE available) AS in_stock, COUNT(*) AS total,
        MAX(synced_at) AS last_synced
 FROM local_products GROUP BY brand ORDER BY total DESC;
 ```
+
+## Outfit-visual readiness (after migration 075)
+
+After the first full sync that follows `075_enrich_local_products_for_outfits.sql`, run the read-only coverage report before enabling either outfit-retrieval flag:
+
+```bash
+cd backend
+.venv311/bin/python scripts/report_outfit_visual_coverage.py --output reports/outfit-coverage.json
+```
+
+The report groups usable imagery by presentation scope, rendered board slot, and garment category. It also reports color coverage, metadata completeness, image-quality distribution, deduplicated product depth, and any supplied visual-miss telemetry. A `schema_ready: false` result means the migration has not yet landed; do not treat that report as an enriched-catalog measurement.
+
+Recommended sequence:
+
+1. Deploy migration 075 with `EURA_OUTFIT_BATCH_RETRIEVAL_ENABLED` and `EURA_OUTFIT_CATALOG_FILL_ENABLED` still off.
+2. Run the complete sync once; this backfills metadata, color-image bindings, and stale category corrections.
+3. Generate the report and use measured thin core slots—not total product count—to choose future brand additions.
+4. Run the Sol-owned live MCP validation before enabling either flag outside internal traffic.

@@ -12,7 +12,8 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
 import { getVoiceTicket } from "../services/api/voice.service";
-import type { ShopProduct, ReferenceCard } from "../services/api/types";
+import type { LookBoard, ShopProduct, ReferenceCard } from "../services/api/types";
+import { parseLookBoardMessage } from "./lookBoardMessage";
 
 // Types shared with other components (previously exported from useLiveKit)
 export interface OutfitItem {
@@ -39,7 +40,7 @@ export interface OutfitItem {
  * it is the backend's card contract now, not this hook's private shape. Re-exported here so the
  * existing importers (LiveScreen, ShopProductStrip) are unaffected.
  */
-export type { ShopProduct, ReferenceCard } from "../services/api/types";
+export type { LookBoard, LookBoardSlot, ShopProduct, ReferenceCard } from "../services/api/types";
 
 export interface OutfitGroup {
   label: string;
@@ -133,6 +134,10 @@ interface UseEuraSidecarReturn {
   // adjacent ("jeans" next to "chinos"). Render in the order received; do not re-sort.
   referenceCards: ReferenceCard[] | null;
   dismissReferenceCards: () => void;
+
+  // One complete deterministic composition. There is no partial/loading state.
+  lookBoard: LookBoard | null;
+  dismissLookBoard: () => void;
 
   // Visualization
 
@@ -233,6 +238,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   } | null>(null);
   const [shopDoneBeat, setShopDoneBeat] = useState<SpokenBeat | null>(null);
   const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
+  const [lookBoard, setLookBoard] = useState<LookBoard | null>(null);
+  const lastLookBoardIdRef = useRef<string | null>(null);
 
   // Visualization
 
@@ -486,6 +493,16 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           break;
         }
 
+        case "look_board": {
+          const board = parseLookBoardMessage(msg, lastLookBoardIdRef.current);
+          if (!board) break;
+          lastLookBoardIdRef.current = board.board_id;
+          setLookBoard(board);
+          // A board and a reference strip are two presentations of the same resolution.
+          setReferenceCards(null);
+          break;
+        }
+
         default:
           console.log("[Sidecar] Unknown message type:", msg.type);
       }
@@ -603,6 +620,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setShopProductsLabel(null);
     setShopPending(null);
     setReferenceCards(null);
+    setLookBoard(null);
+    lastLookBoardIdRef.current = null;
     setCurrentOutfit(null);
     setOutfitGroups(null);
     setActiveOutfitIndex(0);
@@ -635,6 +654,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   const dismissReferenceCards = useCallback(() => {
     setReferenceCards(null);
+  }, []);
+
+  const dismissLookBoard = useCallback(() => {
+    setLookBoard(null);
   }, []);
 
   // Frontend → backend commands
@@ -736,6 +759,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     dismissShopProducts,
     referenceCards,
     dismissReferenceCards,
+    lookBoard,
+    dismissLookBoard,
     sendMicMuted,
     sendAddToCloset,
     sendCameraFeedback,

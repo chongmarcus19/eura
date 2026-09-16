@@ -457,6 +457,7 @@ async def push_outfit(session: Session, outfit_data: dict) -> None:
 # through. Board id 5 P3: the definition moved to services/mart/card_contract.py when the TEXT door
 # started sending the same card. Two transports, one contract; the aliases below keep this file's
 # call sites unchanged.
+from services.look_board.contract import whitelist_look_board  # noqa: E402
 from services.mart.card_contract import MAX_SHOP_CARDS as _MAX_SHOP_CARDS  # noqa: E402
 from services.mart.card_contract import SHOP_CARD_FIELDS as _SHOP_CARD_FIELDS  # noqa: E402
 from services.mart.reference_card import MAX_REFERENCE_CARDS as _MAX_REFERENCE_CARDS  # noqa: E402
@@ -545,6 +546,28 @@ async def push_reference_cards(session: Optional[Session], cards: list | None) -
     # partial state that could leave the strip half-drawn. Order is meaningful — head-to-toe,
     # alternatives adjacent — so the phone renders it as received and does not re-sort.
     return await session.send({"type": "reference_card", "cards": payload})
+
+
+async def push_look_board(session: Optional[Session], board: dict | None) -> bool:
+    """Push one complete coordinated board atomically. Never raises."""
+    if session is None:
+        return False
+    payload = whitelist_look_board(board)
+    if payload is None:
+        return False
+    frame = {"type": "look_board", **payload}
+    try:
+        pushed = await session.send(frame)
+        logger.info(
+            "[PIPELINE] stage=look_board_push | slots=%d | bytes=%d | pushed=%s",
+            len(payload["slots"]),
+            len(json.dumps(frame, separators=(",", ":"))),
+            pushed,
+        )
+        return pushed
+    except Exception:
+        logger.debug("look_board push failed", exc_info=True)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -1021,6 +1044,11 @@ def _new_controller(user_id: str, session_id: str | None = None):
         return await push_reference_cards(sessions.live_for_user(user_id), cards)
 
     controller._card_deliver = _deliver_cards
+
+    async def _deliver_look_board(board: dict) -> bool:
+        return await push_look_board(sessions.live_for_user(user_id), board)
+
+    controller._look_board_deliver = _deliver_look_board
     return controller
 
 

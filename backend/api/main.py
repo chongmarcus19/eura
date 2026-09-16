@@ -360,6 +360,9 @@ async def lifespan(app: FastAPI):
                 # PMF survey (Sean Ellis), once per user. Eligibility is computed at read
                 # time from session_activity + users.created_at, never stored.
                 "074_pmf_survey.sql",
+                # Outfit visual retrieval: structured local-product attributes and a
+                # separately-provenanced cache for bounded Shopify Catalog fill.
+                "075_enrich_local_products_for_outfits.sql",
             ]
 
             with db.get_connection() as conn:

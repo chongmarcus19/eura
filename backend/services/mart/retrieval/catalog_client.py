@@ -156,11 +156,15 @@ class _RateLimiter:
         self._lock = threading.Lock()
         self._next_at = 0.0
 
-    def acquire(self) -> None:
+    def acquire(self, *, deadline_monotonic: float | None = None) -> None:
         with self._lock:
             now = time.monotonic()
             wait = self._next_at - now
+            if deadline_monotonic is not None and now >= deadline_monotonic:
+                raise CatalogError("catalog deadline elapsed before rate-limit acquisition")
             if wait > 0:
+                if deadline_monotonic is not None and now + wait >= deadline_monotonic:
+                    raise CatalogError("catalog deadline elapsed while rate-limited")
                 time.sleep(wait)
                 now = time.monotonic()
             self._next_at = now + self._min_interval
@@ -216,20 +220,31 @@ class CatalogClient:
     def configured(self) -> bool:
         return bool(self._id and self._secret)
 
-    def token(self) -> str:
-        # No credentials is a CONFIGURATION failure, not a transient one: say so without a network
-        # round trip. The daily Mart cron ran for two weeks without them — every call spent a token
-        # exchange on an HTTP 400 and fell back to SerpAPI, and the drops shipped 1-6 cards.
+    def token(self, *, deadline_monotonic: float | None = None) -> str:
+        # No credentials is a configuration failure, not a transient Catalog
+        # miss. Fail before acquiring the shared lock or making a network call.
         if not self.configured:
             raise CatalogError(CATALOG_NOT_CONFIGURED)
-        with _TOKEN_LOCK:
+        if deadline_monotonic is None:
+            _TOKEN_LOCK.acquire()
+        else:
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0 or not _TOKEN_LOCK.acquire(timeout=remaining):
+                raise CatalogError("catalog deadline elapsed waiting for token lock")
+        try:
             cached, expires_at = _TOKEN_CACHE.get(self._id, ("", 0.0))
             if cached and time.time() < expires_at - _TOKEN_SKEW:
                 return cached
+            timeout = self._timeout
+            if deadline_monotonic is not None:
+                remaining = deadline_monotonic - time.monotonic()
+                if remaining <= 0:
+                    raise CatalogError("catalog deadline elapsed before token exchange")
+                timeout = min(timeout, remaining)
             resp = self._session.post(
                 TOKEN_URL,
                 json={"client_id": self._id, "client_secret": self._secret, "grant_type": "client_credentials"},
-                timeout=self._timeout,
+                timeout=timeout,
             )
             if resp.status_code != 200:
                 raise CatalogError(f"token exchange failed: HTTP {resp.status_code}: {resp.text[:300]}")
@@ -239,6 +254,8 @@ class CatalogClient:
                 raise CatalogError(f"no access_token in token response: {json.dumps(data)[:200]}")
             _TOKEN_CACHE[self._id] = (token, time.time() + float(data.get("expires_in") or _TOKEN_TTL_FALLBACK))
             return token
+        finally:
+            _TOKEN_LOCK.release()
 
     def search(
         self,
@@ -249,6 +266,8 @@ class CatalogClient:
         limit: int = 10,
         country: str = "US",
         gender: str | None = None,
+        deadline_monotonic: float | None = None,
+        max_attempts: int | None = None,
         max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         """One search_catalog call. Returns the raw `products` array (possibly empty).
@@ -296,14 +315,36 @@ class CatalogClient:
             },
         }
 
+        def _remaining() -> float | None:
+            if deadline_monotonic is None:
+                return None
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise CatalogError("catalog deadline elapsed")
+            return remaining
+
         last_err = ""
-        for attempt in range(_MAX_ATTEMPTS):
-            self._limiter.acquire()
+        attempts = max(1, min(int(max_attempts or _MAX_ATTEMPTS), _MAX_ATTEMPTS))
+        for attempt in range(attempts):
+            _remaining()
+            try:
+                self._limiter.acquire(deadline_monotonic=deadline_monotonic)
+            except TypeError:
+                # Lightweight test/injected limiters predate the optional deadline
+                # argument. They remain valid because the caller's next remaining
+                # budget check still makes the visual path fail closed.
+                self._limiter.acquire()
+            remaining = _remaining()
+            token = self.token(deadline_monotonic=deadline_monotonic)
+            remaining = _remaining()
             resp = self._session.post(
                 self._endpoint,
                 json=body,
-                headers={"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"},
-                timeout=self._timeout,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                timeout=min(self._timeout, remaining) if remaining is not None else self._timeout,
             )
             self.calls += 1
 
@@ -312,7 +353,11 @@ class CatalogClient:
             if resp.status_code == 429:
                 self.throttled += 1
                 last_err = f"HTTP 429: {resp.text[:200]}"
-                time.sleep(_MIN_INTERVAL_SEC * (attempt + 1) * 2)
+                delay = _MIN_INTERVAL_SEC * (attempt + 1) * 2
+                remaining = _remaining()
+                if remaining is not None and delay >= remaining:
+                    raise CatalogError("catalog deadline elapsed during retry backoff")
+                time.sleep(delay)
                 continue
             if resp.status_code != 200:
                 self.errors += 1
@@ -329,7 +374,7 @@ class CatalogClient:
             return extract_products(payload)
 
         self.errors += 1
-        raise CatalogError(f"rate limited after {_MAX_ATTEMPTS} attempts: {last_err}")
+        raise CatalogError(f"rate limited after {attempts} attempts: {last_err}")
 
 
 def extract_products(payload: dict[str, Any] | None) -> list[dict[str, Any]]:

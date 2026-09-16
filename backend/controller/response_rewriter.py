@@ -5189,6 +5189,7 @@ def detect_capability_leaks(response: str) -> list[dict]:
 _SUBSTANTIVE_INTENTS = frozenset(
     {
         "fashion_question",
+        "create_outfit",
         "suggest_improvements",
         "find_complementary",
         "celebrity_style",

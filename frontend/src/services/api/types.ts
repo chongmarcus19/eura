@@ -148,6 +148,23 @@ export interface ReferenceCard {
   image_url: string;
 }
 
+export type LookBoardSlotName = "outerwear" | "top" | "bottom" | "full" | "feet" | "accessory";
+
+export interface LookBoardSlot {
+  slot: LookBoardSlotName;
+  item_name: string;
+  image_url: string;
+  display_image_url: string;
+  source: "reference" | "owned";
+}
+
+export interface LookBoard {
+  version: 1;
+  board_id: string;
+  title: string;
+  slots: LookBoardSlot[];
+}
+
 /** The parsed `products` attachment payload — what the text door JSON-encodes into `data`. */
 export interface ShopProductsAttachment {
   query: string;
@@ -155,7 +172,7 @@ export interface ShopProductsAttachment {
 }
 
 export interface MessageAttachment {
-  type: "image" | "outfit" | "item" | "products" | "reference_card";
+  type: "image" | "outfit" | "item" | "products" | "reference_card" | "look_board";
   data: string;
 }
 

@@ -381,6 +381,7 @@ _LIVE_SHOP_INTENTS: frozenset[str] = frozenset({"shop_for_item"})
 _STYLE_EXPLORATION_INTENTS: frozenset[str] = frozenset(
     {
         "fashion_question",
+        "create_outfit",
         "celebrity_style",
         "accessory_question",
         "scent_question",

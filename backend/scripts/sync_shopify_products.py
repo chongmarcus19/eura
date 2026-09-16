@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import psycopg2
 import requests
-from psycopg2.extras import RealDictCursor, execute_values
+from psycopg2.extras import Json, RealDictCursor, execute_values
 
 from services.shopify.brand_config import BRANDS, BRANDS_BY_KEY, ShopifyBrand
 from services.shopify.normalize import normalize_product
@@ -79,6 +79,13 @@ _UPSERT_COLUMNS = [
     "handle",
     "available",
     "tags",
+    "materials",
+    "silhouette_tags",
+    "formality_tags",
+    "aesthetic_tags",
+    "color_image_urls",
+    "image_quality",
+    "metadata_version",
     "synced_at",
 ]
 
@@ -152,6 +159,13 @@ def _upsert_rows(cursor, rows: list[dict], run_ts: datetime) -> int:
             r["handle"],
             r["available"],
             r["tags"],
+            r.get("materials") or [],
+            r.get("silhouette_tags") or [],
+            r.get("formality_tags") or [],
+            r.get("aesthetic_tags") or [],
+            Json(r.get("color_image_urls") or {}),
+            r.get("image_quality") or 0,
+            r.get("metadata_version") or 1,
             run_ts,
         )
         for r in rows
@@ -166,6 +180,10 @@ def _upsert_rows(cursor, rows: list[dict], run_ts: datetime) -> int:
         "currency = EXCLUDED.currency, image_url = EXCLUDED.image_url, "
         "product_url = EXCLUDED.product_url, handle = EXCLUDED.handle, "
         "available = EXCLUDED.available, tags = EXCLUDED.tags, "
+        "materials = EXCLUDED.materials, silhouette_tags = EXCLUDED.silhouette_tags, "
+        "formality_tags = EXCLUDED.formality_tags, aesthetic_tags = EXCLUDED.aesthetic_tags, "
+        "color_image_urls = EXCLUDED.color_image_urls, "
+        "image_quality = EXCLUDED.image_quality, metadata_version = EXCLUDED.metadata_version, "
         "synced_at = EXCLUDED.synced_at, updated_at = NOW()",
         values,
     )
@@ -180,6 +198,18 @@ def _mark_stale_unavailable(cursor, brand: ShopifyBrand, run_ts: datetime) -> in
         (brand.store_url, run_ts),
     )
     return cursor.rowcount
+
+
+def _prune_outfit_visual_cache(cursor) -> int:
+    """Bound cache growth after a successful product sync; safe before migration 075."""
+    try:
+        cursor.execute(
+            "DELETE FROM outfit_visual_cache WHERE ctid IN "
+            "(SELECT ctid FROM outfit_visual_cache WHERE expires_at < NOW() ORDER BY expires_at LIMIT 500)"
+        )
+        return cursor.rowcount
+    except Exception:
+        return 0
 
 
 def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> dict:
@@ -259,6 +289,11 @@ def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> dict:
                 )
     finally:
         if conn is not None:
+            try:
+                _prune_outfit_visual_cache(conn.cursor())
+                conn.commit()
+            except Exception:
+                conn.rollback()
             conn.close()
     logger.info("sync complete: %d products across %d brand(s), %d error(s)", total_synced, len(brands), errors)
     return {"errors": errors, "synced": total_synced, "brands": len(brands), "summary": summary}

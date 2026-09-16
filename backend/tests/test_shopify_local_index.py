@@ -292,6 +292,14 @@ def test_d11_colorway_noun_no_longer_poisons_category():
     assert cat("Knit Gaiter", "Accessories") == "scarf"
 
 
+def test_real_footwear_product_type_overrides_knit_title_and_gloves_are_dropped():
+    from services.shopify.normalize import _resolve_category
+
+    assert _resolve_category("The Royale Knit 2.0 - Navy", "Men's Shoes") == "shoe"
+    assert _resolve_category("The Paros Penny Loafer - Navy", "Men's Shoes") == "loafer"
+    assert normalize_product(_product(title="WATCH GLOVES", product_type="HATS/GLOVES/SCARVES - U"), STUSSY) is None
+
+
 def test_d10_kids_youth_junior_dropped_but_kid_mohair_kept():
     for t in ["Stars Health Crew Kids Sweatpants", "Youth Logo Tee", "Junior Gym Short"]:
         assert normalize_product(_product(title=t, product_type="Bottoms"), BRANDS_BY_KEY["sporty_and_rich"]) is None, t
@@ -1627,3 +1635,23 @@ def test_the_brand_strip_is_leading_only():
     assert _strip_brand("Rowing Blazers Gift Card", "Rowing Blazers") == "Gift Card"
     assert _strip_brand("Noah x Rowing Blazers Rugby", "Noah") == "x Rowing Blazers Rugby"
     assert _strip_brand("Croquet Blazer", "Rowing Blazers") == "Croquet Blazer"
+
+
+def test_watch_model_name_defers_to_structured_garment_product_type():
+    """Belstaff calls a cardigan model WATCH; it must not enter the watch shelf."""
+    from services.shopify.normalize import _resolve_category
+
+    assert _resolve_category("WATCH FULL ZIP LIGHT", "CARDIGANS - M", "Belstaff") == "cardigan"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Il Bisonte Leather Watch Case",
+        "Kith Monogram Tumbled Saffiano Leather Watch Box - Ink",
+    ],
+)
+def test_watch_storage_is_not_a_wearable_watch(title):
+    from services.shopify.normalize import _resolve_category
+
+    assert _resolve_category(title, "Accessories", "") is None

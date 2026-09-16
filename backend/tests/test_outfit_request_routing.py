@@ -1,4 +1,4 @@
-"""Asking for an outfit is a styling question, and shopping turns get fashion knowledge.
+"""Outfit creation has a first-class route and retains fashion knowledge.
 
 Two defects from the 2026-08-31 prod session, both in the same seam:
 
@@ -51,12 +51,14 @@ from services.fashion.knowledge_selector import _KNOWLEDGE_INTENTS
         "style me",
         "Dress me for a date.",
         "give me an outfit",
+        "put together one outfit for going out",
+        "build me one outfit for dinner",
     ],
 )
-def test_outfit_requests_take_the_fashion_question_fast_path(utterance):
+def test_outfit_requests_take_the_create_outfit_fast_path(utterance):
     hits = intent_classifier._try_regex_fast_path(utterance)
     assert hits, f"{utterance!r} fell through to the LLM"
-    assert hits[0]["intent"] == "fashion_question", f"{utterance!r} -> {hits[0]['intent']}"
+    assert hits[0]["intent"] == "create_outfit", f"{utterance!r} -> {hits[0]['intent']}"
 
 
 @pytest.mark.parametrize(
@@ -73,16 +75,15 @@ def test_outfit_requests_take_the_fashion_question_fast_path(utterance):
 def test_the_fast_path_does_not_swallow_neighbouring_phrasings(utterance):
     hits = intent_classifier._try_regex_fast_path(utterance)
     intent = hits[0]["intent"] if hits else None
-    assert intent != "fashion_question" or "outfit brand" not in utterance, (
-        f"{utterance!r} was captured by the build-me-an-outfit pattern"
-    )
+    assert intent != "create_outfit", f"{utterance!r} was captured by the build-me-an-outfit pattern"
 
 
 def test_the_classifier_prompt_no_longer_routes_outfit_creation_to_unclear():
     """The instruction itself was the defect — assert it is gone, not just that behaviour changed."""
     source = inspect.getsource(intent_classifier)
     assert "route to unclear so the handler can redirect" not in source
-    assert "BUILD-ME-AN-OUTFIT IS A STYLING QUESTION" in source
+    assert "BUILD-ME-AN-OUTFIT IS FIRST-CLASS" in source
+    assert "-> create_outfit" in source
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +99,29 @@ def test_a_live_shop_turn_is_knowledge_eligible():
 def test_fashion_question_is_knowledge_eligible():
     """The routing fix above is only worth anything because of this."""
     assert "fashion_question" in _KNOWLEDGE_INTENTS
+
+
+def test_create_outfit_is_knowledge_eligible():
+    assert "create_outfit" in _KNOWLEDGE_INTENTS
+
+
+@pytest.mark.parametrize("utterance", ["another option", "more casual", "swap the shoes"])
+def test_generation_followups_route_back_to_create_outfit(utterance):
+    hits = intent_classifier._try_regex_fast_path(utterance, current_flow="generation")
+    assert hits and hits[0]["intent"] == "create_outfit"
+
+
+def test_generation_followup_does_not_hijack_idle_turn():
+    hits = intent_classifier._try_regex_fast_path("another option", current_flow="idle")
+    assert not hits or hits[0]["intent"] != "create_outfit"
+
+
+def test_create_outfit_flag_rolls_back_to_fashion_question(monkeypatch):
+    import utils.config as cfg
+
+    monkeypatch.setattr(cfg, "EURA_CREATE_OUTFIT_ENABLED", False)
+    hits = intent_classifier._try_regex_fast_path("make me an outfit")
+    assert hits and hits[0]["intent"] == "fashion_question"
 
 
 def test_unclear_is_still_not_knowledge_eligible():

@@ -1,7 +1,15 @@
 import type { OutfitGroup, OutfitItem } from "../../hooks/useEuraSidecar";
-import type { ReferenceCard, ShopProduct } from "../../services/api/types";
+import type { LookBoard, ReferenceCard, ShopProduct } from "../../services/api/types";
 
 export type SessionArtifact =
+  | {
+      id: string;
+      signature: string;
+      kind: "look_board";
+      title: string;
+      board: LookBoard;
+      createdAt: number;
+    }
   | {
       id: string;
       signature: string;
