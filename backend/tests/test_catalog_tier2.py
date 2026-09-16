@@ -50,7 +50,7 @@ class _FakeClient:
         self.gated, self.ungated, self.raise_on_ungated = gated, ungated, raise_on_ungated
         self.shops_seen: list = []
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
         self.shops_seen.append(shops)
         if shops is None:
             if self.raise_on_ungated:

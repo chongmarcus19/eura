@@ -1282,18 +1282,23 @@ def _openweb_config(num: int, *, fit_query_hint: bool = True) -> Any:
         knowledge_rules=True,
         budget_substitution=True,
         fit_query_hint=fit_query_hint,
+        # CONSTRAIN AT THE SOURCE. `_within_budget` drops an over-budget pick with no backfill, so
+        # an uncapped search spends itself on product the user cannot be shown and the ask comes
+        # back thin. Both engines take the ceiling (SerpAPI `max_price`, Catalog `price.max`); the
+        # post-fetch filter stays as the backstop for a source that ignores it.
+        budget_cap=True,
     )
 
 
 def _ship_config(*, fit_query_hint: bool = True) -> Any:
-    """`_SHIP_CONFIG`, with the fit hint dropped for a named-brand query (see EngineConfig)."""
-    if fit_query_hint:
-        return _SHIP_CONFIG
+    """`_SHIP_CONFIG` plus the source-level budget cap, and minus the fit hint on a named-brand
+    query (see EngineConfig). Wrapped rather than flipped on the registered config: that name is a
+    frozen A/B arm and the recorded baselines must not move."""
     from dataclasses import replace
 
     from services.mart.harness.engine import resolve_config
 
-    return replace(resolve_config(_SHIP_CONFIG), fit_query_hint=False)
+    return replace(resolve_config(_SHIP_CONFIG), fit_query_hint=fit_query_hint, budget_cap=True)
 
 
 def _allowlist(spec: Any) -> list[str] | None:

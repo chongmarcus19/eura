@@ -18,7 +18,8 @@ from typing import Any
 
 # --- canonical prod config (the one place the two doors agree) -----------------
 MART_LOOK_SET = "eura_mart_looks"  # the app's curated look set
-MART_CONFIG = "brand_gate_filtered_sourced"  # CD #207 P0-A: graph-first sourced standalone engine
+# CD #207 P0-A: graph-first sourced standalone engine, + the source-level budget cap (2026-09-16).
+MART_CONFIG = "brand_gate_filtered_sourced_capped"
 MART_LOOKS_COUNT = 2  # CD #189 locked blend: 2 look containers ...
 # ... + 8 standalone pieces. A PRODUCT call, not a measured one: the grid renders two-up
 # (`MartScreen`, numColumns={2}) and an even count leaves no orphaned card in the last row.

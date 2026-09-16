@@ -1619,7 +1619,14 @@ async def generate_needs(
 
             stepped = _stepped_ceiling(cap, steps)
             cap = min(stepped, user_cap) if (steps < 0 and user_cap is not None) else stepped
-            nd.constraints["budget_ceiling_source"] = "user_stated"
+            # A STEP IS NOT A STATED NUMBER. "too expensive" moves the ceiling, but only a figure the
+            # user actually said makes it a hard line — and `user_stated` is what switches off the
+            # constraint backfill's aspirational stretch (engine._backfill_price_cap). Labelling a
+            # step that way left needs EMPTY rather than one notch over: measured 2026-09-15, a user
+            # whose global step tightened every category had 4 of 8 needs fetch 9-12 products and
+            # drop every one. A stated cap still wins when both are present.
+            if user_cap is None:
+                nd.constraints.setdefault("budget_ceiling_source", "stepped")
         if cap:
             nd.constraints["budget_max"] = int(cap)
     if not needs:

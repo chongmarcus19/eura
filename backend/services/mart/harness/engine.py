@@ -334,6 +334,24 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         audience_age=True,  # R4 Pass A (8c): the feed had no age dimension at all
         drop_low_credibility=True,  # R4 Pass A (7a): Marcus's ruling — SHEIN never reaches the shelf
     ),
+    # MART-FEED SHIP CONFIG since 2026-09-16: `brand_gate_filtered_sourced` PLUS the source-level
+    # budget cap. Every need carries a ceiling, and an uncapped search spent itself above it: a $150
+    # knitwear need fetched 12 products at $188-$295 and the post-fetch filter dropped all 12, while
+    # in-budget merino crewnecks existed one filter away. Registered separately because the name
+    # above is a frozen A/B arm whose recorded baselines must not move.
+    "brand_gate_filtered_sourced_capped": EngineConfig(
+        name="brand_gate_filtered_sourced_capped",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        fit_guard=True,
+        graph_prefer=True,
+        source_quality=True,
+        audience_age=True,
+        drop_low_credibility=True,
+        budget_cap=True,
+    ),
     # CD Pass D (D2) — the A/B arm for lane purity, against `brand_gate_filtered_sourced`
     # (the mart-feed ship config) on the four control personas. lane_purity changes brand
     # SELECTION for every persona x category, so it stays out of ship until that A/B runs.

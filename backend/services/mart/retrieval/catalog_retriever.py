@@ -226,7 +226,7 @@ class CatalogRetriever:
         future = _OPENWEB_POOL.submit(
             self._serp, query, brands, max_results, start, max_price, "accessories", "", count=False
         )
-        catalog = self._tier2(query, max_results, None, gender=gender)
+        catalog = self._tier2(query, max_results, None, gender=gender, max_price=max_price)
         remaining = max(0.0, (self._openweb_soft_deadline or 0.0) - (time.monotonic() - t0))
         try:
             # With nothing from Catalog there is nothing to fall back to: wait SerpAPI's own budget.
@@ -261,6 +261,7 @@ class CatalogRetriever:
         *,
         widening: bool = False,
         gender: str | None = None,
+        max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         """TIER 2 — the same query against 2M+ Shopify merchants, with no brand filter.
 
@@ -330,7 +331,9 @@ class CatalogRetriever:
             # cancels the search and loses it entirely. Shopify first, SerpAPI as the fallback.
             self.stats["tier2_untyped_calls"] += 1
         try:
-            raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender)
+            raw = self.client.search(
+                query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender, max_price=max_price
+            )
             self.stats["tier2_calls"] += 1
         except CatalogError as exc:
             # Same discipline as the tier-1 call: a transport failure is not a coverage finding,
@@ -382,7 +385,7 @@ class CatalogRetriever:
         # unmapped or tier 2 comes back empty.
         if widening:
             self.stats["widening_calls"] += 1
-            tier2 = self._tier2(query, max_results, need_category, widening=True, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, widening=True, gender=gender, max_price=max_price)
             if tier2:
                 self.stats["widening_served_tier2"] += 1
                 return tier2
@@ -416,7 +419,7 @@ class CatalogRetriever:
             # `test_mixed_branches_under_concurrency_are_each_counted`, which exists to assert that
             # every branch lands on the right counter.
             self.stats[decision.reason] += 1
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 # BRANCH A2 — tier 2 answered, but did it answer about the BRAND THEY NAMED?
                 #
@@ -454,7 +457,7 @@ class CatalogRetriever:
             # skipping tier 2 here would have made every future A/B report tier-1 coverage under the
             # label "Catalog" and understate the engine against SerpAPI. Same class as the counter
             # bug above — a measurement quietly answering a different question than the one asked.
-            return self._tier2(query, max_results, need_category, gender=gender)
+            return self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
 
         # --- the Catalog call --------------------------------------------------------------
         taxonomy_ids = taxonomy_ids_for(need_category) if getattr(cfg, "EURA_CATALOG_TAXONOMY_FILTER", True) else []
@@ -463,7 +466,12 @@ class CatalogRetriever:
 
         try:
             raw = self.client.search(
-                query, shops=decision.shop_gids, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender
+                query,
+                shops=decision.shop_gids,
+                taxonomy_ids=taxonomy_ids,
+                limit=max_results,
+                gender=gender,
+                max_price=max_price,
             )
             self.stats["catalog_calls"] += 1
         except CatalogError as exc:
@@ -484,7 +492,7 @@ class CatalogRetriever:
             # Richard drops and on both live Marcus drops. This ships because it is three lines and
             # it is correct, not because it moves a rate.
             logger.warning("catalog_call_failed need=%r error=%s", need_category, exc)
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 self.stats["tier2_served_after_catalog_error"] += 1
                 self.stats["catalog_error"] += 1  # the DECISION still happened; count it once, here
@@ -496,7 +504,12 @@ class CatalogRetriever:
             if parents:
                 try:
                     raw = self.client.search(
-                        query, shops=decision.shop_gids, taxonomy_ids=parents, limit=max_results, gender=gender
+                        query,
+                        shops=decision.shop_gids,
+                        taxonomy_ids=parents,
+                        limit=max_results,
+                        gender=gender,
+                        max_price=max_price,
                     )
                     self.stats["catalog_calls"] += 1
                     if raw:
@@ -548,7 +561,7 @@ class CatalogRetriever:
             and len(decision.shop_gids) <= int(getattr(cfg, "EURA_CATALOG_MIN_BRANDS", 2))
         ):
             self.stats["dual_call_eligible"] += 1
-            ungated = self._tier2(query, max_results, need_category, gender=gender)
+            ungated = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if ungated:
                 # Same dedup key as Branch B, and for the same measured reason: Catalog assigns
                 # DISTINCT ids to colourway siblings carrying IDENTICAL titles, so an id-based
@@ -608,7 +621,7 @@ class CatalogRetriever:
             # already calibrated to mean "this pool is too thin to serve", which is exactly the
             # broadening trigger, and a second constant would be a second definition of thin that
             # could drift. Only the ACTION changes.
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 logger.info(
                     "retrieval_route engine=catalog branch=B reason=broadened need=%r gated=%d ungated=%d",

@@ -45,7 +45,7 @@ class _Client:
         self.calls = []
         self.throttled = 0
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
         self.calls.append({"query": query, "shops": shops, "taxonomy_ids": taxonomy_ids})
         if self.error:
             raise self.error
@@ -338,7 +338,7 @@ class _TwoTierClient:
         self.gated, self.ungated = gated, ungated
         self.calls = []
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
         self.calls.append({"shops": shops})
         return self.gated if shops else self.ungated
 
@@ -443,7 +443,9 @@ class TestTaxonomyParentRetry:
         class _Client:
             throttled = 0
 
-            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            def search(
+                self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None
+            ):
                 seen.append(list(taxonomy_ids or []))
                 # The Champion shape: nothing at the leaf, real products at the parent.
                 if taxonomy_ids == ["aa-1-13"]:
@@ -471,7 +473,9 @@ class TestTaxonomyParentRetry:
         class _Client:
             throttled = 0
 
-            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            def search(
+                self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None
+            ):
                 seen.append(list(taxonomy_ids or []))
                 return [_product("Reverse Weave Hoodie")]
 
@@ -492,7 +496,9 @@ class TestTaxonomyParentRetry:
         class _Client:
             throttled = 0
 
-            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            def search(
+                self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None
+            ):
                 seen.append(list(taxonomy_ids or []))
                 return []
 

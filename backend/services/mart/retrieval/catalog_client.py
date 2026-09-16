@@ -249,6 +249,7 @@ class CatalogClient:
         limit: int = 10,
         country: str = "US",
         gender: str | None = None,
+        max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         """One search_catalog call. Returns the raw `products` array (possibly empty).
 
@@ -260,7 +261,13 @@ class CatalogClient:
         `gender` is the ENGINE vocabulary ("men" / "women"), translated to the wire at
         `_gender_attribute`. Omitted -> men's, so every pre-existing call site is byte-identical
         — including `catalog_adjacency`, which is not part of this work.
-        """
+
+        `max_price` is the need's ceiling in MAJOR units (dollars) and is sent as the Catalog
+        `price` filter, which takes MINOR units — `max: 150` means $1.50 and returns beanies for a
+        sweater query, which is how the unit was confirmed. Until 2026-09-16 we sent no price filter
+        at all: a $150 need fetched $188-$295 sweaters and the post-fetch filter then dropped every
+        one, emptying the need while in-budget merino crewnecks sat one filter away. Omitted -> no
+        price filter, so every pre-existing call site is byte-identical."""
         catalog: dict[str, Any] = {
             "query": query,
             "filters": {
@@ -276,6 +283,8 @@ class CatalogClient:
             catalog["filters"]["shops"] = shops
         if taxonomy_ids:
             catalog["filters"]["categories"] = taxonomy_ids
+        if max_price is not None and max_price > 0:
+            catalog["filters"]["price"] = {"min": 0, "max": int(round(float(max_price) * 100))}
 
         body = {
             "jsonrpc": "2.0",
