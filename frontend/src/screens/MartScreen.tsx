@@ -376,10 +376,16 @@ export function MartScreen() {
         // than letting the local set drift across a refresh. Called inline rather than
         // through syncBookmarkIds so fetchFeed keeps its empty dependency array — it is
         // re-entered from a setTimeout poll and must not be re-created underneath it.
-        martService
-          .getBookmarkIds()
-          .then((ids) => setBookmarkedIds(new Set(ids)))
-          .catch(() => {});
+        //
+        // NOT while the first drop is still building: that response carries no items, so there is
+        // nothing to heart, and the four-second poll was firing a bookmarks request with every
+        // attempt for the whole build (seen in prod logs, 2026-09-16).
+        if (!response.building) {
+          martService
+            .getBookmarkIds()
+            .then((ids) => setBookmarkedIds(new Set(ids)))
+            .catch(() => {});
+        }
         pageRef.current = 1;
         setHasMore(response.has_more);
         hasMoreRef.current = response.has_more;
