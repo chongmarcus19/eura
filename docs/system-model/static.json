@@ -2,7 +2,7 @@
   "counts": {
     "tables": 40,
     "columns": 435,
-    "files_parsed": 1053
+    "files_parsed": 1062
   },
   "schema": {
     "users": {
@@ -1117,7 +1117,7 @@
         "storage"
       ],
       "writers": [
-        "controller/taste_context.py:959"
+        "controller/taste_context.py:993"
       ],
       "readers": [],
       "select_star": [
@@ -1143,15 +1143,15 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:654"
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:662"
       ],
       "readers": [
         "services/storage/closet_db.py:233",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:691"
+        "services/storage/closet_db.py:428",
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:699"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1176,15 +1176,15 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:654"
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:662"
       ],
       "readers": [
         "services/storage/closet_db.py:233",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:653",
-        "services/storage/closet_db.py:691"
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:661",
+        "services/storage/closet_db.py:699"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1210,15 +1210,15 @@
       ],
       "writers": [
         "services/storage/closet_db.py:259",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:722"
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:730"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:615"
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:623"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1244,15 +1244,15 @@
       ],
       "writers": [
         "services/storage/closet_db.py:259",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:722"
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:730"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:614"
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:622"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1278,14 +1278,14 @@
       ],
       "writers": [
         "services/storage/closet_db.py:259",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:722"
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:730"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:581"
+        "services/storage/closet_db.py:589"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1311,18 +1311,18 @@
       ],
       "writers": [
         "services/storage/closet_db.py:259",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:722"
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:730"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:532",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:606"
+        "services/storage/closet_db.py:428",
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:540",
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:614"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1351,18 +1351,18 @@
         "services/memory/distillation_service.py:605",
         "services/storage/closet_db.py:259",
         "services/storage/closet_db.py:341",
-        "services/storage/closet_db.py:722",
-        "services/storage/closet_db.py:1288"
+        "services/storage/closet_db.py:730",
+        "services/storage/closet_db.py:1296"
       ],
       "readers": [
         "services/storage/closet_db.py:233",
         "services/storage/closet_db.py:322",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:420",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:532",
-        "services/storage/closet_db.py:581"
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:428",
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:540",
+        "services/storage/closet_db.py:589"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1387,14 +1387,14 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:608",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:647",
-        "services/storage/closet_db.py:654"
+        "services/storage/closet_db.py:616",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:655",
+        "services/storage/closet_db.py:662"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1419,13 +1419,13 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:532"
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:540"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1450,12 +1450,12 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:532"
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:540"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1480,13 +1480,13 @@
         "memory"
       ],
       "writers": [
-        "services/storage/closet_db.py:691"
+        "services/storage/closet_db.py:699"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:594"
+        "services/storage/closet_db.py:428",
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:602"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1544,13 +1544,13 @@
       ],
       "writers": [
         "services/storage/closet_db.py:259",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:722"
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:730"
       ],
       "readers": [
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1579,8 +1579,8 @@
         "services/sim/harness/state_store.py:249",
         "services/storage/closet_db.py:285",
         "services/storage/closet_db.py:341",
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:654"
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:662"
       ],
       "readers": [
         "scripts/prod_feed_health.py:55",
@@ -1590,7 +1590,7 @@
         "services/storage/closet_db.py:322",
         "services/storage/closet_db.py:330",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1683,7 +1683,7 @@
         "api/models.py:665",
         "services/storage/closet_db.py:233",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:420"
+        "services/storage/closet_db.py:428"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -1872,7 +1872,7 @@
       "writers": [
         "eura_mcp/profiles.py:276",
         "scripts/phase_a_taste_identity_test.py:286",
-        "services/storage/closet_db.py:1472",
+        "services/storage/closet_db.py:1480",
         "services/visual_qa_service.py:161"
       ],
       "readers": [
@@ -1882,10 +1882,10 @@
         "scripts/prod_feed_health.py:140",
         "services/closet/profile.py:437",
         "services/memory/session_memory.py:188",
-        "services/storage/closet_db.py:1314",
-        "services/storage/closet_db.py:1321",
-        "services/storage/closet_db.py:1389",
-        "services/storage/closet_db.py:1394",
+        "services/storage/closet_db.py:1322",
+        "services/storage/closet_db.py:1329",
+        "services/storage/closet_db.py:1397",
+        "services/storage/closet_db.py:1402",
         "services/visual_qa_service.py:161",
         "tests/test_onboarding_finalize.py:345",
         "tests/test_onboarding_finalize.py:349"
@@ -2008,7 +2008,7 @@
         "api/models.py:863",
         "api/routes/pinterest.py:380",
         "api/routes/pmf.py:94",
-        "controller/taste_context.py:959",
+        "controller/taste_context.py:993",
         "eura_mcp/profiles.py:261",
         "eura_mcp/profiles.py:276",
         "eura_mcp/profiles.py:286",
@@ -2066,23 +2066,23 @@
         "services/storage/closet_db.py:322",
         "services/storage/closet_db.py:341",
         "services/storage/closet_db.py:356",
-        "services/storage/closet_db.py:383",
-        "services/storage/closet_db.py:420",
-        "services/storage/closet_db.py:474",
-        "services/storage/closet_db.py:532",
-        "services/storage/closet_db.py:581",
-        "services/storage/closet_db.py:608",
-        "services/storage/closet_db.py:621",
-        "services/storage/closet_db.py:647",
-        "services/storage/closet_db.py:654",
-        "services/storage/closet_db.py:691",
-        "services/storage/closet_db.py:722",
-        "services/storage/closet_db.py:806",
-        "services/storage/closet_db.py:1288",
-        "services/storage/closet_db.py:1314",
-        "services/storage/closet_db.py:1389",
-        "services/storage/closet_db.py:1472",
-        "services/storage/closet_db.py:1815",
+        "services/storage/closet_db.py:391",
+        "services/storage/closet_db.py:428",
+        "services/storage/closet_db.py:482",
+        "services/storage/closet_db.py:540",
+        "services/storage/closet_db.py:589",
+        "services/storage/closet_db.py:616",
+        "services/storage/closet_db.py:629",
+        "services/storage/closet_db.py:655",
+        "services/storage/closet_db.py:662",
+        "services/storage/closet_db.py:699",
+        "services/storage/closet_db.py:730",
+        "services/storage/closet_db.py:814",
+        "services/storage/closet_db.py:1296",
+        "services/storage/closet_db.py:1322",
+        "services/storage/closet_db.py:1397",
+        "services/storage/closet_db.py:1480",
+        "services/storage/closet_db.py:1823",
         "services/visual_qa_service.py:142",
         "services/visual_qa_service.py:161",
         "services/visual_qa_service.py:165",
@@ -2181,7 +2181,7 @@
       "writers": [
         "eura_mcp/profiles.py:361",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:1958",
         "services/sysmodel/collect_driven.py:853"
       ],
       "readers": [],
@@ -2210,8 +2210,8 @@
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "methods/retrieval.py:381",
@@ -2220,16 +2220,16 @@
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2256,8 +2256,8 @@
       "writers": [
         "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "methods/retrieval.py:382",
@@ -2266,16 +2266,16 @@
         "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2322,8 +2322,8 @@
       "writers": [
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
-        "services/memory/divestment.py:223",
-        "services/storage/closet_db.py:1950"
+        "services/memory/divestment.py:241",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "scripts/simulate_closet_ingest.py:186",
@@ -2354,12 +2354,12 @@
         "scripts/seed_test_data.py:444"
       ],
       "readers": [
-        "controller/taste_context.py:883",
+        "controller/taste_context.py:917",
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2385,12 +2385,12 @@
       "writers": [
         "scripts/backfill_display_images.py:145",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "scripts/backfill_display_images.py:100",
-        "services/storage/closet_db.py:2248",
-        "services/storage/closet_db.py:2250"
+        "services/storage/closet_db.py:2256",
+        "services/storage/closet_db.py:2258"
       ],
       "select_star": [
         "api/models.py",
@@ -2415,8 +2415,8 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "api/routes/bridge.py:76",
@@ -2467,13 +2467,13 @@
       ],
       "writers": [
         "scripts/backfill_semantic_enrichment.py:116",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "services/pinterest/profile_computer.py:55",
         "services/pinterest/profile_computer.py:97",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2518,13 +2518,13 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "scripts/backfill_display_images.py:100",
         "scripts/backfill_semantic_enrichment.py:213",
-        "services/storage/closet_db.py:2240",
-        "services/storage/closet_db.py:2242"
+        "services/storage/closet_db.py:2248",
+        "services/storage/closet_db.py:2250"
       ],
       "select_star": [
         "api/models.py",
@@ -2548,13 +2548,13 @@
         "other"
       ],
       "writers": [
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2680"
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2688"
       ],
       "select_star": [
         "api/models.py",
@@ -2579,8 +2579,8 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "api/routes/bridge.py:74",
@@ -2657,8 +2657,8 @@
         "api"
       ],
       "writers": [
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "controller/handlers/__init__.py:30",
@@ -2676,37 +2676,37 @@
         "services/compatibility.py:597",
         "services/memory/conversational_entry_service.py:282",
         "services/memory/conversational_entry_service.py:294",
-        "services/memory/divestment.py:169",
-        "services/memory/divestment.py:216",
-        "services/memory/divestment.py:223",
+        "services/memory/divestment.py:187",
+        "services/memory/divestment.py:234",
+        "services/memory/divestment.py:241",
         "services/memory/predication.py:120",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950",
-        "services/storage/closet_db.py:2006",
-        "services/storage/closet_db.py:2010",
-        "services/storage/closet_db.py:2036",
-        "services/storage/closet_db.py:2041",
-        "services/storage/closet_db.py:2164",
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958",
+        "services/storage/closet_db.py:2014",
+        "services/storage/closet_db.py:2018",
+        "services/storage/closet_db.py:2044",
+        "services/storage/closet_db.py:2049",
         "services/storage/closet_db.py:2172",
-        "services/storage/closet_db.py:2174",
-        "services/storage/closet_db.py:2190",
-        "services/storage/closet_db.py:2206",
-        "services/storage/closet_db.py:2218",
-        "services/storage/closet_db.py:2240",
+        "services/storage/closet_db.py:2180",
+        "services/storage/closet_db.py:2182",
+        "services/storage/closet_db.py:2198",
+        "services/storage/closet_db.py:2214",
+        "services/storage/closet_db.py:2226",
         "services/storage/closet_db.py:2248",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2589",
-        "services/storage/closet_db.py:2606",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2256",
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2597",
+        "services/storage/closet_db.py:2614",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2730,15 +2730,15 @@
         "api"
       ],
       "writers": [
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -2768,10 +2768,10 @@
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
         "services/memory/conversational_entry_service.py:294",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "controller/taste_context.py:883",
+        "controller/taste_context.py:917",
         "services/reasoner/retriever.py:123"
       ],
       "select_star": [
@@ -2817,14 +2817,14 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2778",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2786",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -2856,13 +2856,13 @@
         "controller/handlers/closet_handlers.py:234",
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
-        "services/memory/divestment.py:216",
-        "services/memory/divestment.py:223",
-        "services/storage/closet_db.py:1950",
-        "services/storage/closet_db.py:2606"
+        "services/memory/divestment.py:234",
+        "services/memory/divestment.py:241",
+        "services/storage/closet_db.py:1958",
+        "services/storage/closet_db.py:2614"
       ],
       "readers": [
-        "controller/taste_context.py:883",
+        "controller/taste_context.py:917",
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "methods/retrieval.py:129",
@@ -2872,11 +2872,11 @@
         "services/compatibility.py:544",
         "services/compatibility.py:597",
         "services/memory/conversational_entry_service.py:282",
-        "services/memory/divestment.py:169",
-        "services/storage/closet_db.py:2048",
-        "services/storage/closet_db.py:2589",
-        "services/storage/closet_db.py:2595",
-        "services/storage/closet_db.py:3063",
+        "services/memory/divestment.py:187",
+        "services/storage/closet_db.py:2056",
+        "services/storage/closet_db.py:2597",
+        "services/storage/closet_db.py:2603",
+        "services/storage/closet_db.py:3071",
         "services/sysmodel/collect_driven.py:853"
       ],
       "select_star": [
@@ -2902,7 +2902,7 @@
       "writers": [
         "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "scripts/find_clothing_items.py:26"
@@ -2933,17 +2933,17 @@
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "controller/taste_context.py:883",
-        "controller/taste_context.py:893",
+        "controller/taste_context.py:917",
+        "controller/taste_context.py:927",
         "eura_mcp/server.py:299",
-        "services/memory/divestment.py:169",
+        "services/memory/divestment.py:187",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071",
         "services/sysmodel/collect_driven.py:853"
       ],
       "select_star": [
@@ -3028,7 +3028,7 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "scripts/find_clothing_items.py:26"
@@ -3059,8 +3059,8 @@
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "scripts/update_mock_closet_aesthetics.py:335",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "api/models.py:389",
@@ -3077,15 +3077,15 @@
         "services/pinterest/profile_computer.py:99",
         "services/pinterest/profile_computer.py:110",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3174,10 +3174,10 @@
       "writers": [
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "controller/taste_context.py:883",
+        "controller/taste_context.py:917",
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "scripts/phase_a_taste_identity_test.py:312",
@@ -3211,21 +3211,21 @@
         "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
         "scripts/update_mock_closet_aesthetics.py:335",
-        "services/storage/closet_db.py:1883"
+        "services/storage/closet_db.py:1891"
       ],
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2975"
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2983"
       ],
       "select_star": [
         "api/models.py",
@@ -3253,17 +3253,17 @@
         "scripts/backfill_semantic_enrichment.py:116",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3287,14 +3287,14 @@
         "other"
       ],
       "writers": [
-        "services/storage/closet_db.py:2190",
-        "services/storage/closet_db.py:2206",
-        "services/storage/closet_db.py:2218"
+        "services/storage/closet_db.py:2198",
+        "services/storage/closet_db.py:2214",
+        "services/storage/closet_db.py:2226"
       ],
       "readers": [
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
-        "services/storage/closet_db.py:2206"
+        "services/storage/closet_db.py:2214"
       ],
       "select_star": [
         "api/models.py",
@@ -3319,12 +3319,12 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2490",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2498",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -3375,15 +3375,15 @@
         "eura_mcp/profiles.py:361",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1883",
-        "services/storage/closet_db.py:1950"
+        "services/storage/closet_db.py:1891",
+        "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "api/models.py:381",
         "api/models.py:389",
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
-        "controller/taste_context.py:883",
+        "controller/taste_context.py:917",
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "methods/retrieval.py:129",
@@ -3398,23 +3398,23 @@
         "services/compatibility.py:544",
         "services/compatibility.py:597",
         "services/memory/conversational_entry_service.py:282",
-        "services/memory/divestment.py:169",
+        "services/memory/divestment.py:187",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:123",
-        "services/storage/closet_db.py:2006",
-        "services/storage/closet_db.py:2036",
-        "services/storage/closet_db.py:2048",
-        "services/storage/closet_db.py:2121",
-        "services/storage/closet_db.py:2172",
-        "services/storage/closet_db.py:2294",
-        "services/storage/closet_db.py:2339",
-        "services/storage/closet_db.py:2410",
-        "services/storage/closet_db.py:2451",
-        "services/storage/closet_db.py:2490",
-        "services/storage/closet_db.py:2553",
-        "services/storage/closet_db.py:2680",
-        "services/storage/closet_db.py:2975",
-        "services/storage/closet_db.py:3063",
+        "services/storage/closet_db.py:2014",
+        "services/storage/closet_db.py:2044",
+        "services/storage/closet_db.py:2056",
+        "services/storage/closet_db.py:2129",
+        "services/storage/closet_db.py:2180",
+        "services/storage/closet_db.py:2302",
+        "services/storage/closet_db.py:2347",
+        "services/storage/closet_db.py:2418",
+        "services/storage/closet_db.py:2459",
+        "services/storage/closet_db.py:2498",
+        "services/storage/closet_db.py:2561",
+        "services/storage/closet_db.py:2688",
+        "services/storage/closet_db.py:2983",
+        "services/storage/closet_db.py:3071",
         "services/sysmodel/collect_driven.py:853",
         "tests/test_profiles_seed.py:248"
       ],
@@ -3499,7 +3499,7 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:596",
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [],
       "select_star": [
@@ -3522,7 +3522,7 @@
         "scripts/seed_test_data.py:596"
       ],
       "readers": [
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3543,11 +3543,11 @@
         "api"
       ],
       "writers": [
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [
-        "services/storage/closet_db.py:2929",
-        "services/storage/closet_db.py:2933"
+        "services/storage/closet_db.py:2937",
+        "services/storage/closet_db.py:2941"
       ],
       "select_star": [
         "api/models.py",
@@ -3569,10 +3569,10 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:596",
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [
-        "services/storage/closet_db.py:1672"
+        "services/storage/closet_db.py:1680"
       ],
       "select_star": [
         "api/models.py",
@@ -3649,8 +3649,8 @@
         "scripts/seed_test_data.py:596"
       ],
       "readers": [
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3690,17 +3690,17 @@
       "readers": [
         "scripts/seed_test_data.py:596",
         "services/compatibility.py:415",
-        "services/storage/closet_db.py:2712",
-        "services/storage/closet_db.py:2740",
-        "services/storage/closet_db.py:2742",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2849",
-        "services/storage/closet_db.py:2911",
+        "services/storage/closet_db.py:2720",
+        "services/storage/closet_db.py:2748",
+        "services/storage/closet_db.py:2750",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2857",
         "services/storage/closet_db.py:2919",
-        "services/storage/closet_db.py:2921",
+        "services/storage/closet_db.py:2927",
         "services/storage/closet_db.py:2929",
-        "services/storage/closet_db.py:2933",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:2937",
+        "services/storage/closet_db.py:2941",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3720,7 +3720,7 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [],
       "select_star": [
@@ -3761,7 +3761,7 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:596",
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [],
       "select_star": [
@@ -3783,7 +3783,7 @@
       ],
       "writers": [
         "scripts/seed_test_data.py:596",
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [],
       "select_star": [
@@ -3861,19 +3861,19 @@
       "star_only_in": [],
       "writers": [
         "scripts/seed_test_data.py:596",
-        "services/storage/closet_db.py:2712"
+        "services/storage/closet_db.py:2720"
       ],
       "readers": [
         "api/models.py:385",
         "scripts/seed_test_data.py:725",
         "services/compatibility.py:415",
-        "services/storage/closet_db.py:1672",
-        "services/storage/closet_db.py:2740",
-        "services/storage/closet_db.py:2849",
-        "services/storage/closet_db.py:2870",
-        "services/storage/closet_db.py:2919",
-        "services/storage/closet_db.py:2929",
-        "services/storage/closet_db.py:3063"
+        "services/storage/closet_db.py:1680",
+        "services/storage/closet_db.py:2748",
+        "services/storage/closet_db.py:2857",
+        "services/storage/closet_db.py:2878",
+        "services/storage/closet_db.py:2927",
+        "services/storage/closet_db.py:2937",
+        "services/storage/closet_db.py:3071"
       ],
       "select_star": [
         "api/models.py",
@@ -3928,17 +3928,17 @@
       "star_only_in": [],
       "writers": [
         "scripts/seed_test_data.py:635",
-        "services/storage/closet_db.py:2725"
+        "services/storage/closet_db.py:2733"
       ],
       "readers": [
-        "services/storage/closet_db.py:1672",
-        "services/storage/closet_db.py:1695",
-        "services/storage/closet_db.py:2750",
+        "services/storage/closet_db.py:1680",
+        "services/storage/closet_db.py:1703",
         "services/storage/closet_db.py:2758",
-        "services/storage/closet_db.py:2764",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2849",
-        "services/storage/closet_db.py:3063",
+        "services/storage/closet_db.py:2766",
+        "services/storage/closet_db.py:2772",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2857",
+        "services/storage/closet_db.py:3071",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -3954,13 +3954,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:2725"
+        "services/storage/closet_db.py:2733"
       ],
       "readers": [
-        "services/storage/closet_db.py:2750",
-        "services/storage/closet_db.py:2764",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2849"
+        "services/storage/closet_db.py:2758",
+        "services/storage/closet_db.py:2772",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2857"
       ],
       "select_star": []
     },
@@ -3977,14 +3977,14 @@
       "star_only_in": [],
       "writers": [
         "scripts/seed_test_data.py:635",
-        "services/storage/closet_db.py:2725"
+        "services/storage/closet_db.py:2733"
       ],
       "readers": [
-        "services/storage/closet_db.py:2750",
-        "services/storage/closet_db.py:2764",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2849",
-        "services/storage/closet_db.py:3063",
+        "services/storage/closet_db.py:2758",
+        "services/storage/closet_db.py:2772",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2857",
+        "services/storage/closet_db.py:3071",
         "services/wear_signal_scheduler.py:95"
       ],
       "select_star": []
@@ -4001,13 +4001,13 @@
       "star_only_in": [],
       "writers": [
         "scripts/seed_test_data.py:635",
-        "services/storage/closet_db.py:2725"
+        "services/storage/closet_db.py:2733"
       ],
       "readers": [
-        "services/storage/closet_db.py:2750",
-        "services/storage/closet_db.py:2764",
-        "services/storage/closet_db.py:2778",
-        "services/storage/closet_db.py:2849"
+        "services/storage/closet_db.py:2758",
+        "services/storage/closet_db.py:2772",
+        "services/storage/closet_db.py:2786",
+        "services/storage/closet_db.py:2857"
       ],
       "select_star": []
     },
@@ -4804,7 +4804,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/storage/closet_db.py:3016"
+        "services/storage/closet_db.py:3024"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -4822,11 +4822,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:2995"
+        "services/storage/closet_db.py:3003"
       ],
       "readers": [
-        "api/routes/mart.py:944",
-        "services/storage/closet_db.py:3016"
+        "api/routes/mart.py:1013",
+        "services/storage/closet_db.py:3024"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -4843,14 +4843,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:2995"
+        "services/storage/closet_db.py:3003"
       ],
       "readers": [
-        "services/storage/closet_db.py:2995",
-        "services/storage/closet_db.py:3009",
-        "services/storage/closet_db.py:3016",
-        "services/storage/closet_db.py:3031",
-        "services/storage/closet_db.py:3032"
+        "services/storage/closet_db.py:3003",
+        "services/storage/closet_db.py:3017",
+        "services/storage/closet_db.py:3024",
+        "services/storage/closet_db.py:3039",
+        "services/storage/closet_db.py:3040"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -4867,7 +4867,7 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:2995"
+        "services/storage/closet_db.py:3003"
       ],
       "readers": [],
       "select_star": [
@@ -4885,14 +4885,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:2995"
+        "services/storage/closet_db.py:3003"
       ],
       "readers": [
-        "services/storage/closet_db.py:2992",
-        "services/storage/closet_db.py:2995",
-        "services/storage/closet_db.py:3009",
-        "services/storage/closet_db.py:3016",
-        "services/storage/closet_db.py:3031"
+        "services/storage/closet_db.py:3000",
+        "services/storage/closet_db.py:3003",
+        "services/storage/closet_db.py:3017",
+        "services/storage/closet_db.py:3024",
+        "services/storage/closet_db.py:3039"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -6166,7 +6166,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6185,7 +6185,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6214,12 +6214,12 @@
         "services/compatibility.py:685",
         "services/compatibility.py:712",
         "services/compatibility.py:744",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3115",
-        "services/storage/closet_db.py:3146",
-        "services/storage/closet_db.py:3183",
-        "services/storage/closet_db.py:3203",
-        "services/storage/closet_db.py:3226"
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3123",
+        "services/storage/closet_db.py:3154",
+        "services/storage/closet_db.py:3191",
+        "services/storage/closet_db.py:3211",
+        "services/storage/closet_db.py:3234"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6238,7 +6238,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6269,12 +6269,12 @@
         "services/compatibility.py:744",
         "services/compatibility.py:800",
         "services/compatibility.py:856",
-        "services/storage/closet_db.py:3073",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3115",
-        "services/storage/closet_db.py:3146",
-        "services/storage/closet_db.py:3183",
-        "services/storage/closet_db.py:3203"
+        "services/storage/closet_db.py:3081",
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3123",
+        "services/storage/closet_db.py:3154",
+        "services/storage/closet_db.py:3191",
+        "services/storage/closet_db.py:3211"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6305,12 +6305,12 @@
         "services/compatibility.py:744",
         "services/compatibility.py:800",
         "services/compatibility.py:856",
-        "services/storage/closet_db.py:3073",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3115",
-        "services/storage/closet_db.py:3146",
-        "services/storage/closet_db.py:3183",
-        "services/storage/closet_db.py:3203"
+        "services/storage/closet_db.py:3081",
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3123",
+        "services/storage/closet_db.py:3154",
+        "services/storage/closet_db.py:3191",
+        "services/storage/closet_db.py:3211"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6331,8 +6331,8 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3203"
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3211"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6353,8 +6353,8 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3203"
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3211"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6373,7 +6373,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6392,7 +6392,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6411,7 +6411,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:656",
-        "services/storage/closet_db.py:3203"
+        "services/storage/closet_db.py:3211"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6430,7 +6430,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6449,7 +6449,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6499,13 +6499,13 @@
         "services/compatibility.py:712",
         "services/compatibility.py:744",
         "services/compatibility.py:800",
-        "services/storage/closet_db.py:3073",
-        "services/storage/closet_db.py:3097",
-        "services/storage/closet_db.py:3115",
-        "services/storage/closet_db.py:3146",
-        "services/storage/closet_db.py:3183",
-        "services/storage/closet_db.py:3203",
-        "services/storage/closet_db.py:3226"
+        "services/storage/closet_db.py:3081",
+        "services/storage/closet_db.py:3105",
+        "services/storage/closet_db.py:3123",
+        "services/storage/closet_db.py:3154",
+        "services/storage/closet_db.py:3191",
+        "services/storage/closet_db.py:3211",
+        "services/storage/closet_db.py:3234"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6547,7 +6547,7 @@
       "writers": [],
       "readers": [
         "services/compatibility.py:444",
-        "services/storage/closet_db.py:3146"
+        "services/storage/closet_db.py:3154"
       ],
       "select_star": [
         "services/compatibility.py",
@@ -6638,8 +6638,8 @@
         "api/models.py:1607",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6647,20 +6647,20 @@
         "api/models.py:1464",
         "api/models.py:1479",
         "api/models.py:1507",
-        "controller/taste_context.py:139",
-        "controller/taste_context.py:208",
-        "controller/taste_context.py:213",
+        "controller/taste_context.py:159",
+        "controller/taste_context.py:228",
+        "controller/taste_context.py:233",
         "methods/retrieval.py:502",
         "scripts/onboarding_drive.py:98",
         "scripts/onboarding_drive.py:99",
         "services/closet/profile.py:517",
         "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:111",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:1114",
-        "services/storage/closet_db.py:1125",
-        "services/storage/closet_db.py:1739",
-        "services/storage/closet_db.py:1757",
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:1122",
+        "services/storage/closet_db.py:1133",
+        "services/storage/closet_db.py:1747",
+        "services/storage/closet_db.py:1765",
         "tests/test_onboarding_finalize.py:369"
       ],
       "select_star": [
@@ -6683,7 +6683,7 @@
       "writers": [
         "api/models.py:1479",
         "api/models.py:1607",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6691,8 +6691,8 @@
         "api/models.py:1464",
         "api/models.py:1479",
         "api/models.py:1511",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:1739"
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:1747"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6733,18 +6733,18 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:403",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "controller/handlers/chat_handlers.py:3540",
-        "controller/taste_context.py:140",
+        "controller/handlers/chat_handlers.py:3680",
+        "controller/taste_context.py:160",
         "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:516",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:1114",
-        "services/storage/closet_db.py:1126",
-        "services/storage/closet_db.py:1739",
-        "services/storage/closet_db.py:1781"
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:1122",
+        "services/storage/closet_db.py:1134",
+        "services/storage/closet_db.py:1747",
+        "services/storage/closet_db.py:1789"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6793,7 +6793,7 @@
       "writers": [
         "api/models.py:1479",
         "api/models.py:1607",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6801,11 +6801,11 @@
         "api/models.py:1464",
         "api/models.py:1479",
         "api/models.py:1509",
-        "controller/taste_context.py:208",
+        "controller/taste_context.py:228",
         "eura_mcp/profiles.py:757",
         "eura_mcp/profiles.py:786",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:1739"
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:1747"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6846,11 +6846,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:1611"
+        "services/storage/closet_db.py:1619"
       ],
       "readers": [
-        "services/storage/closet_db.py:1739",
-        "services/storage/closet_db.py:1791"
+        "services/storage/closet_db.py:1747",
+        "services/storage/closet_db.py:1799"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6875,9 +6875,9 @@
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:817",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:825",
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6885,7 +6885,7 @@
         "api/models.py:1464",
         "api/models.py:1479",
         "api/models.py:1508",
-        "services/storage/closet_db.py:754"
+        "services/storage/closet_db.py:762"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6911,9 +6911,9 @@
         "api/models.py:1479",
         "api/models.py:1607",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:817",
-        "services/storage/closet_db.py:1260"
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:825",
+        "services/storage/closet_db.py:1268"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6922,17 +6922,17 @@
         "api/models.py:1479",
         "api/models.py:1506",
         "api/routes/user.py:165",
-        "controller/taste_context.py:138",
+        "controller/taste_context.py:158",
         "methods/retrieval.py:501",
         "scripts/onboarding_drive.py:97",
         "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:71",
         "services/pinterest/sync.py:264",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:1114",
-        "services/storage/closet_db.py:1124",
-        "services/storage/closet_db.py:1739",
-        "services/storage/closet_db.py:1767"
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:1122",
+        "services/storage/closet_db.py:1132",
+        "services/storage/closet_db.py:1747",
+        "services/storage/closet_db.py:1775"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6955,10 +6955,10 @@
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:817",
-        "services/storage/closet_db.py:1260",
-        "services/storage/closet_db.py:1611"
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:825",
+        "services/storage/closet_db.py:1268",
+        "services/storage/closet_db.py:1619"
       ],
       "readers": [
         "api/models.py:1368",
@@ -6988,27 +6988,27 @@
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:817",
-        "services/storage/closet_db.py:1260",
-        "services/storage/closet_db.py:1611"
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:825",
+        "services/storage/closet_db.py:1268",
+        "services/storage/closet_db.py:1619"
       ],
       "readers": [
         "api/models.py:1368",
         "api/models.py:1464",
         "api/models.py:1479",
         "api/models.py:1607",
-        "controller/taste_context.py:208",
+        "controller/taste_context.py:228",
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
-        "services/storage/closet_db.py:754",
-        "services/storage/closet_db.py:780",
-        "services/storage/closet_db.py:817",
-        "services/storage/closet_db.py:1114",
-        "services/storage/closet_db.py:1260",
-        "services/storage/closet_db.py:1611",
-        "services/storage/closet_db.py:1739"
+        "services/storage/closet_db.py:762",
+        "services/storage/closet_db.py:788",
+        "services/storage/closet_db.py:825",
+        "services/storage/closet_db.py:1122",
+        "services/storage/closet_db.py:1268",
+        "services/storage/closet_db.py:1619",
+        "services/storage/closet_db.py:1747"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -7025,7 +7025,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/storage/closet_db.py:1562"
+        "services/storage/closet_db.py:1570"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -7056,7 +7056,7 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:1508"
+        "services/storage/closet_db.py:1516"
       ],
       "readers": [],
       "select_star": [
@@ -7074,15 +7074,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:1508"
+        "services/storage/closet_db.py:1516"
       ],
       "readers": [
-        "services/storage/closet_db.py:1536",
-        "services/storage/closet_db.py:1562",
-        "services/storage/closet_db.py:1575",
-        "services/storage/closet_db.py:1582",
-        "services/storage/closet_db.py:1672",
-        "services/storage/closet_db.py:1695"
+        "services/storage/closet_db.py:1544",
+        "services/storage/closet_db.py:1570",
+        "services/storage/closet_db.py:1583",
+        "services/storage/closet_db.py:1590",
+        "services/storage/closet_db.py:1680",
+        "services/storage/closet_db.py:1703"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -7099,14 +7099,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:1508"
+        "services/storage/closet_db.py:1516"
       ],
       "readers": [
-        "services/storage/closet_db.py:1536",
-        "services/storage/closet_db.py:1562",
-        "services/storage/closet_db.py:1582",
-        "services/storage/closet_db.py:1672",
-        "services/storage/closet_db.py:1695"
+        "services/storage/closet_db.py:1544",
+        "services/storage/closet_db.py:1570",
+        "services/storage/closet_db.py:1590",
+        "services/storage/closet_db.py:1680",
+        "services/storage/closet_db.py:1703"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -7123,11 +7123,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:1508"
+        "services/storage/closet_db.py:1516"
       ],
       "readers": [
-        "services/storage/closet_db.py:1536",
-        "services/storage/closet_db.py:1562"
+        "services/storage/closet_db.py:1544",
+        "services/storage/closet_db.py:1570"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -7144,7 +7144,7 @@
         "storage"
       ],
       "writers": [
-        "services/storage/closet_db.py:1536"
+        "services/storage/closet_db.py:1544"
       ],
       "readers": [],
       "select_star": [
@@ -7162,15 +7162,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:1508"
+        "services/storage/closet_db.py:1516"
       ],
       "readers": [
-        "services/storage/closet_db.py:1536",
-        "services/storage/closet_db.py:1562",
-        "services/storage/closet_db.py:1582",
-        "services/storage/closet_db.py:1595",
-        "services/storage/closet_db.py:1672",
-        "services/storage/closet_db.py:1695"
+        "services/storage/closet_db.py:1544",
+        "services/storage/closet_db.py:1570",
+        "services/storage/closet_db.py:1590",
+        "services/storage/closet_db.py:1603",
+        "services/storage/closet_db.py:1680",
+        "services/storage/closet_db.py:1703"
       ],
       "select_star": [
         "services/storage/closet_db.py"
@@ -7185,7 +7185,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970"
+        "controller/mira_controller.py:4054"
       ],
       "readers": [],
       "select_star": [
@@ -7204,7 +7204,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7225,7 +7225,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -7258,7 +7258,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7301,7 +7301,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7324,7 +7324,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7347,7 +7347,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:3970",
+        "controller/mira_controller.py:4054",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7395,8 +7395,8 @@
         "eura_mcp/profiles.py:480"
       ],
       "readers": [
-        "controller/taste_context.py:852",
-        "controller/taste_context.py:936",
+        "controller/taste_context.py:886",
+        "controller/taste_context.py:970",
         "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:460",
         "services/memory/session_memory.py:79"
@@ -7462,7 +7462,7 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
+        "controller/taste_context.py:886",
         "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
@@ -7487,7 +7487,7 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
+        "controller/taste_context.py:886",
         "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
@@ -7512,7 +7512,7 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
+        "controller/taste_context.py:886",
         "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
@@ -7538,8 +7538,8 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
-        "controller/taste_context.py:936",
+        "controller/taste_context.py:886",
+        "controller/taste_context.py:970",
         "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:460"
       ],
@@ -7588,7 +7588,7 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:936",
+        "controller/taste_context.py:970",
         "scripts/user_journey_harness.py:119",
         "services/memory/distillation_service.py:563"
       ],
@@ -7615,8 +7615,8 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
-        "controller/taste_context.py:936",
+        "controller/taste_context.py:886",
+        "controller/taste_context.py:970",
         "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:460"
       ],
@@ -7642,12 +7642,12 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
-        "controller/taste_context.py:936",
+        "controller/taste_context.py:886",
+        "controller/taste_context.py:970",
         "services/closet/profile.py:460",
         "services/memory/session_memory.py:79",
         "services/memory/session_memory.py:223",
-        "services/storage/closet_db.py:1493"
+        "services/storage/closet_db.py:1501"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -7671,7 +7671,7 @@
         "services/memory/distillation_service.py:563"
       ],
       "readers": [
-        "controller/taste_context.py:852",
+        "controller/taste_context.py:886",
         "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
@@ -9498,9 +9498,9 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9524,8 +9524,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9539,9 +9539,9 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9557,18 +9557,18 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545",
-        "services/storage/closet_db.py:635",
-        "services/storage/closet_db.py:671",
-        "services/storage/closet_db.py:675",
-        "services/storage/closet_db.py:703"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553",
+        "services/storage/closet_db.py:643",
+        "services/storage/closet_db.py:679",
+        "services/storage/closet_db.py:683",
+        "services/storage/closet_db.py:711"
       ],
       "select_star": []
     },
@@ -9581,8 +9581,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9596,7 +9596,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:635"
+        "services/storage/closet_db.py:643"
       ],
       "readers": [],
       "select_star": []
@@ -9610,7 +9610,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:703"
+        "services/storage/closet_db.py:711"
       ],
       "readers": [],
       "select_star": []
@@ -9624,8 +9624,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9639,8 +9639,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9654,8 +9654,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []
@@ -9669,8 +9669,8 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:675"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:683"
       ],
       "readers": [],
       "select_star": []
@@ -9686,15 +9686,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545",
-        "services/storage/closet_db.py:635",
-        "services/storage/closet_db.py:671",
-        "services/storage/closet_db.py:675"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553",
+        "services/storage/closet_db.py:643",
+        "services/storage/closet_db.py:679",
+        "services/storage/closet_db.py:683"
       ],
       "readers": [
-        "services/storage/closet_db.py:671"
+        "services/storage/closet_db.py:679"
       ],
       "select_star": []
     },
@@ -9707,9 +9707,9 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/storage/closet_db.py:397",
-        "services/storage/closet_db.py:499",
-        "services/storage/closet_db.py:545"
+        "services/storage/closet_db.py:405",
+        "services/storage/closet_db.py:507",
+        "services/storage/closet_db.py:553"
       ],
       "readers": [],
       "select_star": []

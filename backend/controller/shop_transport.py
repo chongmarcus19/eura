@@ -211,7 +211,7 @@ def clip_voice_narration(text: str, *, brands: list[str], n_picks: int, max_word
 
 #: Ceiling on waiting for the background search itself. EURA_SHOP_SEARCH_TIMEOUT already bounds the
 #: search; this only guards against awaiting a task that never settles.
-_DELIVERY_WAIT_SEC = 30.0
+_DELIVERY_WAIT_SEC = float(__import__("utils.config", fromlist=["x"]).EURA_SHOP_SEARCH_TIMEOUT) + 5.0
 
 # An async "push this to the phone" — returns True when a live handset took it. Mirrors
 # `camera_transport.DeliverFn`; the payload is the whole frame so one seam carries cards, the

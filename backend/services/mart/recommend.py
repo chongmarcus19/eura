@@ -94,7 +94,11 @@ def _get_search_fn() -> Any:
     engine = (getattr(_cfg, "EURA_RETRIEVAL_ENGINE", "serpapi") or "serpapi").strip().lower()
     if _search_fn is None or _search_fn_engine != engine:
         from services.mart.retrieval import get_search_fn
-        from utils.config import EURA_SHOP_SERPAPI_MAX_RETRIES, EURA_SHOP_SERPAPI_TIMEOUT
+        from utils.config import (
+            EURA_SHOP_OPENWEB_SOFT_DEADLINE_S,
+            EURA_SHOP_SERPAPI_MAX_RETRIES,
+            EURA_SHOP_SERPAPI_TIMEOUT,
+        )
 
         # Voice-scoped budget: fail fast (5s/1 by default) so a slow SerpAPI call
         # can't blow the spoken-response cap. The feed/fixture paths build their own
@@ -105,7 +109,11 @@ def _get_search_fn() -> Any:
         # with the same timeout budget — byte-identical to what this line did before. The
         # timeouts stay SerpAPI-specific because the Catalog client owns its own budget and
         # its own ~2 calls/sec pacing; a voice-path timeout would not apply to it.
-        _search_fn = get_search_fn(timeout=EURA_SHOP_SERPAPI_TIMEOUT, max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES)
+        _search_fn = get_search_fn(
+            timeout=EURA_SHOP_SERPAPI_TIMEOUT,
+            max_retries=EURA_SHOP_SERPAPI_MAX_RETRIES,
+            openweb_soft_deadline=EURA_SHOP_OPENWEB_SOFT_DEADLINE_S,
+        )
         _search_fn_engine = engine
     return _search_fn
 
@@ -1259,7 +1267,7 @@ def _demote_low_credibility(products: list[Any]) -> list[Any]:
 # first), not hard-filtered to the allowlist — a hard drop discarded every good on-style
 # result on mainstream queries (mass-market open-web brands vs a 6-brand taste allowlist).
 # Fall back to the steered query only when the open web comes back essentially empty.
-def _openweb_config(num: int) -> Any:
+def _openweb_config(num: int, *, fit_query_hint: bool = True) -> Any:
     """The ship config MINUS the brand gate, PLUS a wider fetch. brand_gate off ->
     _build_query returns the query untouched (no brand OR-list to dilute the style terms),
     while gender construction, knowledge-layer fit rules and the post-fetch constraint
@@ -1273,7 +1281,24 @@ def _openweb_config(num: int) -> Any:
         constraint_filter=True,
         knowledge_rules=True,
         budget_substitution=True,
+        fit_query_hint=fit_query_hint,
+        # CONSTRAIN AT THE SOURCE. `_within_budget` drops an over-budget pick with no backfill, so
+        # an uncapped search spends itself on product the user cannot be shown and the ask comes
+        # back thin. Both engines take the ceiling (SerpAPI `max_price`, Catalog `price.max`); the
+        # post-fetch filter stays as the backstop for a source that ignores it.
+        budget_cap=True,
     )
+
+
+def _ship_config(*, fit_query_hint: bool = True) -> Any:
+    """`_SHIP_CONFIG` plus the source-level budget cap, and minus the fit hint on a named-brand
+    query (see EngineConfig). Wrapped rather than flipped on the registered config: that name is a
+    frozen A/B arm and the recorded baselines must not move."""
+    from dataclasses import replace
+
+    from services.mart.harness.engine import resolve_config
+
+    return replace(resolve_config(_SHIP_CONFIG), fit_query_hint=fit_query_hint, budget_cap=True)
 
 
 def _allowlist(spec: Any) -> list[str] | None:
@@ -1329,6 +1354,7 @@ async def recommend_products(
     resolve_links: bool = True,
     link_resolver: Any = None,
     report: dict[str, Any] | None = None,
+    audience: str = "adult",
 ) -> list[dict[str, Any]]:
     """Find on-taste, in-budget, gender-correct products for a conversational ask.
 
@@ -1445,12 +1471,15 @@ async def recommend_products(
         _search_fn = _brand_steered
         logger.info("[SHOP] named_brand_steer brands=%s query=%r", _named, query)
 
+    # Any named brand — graph or off-graph, GID or not (Zara has no GID, so `_named` misses it).
+    _fit_hint = not (_named or _named_query_brands(query))
+
     async def _steered() -> list[Any]:
         # Today's brand-steered call (the OR-list path). Kept intact as the fallback.
         return await asyncio.to_thread(
             run_spec_through_engine,
             spec,
-            _SHIP_CONFIG,
+            _ship_config(fit_query_hint=_fit_hint),
             _search_fn,
             allow_requery=EURA_SHOP_REQUERY_ENABLED,
             requery_below=3,
@@ -1472,7 +1501,7 @@ async def recommend_products(
         open_products = await asyncio.to_thread(
             run_spec_through_engine,
             spec,
-            _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM),
+            _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM, fit_query_hint=_fit_hint),
             _search_fn,
             allow_requery=False,
         )
@@ -1504,10 +1533,16 @@ async def recommend_products(
     for p in products:
         p.brand = _resolve_brand(p)
     products = _dedup(products)
+    # WHERE THE POOL GOES. One survivor count per stage, logged on EVERY search: a stage that
+    # cuts 12 to 0 is a zero-card turn with no line naming the culprit, and one that cuts 20 to 2
+    # is a thin turn nobody can explain (commerce probe 2026-09-15: open_raw=12 -> final=0 three
+    # times, no trace).
+    _stages: dict[str, int] = {"raw": len(products)}
     # Fix D: drop stated dislikes. Fix A: hard budget cap (no backfill). Fix B: demote
     # off-graph brands. All BEFORE the top_n slice so we slice the cleaned, ranked list.
     if dislikes:
         products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
+    _stages["dislikes"] = len(products)
     # C3 (board #171/#172): drop products whose own TITLE argues against the silhouette he asked
     # for. `find_me_pieces` reproduced 3 of 3 with "slim profile, leather sole, NOTHING CHUNKY
     # about it", and two runs failed the output gate on `contradicted_rationale` for exactly it.
@@ -1517,13 +1552,17 @@ async def recommend_products(
     # dead end and a slightly-wrong pick is a conversation. If every product contradicts him, the
     # honest move is to show them and let her say so, which is what the rationale gate is for.
     products = _drop_contradicting_silhouettes(products, query)
+    _stages["silhouette"] = len(products)
     if budget_max:
         products = [p for p in products if _within_budget(p, budget_max)]
+    _stages["budget"] = len(products)
     # Problem 8 R2, FIX 1: age/kids hard-drop (the only NEW set-size step). Gender is already
     # filtered upstream by the engine; this fills the age gap. Runs after budget, before the
     # source-quality stage. Guarded so it never empties the result.
-    if _cfg.EURA_SHOP_AGE_FILTER:
+    # A search FOR A CHILD must not drop kids' products (search planner audience="kids").
+    if _cfg.EURA_SHOP_AGE_FILTER and audience != "kids":
         products = _drop_age(products)
+    _stages["age"] = len(products)
     # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed listings
     # of a real brand — wrong provenance, no affiliate attribution) plus a retailer-rank demote
     # of factory/outlet + mixed marketplaces. Applied UNCONDITIONALLY of the taste-reorder flag
@@ -1537,6 +1576,7 @@ async def recommend_products(
         from services.mart.harness.engine import _apply_source_quality
 
         products = _apply_source_quality(products, allow_backfill=False)
+    _stages["source_quality"] = len(products)
     # Problem 7: taste-order the surviving products, not just graph-first. The brand gate
     # only ranks WHICH brands to search; an off-taste in-budget product from an on-graph
     # brand (a dressy Bonobos trouser for a streetwear "pants" ask) can still lead. Port the
@@ -1570,6 +1610,7 @@ async def recommend_products(
         products = _apply_taste_sourcing(products, spec, _safe_graph())
     else:
         products = _partition_by_graph(products)
+    _stages["taste"] = len(products)
     # R4 P5: credibility demote runs LAST — after the taste reorder — so low-credibility
     # sources (MensUSA, Temu, ...) always sink below recognized-source products regardless of
     # taste score, while taste order is preserved WITHIN the recognized group. A stable
@@ -1616,27 +1657,20 @@ async def recommend_products(
                 logger.info("[SHOP] brand_filter brands=%s kept=%d of %d", _verify, len(_on_brand), len(products))
             products = _on_brand
         elif products:
-            # NOT ONE returned product can be attributed to the brand they named. Returning them
-            # anyway is what produced "Quick note — none of these are actually Kapital pieces, but
-            # they're solid alternatives" — an acknowledgement stapled to the very items being
-            # disowned.
+            # NOT ONE returned product can be attributed to the brand they named.
             #
-            # LOGGED WHETHER OR NOT THE FLAG IS ON, and that is the point of splitting the two.
-            # The flag gates the BEHAVIOUR; the counter has to run dark or there is no way to size
-            # the change before making it. Grep `brand_unreachable` in Railway for a day with the
-            # flag off and the trigger rate is a number instead of an argument — how often a real
-            # user names a brand we cannot reach, and whether the names in the log are brands at
-            # all. Instrument before optimizing.
+            # CLOSEST PICKS, LABELLED — one behaviour, no flag. Two earlier shapes both failed:
+            #   - shipping the pool unlabelled produced "none of these are actually Kapital pieces,
+            #     but they're solid alternatives", a disclaimer stapled to cards presented as Kapital;
+            #   - dropping the pool (EURA_SHOP_BRAND_UNREACHABLE) produced "I can't get you Zara
+            #     right now — want the closest thing?" and then had nothing to show for a yes
+            #     (commerce probe 2026-09-15, five turns).
+            # So the pool ships, every card carries `closest_to_brand`, and the narrator is made to
+            # say so FIRST — deterministically, not by prompt alone (chat_handlers._ensure_brand_lead).
+            _unreachable = _verify[0]
             logger.info(
-                "[SHOP] brand_unreachable brand=%r query=%r dropped=%d enforced=%s",
-                _verify[0],
-                query,
-                len(products),
-                bool(getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False)),
+                "[SHOP] brand_unreachable brand=%r query=%r closest_picks=%d", _unreachable, query, len(products)
             )
-            if getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False):
-                _unreachable = _verify[0]
-                products = []
 
         # SELLER IDENTITY — the second half of the brand question, and the half that was missing.
         #
@@ -1650,12 +1684,14 @@ async def recommend_products(
         # these constantly and a boolean "seller must BE the brand" would have suppressed all of
         # them), then unknown, then resale. Resale is dropped only if the pool still has picks
         # without it, so a brand that genuinely only exists secondhand still returns something.
-        if products and getattr(_cfg, "EURA_SHOP_SELLER_FIDELITY", False):
+        if products and not _unreachable and getattr(_cfg, "EURA_SHOP_SELLER_FIDELITY", False):
             products = _rank_by_seller_tier(products, query)
 
+    _stages["brand"] = len(products)
     _unverified: dict[str, float] = {}
     if products and getattr(_cfg, "EURA_SHOP_CONSTRAINT_ENFORCEMENT", False):
         products, _misses = _apply_constraints(products, _query_constraints(query))
+    _stages["constraints"] = len(products)
 
     # MEASUREMENTS ARE READ ON THEIR OWN, NOT OFF `_query_constraints`.
     #
@@ -1677,12 +1713,21 @@ async def recommend_products(
 
     _log_merchant_trust(products, query)
 
+    cards = [_card(p) for p in products[: max(1, top_n)]]
+    _stages["final"] = len(cards)
+    logger.info("[SHOP] stages query=%r %s", query, " ".join(f"{k}={v}" for k, v in _stages.items()))
+    if _unreachable:
+        # On the CARD, not only the report: the voice delivery, the next-turn narration and the
+        # harness all narrate from the products alone, and each must still lead with the miss.
+        for c in cards:
+            c["closest_to_brand"] = _unreachable
     if report is not None:
         report["unverified"] = _unverified
         report["misses"] = _misses
         report["brand_unreachable"] = _unreachable
+        report["closest_picks"] = bool(_unreachable and cards)
         report["named_brands"] = _verify
-    cards = [_card(p) for p in products[: max(1, top_n)]]
+        report["stage_counts"] = dict(_stages)
     # Observability (board commerce R2 P1): measure the primary/fallback split and how many
     # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.
     logger.info(

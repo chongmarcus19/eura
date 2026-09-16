@@ -126,6 +126,81 @@ def test_clean_shop_query_does_not_overstrip(text, expected):
     assert _clean_shop_query(text) == expected
 
 
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # Commerce probe 2026-09-15 — the determiner regex had no word boundary and tried "a"
+        # before "an", so a brand opening with "a" lost its first letter at SerpAPI.
+        ("Find me Arket trousers", "arket trousers"),
+        ("Find me Aritzia pants under 150", "aritzia pants"),
+        ("Find me an H&M linen shirt", "h&m linen shirt"),
+        ("find me an overshirt", "overshirt"),
+        ("find me theory pants", "theory pants"),
+        ("find me some sporty and rich items", "sporty and rich items"),
+        # Budget clauses leave the query whole — unit, leading "for" and spoken amounts included.
+        ("Find me zara pants for less than 100 dollars", "zara pants"),
+        ("Find me a linen shirt under 60 dollars", "linen shirt"),
+        ("find me levi's jeans under eighty bucks", "levi's jeans"),
+        ("find me chinos between 100 and 200 dollars", "chinos"),
+        ("Find me a wool overcoat for less than 300", "wool overcoat"),
+        ("find me a shirt and shorts for cancun, 100 total", "shirt and shorts for cancun"),
+        # Spoken numbers OUTSIDE a budget clause are garment words, not amounts.
+        ("find me a one piece swimsuit", "one piece swimsuit"),
+        ("find me a three quarter sleeve tee", "three quarter sleeve tee"),
+        ("find me five pocket jeans under a hundred", "five pocket jeans"),
+        # A size range is not money and stays in the search.
+        ("find me shoes size 10 to 11", "shoes size 10 to 11"),
+        # A count of garments is not a budget: "tops" is both a post-cue and a garment.
+        ("find me two tops", "two tops"),
+        ("find me 2 tops under 100", "2 tops"),
+    ],
+)
+def test_clean_shop_query_keeps_brands_and_drops_whole_budget_clauses(text, expected):
+    assert _clean_shop_query(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Heading to Aspen for a ski trip, what jacket should I get? Budget's 300", 300.0),
+        ("my budget's 250", 250.0),
+        ("budget is around 180", 180.0),
+        ("Find me a shirt and shorts for Cancun, 100 total", 100.0),
+        ("150 all in for a jacket", 150.0),
+        # "total" and "budget" are ordinary English outside a money clause.
+        ("I'm 30 total", None),
+        ("total of 3 shirts", None),
+        ("budget 3 pack tees", None),
+        ("5 total", None),
+        ("find me 2 tops", None),
+    ],
+)
+def test_parse_shop_budget_possessive_and_total_cues(text, expected):
+    assert _parse_shop_budget(text) == expected
+
+
+def test_brand_lead_is_prepended_only_when_the_first_sentence_omits_the_brand():
+    from controller.handlers.chat_handlers import _closest_brand, _ensure_brand_lead
+
+    said = "The Muji wide-leg is the pick. Clean line, $40."
+    assert _ensure_brand_lead(said, "Zara").startswith("Zara isn't somewhere I can buy from")
+    own = "Zara isn't carried anywhere I can reach, but the Muji wide-leg is close."
+    assert _ensure_brand_lead(own, "Zara") == own
+    assert _ensure_brand_lead(said, None) == said
+    assert _closest_brand([{"brand": "Muji", "closest_to_brand": "Zara"}]) == "Zara"
+    assert _closest_brand([{"brand": "Muji"}]) is None
+
+
+def test_brand_lead_survives_dotted_brands_and_rejects_loose_negations():
+    from controller.handlers.chat_handlers import _ensure_brand_lead
+
+    apc = "A.P.C. isn't somewhere I can buy from, so here's the closest I found. Try the Muji."
+    assert _ensure_brand_lead(apc, "A.P.C.") == apc, "a dotted brand must not double the lead"
+    loose = "No need to overspend on Zara trousers here."
+    assert _ensure_brand_lead(loose, "Zara").startswith("Zara isn't somewhere I can buy from")
+    assert _ensure_brand_lead("", "Zara") == "Zara isn't somewhere I can buy from, so here's the closest I found."
+
+
 # --- board id 8 P5: the gate is a floor, not a vocabulary -------------------------
 
 

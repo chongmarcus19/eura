@@ -50,7 +50,7 @@ class _FakeClient:
         self.gated, self.ungated, self.raise_on_ungated = gated, ungated, raise_on_ungated
         self.shops_seen: list = []
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
         self.shops_seen.append(shops)
         if shops is None:
             if self.raise_on_ungated:
@@ -442,3 +442,110 @@ def test_an_unnamed_need_is_unchanged(tier2_on):
     r, client, serp = _retriever([], rows)
     out = r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
     assert serp.calls == 0 and len(out) == 4
+
+
+# ---------------------------------------------------------------------------
+# Soft deadline on the open-web leg (chat path) — commerce probe 2026-09-15.
+# ---------------------------------------------------------------------------
+
+
+class _SlowSerp(_FakeSerp):
+    def __init__(self, delay: float):
+        super().__init__()
+        self.delay = delay
+
+    def search(self, query, brands, max_results, start, max_price=None, need_category=None):
+        import time as _t
+
+        _t.sleep(self.delay)
+        return super().search(query, brands, max_results, start, max_price, need_category)
+
+
+def _deadline_retriever(ungated, serp, deadline=0.2):
+    return CatalogRetriever(
+        fallback_enabled=True,
+        client=_FakeClient([], ungated),
+        serpapi=serp,
+        graph=None,
+        openweb_soft_deadline=deadline,
+    )
+
+
+def _resellers():
+    return [{**_row(f"Uniqlo Pant {i}"), "seller_domain": f"reseller-{i}.myshopify.com"} for i in range(4)]
+
+
+def test_a_late_open_web_leg_ships_the_catalog_rows_it_already_has(tier2_on):
+    """Prod text door: twelve reseller rows in hand, SerpAPI 11s x 2, "Couldn't pull anything clean"."""
+    r = _deadline_retriever(_resellers(), _SlowSerp(1.0), deadline=0.1)
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert [row["title"] for row in out] == [f"Uniqlo Pant {i}" for i in range(4)]
+    assert r.stats["serp_soft_deadline"] == 1
+
+
+def test_an_open_web_leg_inside_the_deadline_still_merges(tier2_on):
+    r = _deadline_retriever(_resellers(), _SlowSerp(0.0), deadline=2.0)
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert len(out) == 5 and r.stats["serp_soft_deadline"] == 0
+
+
+def test_a_saturated_pool_skips_the_open_web_instead_of_timing_out_in_the_queue(tier2_on, monkeypatch):
+    import threading
+
+    from services.mart.retrieval import catalog_retriever as cr
+
+    gate = threading.Event()
+    monkeypatch.setattr(cr, "_OPENWEB_QUEUE_MAX_WAIT_S", 0.05)
+    blockers = [cr._OPENWEB_POOL.submit(gate.wait, 2.0) for _ in range(cr._OPENWEB_POOL._max_workers)]
+    try:
+        r = _deadline_retriever(_resellers(), _SlowSerp(0.0), deadline=1.0)
+        out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+        assert len(out) == 4 and r.stats["serp_skipped_pool_full"] == 1
+    finally:
+        gate.set()
+        for b in blockers:
+            b.result()
+
+
+def test_without_a_deadline_the_open_web_leg_is_synchronous(tier2_on):
+    """Feed, harness and fixtures build the retriever with no deadline: byte-identical behaviour."""
+    r = CatalogRetriever(
+        fallback_enabled=True, client=_FakeClient([], _resellers()), serpapi=_SlowSerp(0.3), graph=None
+    )
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert len(out) == 5 and r.stats["serp_soft_deadline"] == 0
+
+
+def test_generic_accessories_race_an_untyped_catalog_call(tier2_on):
+    r = _deadline_retriever([_row("Brown Leather Belt")], _SlowSerp(1.0), deadline=0.1)
+    out = r.search("mens brown leather belt", None, 10, 0, need_category="accessories")
+    assert [row["title"] for row in out] == ["Brown Leather Belt"]
+    assert r.stats["accessories_catalog_served"] == 1
+
+
+def test_accessories_prefer_serpapi_when_it_is_in_time(tier2_on):
+    r = _deadline_retriever([_row("Brown Leather Belt")], _SlowSerp(0.0), deadline=2.0)
+    out = r.search("mens brown leather belt", None, 10, 0, need_category="accessories")
+    assert out == [{"title": "serpapi row"}] and r.stats["accessories_serp_served"] == 1
+
+
+class _RaisingSerp(_FakeSerp):
+    def search(self, *a, **kw):
+        raise RuntimeError("serpapi 500")
+
+
+def test_an_open_web_leg_that_raises_still_serves_the_catalog_rows(tier2_on):
+    """The soft-deadline worker swallows a SerpAPI exception into the rows already in hand; it must
+    not surface as an empty need or propagate out of the retriever."""
+    r = _deadline_retriever(_resellers(), _RaisingSerp(), deadline=1.0)
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert [row["title"] for row in out] == [f"Uniqlo Pant {i}" for i in range(4)]
+
+
+def test_accessories_with_nothing_from_either_lane_return_empty_not_an_error(tier2_on):
+    class _EmptySerp(_FakeSerp):
+        def search(self, *a, **kw):
+            return []
+
+    r = _deadline_retriever([], _EmptySerp(), deadline=0.1)
+    assert r.search("mens canvas tote bag", None, 10, 0, need_category="accessories") == []

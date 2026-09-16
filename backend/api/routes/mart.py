@@ -127,46 +127,113 @@ def _drop_stale_gender(user_id: str, state: dict[str, Any] | None) -> dict[str, 
     return fresh
 
 
+# A first build takes ~a minute, and the user's first coaching turns land during it: taste
+# extraction, distillation and profile writes all move `mart_input_revision`. The install is
+# compare-and-set against the revision the build started from, so without a recovery path a
+# finished drop was silently thrown away, the in-flight guard cleared, and the next poll
+# started the whole build again — the client's "building your Mart" loader ran out while
+# the server kept restarting. Bounded: after this many builds the failure latches instead.
+_FIRST_BUILD_MAX_BUILDS = 3
+# Revision-only moves (the ledger is untouched) re-attempt the install without rebuilding.
+_FIRST_BUILD_MAX_INSTALLS = 3
+
+
+def _ledger_only(state: dict[str, Any] | None) -> dict[str, Any]:
+    """The learned, user-earned part of a stored mart_state — everything but the drop."""
+    return {k: v for k, v in (state or {}).items() if k not in ("feed", _DROP_META_KEY)}
+
+
 async def _build_drop_in_background(
     user_id: str,
     state: dict[str, Any] | None,
     profile_version: int,
     baseline_revision: int = 0,
+    baseline_drop_id: str | None = None,
 ) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
+    from services.mart.harness.feed_blend import EMPTY_NEED_RETRY_ENABLED
+
+    # A user is on the loader for this build, and first drops already come back full (7 of the 10
+    # first drops in Sep 2026 shipped 8/8). The end-of-build re-run of empty needs adds 15-75s when it
+    # fires; it stays on for the daily cron, where nobody waits. This task has its own context, so the
+    # switch cannot leak into other requests.
+    EMPTY_NEED_RETRY_ENABLED.set(False)
     started_at = time.monotonic()
     try:
-        mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
-        await mart.ensure_feed()
-        ledger = ledger_for_storage(mart)
-        drop_id = str(uuid.uuid4())
-        drop_date = current_eura_day()
-        ledger[_DROP_META_KEY] = {
-            "profile_version": profile_version,
-            "drop_id": drop_id,
-            "drop_date": drop_date.isoformat(),
-            "baseline_input_revision": baseline_revision,
-        }
-        save_guarded = getattr(db, "save_initial_mart_state_if_current", None)
-        if callable(save_guarded):
-            wrote = await asyncio.to_thread(
-                save_guarded,
-                user_id,
-                baseline_revision,
-                ledger,
-                drop_id,
-                drop_date,
+        for build_number in range(1, _FIRST_BUILD_MAX_BUILDS + 1):
+            mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
+            await mart.ensure_feed()
+            ledger = ledger_for_storage(mart)
+            drop_id = str(uuid.uuid4())
+            drop_date = current_eura_day()
+            ledger[_DROP_META_KEY] = {
+                "profile_version": profile_version,
+                "drop_id": drop_id,
+                "drop_date": drop_date.isoformat(),
+                "baseline_input_revision": baseline_revision,
+            }
+            save_guarded = getattr(db, "save_initial_mart_state_if_current", None)
+            if not callable(save_guarded):  # legacy test fakes during the additive migration
+                await asyncio.to_thread(db.save_mart_state, user_id, ledger)
+                _BUILD_FAILURES.discard(user_id)
+                return
+
+            guard_revision = baseline_revision
+            rebuild = False
+            for _ in range(_FIRST_BUILD_MAX_INSTALLS):
+                wrote = await asyncio.to_thread(
+                    save_guarded,
+                    user_id,
+                    guard_revision,
+                    ledger,
+                    drop_id,
+                    drop_date,
+                    built_from_revision=baseline_revision,
+                )
+                if wrote:
+                    _BUILD_FAILURES.discard(user_id)
+                    logger.info(
+                        f"[Mart] Drop built + persisted for user={user_id[:8]} "
+                        f"profile_version={profile_version} builds={build_number} "
+                        f"duration_ms={int((time.monotonic() - started_at) * 1000)}"
+                    )
+                    return
+
+                # Input moved while building. Decide from what actually changed.
+                context = await asyncio.to_thread(db.get_mart_build_context, user_id)
+                current_state = await asyncio.to_thread(db.get_mart_state, user_id)
+                if context.get("active_drop_id") and context.get("active_drop_id") != baseline_drop_id:
+                    logger.info("[Mart] First drop superseded by another install for user=%s", user_id[:8])
+                    _BUILD_FAILURES.discard(user_id)
+                    return
+                current_version = int(context.get("profile_version") or 0)
+                if current_version != profile_version or _ledger_only(current_state) != _ledger_only(state):
+                    # The profile or the stored ledger changed: this drop really is stale.
+                    state = {k: v for k, v in current_state.items() if k != "feed"} if current_state else None
+                    profile_version = current_version
+                    baseline_revision = int(context.get("input_revision") or 0)
+                    rebuild = True
+                    break
+                # Only the revision counter moved (e.g. taste extraction on a coaching turn).
+                # The drop is still valid for the profile + ledger it was built from: install
+                # it against the new revision, recording the revision it was built from so
+                # the daily refresh still picks up the newer input.
+                logger.info(
+                    "[Mart] First drop install retried: input revision %s -> %s for user=%s",
+                    guard_revision,
+                    context.get("input_revision"),
+                    user_id[:8],
+                )
+                guard_revision = int(context.get("input_revision") or 0)
+            if not rebuild:
+                baseline_revision = guard_revision
+            logger.warning(
+                "[Mart] First drop discarded (build %s/%s): input moved for user=%s",
+                build_number,
+                _FIRST_BUILD_MAX_BUILDS,
+                user_id[:8],
             )
-        else:  # legacy test fakes during the additive migration
-            wrote = await asyncio.to_thread(db.save_mart_state, user_id, ledger)
-        if not wrote:
-            logger.warning("[Mart] First drop discarded: input revision moved for user=%s", user_id[:8])
-            return
-        _BUILD_FAILURES.discard(user_id)
-        logger.info(
-            f"[Mart] Drop built + persisted for user={user_id[:8]} "
-            f"profile_version={profile_version} duration_ms={int((time.monotonic() - started_at) * 1000)}"
-        )
+        raise RuntimeError(f"first drop input kept moving across {_FIRST_BUILD_MAX_BUILDS} builds")
     except Exception as e:
         # Leave mart_state untouched and latch the failure. Ordinary client polls
         # will stop; only an explicit retry may start another expensive build.
@@ -299,7 +366,15 @@ async def get_feed(
 
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:
-            task = asyncio.create_task(_build_drop_in_background(user_id, state, profile_version, baseline_revision))
+            task = asyncio.create_task(
+                _build_drop_in_background(
+                    user_id,
+                    state,
+                    profile_version,
+                    baseline_revision,
+                    context.get("active_drop_id"),
+                )
+            )
             _BUILDS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
         building = True
         logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, building=True")

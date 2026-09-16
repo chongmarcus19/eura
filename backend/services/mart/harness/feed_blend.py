@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from services.mart.garment_vocab import canonical_garment, has_usable_name
@@ -717,6 +718,20 @@ def _saturated_garments(blend: dict[str, Any], max_per_garment: int) -> set[str]
     return {g for g, n in counts.items() if n >= max_per_garment}
 
 
+# Per-build switch for the empty-need re-run, scoped to the running task's context (asyncio copies it
+# into `to_thread`), so a caller can turn it off for one build without threading a parameter through the
+# Mart. The first-drop route does: first drops already come back full, and a user is watching the loader.
+EMPTY_NEED_RETRY_ENABLED: ContextVar[bool] = ContextVar("EMPTY_NEED_RETRY_ENABLED", default=True)
+
+
+def _empty_need_retry_delay() -> float:
+    import utils.config as _cfg
+
+    if not EMPTY_NEED_RETRY_ENABLED.get():
+        return 0.0
+    return float(getattr(_cfg, "EURA_MART_EMPTY_NEED_RETRY_DELAY_S", 0.0) or 0.0)
+
+
 def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[str]:
     """`k` need categories to ask for, chosen so what comes back can actually be admitted.
 
@@ -768,7 +783,13 @@ def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[s
     )
     if gender == "men":
         unservable |= _WOMENS_ONLY_CATEGORIES
-    return [c for c in _CATEGORY_TERMS if c not in used and c not in unservable][:k]
+    # The drop admits ONE bottom (#733's role composition). Once a bottom is in, a widened jeans /
+    # trousers / chinos / shorts need can only be refused `bottom_slot_taken` — prod drops 2026-09-15:
+    # 4 of the 6 short drops spent their widening pass on exactly that.
+    blocked = set(_BOTTOM_CATEGORIES) if any(_role_slot(it) == "bottom" for it in blend.get("items") or []) else set()
+    # And a category whose category-keyed garment family is already full is refused `garment_cap`.
+    blocked |= {g[len("cat:") :] for g in _saturated_garments(blend, 1) if g.startswith("cat:")}
+    return [c for c in _CATEGORY_TERMS if c not in used and c not in unservable and c not in blocked][:k]
 
 
 def assemble_blend(
@@ -1393,6 +1414,8 @@ async def build_blended_feed(
         # the brand cap would otherwise delete. Free — no extra SerpAPI calls.
         reserve_per_need=_RESERVE_PER_NEED,
         diagnostics=diagnostics,
+        # Real-engine builds only (no injected search_fn): the feed, the daily cron. See build_feed.
+        empty_need_retry_delay_s=(_empty_need_retry_delay() if search_fn is None else 0.0),
     )
     # R5 Pass A (Problem 15, second half). A product with NO USABLE NAME is dropped, not served.
     # `8438` and `8533` (schott n.y.c.) shipped as cards whose entire title was a bare SKU — a card
@@ -1471,7 +1494,9 @@ async def build_blended_feed(
     # primaries from the same unchanged `item_entries`, and only the slots still empty draw from the
     # enlarged reserve pool. Every widened candidate goes through the same `_admit` as everything
     # else — no cap is relaxed and nothing previously rejected is re-admitted.
-    shortfall = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+    # STANDALONE shortfall only. `target_size - size` also counts unfilled LOOK slots, so an 8/8 grid
+    # with no looks "widened" for items it could never place — a need-gen call and searches for nothing.
+    shortfall = int(blend.get("standalone_count", 0)) - int(blend.get("standalone_included", 0))
     widening: dict[str, Any] = {}
     if widen and shortfall > 0:
         widening = {"shortfall": shortfall, "k_max": WIDEN_MAX_K}
@@ -1523,8 +1548,13 @@ async def build_blended_feed(
                     exclude_variants=exclude_variants,
                     soft_demote_brands=soft_demote_brands,
                     demote_keys=demote_keys,
+                    # Each widened need's runner-ups too: with one candidate per category, a single
+                    # cap refusal left the slot empty with nothing behind it.
+                    reserve_per_need=_RESERVE_PER_NEED,
                 )
-                widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
+                widened_entries, _ = _drop_unnamed(
+                    [_item_entry(x) for x in [*widened_feed.get("feed", []), *widened_feed.get("reserves", [])]]
+                )
                 for we in widened_entries:
                     # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
                     # candidate the garment cap turns away is countable apart from an ordinary
@@ -1567,7 +1597,7 @@ async def build_blended_feed(
             widening["admitted"] = 0
         # Still short AFTER widening is a legitimate terminal state, and a different one from
         # the ceiling above. Both ship short; only one of them tried.
-        widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+        widening["still_short"] = int(blend.get("standalone_count", 0)) - int(blend.get("standalone_included", 0))
 
     # A promoted reserve never went through build_feed's link pass (that runs on the assembled
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
@@ -1653,6 +1683,7 @@ async def build_blended_feed(
         # coverage_thin rename just cleared up (c03141f2); naming this one after the thing it
         # widens keeps them apart at a glance.
         **({"need_widening": widening} if widening else {}),
+        **({"empty_need_retry": standalone["empty_need_retry"]} if standalone.get("empty_need_retry") else {}),
         # R3 Pass C (C1, revised) — the ALWAYS-PRESENT diagnostic block, carried up from
         # build_feed and extended with the blend-layer garment counters. Zeros included: see
         # build_feed's note on why these are separate from `short_reasons`.

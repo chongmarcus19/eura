@@ -18,6 +18,7 @@ import { useRef, useCallback, useState } from "react";
 import { useSharedValue, withTiming } from "react-native-reanimated";
 import type { EuraAudioAsset, EuraAudioTimeline } from "../assets/euraAudio";
 import { synthesizeBridgeTTS } from "../services/api/bridge.service";
+import { releaseNativePlayer } from "../utils/audioPlayerRelease";
 
 type SequenceItem = { bundled: EuraAudioAsset } | { text: string };
 interface BundledPlaybackOptions {
@@ -56,7 +57,8 @@ export function useBridgeTTS() {
   const timelineDrivenRef = useRef(false);
   const captionCallbackRef = useRef<((caption: string | null) => void) | null>(null);
   // Resolver for the currently-awaited playback Promise.
-  const finishResolverRef = useRef<(() => void) | null>(null);
+  // `natural` is true only when the native item reached its end.
+  const finishResolverRef = useRef<((natural?: boolean) => void) | null>(null);
   // Cancellation token — incremented on stop() to abort in-flight sequences.
   const runTokenRef = useRef(0);
 
@@ -101,7 +103,7 @@ export function useBridgeTTS() {
     [audioLevel, clearPlaybackTimeline],
   );
 
-  const releasePlayer = useCallback((player?: any) => {
+  const releasePlayer = useCallback((player?: any, finishedNaturally = false) => {
     const target = player ?? playerRef.current;
     if (!target) return;
     const isCurrentPlayer = playerRef.current === target;
@@ -116,13 +118,9 @@ export function useBridgeTTS() {
       sampleSubscriptionRef.current?.remove?.();
       sampleSubscriptionRef.current = null;
     }
-    try {
-      target.pause();
-    } catch {
-      // The native object may already have been released during an interruption.
-    }
-    target.remove?.();
+    // Clear the ref now so the next clip never touches a draining player.
     if (isCurrentPlayer) playerRef.current = null;
+    releaseNativePlayer(target, finishedNaturally);
   }, []);
 
   const createPlayer = useCallback(
@@ -184,7 +182,7 @@ export function useBridgeTTS() {
           audioLevel.value = withTiming(0, { duration: 90 });
           const resolve = finishResolverRef.current;
           finishResolverRef.current = null;
-          if (resolve) resolve();
+          if (resolve) resolve(true);
         } else if (status.playing === false && !status.didJustFinish) {
           setIsSpeaking(false);
           audioLevel.value = withTiming(0, { duration: 90 });
@@ -277,6 +275,7 @@ export function useBridgeTTS() {
       }
 
       setIsSpeaking(true);
+      let finishedNaturally = false;
       await new Promise<void>((resolve) => {
         if (token !== runTokenRef.current) {
           resolve();
@@ -296,17 +295,20 @@ export function useBridgeTTS() {
           finishResolverRef.current = null;
           resolve();
         }, PLAYBACK_TIMEOUT_MS);
-        finishResolverRef.current = () => {
+        finishResolverRef.current = (natural = false) => {
           if (settled) return;
           settled = true;
           clearTimeout(timeoutId);
+          finishedNaturally = natural;
           resolve();
         };
         startPlaybackTimeline(options);
         options?.onPlaybackStart?.();
         player.play();
       });
-      releasePlayer(player);
+      // A natural finish drains its output buffer before the native player is
+      // freed; an interrupted clip is cut immediately.
+      releasePlayer(player, finishedNaturally);
       return true;
     },
     [audioLevel, clearPlaybackTimeline, createPlayer, releasePlayer, startPlaybackTimeline],

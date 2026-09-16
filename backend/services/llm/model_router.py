@@ -163,6 +163,10 @@ def reasoning_tokens_from(usage: object) -> int:
 
 MODEL_ROUTES: dict[str, dict[str, str]] = {
     "intent_classification": {"provider": "openai", "model": "gpt-4o-mini"},
+    # Shop search planner (services/mart/query_planner.py): writes 1-3 retail queries from the whole
+    # ask before retrieval. Small and fast on purpose — it sits in front of the search on every shop
+    # turn, with a 1.3s voice / 2s text timeout. Swap with MODEL_ROUTE_SHOP_QUERY_PLANNING.
+    "shop_query_planning": {"provider": "openai", "model": "gpt-4o-mini"},
     # Pass 7 — model switch Haiku → Sonnet 4.6 (2026-06-19). Pass 7 testing
     # (7 Final / 7B / 7C / 7D, 60+ multi-turn conversations across 9 models)
     # showed Sonnet is the only model strong on BOTH voice quality and proactive

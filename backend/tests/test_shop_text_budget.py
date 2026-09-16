@@ -102,7 +102,7 @@ async def _turn(s):
 @pytest.mark.asyncio
 async def test_the_first_peek_leaves_room_to_narrate(shop_on):
     """25.5s inside a 25s handler was the bug. The first mark is budget minus the narration reserve."""
-    s = _text_self(peeks=[PRODUCTS])
+    s = _text_self(peeks=[PRODUCTS], monkeypatch=shop_on)
     await _turn(s)
     assert s.peek_timeouts[0] == pytest.approx(BUDGET - cfg.EURA_SHOP_TEXT_NARRATION_RESERVE_SEC)
     assert s.peek_timeouts[0] < BUDGET
@@ -134,21 +134,80 @@ async def test_a_search_that_never_lands_still_deflects(shop_on):
 
 
 @pytest.mark.asyncio
-async def test_a_late_brand_unreachable_says_so(shop_on):
-    """The late peek must read the report the same way the early one does, or the honest line
-    ("I can't get you Uniqlo") degrades to the generic empty one."""
-    s = _text_self(peeks=[None, None])
-
-    async def _peek(timeout):
-        s.peek_timeouts.append(timeout)
-        if len(s.peek_timeouts) == 2:
-            s._pending_shop["report"]["brand_unreachable"] = "Uniqlo"
-        return None
-
-    s.peek_pending_shop = _peek
+async def test_a_late_closest_pick_reveal_names_the_missing_brand(shop_on, monkeypatch):
+    """Closest picks for a brand nothing verified as ship on the plain reveal too, and the plain
+    line must still lead with the miss — the reveal is exactly the path with no narrator."""
+    closest = [{**PRODUCTS[0], "brand": "Muji", "closest_to_brand": "Uniqlo"}]
+    s = _text_self(peeks=[None, closest], monkeypatch=monkeypatch)
     out = await _turn(s)
-    assert "can't get you Uniqlo" in out["response"]
-    assert s.state.shop_brand_unreachable == "Uniqlo"
+    assert out["response"].startswith("Uniqlo isn't somewhere I can buy from"), out
+    assert out["data"]["products"] == closest
+
+
+@pytest.mark.asyncio
+async def test_the_marks_are_measured_from_handler_start_not_from_the_peek(shop_on):
+    """Work above the peek (profile loads today, the search planner next) spends the dispatcher's
+    25s before the first peek starts. Both marks must still land inside the kill."""
+    s = _text_self(peeks=[None, None], monkeypatch=shop_on)
+
+    async def _slow_tier1():
+        s.clock += 3.0  # three seconds of pre-peek work
+
+    s._ensure_tier1_loaded = _slow_tier1
+    await _turn(s)
+    assert s.peek_timeouts[0] == pytest.approx(BUDGET - 3.0 - cfg.EURA_SHOP_TEXT_NARRATION_RESERVE_SEC)
+    assert 3.0 + sum(s.peek_timeouts) == pytest.approx(BUDGET - cfg.EURA_SHOP_TEXT_REVEAL_RESERVE_SEC)
+
+
+@pytest.mark.asyncio
+async def test_a_search_still_running_at_the_reveal_mark_is_deferred_not_cancelled(shop_on):
+    """Commerce probe 2026-09-15: late results were cancelled at ~23s. Keep the task and reveal
+    on the next message."""
+    s = _text_self(peeks=[None, None], monkeypatch=shop_on)
+    s._pending_shop["task"] = types.SimpleNamespace(done=lambda: False)
+    out = await _turn(s)
+    assert out["response"].startswith("Still pulling those")
+    assert out["data"] == {"query": "uniqlo shirts", "shop_deferred": True}
+    assert s._pending_shop["deferred_text"] is True
+    assert s.dropped == 0, "the in-flight search must not be cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_text_result_is_narrated_on_the_next_message(shop_on):
+    c = MiraController.__new__(MiraController)
+    c.modality = "text"
+
+    async def _search():
+        await asyncio.sleep(0.05)
+        return PRODUCTS
+
+    task = asyncio.ensure_future(_search())
+    c._pending_shop = {"query": "uniqlo shirts", "task": task, "deferred_text": True, "report": {}, "fired_at": 0.0}
+    c.state = types.SimpleNamespace(shop_search_empty=False)
+
+    def _done(t):
+        c._pending_shop["products"] = t.result()
+
+    task.add_done_callback(_done)
+
+    async def _narrate(query, budget_max, products, user_input, **kw):
+        return {"response": "The oxford is the pick.", "data": {"products": products, "query": query}}
+
+    c._narrate_shop_products = _narrate
+    import time as _time
+
+    c._pending_shop["fired_at"] = _time.monotonic()
+    out = await c._narrate_pending_shop("ok", "general_chat")
+    assert out is not None and out["data"]["products"] == PRODUCTS
+
+
+def test_voice_delivery_waits_longer_than_the_voice_search_can_run():
+    """Review of the plan: a 40s search would outlive a 30s delivery wait and silently drop voice
+    results. The delivery wait is derived from the voice ceiling; only text runs longer."""
+    from controller import shop_transport
+
+    assert shop_transport._DELIVERY_WAIT_SEC > cfg.EURA_SHOP_SEARCH_TIMEOUT
+    assert cfg.EURA_SHOP_TEXT_SEARCH_TIMEOUT >= cfg.EURA_SHOP_SEARCH_TIMEOUT
 
 
 @pytest.mark.asyncio

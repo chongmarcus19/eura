@@ -46,6 +46,9 @@ _CONFIGS = (
     "brand_gate_filtered",
     "brand_gate_budget",
     "brand_gate_filtered_sourced",
+    # The shipped mart-feed arm since 2026-09-16 (the sourced config + the source-level budget cap).
+    # Recorded here so that arm can be frozen and compared offline, which `test_mart_frozen` enforces.
+    "brand_gate_filtered_sourced_capped",
 )
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"
 

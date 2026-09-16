@@ -4148,6 +4148,8 @@ class MiraController(
         narrate_count: int | None = None,
         over_cap: bool = False,
         gender: str | None = "men",
+        extra_queries: list[str] | None = None,
+        audience: str = "adult",
     ) -> None:
         """Fire a background product search and store it on self._pending_shop so a later
         turn can narrate the results without the voice turn blocking on SerpAPI. Latest
@@ -4163,9 +4165,15 @@ class MiraController(
         `gender` (board R3 P1): the effective account gender for the search — the shop handler
         threads the profile's clothing_gender here (men-first fallback). Additive; defaults to
         "men" so existing callers/tests are unchanged. resolve_query_gender still applies any
-        cross-gender utterance override downstream."""
+        cross-gender utterance override downstream.
+
+        `extra_queries` (search planner): up to two more searches for a multi-item or broad ask,
+        run CONCURRENTLY with the primary and interleaved into one strip. The primary's report is
+        the slot's report; the extras only add products."""
         from services.mart.recommend import recommend_products
-        from utils.config import EURA_SHOP_SEARCH_TIMEOUT
+        from utils.config import EURA_SHOP_SEARCH_TIMEOUT, EURA_SHOP_TEXT_SEARCH_TIMEOUT
+
+        _search_ceiling = EURA_SHOP_TEXT_SEARCH_TIMEOUT if self.modality == "text" else EURA_SHOP_SEARCH_TIMEOUT
 
         self._drop_pending_shop()  # cancel/replace any prior in-flight search
 
@@ -4187,7 +4195,47 @@ class MiraController(
             # async path narrates on a LATER turn, and the state flag by then belongs to whatever
             # turn is running now.
             "report": {},
+            "queries": [query] + list(extra_queries or [])[:2],
         }
+        _extras = list(extra_queries or [])[:2]
+
+        async def _one(q: str, report: dict) -> list:
+            # EACH query carries the ceiling, not the gather: one hung extra must not cancel a
+            # primary that already landed (pre-PR review).
+            return await asyncio.wait_for(_reco(q, report), timeout=_search_ceiling)
+
+        async def _reco(q: str, report: dict) -> list:
+            return await recommend_products(
+                q,
+                taste_identity=taste_identity,
+                gender=gender,
+                budget_max=budget_max,
+                dislikes=dislikes,
+                away_terms=_away_terms,
+                top_n=5,
+                report=report,
+                audience=audience,
+            )
+
+        async def _gathered() -> list:
+            # One strip from several searches: round-robin so every item the user asked for is
+            # represented near the top, deduped on the card's URL or brand+title.
+            results = await asyncio.gather(
+                _one(query, pending["report"]), *(_one(q, {}) for q in _extras), return_exceptions=True
+            )
+            lists = [r for r in results if isinstance(r, list)]
+            if isinstance(results[0], Exception) and not any(lists):
+                raise results[0]
+            merged, seen = [], set()
+            for i in range(max((len(x) for x in lists), default=0)):
+                for lst in lists:
+                    if i < len(lst):
+                        card = lst[i]
+                        key = str(card.get("product_url") or "") or f"{card.get('brand')}|{card.get('title')}"
+                        if key not in seen:
+                            seen.add(key)
+                            merged.append(card)
+            return merged[:6]
 
         async def _run() -> list:
             # Hard ceiling so the background task can never hang unbounded, regardless of
@@ -4197,6 +4245,8 @@ class MiraController(
             # pushed via push_shop_products (api/routes/hume.py) now carry product_url
             # straight to the user — without resolution that's SerpAPI's raw Google
             # Shopping comparison link, not the retailer's page.
+            if _extras:
+                return await _gathered()
             return await asyncio.wait_for(
                 recommend_products(
                     query,
@@ -4210,8 +4260,9 @@ class MiraController(
                     away_terms=_away_terms,
                     top_n=5,
                     report=pending["report"],
+                    audience=audience,
                 ),
-                timeout=EURA_SHOP_SEARCH_TIMEOUT,
+                timeout=_search_ceiling,
             )
 
         task = asyncio.create_task(_run())
@@ -4635,8 +4686,12 @@ class MiraController(
             budget_max = pending.get("budget_max")
             self._drop_pending_shop()
             logger.info("shop_async: handler timed out with %d products in hand -- shipping them plain", len(products))
+            from controller.handlers.chat_handlers import _closest_brand, _ensure_brand_lead
+
             return {
-                "response": f"That took longer than it should. Here's what I found for {query}.",
+                "response": _ensure_brand_lead("That took longer than it should.", _closest_brand(products))
+                if _closest_brand(products)
+                else f"That took longer than it should. Here's what I found for {query}.",
                 "data": {"products": products, "query": query, "budget_max": budget_max},
             }
         except Exception:  # noqa: BLE001 -- a salvage must never make the timeout worse
@@ -4671,6 +4726,13 @@ class MiraController(
         if intent in self._NARRATION_DEFER_INTENTS:
             return None  # this intent gets its own answer; products wait a turn
         task = pending.get("task")
+        if pending.get("deferred_text") and pending.get("products") is None and task is not None and not task.done():
+            # The text door promised these on the next message. Give an almost-landed search a
+            # short wait rather than answer without the cards it said were coming.
+            try:
+                await asyncio.wait({task}, timeout=5.0)
+            except Exception:  # noqa: BLE001 — a wait must never cost the turn
+                pass
         if pending.get("products") is None and (task is None or not task.done()):
             # Board commerce R2 P4 Fix B: the hallucination-window precondition — a
             # narration-compatible turn arrived while the search is still in flight, so
@@ -4727,20 +4789,6 @@ class MiraController(
         self._pending_shop = None  # consume
 
         _report = pending.get("report") or {}
-        _unreachable = _report.get("brand_unreachable")
-
-        if _unreachable and not products:
-            # WE COULD NOT REACH THE BRAND SHE WAS ASKED FOR. Distinct from empty above: the
-            # search worked fine, it just did not return that brand, and narrating other brands
-            # under the name she was given is what produced "none of these are actually Kapital
-            # pieces, but they're solid alternatives" — an acknowledgement stapled to the very
-            # items being disowned. One clause, one next step, and no cards.
-            self.state.shop_brand_unreachable = _unreachable
-            logger.info("shop_async: brand_unreachable brand=%r query=%r", _unreachable, query)
-            return {
-                "response": f"I can't get you {_unreachable} right now — want the closest thing?",
-                "data": {"shop_narrated": True, "query": query},
-            }
 
         if pending.get("error") or not products:
             # Async path empty (board commerce P2/P3): the background search resolved to

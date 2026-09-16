@@ -7,6 +7,7 @@ Designed to be easily replaceable with other search providers.
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,22 @@ except ImportError:
     # python-dotenv not installed, will use system environment
     logger.warning("python-dotenv not installed, using system environment variables")
     pass
+
+
+# Connection setup budget, separate from the read budget (see `_get_with_retries`).
+_CONNECT_TIMEOUT_S = 3.05
+
+# SerpAPI CACHES a false "no results" for an hour (measured 2026-09-15: the repeat answered in 0.1s
+# with the original 3.27s processing time and the same error). A retry of that query would replay
+# the cached failure, so a query whose last answer was a false empty is re-sent with `no_cache`.
+# A TIMED-OUT search is not recorded: SerpAPI finishes it after we give up, so its cache is useful.
+_FALSE_EMPTY_TTL_S = 3600.0
+_FALSE_EMPTY_AT: dict[tuple, float] = {}
+_FALSE_EMPTY_LOCK = threading.Lock()
+
+
+def _params_key(params: dict[str, Any]) -> tuple:
+    return tuple(sorted((k, str(v)) for k, v in params.items() if k not in ("api_key", "no_cache")))
 
 
 class SearchService:
@@ -142,53 +159,132 @@ class SearchService:
         if start > 0:
             params["start"] = start
 
+        started = time.monotonic()
+        data = self._get_with_retries(params, query)
+        if data is None:
+            return []
+        products = self._parse_results(data, max_results)
+
+        # Google Shopping's `max_price` engine intermittently answers a perfectly ordinary query
+        # with HTTP 200 + `error: "Google hasn't returned any results for this query."` — the
+        # same query returns 40 rows a minute later. Treated as a real empty, that emptied a
+        # Mart need, and the drop shipped 3-6 cards instead of 8 with nothing to refill the slot.
+        # Recover ONCE through the legacy endpoint (which ignores max_price) and apply the budget
+        # locally. Only when the empty answer came back fast: a slow zero-result search is a
+        # genuinely empty query, and a second wait would blow the caller's budget.
+        if not products and "max_price" in params:
+            elapsed = time.monotonic() - started
+            logger.info(
+                f"shop_search_budget_empty engine=google_shopping query={query!r} "
+                f"serpapi_error={data.get('error')!r} elapsed_s={elapsed:.1f}"
+            )
+            if elapsed < self.timeout / 2:
+                fallback = {k: v for k, v in params.items() if k not in ("engine", "max_price")}
+                fallback["tbm"] = "shop"
+                # The fallback spends only what is left of this call's read budget, so the two
+                # requests together never wait longer than one slow request would have.
+                fallback_data = self._get_with_retries(
+                    fallback, query, max_retries=0, read_timeout=self.timeout - elapsed
+                )
+                if fallback_data is not None:
+                    products = self._parse_results(fallback_data, max_results, max_price=float(params["max_price"]))
+                    logger.info(f"shop_search_budget_fallback query={query!r} recovered={len(products)}")
+
+        # Telemetry (board #27): tag a genuine-empty feed distinctly from the
+        # timeout/error-empty path, so a "0 products" shop turn is
+        # attributable downstream (Railway-greppable marker `shop_search_empty`).
+        # Both return [], so without this they look identical to every caller.
+        if products:
+            logger.info(f"Found {len(products)} products for query: {query}")
+        else:
+            logger.warning(f"shop_search_empty reason=no_results query={query!r} serpapi_error={data.get('error')!r}")
+        return products
+
+    def _parse_results(
+        self, data: dict[str, Any], max_results: int, *, max_price: float | None = None
+    ) -> list[dict[str, Any]]:
+        """Parse `shopping_results`; with `max_price`, keep only rows priced at or under it."""
+        products = []
+        for result in data.get("shopping_results", []):
+            if len(products) >= max_results:
+                break
+            if max_price is not None:
+                price = self._price_value(result)
+                if price is None or price > max_price:
+                    continue
+            product = self._parse_product(result)
+            if product:
+                products.append(product)
+        return products
+
+    @staticmethod
+    def _price_value(result: dict[str, Any]) -> float | None:
+        raw = result.get("extracted_price")
+        if isinstance(raw, (int, float)):
+            return float(raw)
+        digits = "".join(ch for ch in str(result.get("price") or "").replace(",", "") if ch.isdigit() or ch == ".")
+        try:
+            return float(digits) if digits else None
+        except ValueError:
+            return None
+
+    def _get_with_retries(
+        self,
+        params: dict[str, Any],
+        query: str,
+        *,
+        max_retries: int | None = None,
+        read_timeout: float | None = None,
+    ) -> dict[str, Any] | None:
+        """One SerpAPI GET with transient-error retries. None when every attempt failed."""
+        retries = self.max_retries if max_retries is None else max_retries
+        # Connect and read budgets are separate: a dead connection fails in seconds instead of
+        # holding the whole read budget, while a slow-but-working search keeps its full wait.
+        read = self.timeout if read_timeout is None else read_timeout
+        timeout = (min(read, _CONNECT_TIMEOUT_S), read)
+        key = _params_key(params)
+        with _FALSE_EMPTY_LOCK:
+            last_false_empty = _FALSE_EMPTY_AT.get(key)
+        if last_false_empty is not None and time.monotonic() - last_false_empty < _FALSE_EMPTY_TTL_S:
+            params = {**params, "no_cache": "true"}
+            logger.info(f"serpapi_no_cache query={query!r}: last answer was a cached false empty")
         # Retry on transient timeout/connection errors: a single slow Google
         # Shopping response otherwise returns an empty feed for that query, and
         # heavier brand-filtered queries time out disproportionately. One retry
-        # usually succeeds; backoff is short so the feed stays responsive.
-        for attempt in range(self.max_retries + 1):
+        # usually succeeds (SerpAPI caches a search that finished after we gave up).
+        for attempt in range(retries + 1):
             try:
-                response = requests.get(self.base_url, params=params, timeout=self.timeout)
+                response = requests.get(self.base_url, params=params, timeout=timeout)
                 response.raise_for_status()
                 data = response.json()
-
-                # Parse shopping results
-                products = []
-                shopping_results = data.get("shopping_results", [])
-
-                for result in shopping_results[:max_results]:
-                    product = self._parse_product(result)
-                    if product:
-                        products.append(product)
-
-                # Telemetry (board #27): tag a genuine-empty feed distinctly from the
-                # timeout/error-empty path below, so a "0 products" shop turn is
-                # attributable downstream (Railway-greppable marker `shop_search_empty`).
-                # Both return [], so without this they look identical to every caller.
-                if products:
-                    logger.info(f"Found {len(products)} products for query: {query}")
-                else:
-                    logger.warning(f"shop_search_empty reason=no_results query={query!r}")
-                return products
-
+                with _FALSE_EMPTY_LOCK:
+                    if data.get("error") and not data.get("shopping_results"):
+                        now = time.monotonic()
+                        if len(_FALSE_EMPTY_AT) > 2000:  # bounded: drop what the TTL already expired
+                            for stale in [k for k, t in _FALSE_EMPTY_AT.items() if now - t >= _FALSE_EMPTY_TTL_S]:
+                                del _FALSE_EMPTY_AT[stale]
+                        _FALSE_EMPTY_AT[key] = now
+                    else:
+                        _FALSE_EMPTY_AT.pop(key, None)
+                return data
             except requests.exceptions.RequestException as e:
                 # Do NOT fall back to mock data here: with a real API key, returning
                 # placeholder products to a live user is worse than an empty result
                 # (they'd see fake "Premium Quality" items linking to brand homepages).
                 # Mock is reserved for the no-API-key dev path above.
-                if attempt < self.max_retries:
+                if attempt < retries:
                     time.sleep(0.6 * (attempt + 1))  # 0.6s, 1.2s, ...
                     continue
                 # Telemetry (board #27): the timeout/error-empty path. Same marker as the
-                # genuine-empty case above but reason=request_error, so a timed-out feed is
+                # genuine-empty case but reason=request_error, so a timed-out feed is
                 # distinguishable from a no-results feed in the logs without changing the
                 # [] return contract the engine/recommend.py depend on.
                 logger.error(
                     f"shop_search_empty reason=request_error query={query!r} "
                     f"attempts={attempt + 1} timeout={self.timeout}s error={type(e).__name__}: {e}"
                 )
-                return []
-        return []  # unreachable; satisfies the type checker
+                return None
+        return None  # unreachable; satisfies the type checker
 
     @staticmethod
     def _pick_best_store(stores: list[dict[str, Any]]) -> str:

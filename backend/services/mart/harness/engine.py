@@ -214,6 +214,11 @@ class EngineConfig:
     drop_low_credibility: bool = False
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
+    # Append the knowledge rule's fit hint ("straight fit") to the search string. The shop path
+    # turns it off when the user NAMED a brand: brand + fit hint is a near-zero-result query,
+    # and SerpAPI's zero-result searches are its slowest. Excludes and the fit guard still run.
+    # Not in describe(): every registered config keeps the default, so fixtures are unchanged.
+    fit_query_hint: bool = True
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -328,6 +333,24 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         source_quality=True,  # CD #233: floor-drop resale before the graph_prefer reorder
         audience_age=True,  # R4 Pass A (8c): the feed had no age dimension at all
         drop_low_credibility=True,  # R4 Pass A (7a): Marcus's ruling — SHEIN never reaches the shelf
+    ),
+    # MART-FEED SHIP CONFIG since 2026-09-16: `brand_gate_filtered_sourced` PLUS the source-level
+    # budget cap. Every need carries a ceiling, and an uncapped search spent itself above it: a $150
+    # knitwear need fetched 12 products at $188-$295 and the post-fetch filter dropped all 12, while
+    # in-budget merino crewnecks existed one filter away. Registered separately because the name
+    # above is a frozen A/B arm whose recorded baselines must not move.
+    "brand_gate_filtered_sourced_capped": EngineConfig(
+        name="brand_gate_filtered_sourced_capped",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        fit_guard=True,
+        graph_prefer=True,
+        source_quality=True,
+        audience_age=True,
+        drop_low_credibility=True,
+        budget_cap=True,
     ),
     # CD Pass D (D2) — the A/B arm for lane purity, against `brand_gate_filtered_sourced`
     # (the mart-feed ship config) on the four control personas. lane_purity changes brand
@@ -2078,7 +2101,13 @@ def run_spec_through_engine(
         # Without it, the men's straight-fit trousers rule appends "straight fit" to a baggy
         # query — a self-contradicting search string.
         taste = (getattr(spec, "user_context", None) or {}).get("taste_identity", "")
-        shaped = shape_query(q_sent, getattr(spec, "category", "") or "", gender or "", taste=taste)
+        shaped = shape_query(
+            q_sent,
+            getattr(spec, "category", "") or "",
+            gender or "",
+            taste=taste,
+            append_hint=cfg.fit_query_hint,
+        )
         q_sent = shaped.query
         rule_excludes = shaped.exclude_terms
         fit_default = shaped.fit_default
@@ -2145,7 +2174,18 @@ def run_spec_through_engine(
             reason = "thin_result" if thin else "empty_gated_result"
             counters["gate_open_fallback"] = {"reason": reason, "requeried": True, "vouched_count": len(products)}
             counters.setdefault("queries", []).append({"query": q_fb, "brands": None, "fallback": "empty_gate"})
-        products = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
+        fresh = _apply_gender_filter([Product.from_raw(r) for r in raw2 if isinstance(r, dict)], gender)
+        if thin:
+            # A THIN RESULT IS KEPT, NOT REPLACED. This fallback exists to ADD to a vouched pull that
+            # came back with one or two rows; replacing it threw those rows away and shipped only the
+            # open-web pull (commerce probe 2026-09-15). The vouched rows lead; duplicates of them in
+            # the wider pull are dropped on the normalised title every downstream dedup uses.
+            from services.mart.harness.identity import normalize_key
+
+            seen = {normalize_key(getattr(p, "title", "") or "") for p in products}
+            products = list(products) + [p for p in fresh if normalize_key(getattr(p, "title", "") or "") not in seen]
+        else:
+            products = fresh
         apply_floor = True  # open-web fallback still gets the budget + legitimacy floors
 
     # Brand-match (W1.1d): when the gate steered toward brands, ENFORCE them. If a
@@ -2324,11 +2364,18 @@ def default_search_fn(timeout: float | None = None, max_retries: int | None = No
     """The real engine: SearchService.search_products. Imported lazily so the
     harness core stays import-clean (and unit tests need no SerpAPI).
 
-    `timeout`/`max_retries` default to None -> SearchService's own 15s/2 (the feed +
-    fixture-recorder budget). The conversational shop path passes a shorter voice-scoped
-    budget so a slow SerpAPI call fails fast instead of blowing the spoken-response cap.
+    `timeout`/`max_retries` default to None -> the BACKGROUND budget
+    (`EURA_MART_SERPAPI_TIMEOUT` / `_MAX_RETRIES`: the feed, cron and fixture recorder). The
+    conversational shop path passes a shorter voice-scoped budget so a slow SerpAPI call fails
+    fast instead of blowing the spoken-response cap.
     """
+    import utils.config as _cfg
     from services.mart.search_service import SearchService
+
+    if timeout is None:
+        timeout = _cfg.EURA_MART_SERPAPI_TIMEOUT
+    if max_retries is None:
+        max_retries = _cfg.EURA_MART_SERPAPI_MAX_RETRIES
 
     service = SearchService(timeout=timeout, max_retries=max_retries)
 

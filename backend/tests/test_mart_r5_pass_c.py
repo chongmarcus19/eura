@@ -988,7 +988,7 @@ class _FailingClient:
     def __init__(self):
         self.calls = []
 
-    def search(self, query, shops=None, taxonomy_ids=None, limit=10, gender=None):
+    def search(self, query, shops=None, taxonomy_ids=None, limit=10, gender=None, max_price=None):
         self.calls.append({"shops": shops, "taxonomy_ids": taxonomy_ids})
         if shops:  # the gated tier-1 call
             raise CatalogError("500 from Catalog")

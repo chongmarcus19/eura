@@ -20,10 +20,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import pytest
 import requests
 
 from services.mart import search_service
 from services.mart.search_service import SearchService
+
+
+@pytest.fixture(autouse=True)
+def _fresh_false_empty_memory():
+    """The no_cache memory is process-wide by design; a test must not inherit another's false empty."""
+    search_service._FALSE_EMPTY_AT.clear()
+    yield
+    search_service._FALSE_EMPTY_AT.clear()
 
 
 def test_timeout_defaults_to_fifteen_seconds(monkeypatch):
@@ -68,7 +77,8 @@ def test_configured_timeout_is_passed_to_requests(monkeypatch):
     monkeypatch.setattr(search_service.requests, "get", _fake_get)
     svc = SearchService(api_key="test-key", timeout=12.0)
     svc.search_products(query="white t-shirt")
-    assert captured["timeout"] == 12.0
+    # (connect, read): the read budget is the configured one; connect fails fast.
+    assert captured["timeout"] == (search_service._CONNECT_TIMEOUT_S, 12.0)
 
 
 def test_timeout_returns_empty_not_mock(monkeypatch):
@@ -190,8 +200,8 @@ def _capture_params(monkeypatch):
             return {"shopping_results": []}
 
     def _fake_get(url, params=None, timeout=None):
-        captured.clear()
-        captured.update(params or {})
+        if not captured:  # the FIRST request; a no-results fallback must not overwrite it
+            captured.update(params or {})
         return _Resp()
 
     monkeypatch.setattr(search_service.requests, "get", _fake_get)
@@ -213,3 +223,141 @@ def test_no_max_price_keeps_legacy_engine(monkeypatch):
     SearchService(api_key="k", max_retries=0).search_products(query="knit")
     assert captured.get("tbm") == "shop"
     assert "engine" not in captured and "max_price" not in captured
+
+
+# --- Google Shopping's transient "no results" on the max_price engine (Mart short drops) ----
+
+
+def _scripted_get(monkeypatch, responses):
+    """requests.get returning each JSON body in turn; records (params, timeout) per call."""
+    calls: list[dict] = []
+
+    class _Resp:
+        def __init__(self, body):
+            self._body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._body
+
+    def _fake_get(url, params=None, timeout=None):
+        calls.append({"params": dict(params or {}), "timeout": timeout})
+        return _Resp(responses[len(calls) - 1])
+
+    monkeypatch.setattr(search_service.requests, "get", _fake_get)
+    return calls
+
+
+_NO_RESULTS = {"error": "Google hasn't returned any results for this query.", "shopping_results": []}
+
+
+def _row(pid, price, extracted=None):
+    row = {"product_id": pid, "title": f"Boot {pid}", "source": "shop.com", "price": price}
+    if extracted is not None:
+        row["extracted_price"] = extracted
+    return row
+
+
+def test_budget_engine_no_results_recovers_through_legacy_endpoint_within_budget(monkeypatch):
+    """THE BUG: an intermittent HTTP-200 "no results" on google_shopping+max_price emptied a Mart
+    need, so the drop shipped 3-6 cards. Recover once via tbm=shop and apply the cap locally."""
+    calls = _scripted_get(
+        monkeypatch,
+        [
+            _NO_RESULTS,
+            {
+                "shopping_results": [
+                    _row("over", "$450.00", 450.0),
+                    _row("in1", "$199.00", 199.0),
+                    _row("in2", "$1,00.00"),  # no extracted_price -> parsed from the string
+                    _row("unpriced", ""),  # unknown price never passes a budget
+                ]
+            },
+        ],
+    )
+    svc = SearchService(api_key="k", timeout=15.0, max_retries=0)
+    results = svc.search_products(query="chelsea boots", max_price=280.0, max_results=10)
+
+    assert [r["product_id"] for r in results] == ["in1", "in2"]
+    assert len(calls) == 2
+    assert calls[0]["params"]["engine"] == "google_shopping"
+    fallback = calls[1]["params"]
+    assert fallback["tbm"] == "shop" and "engine" not in fallback and "max_price" not in fallback
+    # the fallback spends only what is left of the same read budget
+    assert calls[1]["timeout"][1] <= 15.0
+
+
+def test_budget_fallback_respects_max_results(monkeypatch):
+    rows = [_row(f"p{i}", "$10", 10.0) for i in range(8)]
+    _scripted_get(monkeypatch, [_NO_RESULTS, {"shopping_results": rows}])
+    results = SearchService(api_key="k", max_retries=0).search_products(query="x", max_price=50, max_results=3)
+    assert len(results) == 3
+
+
+def test_slow_no_results_does_not_spend_a_second_wait(monkeypatch):
+    """A zero-result answer that took most of the budget is a genuinely empty query (the 54s
+    'mens zara pants straight fit' case) — a second request would blow the shop ceiling."""
+    ticks = [0.0, 9.0]  # started, then 9s elapsed against a 10s budget; holds at 9s after that
+    monkeypatch.setattr(search_service.time, "monotonic", lambda: ticks.pop(0) if len(ticks) > 1 else ticks[0])
+    calls = _scripted_get(monkeypatch, [_NO_RESULTS])
+    svc = SearchService(api_key="k", timeout=10.0, max_retries=0)
+    assert svc.search_products(query="x", max_price=100) == []
+    assert len(calls) == 1
+
+
+def test_no_fallback_without_a_budget(monkeypatch):
+    calls = _scripted_get(monkeypatch, [_NO_RESULTS])
+    assert SearchService(api_key="k", max_retries=0).search_products(query="x") == []
+    assert len(calls) == 1
+
+
+# --- SerpAPI caches a false "no results" for an hour: the repeat must be sent fresh ------------
+
+
+def test_a_repeat_of_a_false_empty_is_sent_with_no_cache(monkeypatch):
+    calls = _scripted_get(monkeypatch, [_NO_RESULTS, {"shopping_results": [_row("w1", "$99", 99.0)]}])
+    svc = SearchService(api_key="k", max_retries=0)
+    assert svc.search_products(query="field watch") == []
+    assert "no_cache" not in calls[0]["params"]
+
+    assert [r["product_id"] for r in svc.search_products(query="field watch")] == ["w1"]
+    assert calls[1]["params"].get("no_cache") == "true", "a cached false empty would replay without it"
+
+
+def test_a_real_answer_clears_the_memory_and_a_timeout_never_sets_it(monkeypatch):
+    calls = _scripted_get(
+        monkeypatch,
+        [_NO_RESULTS, {"shopping_results": [_row("w1", "$99", 99.0)]}, {"shopping_results": [_row("w2", "$9", 9.0)]}],
+    )
+    svc = SearchService(api_key="k", max_retries=0)
+    svc.search_products(query="field watch")
+    svc.search_products(query="field watch")  # fresh, finds rows -> memory cleared
+    svc.search_products(query="field watch")
+    assert "no_cache" not in calls[2]["params"], "once SerpAPI answers for real, its cache is good again"
+
+    def _timeout(url, params=None, timeout=None):
+        raise requests.exceptions.ReadTimeout("slow")
+
+    monkeypatch.setattr(search_service.requests, "get", _timeout)
+    assert svc.search_products(query="leather belt") == []
+    assert not search_service._FALSE_EMPTY_AT, "a timed-out search finishes server-side; keep its cache"
+
+
+def test_no_budget_means_the_background_budget(monkeypatch):
+    """The feed / cron path passes no budget; it gets one long wait, not the old 15s x 3."""
+    import utils.config as cfg
+    from services.mart.harness import engine
+
+    captured = {}
+
+    class _Svc:
+        def __init__(self, timeout=None, max_retries=None):
+            captured.update(timeout=timeout, max_retries=max_retries)
+
+    monkeypatch.setattr(search_service, "SearchService", _Svc)
+    engine.default_search_fn()
+    assert captured == {"timeout": cfg.EURA_MART_SERPAPI_TIMEOUT, "max_retries": cfg.EURA_MART_SERPAPI_MAX_RETRIES}
+    engine.default_search_fn(timeout=18.0, max_retries=0)
+    assert captured == {"timeout": 18.0, "max_retries": 0}, "an explicit (shop) budget is untouched"

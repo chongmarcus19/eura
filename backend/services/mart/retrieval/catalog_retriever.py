@@ -16,7 +16,11 @@ what "fallback" means per need, so any trigger measured per-need should read `en
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 from services.mart.first_party import needs_open_web, rank_first_party_first
@@ -29,6 +33,15 @@ from services.mart.retrieval.router import CATALOG, SERPAPI_PRECALL, SERPAPI_THI
 from services.mart.retrieval.taxonomy import taxonomy_ids_for
 
 logger = logging.getLogger(__name__)
+
+# THE OPEN-WEB POOL, sized explicitly. A SerpAPI call that misses its soft deadline is left to
+# finish rather than cancelled (requests cannot be interrupted mid-read), so it holds a worker for
+# up to the full SerpAPI budget after its caller has moved on. An unbounded or shared pool would let
+# those orphans queue new calls behind them until THEIR deadlines passed too, turning a slow SerpAPI
+# into a skipped one for everybody. Queue time is measured separately and a call that cannot even
+# start inside `_OPENWEB_QUEUE_MAX_WAIT_S` is skipped and counted, not silently timed out.
+_OPENWEB_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="openweb")
+_OPENWEB_QUEUE_MAX_WAIT_S = 1.0
 
 
 # THE LEAF IS NOT WHERE MERCHANTS TAG. Measured against Champion's own Shopify shop, 2026-08-31:
@@ -60,6 +73,23 @@ def _parent_taxonomy_ids(taxonomy_ids: list[str]) -> list[str]:
     return out
 
 
+_UNCONFIGURED_LOGGED = False
+
+
+def _log_if_unconfigured(client: Any) -> None:
+    """ERROR once per process when the Catalog engine is selected without credentials.
+
+    Every call would otherwise fail and fall back per need, logged as a per-need warning that
+    reads like a transient blip — the configuration fault itself was never named."""
+    global _UNCONFIGURED_LOGGED
+    if _UNCONFIGURED_LOGGED or getattr(client, "configured", True):
+        return
+    _UNCONFIGURED_LOGGED = True
+    from services.mart.retrieval.catalog_client import CATALOG_NOT_CONFIGURED
+
+    logger.error("catalog_not_configured: %s — every need will fall back to SerpAPI", CATALOG_NOT_CONFIGURED)
+
+
 class CatalogRetriever:
     """Catalog-primary retrieval with an optional SerpAPI fallback.
 
@@ -85,8 +115,12 @@ class CatalogRetriever:
         graph: Any = None,
         timeout: float | None = None,
         max_retries: int | None = None,
+        openweb_soft_deadline: float | None = None,
     ):
         self.fallback_enabled = fallback_enabled
+        # None (feed, harness, fixtures) keeps SerpAPI fully synchronous. The chat path passes
+        # EURA_SHOP_OPENWEB_SOFT_DEADLINE_S, where a person is waiting on the answer.
+        self._openweb_soft_deadline = openweb_soft_deadline
         self._client = client
         self._serpapi = serpapi
         self._graph = graph
@@ -105,7 +139,15 @@ class CatalogRetriever:
     @property
     def client(self):
         if self._client is None:
-            self._client = CatalogClient()
+            if self._timeout is None:
+                self._client = CatalogClient()
+            else:
+                # A caller-scoped budget (the shop path) bounds the Catalog leg too; its 30s
+                # default alone outlasts the 25s shop ceiling. The feed passes no budget.
+                import utils.config as cfg
+
+                self._client = CatalogClient(timeout=cfg.EURA_SHOP_CATALOG_TIMEOUT)
+            _log_if_unconfigured(self._client)
         return self._client
 
     @property
@@ -126,6 +168,91 @@ class CatalogRetriever:
             return []
         return self.serpapi.search(query, brands, max_results, start, max_price=max_price, need_category=need_category)
 
+    def _serp_soft(
+        self, query, brands, max_results, start, max_price, need_category, *, have: str
+    ) -> list[dict[str, Any]] | None:
+        """SerpAPI under the soft deadline, for a caller that already HOLDS rows. None = use them.
+
+        Without a configured deadline this is the plain synchronous `_serp` (never None), so every
+        non-chat caller is byte-identical. `have` names what the caller falls back to, for the log.
+        """
+        if self._openweb_soft_deadline is None or not self.fallback_enabled:
+            return self._serp(query, brands, max_results, start, max_price, need_category, "", count=False)
+        started = threading.Event()
+        t_submit = time.monotonic()
+        timing: dict[str, float] = {}
+
+        def _run():
+            timing["queue_wait"] = time.monotonic() - t_submit
+            started.set()
+            return self._serp(query, brands, max_results, start, max_price, need_category, "", count=False)
+
+        future = _OPENWEB_POOL.submit(_run)
+        if not started.wait(_OPENWEB_QUEUE_MAX_WAIT_S) and future.cancel():
+            self.stats["serp_skipped_pool_full"] += 1
+            logger.info(
+                "retrieval_route serp_skipped=pool_full need=%r queue_wait_ms=%d serving=%s",
+                need_category,
+                round((time.monotonic() - t_submit) * 1000),
+                have,
+            )
+            return None
+        remaining = max(0.0, self._openweb_soft_deadline - (time.monotonic() - t_submit))
+        try:
+            return future.result(timeout=remaining)
+        except FutureTimeout:
+            self.stats["serp_soft_deadline"] += 1
+            logger.info(
+                "retrieval_route serp_soft_deadline=1 need=%r queue_wait_ms=%d serp_wait_ms=%d serving=%s",
+                need_category,
+                round(timing.get("queue_wait", 0.0) * 1000),
+                round((time.monotonic() - t_submit - timing.get("queue_wait", 0.0)) * 1000),
+                have,
+            )
+            return None
+        except Exception:  # noqa: BLE001 — the rows in hand still serve
+            logger.warning("retrieval_route serp_soft_error need=%r", need_category, exc_info=True)
+            return None
+
+    def _accessories_race(self, query, brands, max_results, start, max_price, gender) -> list[dict[str, Any]]:
+        """Generic accessories: SerpAPI and an UNTYPED Catalog call, raced under the soft deadline.
+
+        `accessories` has no taxonomy node, so `_tier2` never ran for it and every belt, watch and
+        tote waited on SerpAPI alone — the commerce probe lost five of them to 24s timeouts. The
+        user's own words are the precision control on an untyped call (see `_tier2`). SerpAPI rows
+        still win when they arrive in time; the served counters say which lane carried the need.
+        """
+        t0 = time.monotonic()
+        future = _OPENWEB_POOL.submit(
+            self._serp, query, brands, max_results, start, max_price, "accessories", "", count=False
+        )
+        catalog = self._tier2(query, max_results, None, gender=gender, max_price=max_price)
+        remaining = max(0.0, (self._openweb_soft_deadline or 0.0) - (time.monotonic() - t0))
+        try:
+            # With nothing from Catalog there is nothing to fall back to: wait SerpAPI's own budget.
+            serp = future.result(timeout=remaining if catalog else None)
+        except FutureTimeout:
+            serp = None
+        except Exception:  # noqa: BLE001
+            logger.warning("retrieval_route accessories_serp_error", exc_info=True)
+            serp = None
+        if serp:
+            self.stats["accessories_serp_served"] += 1
+            served = "serpapi"
+        elif catalog:
+            self.stats["accessories_catalog_served"] += 1
+            served = "catalog"
+        else:
+            served = "none"
+        logger.info(
+            "retrieval_route branch=A accessories_race served=%s catalog=%d serp=%s ms=%d",
+            served,
+            len(catalog),
+            "late" if serp is None and catalog else len(serp or []),
+            round((time.monotonic() - t0) * 1000),
+        )
+        return serp or catalog or []
+
     def _tier2(
         self,
         query: str,
@@ -134,6 +261,7 @@ class CatalogRetriever:
         *,
         widening: bool = False,
         gender: str | None = None,
+        max_price: float | None = None,
     ) -> list[dict[str, Any]]:
         """TIER 2 — the same query against 2M+ Shopify merchants, with no brand filter.
 
@@ -203,7 +331,9 @@ class CatalogRetriever:
             # cancels the search and loses it entirely. Shopify first, SerpAPI as the fallback.
             self.stats["tier2_untyped_calls"] += 1
         try:
-            raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender)
+            raw = self.client.search(
+                query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender, max_price=max_price
+            )
             self.stats["tier2_calls"] += 1
         except CatalogError as exc:
             # Same discipline as the tier-1 call: a transport failure is not a coverage finding,
@@ -255,7 +385,7 @@ class CatalogRetriever:
         # unmapped or tier 2 comes back empty.
         if widening:
             self.stats["widening_calls"] += 1
-            tier2 = self._tier2(query, max_results, need_category, widening=True, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, widening=True, gender=gender, max_price=max_price)
             if tier2:
                 self.stats["widening_served_tier2"] += 1
                 return tier2
@@ -289,7 +419,7 @@ class CatalogRetriever:
             # `test_mixed_branches_under_concurrency_are_each_counted`, which exists to assert that
             # every branch lands on the right counter.
             self.stats[decision.reason] += 1
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 # BRANCH A2 — tier 2 answered, but did it answer about the BRAND THEY NAMED?
                 #
@@ -308,14 +438,14 @@ class CatalogRetriever:
                 # `rank_first_party_first` puts the brand's own storefront on top when there is one.
                 if self.fallback_enabled and needs_open_web(query, tier2):
                     self.stats["branch_a_no_first_party"] += 1
-                    serp = self._serp(
-                        query, brands, max_results, start, max_price, need_category, "no_first_party", count=False
-                    )
+                    serp = self._serp_soft(query, brands, max_results, start, max_price, need_category, have="tier2")
                     if serp:
                         self.stats["branch_a_first_party_backfilled"] += 1
                         return rank_first_party_first(serp + tier2, query)[:max_results]
                 self.stats["tier2_served_branch_a"] += 1
                 return tier2
+            if need_category == "accessories" and self._openweb_soft_deadline is not None and self.fallback_enabled:
+                return self._accessories_race(query, brands, max_results, start, max_price, gender)
             logger.info("retrieval_route engine=serpapi branch=A reason=%s need=%r", decision.reason, need_category)
             return self._serp(query, brands, max_results, start, max_price, need_category, decision.reason, count=False)
 
@@ -327,7 +457,7 @@ class CatalogRetriever:
             # skipping tier 2 here would have made every future A/B report tier-1 coverage under the
             # label "Catalog" and understate the engine against SerpAPI. Same class as the counter
             # bug above — a measurement quietly answering a different question than the one asked.
-            return self._tier2(query, max_results, need_category, gender=gender)
+            return self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
 
         # --- the Catalog call --------------------------------------------------------------
         taxonomy_ids = taxonomy_ids_for(need_category) if getattr(cfg, "EURA_CATALOG_TAXONOMY_FILTER", True) else []
@@ -336,7 +466,12 @@ class CatalogRetriever:
 
         try:
             raw = self.client.search(
-                query, shops=decision.shop_gids, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender
+                query,
+                shops=decision.shop_gids,
+                taxonomy_ids=taxonomy_ids,
+                limit=max_results,
+                gender=gender,
+                max_price=max_price,
             )
             self.stats["catalog_calls"] += 1
         except CatalogError as exc:
@@ -357,7 +492,7 @@ class CatalogRetriever:
             # Richard drops and on both live Marcus drops. This ships because it is three lines and
             # it is correct, not because it moves a rate.
             logger.warning("catalog_call_failed need=%r error=%s", need_category, exc)
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 self.stats["tier2_served_after_catalog_error"] += 1
                 self.stats["catalog_error"] += 1  # the DECISION still happened; count it once, here
@@ -369,7 +504,12 @@ class CatalogRetriever:
             if parents:
                 try:
                     raw = self.client.search(
-                        query, shops=decision.shop_gids, taxonomy_ids=parents, limit=max_results, gender=gender
+                        query,
+                        shops=decision.shop_gids,
+                        taxonomy_ids=parents,
+                        limit=max_results,
+                        gender=gender,
+                        max_price=max_price,
                     )
                     self.stats["catalog_calls"] += 1
                     if raw:
@@ -421,7 +561,7 @@ class CatalogRetriever:
             and len(decision.shop_gids) <= int(getattr(cfg, "EURA_CATALOG_MIN_BRANDS", 2))
         ):
             self.stats["dual_call_eligible"] += 1
-            ungated = self._tier2(query, max_results, need_category, gender=gender)
+            ungated = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if ungated:
                 # Same dedup key as Branch B, and for the same measured reason: Catalog assigns
                 # DISTINCT ids to colourway siblings carrying IDENTICAL titles, so an id-based
@@ -481,7 +621,7 @@ class CatalogRetriever:
             # already calibrated to mean "this pool is too thin to serve", which is exactly the
             # broadening trigger, and a second constant would be a second definition of thin that
             # could drift. Only the ACTION changes.
-            tier2 = self._tier2(query, max_results, need_category, gender=gender)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender, max_price=max_price)
             if tier2:
                 logger.info(
                     "retrieval_route engine=catalog branch=B reason=broadened need=%r gated=%d ungated=%d",
@@ -547,7 +687,14 @@ class CatalogRetriever:
             # Behind the same flag as the brand-thinness trigger: both halves of B1 land together
             # or the trigger fires more often and still can't reach anything new.
             thin_brands = None if getattr(cfg, "EURA_CATALOG_BRAND_THINNESS", False) else brands
-            backfill = self._serp(query, thin_brands, max_results, start, max_price, need_category, SERPAPI_THIN)
+            if kept and self._openweb_soft_deadline is not None:
+                # Survivors in hand: they serve if the open web is late. Route reason counted here, once.
+                self.stats[SERPAPI_THIN] += 1
+                backfill = (
+                    self._serp_soft(query, thin_brands, max_results, start, max_price, need_category, have="kept") or []
+                )
+            else:
+                backfill = self._serp(query, thin_brands, max_results, start, max_price, need_category, SERPAPI_THIN)
             # Survivors FIRST: they are brand-direct, carry a live checkout URL, and passed
             # both filters. The backfill extends the pool rather than replacing it.
             return kept + backfill

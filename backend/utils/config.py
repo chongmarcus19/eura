@@ -267,10 +267,45 @@ EURA_GENDER_STRICT = os.getenv("EURA_GENDER_STRICT", "off").strip().lower() in (
 # more than 11s was going to miss the peek window regardless, and the background delivery now
 # carries it.
 #
-# The invariant is asserted in tests/test_retrieval_factory.py — change either number and the test
+# 2026-09-14 — ONE LONG WAIT, NO RETRY. "find me zara pants" timed out: brand-named Google Shopping
+# queries now measure 9-24s cold (mens zara pants 15.6s, zara pants 16.8s, mens uniqlo shirts
+# 22.8s; unbranded mens navy chinos 4.1s). At 11s both attempts died on every one of them, and a
+# retry after a READ timeout resends the identical query and restarts the clock — the 22.6s went
+# on two waits that could each only fail. 18s in a single attempt clears most of that tail, and
+# still lands before the text path's 22.5s plain-reveal mark and under the 25s cancel ceiling.
+# Connection failures fail in ~3s now (search_service splits connect from read), so dropping
+# the retry costs little. The fallback for a fast "no results" answer spends only what is left
+# of the same 18s (search_service), so it does not add to the worst case.
+#
+# The invariant is asserted in tests/test_shop_delivery.py — change either number and the test
 # recomputes it against EURA_SHOP_SEARCH_TIMEOUT rather than trusting the comment.
-EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "11"))
-EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "1"))
+EURA_SHOP_SERPAPI_TIMEOUT = float(os.getenv("EURA_SHOP_SERPAPI_TIMEOUT", "18"))
+EURA_SHOP_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_SHOP_SERPAPI_MAX_RETRIES", "0"))
+# The Shopify Catalog leg runs BEFORE the SerpAPI fallback on the hybrid engine and its client
+# default is 30s — longer than the whole 25s shop ceiling. It normally answers in ~0.4s, so on the
+# voice/text shop path it gets a short leash and a slow Catalog falls through to SerpAPI in time.
+EURA_SHOP_CATALOG_TIMEOUT = float(os.getenv("EURA_SHOP_CATALOG_TIMEOUT", "3"))
+# SOFT DEADLINE ON THE OPEN-WEB LEG, chat path only. When Shopify Catalog has ALREADY returned rows
+# and the retriever widens to SerpAPI (a brand with no first-party storefront, a thin gated pool),
+# wait this long for SerpAPI and then ship the catalog rows. Brand-named Google Shopping queries
+# measure 9-24s cold, so even the single 18s attempt above leaves a person waiting most of the text
+# door's budget with reseller rows already in hand (commerce probe 2026-09-15: 12-15 of 108 turns
+# ended "Couldn't pull anything clean"). The SerpAPI call is not cancelled — it finishes on its own
+# thread and its result is dropped.
+EURA_SHOP_OPENWEB_SOFT_DEADLINE_S = float(os.getenv("EURA_SHOP_OPENWEB_SOFT_DEADLINE_S", "7"))
+
+# BACKGROUND builds (the Mart feed: first drop, daily cron, harness) — nobody is waiting on a single
+# search, so the budget is set for SerpAPI's behaviour, not a voice turn. 2026-09-15, during SerpAPI's
+# Google-side incident: cold searches took 20-60s, and the feed's inherited 15s x 3 attempts gave up
+# on searches SerpAPI then finished and cached. One 60s wait keeps what arrives; a retry after a read
+# timeout only resends the same search and restarts the clock.
+EURA_MART_SERPAPI_TIMEOUT = float(os.getenv("EURA_MART_SERPAPI_TIMEOUT", "60"))
+EURA_MART_SERPAPI_MAX_RETRIES = int(os.getenv("EURA_MART_SERPAPI_MAX_RETRIES", "0"))
+# A need that came back EMPTY in a background build is re-run once at the end of the build, after
+# this pause, instead of costing its slot. 0 disables. SerpAPI returns intermittent false "no results"
+# (HTTP 200, status Success) and caches them for an hour; search_service forces a fresh search when it
+# repeats a query that last answered with one.
+EURA_MART_EMPTY_NEED_RETRY_DELAY_S = float(os.getenv("EURA_MART_EMPTY_NEED_RETRY_DELAY_S", "15"))
 
 # EURA_SHOP_REQUERY_ENABLED gates the engine's open-web requery fallback (empty-gate +
 # brand-match-floor) on the VOICE path. DEFAULT ON (board commerce P2/P6): the requery
@@ -423,8 +458,6 @@ EURA_SHOP_AGE_FILTER = os.getenv("EURA_SHOP_AGE_FILTER", "on").strip().lower() i
 #
 # DEFAULT OFF, same "merges to main but stays dark until validated" pattern as EURA_SHOP_ENABLED.
 # OFF -> the stage is a no-op and the shop path is byte-identical to before it existed.
-# Deliberately SEPARATE from EURA_SHOP_BRAND_UNREACHABLE below: dropping an off-colour pick and
-# killing a whole commerce turn are different risk classes and must roll back independently.
 # Call-time read so the build loop can monkeypatch per run.
 EURA_SHOP_CONSTRAINT_ENFORCEMENT = os.getenv("EURA_SHOP_CONSTRAINT_ENFORCEMENT", "").strip().lower() in (
     "1",
@@ -433,22 +466,9 @@ EURA_SHOP_CONSTRAINT_ENFORCEMENT = os.getenv("EURA_SHOP_CONSTRAINT_ENFORCEMENT",
     "on",
 )
 
-# EURA_SHOP_BRAND_UNREACHABLE: when the user NAMED a brand and not one returned product can be
-# verified as that brand, return ZERO products and let Eura say so straight, rather than narrating
-# other brands under the name she was asked for. Measured: "find me some Kapital bandana denim"
-# returned five bandanas from three multi-brand stockists, and Eura opened with "Quick note — none
-# of these are actually Kapital pieces, but they're solid alternatives" — she acknowledged the miss
-# and handed over the items anyway, which is the exact complaint this flag exists to end.
-#
-# DEFAULT OFF, and independent of EURA_SHOP_CONSTRAINT_ENFORCEMENT. OFF still drops off-brand items
-# when on-brand ones exist (low risk); only the zero-match "no cards" turn is gated here, because a
-# false positive kills a working commerce turn outright.
-EURA_SHOP_BRAND_UNREACHABLE = os.getenv("EURA_SHOP_BRAND_UNREACHABLE", "").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
+# EURA_SHOP_BRAND_UNREACHABLE was removed 2026-09-15. A named brand nothing verifies as now ships
+# its closest picks, labelled on every card (`closest_to_brand`) and led with in narration — one
+# behaviour on both doors. See services/mart/recommend.py (brand fidelity) for the history.
 
 # EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
@@ -592,6 +612,12 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 # NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
 # MiraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
+# THE TEXT DOOR'S CEILING IS LONGER, and only the text door's. A text search that outlives its HTTP
+# response is kept alive and revealed on the user's next message (chat_handlers "deferred_text"),
+# so cancelling it at 25s threw away exactly the results that reveal exists for. Voice keeps 25s:
+# a result spoken 40s later lands after the conversation has moved on, and shop_transport's
+# delivery wait is derived from EURA_SHOP_SEARCH_TIMEOUT.
+EURA_SHOP_TEXT_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_TEXT_SEARCH_TIMEOUT", "40"))
 
 # THE TEXT DOOR'S TWO RESERVES, carved out of the shop_for_item handler budget
 # (mira_controller._HANDLER_TIMEOUTS). Text has no second channel, so it waits for the search
@@ -1102,9 +1128,8 @@ EURA_SOCIAL_MODE = os.getenv("EURA_SOCIAL_MODE", "").strip().lower() in ("1", "t
 # the brand" would reject an SSENSE-sold Our Legacy shirt to stop Goodwill. Ranks always, drops
 # resale only when the pool still has picks without it.
 #
-# DEFAULT ON as of 2026-09-04, and it is EURA_SHOP_BRAND_UNREACHABLE being live in prod that
-# forces it. That flag returns zero cards and says "I can't get you Zara right now" when NOT ONE
-# product verifies as the named brand — but the verification underneath it is `_brand_match`,
+# DEFAULT ON as of 2026-09-04, forced by the (since removed, 2026-09-15) EURA_SHOP_BRAND_UNREACHABLE,
+# which returned zero cards when NOT ONE product verified as the named brand — but the verification underneath it is `_brand_match`,
 # which reads brand + source + TITLE. A tier-2 resale row titled "Zara Men's Wide Leg Trouser"
 # from `wear-forward.myshopify.com` therefore VERIFIES, which both keeps the wrong-brand product
 # and suppresses the unreachable verdict that would have told the user the truth (the hazard

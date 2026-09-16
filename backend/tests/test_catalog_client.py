@@ -214,3 +214,40 @@ def test_extract_products_walks_the_json_string_envelope():
 def test_extract_products_empty_inputs():
     assert extract_products(None) == []
     assert extract_products({"result": {}}) == []
+
+
+# --- the price ceiling reaches the Catalog call (2026-09-16) --------------------------------
+
+
+def _sent_catalog(client):
+    """The `catalog` argument of the last search_catalog call this client made."""
+    search = [r for r in client._session.requests if "auth/access_token" not in r["url"]][-1]
+    return search["body"]["params"]["arguments"]["catalog"]
+
+
+def test_a_ceiling_is_sent_as_the_price_filter_in_minor_units():
+    """THE DEFECT, measured against live Catalog 2026-09-16: a $150 knitwear need sent no price
+    filter, fetched merino crewnecks at $188-$295 and had every one dropped by the post-fetch
+    filter — while the same query with `price.max` returned six in-budget crewnecks. The filter
+    takes MINOR units: `max: 150` means $1.50 and answers a sweater query with beanies."""
+    c = _client([_products_envelope([])])
+    c.search("merino wool crewneck sweater", max_price=150.0)
+    assert _sent_catalog(c)["filters"]["price"] == {"min": 0, "max": 15000}
+
+
+def test_a_fractional_ceiling_rounds_to_whole_cents():
+    c = _client([_products_envelope([])])
+    c.search("chinos", max_price=82.5)
+    assert _sent_catalog(c)["filters"]["price"] == {"min": 0, "max": 8250}
+
+
+def test_no_ceiling_sends_no_price_filter():
+    """Every pre-existing call site (catalog_adjacency, brand_gid_resolve) stays byte-identical."""
+    c = _client([_products_envelope([])])
+    c.search("field jacket")
+    assert "price" not in _sent_catalog(c)["filters"]
+
+    for bad in (0, None, -5):
+        c = _client([_products_envelope([])])
+        c.search("field jacket", max_price=bad)
+        assert "price" not in _sent_catalog(c)["filters"], bad

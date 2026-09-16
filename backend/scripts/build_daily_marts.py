@@ -68,6 +68,17 @@ def main() -> int:
     if args.limit < 1 or args.concurrency < 1:
         parser.error("--limit and --concurrency must be positive")
 
+    # FAIL LOUDLY on a half-configured retriever. This service ran from 2026-09-01 to 09-14 with no
+    # Shopify Catalog credentials: every Catalog call failed, each need fell back to SerpAPI, and
+    # the queued drops shipped 1-6 cards instead of 8 while every run exited 0. A candidate built
+    # here is promoted on the user's next app open, so a broken run is worse than no run.
+    from services.mart.retrieval.factory import retrieval_config_problems
+
+    problems = retrieval_config_problems()
+    if problems:
+        print(json.dumps({"failed": 1, "reason": "retrieval_not_configured", "problems": problems}), file=sys.stderr)
+        return 2
+
     db = ClosetDatabase()
     with db.mart_refresh_run_lock() as acquired:
         if not acquired:

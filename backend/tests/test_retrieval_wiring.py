@@ -157,7 +157,7 @@ def test_the_retrievers_own_branch_b_pre_empts_the_engine_requery(monkeypatch):
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
             calls.append("gated" if shops else "ungated")
             return [] if shops else _tier2_rows(4)
 
@@ -200,7 +200,7 @@ def test_widening_reaches_ungated_shopify_through_the_real_engine_factory_retrie
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
             calls.append({"shops": "gated" if shops else "ungated", "taxonomy_ids": taxonomy_ids})
             # KEYED ON THE LANE, NOT THE CALL INDEX. Every gated attempt is empty (so the need
             # genuinely exhausts) and the FIRST ungated call — the retriever's own Branch B tier 2
@@ -300,7 +300,9 @@ def test_a_womens_account_reaches_the_catalog_client_as_female(monkeypatch):
         class _Client:
             throttled = 0
 
-            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            def search(
+                self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None
+            ):
                 calls.append({"shops": "gated" if shops else "ungated", "gender": gender, "query": query})
                 return [] if shops else _tier2_rows(4)
 
@@ -352,7 +354,7 @@ def test_a_mens_account_now_carries_unisex_and_is_no_longer_byte_identical(monke
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
             calls.append(gender)
             return [] if shops else _tier2_rows(4)
 
@@ -378,7 +380,7 @@ def test_an_explicit_cross_gender_request_wins_over_the_account(monkeypatch):
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None, max_price=None):
             calls.append(gender)
             return [] if shops else _tier2_rows(4)
 
