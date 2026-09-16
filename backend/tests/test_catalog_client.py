@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,12 @@ def test_genuinely_empty_result_is_data_not_an_error():
     meaningful: it means the gated shop has no such garment, which routes to SerpAPI."""
     c = _client([_products_envelope([])])
     assert c.search("suede chelsea boots") == []
+
+
+def test_deadline_fails_loudly_before_a_catalog_request():
+    c = _client([_products_envelope([])])
+    with pytest.raises(CatalogError, match="deadline"):
+        c.search("suede chelsea boots", deadline_monotonic=time.monotonic() - 0.01, max_attempts=1)
 
 
 # --- the gender token ---------------------------------------------------------------------

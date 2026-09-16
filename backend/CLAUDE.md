@@ -3,7 +3,7 @@
 
 FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
 
-**Phase 0 (May 2026)** severed routing for closet management, outfit generation, and scheduling. The handler files (`closet_handlers.py`, `generation_handlers.py`, `scheduling_handlers.py`) and `methods/generation/` remain on disk and stay in `MiraController`'s mixin inheritance to keep dormant cross-handler call sites resolvable, but no user phrase routes to them. `_handle_unclear_request` redirects fashion-adjacent phrases ("create me an outfit", "show my closet", "schedule this") to coaching mode rather than generic deflection.
+**Phase 0 (May 2026)** severed routing for closet management, the legacy outfit generator, and scheduling. The old handler files (`closet_handlers.py`, `generation_handlers.py`, `scheduling_handlers.py`) and `methods/generation/` remain on disk but are not routed. A focused `OutfitCreationHandlersMixin` now owns first-class `create_outfit` requests using the current coaching stack; it does not reactivate the legacy generator.
 
 ## Running
 ```bash

@@ -16,6 +16,7 @@ INTENT_STATE_MAP = {
     "find_complementary": EuraState.COACHING_CLOTHING,
     "check_compatibility": EuraState.COACHING_CLOTHING,
     "fashion_question": EuraState.COACHING_CLOTHING,
+    "create_outfit": EuraState.BUILDING_OUTFIT,
     # Escalation layer
     # coaching_read intentionally omitted — analyze_outfit already covers those patterns
     "accessory_question": EuraState.COACHING_ACCESSORIES,

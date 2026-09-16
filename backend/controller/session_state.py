@@ -648,6 +648,15 @@ class SessionState:
     MAX_GENERATION_HISTORY: int = field(default=5, init=False)
     """Maximum outfit suggestions to keep in history"""
 
+    active_created_look: dict | None = None
+    """The current first-class create-outfit result and its resolved visual slots."""
+
+    created_look_history: list[dict] = field(default_factory=list)
+    """Last five first-class created looks, used for basic regeneration continuity."""
+
+    pending_create_outfit_request: str | None = None
+    """Original broad request while Eura waits for her one occasion/direction answer."""
+
     locked_items: list[str] = field(default_factory=list)
     """
     Item IDs the user wants to keep in the outfit during regeneration.
@@ -1132,6 +1141,9 @@ class SessionState:
         self.current_flow = ConversationFlow.IDLE
         self.flow_start_time = None
         self.generation_history = []
+        self.active_created_look = None
+        self.created_look_history = []
+        self.pending_create_outfit_request = None
         # Clear outcome tracking
         self.awaiting_outcome = False
         self.awaiting_outcome_turns = 0

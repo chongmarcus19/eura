@@ -97,6 +97,40 @@ def test_the_same_piece_twice_is_one_card():
     assert got == ["heavyweight tee"]
 
 
+def test_sentence_boundary_does_not_turn_chelsea_boots_into_a_verb():
+    reply = (
+        "Charcoal slim trousers, a cream ribbed crewneck, and dark leather Chelsea boots. "
+        "The tonal contrast keeps it quiet but considered. Finish it with a simple silver watch; "
+        "that neckline and those boots earn one clean piece of metal."
+    )
+    assert extract_garments(reply) == [
+        "charcoal slim trousers",
+        "cream ribbed crewneck",
+        "dark leather chelsea boots",
+        "simple silver watch",
+    ]
+
+
+def test_overcoat_is_an_outer_layer_not_an_unknown_full_body_piece():
+    assert slot_of("camel overcoat") == "outer"
+
+
+def test_comparative_suit_is_not_extracted_as_a_recommended_full_look():
+    reply = "Navy trousers, a white oxford, camel blazer, and loafers keep it from looking like a suit."
+    assert extract_garments(reply) == ["navy trousers", "white oxford", "camel blazer", "loafers"]
+
+
+def test_monochrome_direction_reads_the_user_request_and_respects_negation():
+    assert rc._outfit_monochrome_requested(
+        "Charcoal from top to bottom. Add a merino crewneck and wool trousers.",
+        "Create a minimal monochrome outfit.",
+    )
+    assert not rc._outfit_monochrome_requested(
+        "Use contrasting colors.",
+        "Keep it less monochrome this time.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # 2. ORDER. Head-to-toe, alternatives for one slot adjacent.
 # ---------------------------------------------------------------------------

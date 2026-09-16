@@ -161,6 +161,12 @@ _SLOT_OF: dict[str, str] = {
     "vest": "outer",
     "windbreaker": "outer",
     "anorak": "outer",
+    "puffer": "outer",
+    "trench": "outer",
+    "raincoat": "outer",
+    "peacoat": "outer",
+    "overcoat": "outer",
+    "gilet": "outer",
     # mid — layered over the base
     "sweater": "mid",
     # See the note in `garment_vocab`: the vocabulary had no British sweater word at all, which
@@ -975,6 +981,23 @@ _OWNED_POSTMODIFIER_RE = re.compile(
 # "A tee is fine under the jacket" keeps the jacket — different slot, different piece.
 _COPULA_RE = re.compile(r"\b(?:is|are|was|were)\b|(?:\u2019|')(?:s|re)\b", re.IGNORECASE)
 
+_OUTFIT_MONOCHROME_RE = re.compile(
+    r"\b(?:monochrome|head[- ]to[- ]toe|all the way through|from top to bottom|all[- ](?:black|navy|charcoal|white))\b",
+    re.IGNORECASE,
+)
+_NEGATED_MONOCHROME_RE = re.compile(r"\b(?:not|non[- ]?|less)\s*monochrome\b", re.IGNORECASE)
+
+
+def _outfit_monochrome_requested(response_text: str, user_text: str) -> bool:
+    """Carry an explicit tonal direction through model paraphrasing.
+
+    The final response may say "charcoal from top to bottom" after the user said
+    "monochrome". Reading both sides keeps the image resolver bound to that
+    constraint instead of treating each uncoloured extracted phrase as open.
+    """
+    combined = f"{user_text or ''}\n{response_text or ''}"
+    return not _NEGATED_MONOCHROME_RE.search(combined) and bool(_OUTFIT_MONOCHROME_RE.search(combined))
+
 
 # Words that end a modifier run to the left of the head noun. Articles, prepositions,
 # possessives and the verbs she recommends with — everything that is not part of the garment's
@@ -1654,8 +1677,25 @@ def extract_garments(response_text: str) -> list[str]:
         # A VERB, NOT A GARMENT. See `_used_as_a_verb`: "personality suits you" carded a
         # literal suit. Checked before every other decline so the outcome token names the
         # real reason.
-        if _used_as_a_verb(toks, head, i):
+        # A noun at the end of one sentence cannot become a verb merely because
+        # the next sentence starts with a determiner ("Chelsea boots. The tonal
+        # contrast..."). The polysemy guard otherwise drops the specific first
+        # mention and leaves a later generic "those boots" recap.
+        if not (head + 1 < len(toks) and _crossed(head, head + 1)) and _used_as_a_verb(toks, head, i):
             _log(Outcome.VERB_NOT_GARMENT, " ".join(toks[head : head + 2]))
+            i = head + 1
+            continue
+
+        # "It keeps this from looking like a suit" is a comparison to reject,
+        # not a recommendation to wear a suit. A false full-body card would
+        # otherwise erase the separately named shirt and trousers on the board.
+        if (
+            singular == "suit"
+            and head >= 2
+            and toks[head - 1].lower() in {"a", "an"}
+            and toks[head - 2].lower() in {"like", "as"}
+        ):
+            _log(Outcome.GENERIC_RULE, " ".join(toks[head - 2 : head + 1]))
             i = head + 1
             continue
 
@@ -2152,6 +2192,7 @@ async def resolve_reference_cards(
     recent_card_images: list[list[str]] | None = None,
     owned_items: Any = (),
     shown_in_photo: str | None = None,
+    visual_mode: str = "reference",
 ) -> list[dict]:
     """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
@@ -2303,6 +2344,40 @@ async def resolve_reference_cards(
     from services.mart.garment_vocab import detected_colors
 
     palette = tuple(detected_colors(response_text))
+
+    if visual_mode == "outfit" and getattr(cfg, "EURA_OUTFIT_BATCH_RETRIEVAL_ENABLED", False):
+        try:
+            from services.look_board.retrieval import resolve_outfit_visuals
+
+            outfit = await resolve_outfit_visuals(
+                survivors,
+                gender=gender,
+                style=ctx,
+                palette=palette,
+                monochrome=_outfit_monochrome_requested(response_text, user_text),
+                seen_images=seen_images,
+            )
+            for outcome in outfit.outcomes:
+                logger.info("[OUTFIT_VISUAL] %s", outcome)
+            logger.info(
+                "[OUTFIT_VISUAL] terminal_reason=%s requested_slots=%d final_slots=%d "
+                "local_query_ms=%s catalog_calls=%d catalog_ms=%s",
+                outfit.terminal_reason,
+                len(survivors),
+                len(outfit.cards),
+                outfit.local_query_ms,
+                outfit.catalog_calls,
+                outfit.catalog_ms,
+            )
+            if outfit.cards:
+                _log(
+                    Outcome.CARDED,
+                    ", ".join(c["item_name"][:24] for c in outfit.cards),
+                    extra=f" cards={len(outfit.cards)}",
+                )
+            return outfit.cards
+        except Exception as exc:  # new visual path must never cost the turn
+            logger.warning("[OUTFIT_VISUAL] batch resolver failed; falling back to cards: %s", exc)
 
     results = await asyncio.gather(
         *(_lookup(p, gender, ctx, seen_images, palette) for p in survivors), return_exceptions=True

@@ -363,6 +363,8 @@ export function LiveScreen() {
     shopDoneBeat,
     referenceCards,
     dismissReferenceCards,
+    lookBoard,
+    dismissLookBoard,
     dismissShopProducts,
     sendInvocationFrame,
     settlePhotoContext,
@@ -659,6 +661,18 @@ export function LiveScreen() {
       createdAt: Date.now(),
     });
   }, [nextArtifactId, recordArtifact, referenceCards]);
+
+  useEffect(() => {
+    if (!lookBoard?.slots.length) return;
+    recordArtifact({
+      id: nextArtifactId("look_board"),
+      signature: "look_board:" + lookBoard.board_id,
+      kind: "look_board",
+      title: lookBoard.title,
+      board: lookBoard,
+      createdAt: Date.now(),
+    });
+  }, [lookBoard, nextArtifactId, recordArtifact]);
 
   // Session artifacts are a live-call workspace. A parked socket does not clear
   // them because isSessionActive remains true; an intentional hang-up does.
@@ -1918,6 +1932,7 @@ export function LiveScreen() {
                     if (activeArtifact?.kind === "outfit") dismissOutfitCore();
                     if (activeArtifact?.kind === "shop") dismissShopProducts();
                     if (activeArtifact?.kind === "reference") dismissReferenceCards();
+                    if (activeArtifact?.kind === "look_board") dismissLookBoard();
                     setActiveArtifactId(null);
                   }}
                 />

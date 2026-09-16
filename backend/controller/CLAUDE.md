@@ -16,12 +16,13 @@ controller/
 ├── taste_context.py       (871)   — 🟡 Loads Style DNA / taste ledger into prompt context
 ├── image_processing.py    (1284)  — 🔴 Camera frame analysis pipeline (CV + LLM)
 ├── constants.py            (85)  — 🟢 Shared enums/constants
-└── handlers/              (7 files, ~4,972 lines)
+└── handlers/              (8 files)
     ├── chat_handlers.py       (1660) — 🔴 Chat, fashion Q&A, weather, celebrity, venue, unclear (with fashion-aware redirect)
     ├── rating_handlers.py      (~630) — 🔴 Rate / analyze user's outfit (camera-on)
     ├── selection_handlers.py   (~846) — 🔴 find_complementary, check_compatibility, suggest_improvements (LIVE). select_previous and reject_item are file-resident but routing-severed.
     ├── closet_handlers.py      (~400) — ⚫ ROUTING-SEVERED Phase 0. Do not extend.
     ├── generation_handlers.py (~1127) — ⚫ ROUTING-SEVERED Phase 0. Do not extend.
+    ├── outfit_creation_handlers.py — LIVE focused create-outfit coaching path.
     └── scheduling_handlers.py  (~268) — ⚫ ROUTING-SEVERED Phase 0. Do not extend.
 ```
 
@@ -37,11 +38,12 @@ User input (text/voice) → process_user_request()
 ```
 
 ## Critical Conventions
-- **Intent name strings** (`"rate_outfit"`, `"analyze_outfit"`, `"weather_check"`, etc.) are hardcoded in three places — `intent_classifier.py` prompt + regex, handler routing in `mira_controller.py`, and `INTENT_STATE_MAP` in `intent_to_state.py`. Renaming requires touching all three. **Live taxonomy after Phase 0**: `analyze_outfit`, `rate_outfit`, `suggest_improvements`, `find_complementary`, `check_compatibility`, `shop_for_item`, `general_chat`, `small_talk`, `fashion_question`, `accessory_question`, `scent_question`, `grooming_question`, `weather_check`, `celebrity_style`, `venue_dress_code`. Stale intents (`generate_outfit`, `refine_outfit`, `add_to_closet`, etc.) are gone — fall through to the unclear handler's fashion-aware redirect.
+- **Intent name strings** (`"rate_outfit"`, `"analyze_outfit"`, `"weather_check"`, etc.) are hardcoded in three places — `intent_classifier.py` prompt + regex, handler routing in `mira_controller.py`, and `INTENT_STATE_MAP` in `intent_to_state.py`. Renaming requires touching all three. **Live taxonomy after Phase 0** includes `create_outfit` alongside `analyze_outfit`, `rate_outfit`, `suggest_improvements`, `find_complementary`, `check_compatibility`, `shop_for_item`, `general_chat`, `small_talk`, `fashion_question`, `accessory_question`, `scent_question`, `grooming_question`, `weather_check`, `celebrity_style`, and `venue_dress_code`. The old `generate_outfit` and `refine_outfit` intents remain unrouted.
+- **`create_outfit` is first-class.** It uses `outfit_creation_handlers.py` and the current coaching/card stack; the old `generation_handlers.py` pipeline remains routing-severed.
 - **`process_user_request` signature is a public contract.** Adding optional kwargs (`fsm_state`, `camera_active`, etc.) is safe. Changing existing params breaks `api/routes/hume.py` (the CLM endpoint) and `api/routes/conversation.py`.
 - **ConversationFlow enum** (`IDLE`, `RATING`, `GENERATION`, `ADDITION`, `SEARCH`). After Phase 0, only `RATING` (set by `rate_outfit`) and `SEARCH` (set by `find_complementary`) have live writers. `GENERATION` and `ADDITION` are retained for test compatibility but no kept handler sets them.
 - **Handler return shape**: `{"response": str, "data": dict}`. Don't return raw method output; always go through `response_formatter`.
-- **Unclear handler is fashion-aware.** `_handle_unclear_request` in `chat_handlers.py` redirects outfit-creation, closet, and scheduling phrases to a coaching mode message ("I'm not building full outfits yet — show me what you're wearing…"). Do not regress to generic deflection — the product depends on these redirects sounding intentional.
+- **Unclear handler is fashion-aware.** If an outfit-creation phrase misses classification, it falls through to the focused create-outfit handler (or fashion coaching when its rollback flag is off). Closet and scheduling phrases still redirect intentionally.
 
 ## Eura Personality (`eura_persona.py`)
 "A friend who went to fashion school." Honest with warmth, comments on the **garment never the body**, backs down after a decision is made, genuine hype for great outfits. Coaching structure: partial read → ask one clarifying question → sandwich (working / one issue / specific fix). Adapts register to user's style (streetwear vs quiet luxury vs classic).

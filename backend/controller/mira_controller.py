@@ -32,6 +32,7 @@ from controller.handlers.chat_handlers import (
 )
 from controller.handlers.closet_handlers import ClosetHandlersMixin
 from controller.handlers.generation_handlers import GenerationHandlersMixin
+from controller.handlers.outfit_creation_handlers import OutfitCreationHandlersMixin
 from controller.handlers.rating_handlers import FORK_READ_FAILED_LINE, RatingHandlersMixin
 from controller.handlers.scheduling_handlers import SchedulingHandlersMixin
 from controller.handlers.selection_handlers import SelectionHandlersMixin
@@ -190,6 +191,7 @@ _HANDLER_TIMEOUTS = {
     "check_compatibility": 15,
     "suggest_improvements": 15,
     "fashion_question": 10,
+    "create_outfit": 10,
     "general_chat": 10,
     "small_talk": 10,
     "accessory_question": 10,
@@ -390,6 +392,7 @@ _CAM_PRECEDENCE_EXEMPT = frozenset({"shop_for_item"})
 _FASHION_PRIORITY_INTENTS = frozenset(
     {
         "fashion_question",
+        "create_outfit",
         "celebrity_style",
         "accessory_question",
         "brand_preference",
@@ -586,6 +589,7 @@ class MiraController(
     TasteContextMixin,
     ImageProcessingMixin,
     ClarificationMixin,
+    OutfitCreationHandlersMixin,
     GenerationHandlersMixin,
     RatingHandlersMixin,
     ClosetHandlersMixin,
@@ -720,6 +724,8 @@ class MiraController(
         #: the same terms as the two above. Used ONLY by the voice path: on text the cards ride
         #: home in the HTTP response, so there is nothing to push and this stays None.
         self._card_deliver = None
+        #: Atomic coordinated-look board sender, injected by the Hume sidecar.
+        self._look_board_deliver = None
         #: THE VOICE TURN'S DEFERRED CARD LOOKUP. Set by `_maybe_reference_cards` when it
         #: declines to resolve inline (voice only) and consumed once by
         #: `_schedule_reference_cards` after the rewrite chain settles. Carries the user's text
@@ -1830,6 +1836,11 @@ class MiraController(
                             iss_snapshot = {}
                         iss_snapshot["shop_awaiting_item"] = True
                         self.state.shop_awaiting_item = False
+
+                    if getattr(self.state, "pending_create_outfit_request", None):
+                        if iss_snapshot is None:
+                            iss_snapshot = {}
+                        iss_snapshot["create_outfit_pending"] = True
 
                     # A6 — ITEM EXTRACTION RIDES WITH INTENT CLASSIFICATION.
                     #
@@ -4007,6 +4018,7 @@ class MiraController(
             "find_complementary",
             "check_compatibility",
             "fashion_question",
+            "create_outfit",
             "accessory_question",
             "scent_question",
             "grooming_question",
@@ -4373,8 +4385,9 @@ class MiraController(
                 return
             user_input = str(marker["user_input"])
             cards_win = bool(marker.get("cards_win"))
-            deliver = getattr(self, "_card_deliver", None)
-            if deliver is None:
+            deliver_cards = getattr(self, "_card_deliver", None)
+            deliver_board = getattr(self, "_look_board_deliver", None)
+            if deliver_cards is None and deliver_board is None:
                 # No phone attached (text door, harness, sim). Nothing to push to, and nothing
                 # was lost: those paths never deferred in the first place.
                 return
@@ -4393,14 +4406,52 @@ class MiraController(
                     # marker carried its value, and this re-establishes it for the gates inside.
                     if cards_win:
                         with cards_outrank_shop_offer():
-                            cards = await self._maybe_reference_cards(final_response, user_input, deferred=True)
+                            cards = await self._maybe_reference_cards(
+                                final_response,
+                                user_input,
+                                deferred=True,
+                                visual_mode="outfit" if marker.get("surface") == "look_board" else "reference",
+                            )
                     else:
-                        cards = await self._maybe_reference_cards(final_response, user_input, deferred=True)
+                        cards = await self._maybe_reference_cards(
+                            final_response,
+                            user_input,
+                            deferred=True,
+                            visual_mode="outfit" if marker.get("surface") == "look_board" else "reference",
+                        )
                     _resolve_ms = round((time.monotonic() - _t0) * 1000, 1)
-                    if not cards:
+                    board = None
+                    if marker.get("surface") == "look_board" and deliver_board is not None:
+                        import utils.config as cfg
+
+                        if getattr(cfg, "EURA_LOOK_BOARD_ENABLED", True):
+                            try:
+                                from methods.retrieval import get_closet_items
+                                from services.look_board import owned_slots_from_items, promote
+
+                                closet_items = await asyncio.to_thread(get_closet_items, self.user_id)
+                                owned_slots = owned_slots_from_items(final_response, closet_items)
+                                board = promote(cards, final_response, marker, owned_slots)
+                            except Exception:  # noqa: BLE001 — board failure falls back to strip
+                                logger.warning("[LOOK_BOARD] promotion failed; using reference strip", exc_info=True)
+                    if board is not None:
+                        pushed = await deliver_board(board)
+                        active = dict(getattr(self.state, "active_created_look", None) or {})
+                        active.update({"final_response": final_response, "slots": list(board["slots"])})
+                        if active:
+                            self._record_created_look(active)
+                        logger.info(
+                            "[PIPELINE] stage=look_board_deferred | session=%s | slots=%d | pushed=%s | resolve_ms=%s",
+                            self.state.session_id,
+                            len(board["slots"]),
+                            pushed,
+                            _resolve_ms,
+                        )
+                        return
+                    if not cards or deliver_cards is None:
                         logger.info("[REFCARD] deferred strip empty | resolve_ms=%s", _resolve_ms)
                         return
-                    pushed = await deliver(cards)
+                    pushed = await deliver_cards(cards)
                     logger.info(
                         "[PIPELINE] stage=reference_cards_deferred | session=%s | cards=%d | pushed=%s | resolve_ms=%s",
                         self.state.session_id,
@@ -5724,6 +5775,7 @@ class MiraController(
             "general_chat": self._handle_general_chat,
             "small_talk": self._handle_small_talk,
             "fashion_question": self._handle_fashion_question,
+            "create_outfit": self._handle_create_outfit,
             # Escalation layer intents — reuse existing handlers
             "accessory_question": self._handle_fashion_question,
             "scent_question": self._handle_fashion_question,

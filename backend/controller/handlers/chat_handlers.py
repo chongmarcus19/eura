@@ -2480,8 +2480,8 @@ Top colors: {color_summary}.
         """Handle: Cannot understand what user wants - ABSOLUTE LAST RESORT.
 
         Three modes:
-        1. Fashion-adjacent severed intents (Phase 0 — outfit creation, closet
-           management, scheduling): redirect to what Eura can do, not generic
+        1. Fashion-adjacent requests that missed their first-class route (or
+           remain severed): redirect to what Eura can do, not generic
            deflection. Without this, "create me an outfit" gets "I didn't catch
            that" — the product sounds broken.
         2. Off-topic (cookie recipes, math, non-fashion): deflect warmly.
@@ -2529,6 +2529,10 @@ Top colors: {color_summary}.
             # Phase 0's severing is untouched. That severed outfit GENERATION — the dormant
             # methods/generation pipeline — and nothing here reaches it. Coaching answers in
             # prose, which is what she was doing on the turns that classified differently.
+            import utils.config as cfg
+
+            if getattr(cfg, "EURA_CREATE_OUTFIT_ENABLED", True) and hasattr(self, "_handle_create_outfit"):
+                return await self._handle_create_outfit(params, user_input, context)
             return await self._handle_fashion_question(params, user_input, context)
 
         if closet_re.search(input_lower):
@@ -3052,7 +3056,7 @@ Top colors: {color_summary}.
         state.shop_pending_offered = True
 
     async def _maybe_reference_cards(
-        self, response_text: str, user_input: str, *, deferred: bool = False
+        self, response_text: str, user_input: str, *, deferred: bool = False, visual_mode: str = "reference"
     ) -> list[dict]:
         """Visual reference cards for the pieces Eura just NAMED, head-to-toe. Never raises.
 
@@ -3256,6 +3260,7 @@ Top colors: {color_summary}.
                 # The garment in his photo, when there is one and we know it — the resolver
                 # declines a card for THAT piece and keeps the rest of the strip.
                 shown_in_photo=_shown_in_photo,
+                visual_mode=visual_mode,
             )
             # REMEMBER WHAT HE SAW. Written here rather than inside the resolver because the
             # resolver is a pure function of one reply and the memory is a property of the

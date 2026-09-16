@@ -11,6 +11,7 @@ import { useTheme } from "../../theme/ThemeContext";
 import { withAlpha } from "../../utils/withAlpha";
 import type { OutfitItem } from "../../hooks/useEuraSidecar";
 import { artifactImageUri, type SessionArtifact } from "./sessionArtifacts";
+import { LookBoardView } from "./LookBoard";
 
 interface LiveArtifactStageProps {
   artifact: SessionArtifact | null;
@@ -25,6 +26,8 @@ const artifactIcon = (artifact: SessionArtifact, color: string) => {
       return <ShoppingBag size={16} color={color} />;
     case "reference":
       return <Images size={16} color={color} />;
+    case "look_board":
+      return <Layers3 size={16} color={color} />;
     case "visualization":
       return <Sparkles size={16} color={color} />;
     case "outfit":
@@ -155,6 +158,10 @@ function ArtifactBody({ artifact }: { artifact: SessionArtifact }) {
 
   if (artifact.kind === "outfit") {
     return <OutfitArtifactBody artifact={artifact} cardWidth={cardWidth} />;
+  }
+
+  if (artifact.kind === "look_board") {
+    return <LookBoardView board={artifact.board} />;
   }
 
   const body =
@@ -349,9 +356,11 @@ export function LiveArtifactStage({
                       ? `${entry.products.length} product${entry.products.length === 1 ? "" : "s"}`
                       : entry.kind === "reference"
                         ? `${entry.cards.length} reference${entry.cards.length === 1 ? "" : "s"}`
-                        : entry.kind === "outfit"
-                          ? `${entry.items.length} piece${entry.items.length === 1 ? "" : "s"}`
-                          : "Image"}
+                        : entry.kind === "look_board"
+                          ? entry.board.slots.length + " coordinated pieces"
+                          : entry.kind === "outfit"
+                            ? `${entry.items.length} piece${entry.items.length === 1 ? "" : "s"}`
+                            : "Image"}
                   </Text>
                 </View>
               </TouchableOpacity>

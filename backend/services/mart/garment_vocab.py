@@ -208,6 +208,7 @@ COLOR_WORDS: tuple[str, ...] = (
     "stone",
     "sand",
     "ecru",
+    "oatmeal",
     "indigo",
 )
 
@@ -230,6 +231,7 @@ COLOR_MODIFIERS: frozenset[str] = frozenset(
         "tan",
         "brown",
         "cream",
+        "oatmeal",
         "khaki",
         "forest",
         "maroon",

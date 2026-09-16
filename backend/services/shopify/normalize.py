@@ -82,6 +82,159 @@ _COLORS: set[str] = {
     "gold",
 }
 
+# Small, deliberately closed vocabularies for outfit visual matching. These are
+# product facts that can be read from a Shopify title/tag/type; unknown is left
+# empty rather than guessed. The same extractor is used by ingestion and by the
+# outfit resolver, preventing query/index vocabulary drift.
+_MATERIAL_WORDS = frozenset(
+    {
+        "cotton",
+        "linen",
+        "wool",
+        "merino",
+        "cashmere",
+        "denim",
+        "corduroy",
+        "leather",
+        "suede",
+        "canvas",
+        "silk",
+        "nylon",
+        "polyester",
+        "fleece",
+    }
+)
+_SILHOUETTE_WORDS = frozenset(
+    {"slim", "fitted", "straight", "relaxed", "oversized", "wide", "cropped", "tapered", "boxy"}
+)
+_FORMALITY_WORDS = frozenset({"casual", "formal", "tailored", "smart", "business", "workwear", "athletic", "evening"})
+_AESTHETIC_WORDS = frozenset(
+    {"minimal", "classic", "preppy", "rugged", "streetwear", "workwear", "sporty", "western", "technical"}
+)
+
+
+def _metadata_tokens(*values: str) -> set[str]:
+    """Word-bounded normalized product metadata tokens."""
+    return set(re.findall(r"[a-z]+", " ".join(str(v or "").lower() for v in values)))
+
+
+def extract_outfit_metadata(
+    *, title: str, product_type: str = "", tags: list[str] | None = None
+) -> dict[str, list[str]]:
+    """Extract only explicit, check-in-vocabulary visual attributes from Shopify data.
+
+    Empty arrays intentionally mean unknown. They do not mean that a product
+    contradicts an attribute named by Eura.
+    """
+    tokens = _metadata_tokens(title, product_type)
+    # Merchant tags often describe promotions or related products. Only an
+    # exact vocabulary tag or an explicitly keyed tag can assert a product fact.
+    for raw_tag in tags or []:
+        tag = str(raw_tag or "").strip().lower()
+        exact = re.fullmatch(r"[a-z]+", tag)
+        keyed = re.fullmatch(r"(?:material|fabric|fit|silhouette|formality|style|aesthetic)\s*[:_-]\s*([a-z -]+)", tag)
+        if exact:
+            tokens.add(tag)
+        elif keyed:
+            tokens |= _metadata_tokens(keyed.group(1))
+    formality: set[str] = set()
+    if "smart" in tokens or "business" in tokens:
+        formality.add("business-casual")
+    if "tailored" in tokens:
+        formality.add("formal")
+    if "formal" in tokens or "evening" in tokens:
+        formality.add("formal")
+    if "casual" in tokens:
+        formality.add("casual")
+    if "athletic" in tokens or "sporty" in tokens:
+        formality.add("athletic")
+    if "workwear" in tokens:
+        formality.add("workwear")
+    return {
+        "materials": sorted(tokens & _MATERIAL_WORDS),
+        "silhouette_tags": sorted(tokens & _SILHOUETTE_WORDS),
+        "formality_tags": sorted(formality),
+        "aesthetic_tags": sorted(tokens & _AESTHETIC_WORDS),
+    }
+
+
+def extract_color_image_urls(product: dict[str, Any]) -> dict[str, str]:
+    """Map an explicit Shopify color variant to the image that depicts it."""
+    color_position = 0
+    for option in product.get("options") or []:
+        if str(option.get("name") or "").strip().lower() in ("color", "colour"):
+            try:
+                color_position = int(option.get("position") or 0)
+            except (TypeError, ValueError):
+                color_position = 0
+            break
+    variant_colors: dict[int, list[str]] = {}
+    if color_position:
+        for variant in product.get("variants") or []:
+            try:
+                variant_id = int(variant.get("id"))
+            except (TypeError, ValueError):
+                continue
+            raw = variant.get(f"option{color_position}")
+            if raw is None:
+                options = variant.get("options") or []
+                raw = options[color_position - 1] if len(options) >= color_position else ""
+            colors = [color for token in _colour_tokens(str(raw or "")) if (color := _canon_color(token))]
+            if colors:
+                variant_colors[variant_id] = colors
+    out: dict[str, str] = {}
+    for image in product.get("images") or []:
+        url = str(image.get("src") or "").strip()
+        if not url:
+            continue
+        for raw_variant_id in image.get("variant_ids") or []:
+            try:
+                colors = variant_colors.get(int(raw_variant_id), [])
+            except (TypeError, ValueError):
+                colors = []
+            for color in colors:
+                out.setdefault(color, url)
+    all_colors = _extract_colors(product)
+    images = product.get("images") or []
+    first_url = str(images[0].get("src") or "").strip() if images and isinstance(images[0], dict) else ""
+    if len(all_colors) == 1 and first_url:
+        out.setdefault(all_colors[0], first_url)
+    return out
+
+
+def image_quality(product: dict[str, Any]) -> int:
+    """A cheap, request-free quality signal for product images (0..6)."""
+    images = product.get("images") or []
+    first = images[0] if images and isinstance(images[0], dict) else {}
+    url = str(first.get("src") or "")
+    score = 2 if url.startswith("https://") else 0
+    if url:
+        score += 2
+    try:
+        if min(int(first.get("width") or 0), int(first.get("height") or 0)) >= 600:
+            score += 1
+    except (TypeError, ValueError):
+        pass
+    if first.get("position") in (None, 1, "1"):
+        score += 1
+    score += board_image_presentation_score(url, str(first.get("alt") or ""))
+    return max(0, min(score, 6))
+
+
+def board_image_presentation_score(url: str, alt: str = "") -> int:
+    """Prefer isolated product photography using only merchant-supplied text.
+
+    This is intentionally a weak ranking signal, not image understanding. It
+    improves board consistency when a catalog exposes both flat/front and
+    model/editorial images while leaving unknown filenames neutral.
+    """
+    text = f"{url} {alt}".lower().replace("_", "-")
+    if any(token in text for token in ("model", "lookbook", "lifestyle", "campaign", "editorial", "on-body", "onbody")):
+        return -2
+    if any(token in text for token in ("flat", "front", "packshot", "product-only", "still-life", "pck")):
+        return 1
+    return 0
+
 
 def _canon_color(word: str) -> str:
     w = word.strip().lower()
@@ -102,12 +255,23 @@ def _canon_color(word: str) -> str:
 #: "Quilted Liner Jacket" from `jacket` to `jacket` at best and to something wrong at worst.
 _UMBRELLA_OVERRIDES_TITLE: frozenset[str] = frozenset({"shoe", "bag", "hat", "sunglasses"})
 
+_UMBRELLA_COMPATIBLE_CATEGORIES: dict[str, frozenset[str]] = {
+    "shoe": frozenset({"shoe", "boot", "sneaker", "loafer", "sandal", "chelsea", "derby", "oxford"}),
+    "bag": frozenset({"bag"}),
+    "hat": frozenset({"hat", "cap", "beanie"}),
+    "sunglasses": frozenset({"sunglasses"}),
+}
+
 _UMBRELLA_CATEGORY: dict[str, str] = {
     "outerwear": "jacket",
     "jackets": "jacket",
     "coats": "coat",
     "footwear": "shoe",
     "shoes": "shoe",
+    "men's shoes": "shoe",
+    "mens shoes": "shoe",
+    "women's shoes": "shoe",
+    "womens shoes": "shoe",
     "eyewear": "sunglasses",
     "soft goods": "accessory",
     "accessories": "accessory",
@@ -327,6 +491,18 @@ _DROP_HEADS: frozenset[str] = frozenset(
         "cleaners",
         "conditioner",
         "protector",
+        # Gloves are not currently a supported local-product category. Without
+        # this explicit head drop, "WATCH GLOVES" walks left and is filed as a
+        # watch, producing a wrong-category accessory image.
+        "glove",
+        "gloves",
+        # Watch storage is an accessory for a watch, not a wearable watch. These
+        # heads are deliberately exact and head-final, so a garment that merely
+        # mentions a case/box elsewhere in its title is unaffected.
+        "case",
+        "cases",
+        "box",
+        "boxes",
     }
 )
 
@@ -420,6 +596,14 @@ def _resolve_category(title: str, product_type: str, brand_name: str = "") -> st
     cat = canonical_garment(_SLEEVE_RE.sub(" ", base)) or canonical_garment(
         _SLEEVE_RE.sub(" ", _strip_brand(title, brand_name))
     )
+    product_type_cat = canonical_garment(product_type or "")
+    # Some merchants use WATCH as a garment model name. When the structured
+    # Shopify product type names a real garment (for example CARDIGANS - M), it
+    # is stronger evidence than the otherwise-unqualified title token. This is
+    # intentionally scoped to `watch`: product_type is often a coarse umbrella
+    # and should not flatten correctly resolved garment subtypes generally.
+    if cat == "watch" and product_type_cat and product_type_cat != "watch":
+        return product_type_cat
     umbrella = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")
     # C3 — AN EXPLICIT PHYSICAL product_type BEATS A TITLE NOUN FROM A DIFFERENT BODY REGION.
     #
@@ -443,7 +627,13 @@ def _resolve_category(title: str, product_type: str, brand_name: str = "") -> st
     # canonical_category (D4 sock, D9 pin, D11 colorway)" -- and its stated structural fix is
     # `_REKEY_HEADS`/`_DROP_HEADS`, which are keyed on the LAST WORD. A title ending "2.0" is in
     # neither table, so that mechanism could not reach this one.
-    if cat and umbrella and umbrella != cat and umbrella in _UMBRELLA_OVERRIDES_TITLE:
+    if (
+        cat
+        and umbrella
+        and umbrella != cat
+        and umbrella in _UMBRELLA_OVERRIDES_TITLE
+        and cat not in _UMBRELLA_COMPATIBLE_CATEGORIES.get(umbrella, frozenset())
+    ):
         return umbrella
     if cat:
         return cat
@@ -664,6 +854,9 @@ def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str,
     images = product.get("images") or []
     image_url = str(images[0].get("src")) if images and images[0].get("src") else ""
 
+    tags = [str(t) for t in (product.get("tags") or [])]
+    metadata = extract_outfit_metadata(title=title, product_type=str(product.get("product_type") or ""), tags=tags)
+
     return {
         "shopify_id": int(shopify_id),
         "store_url": brand.store_url,
@@ -680,7 +873,11 @@ def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str,
         "product_url": f"{brand.store_url}/products/{handle}",
         "handle": handle,
         "available": _available(product),
-        "tags": [str(t) for t in (product.get("tags") or [])],
+        "tags": tags,
+        **metadata,
+        "color_image_urls": extract_color_image_urls(product),
+        "image_quality": image_quality(product),
+        "metadata_version": 1,
     }
 
 

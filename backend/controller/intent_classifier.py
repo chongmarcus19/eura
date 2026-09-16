@@ -135,23 +135,11 @@ _REGEX_INTENTS = {
             re.compile(r"^rate .* out of\b", re.I),
         ],
     },
-    # 2026-05-27: Fix 9 — "What does X look like" → fashion_question fast-path.
-    # MUST sit BEFORE analyze_outfit so it intercepts before the LLM (which was
-    # misclassifying "So what does that look like?" as analyze_outfit → FSM
-    # transitioned to RATING → Eura asked "What are you wearing?" — wrong).
-    # Negative lookahead excludes self-referentials (this/my/it/i/me) so
-    # "what does my outfit look like" still falls through to analyze_outfit
-    # / LLM. "That" intentionally allowed — most uses refer to a previously-
-    # discussed concept ("So what does that look like?" continuing a brand chat).
-    "fashion_question": {
+    # A dedicated creation lane keeps outfit construction separate from broad
+    # fashion Q&A while preserving one-model-call coaching semantics.
+    "create_outfit": {
         "flow_aware": False,
         "patterns": [
-            re.compile(
-                r"^(?:so\s+)?(?:what|how)\s+(?:does|do)\s+"
-                r"(?!(?:this|my|it|i|me)\b)"
-                r"\w[\w\s.\-]*?\s+look(?:s|ing)?(?:\s+like)?\s*[?.!]?\s*$",
-                re.I,
-            ),
             # Pass 26.3's styling-pairing regex MOVED to find_complementary (2026-09-02) — see
             # the note on that entry. It lived here because the alternative at the time was
             # shop_for_item; the intent it actually describes now has a handler that answers
@@ -177,11 +165,32 @@ _REGEX_INTENTS = {
                 r"(?:can|could|would)?\s*(?:you\s+)?"
                 r"(?:please\s+)?"
                 r"(?:make|build|put\s+together|create|come\s+up\s+with|throw\s+together|give)\s+"
-                r"(?:me\s+)?(?:a|an|some)?\s*"
+                r"(?:me\s+)?(?:a|an|one|some)?\s*"
                 r"(?:outfit|fit|look|ensemble)\b",
                 re.I,
             ),
             re.compile(r"^(?!.*\blike\b)\s*(?:style|dress)\s+me\b", re.I),
+            re.compile(r"^(?:so\s+)?what\s+should\s+i\s+wear\b", re.I),
+            re.compile(r"^(?!.*\blike\b).*\b(?:outfit|look|fit)\s+ideas?\b", re.I),
+        ],
+    },
+    # 2026-05-27: Fix 9 — "What does X look like" → fashion_question fast-path.
+    # MUST sit BEFORE analyze_outfit so it intercepts before the LLM (which was
+    # misclassifying "So what does that look like?" as analyze_outfit → FSM
+    # transitioned to RATING → Eura asked "What are you wearing?" — wrong).
+    # Negative lookahead excludes self-referentials (this/my/it/i/me) so
+    # "what does my outfit look like" still falls through to analyze_outfit
+    # / LLM. "That" intentionally allowed — most uses refer to a previously-
+    # discussed concept ("So what does that look like?" continuing a brand chat).
+    "fashion_question": {
+        "flow_aware": False,
+        "patterns": [
+            re.compile(
+                r"^(?:so\s+)?(?:what|how)\s+(?:does|do)\s+"
+                r"(?!(?:this|my|it|i|me)\b)"
+                r"\w[\w\s.\-]*?\s+look(?:s|ing)?(?:\s+like)?\s*[?.!]?\s*$",
+                re.I,
+            ),
         ],
     },
     "analyze_outfit": {
@@ -542,6 +551,7 @@ def _try_regex_fast_path(
     products_shown: bool = False,
     shop_awaiting_item: bool = False,
     frame_seen: bool = False,
+    create_outfit_pending: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -557,6 +567,24 @@ def _try_regex_fast_path(
     classifier has the right rules to handle it.
     """
     text = user_input.strip()
+
+    def _outfit_intent() -> str:
+        # Read at classification time so the rollback flag applies to the next
+        # request without restarting the process.
+        import utils.config as cfg
+
+        return "create_outfit" if getattr(cfg, "EURA_CREATE_OUTFIT_ENABLED", True) else "fashion_question"
+
+    if create_outfit_pending and text and not text.endswith("?"):
+        return [{"intent": _outfit_intent(), "params": {"clarification": text}, "priority": 1}]
+    if current_flow == "generation" and re.search(
+        r"\b(?:another (?:one|option|look|outfit)|something (?:else|different)|"
+        r"more (?:casual|formal|relaxed|bold)|make it (?:bolder|simpler|more casual|more formal)|"
+        r"swap (?:the )?(?:shoes|top|pants|jacket))\b",
+        text,
+        re.I,
+    ):
+        return [{"intent": _outfit_intent(), "params": {"refinement": text}, "priority": 1}]
 
     # Board commerce R2 P4 (bridge-aware follow-up): checked FIRST, before the
     # multi-intent bail, so even a compound "cool, and what did you find?" is
@@ -681,13 +709,14 @@ def _try_regex_fast_path(
             continue
         for pattern in config["patterns"]:
             if pattern.search(text):
+                resolved_intent = _outfit_intent() if intent == "create_outfit" else intent
                 return [
                     {
-                        "intent": intent,
+                        "intent": resolved_intent,
                         "params": {},
                         "priority": 1,
-                        "requires_research": intent in RESEARCH_INTENTS,
-                        "requires_4o": intent not in MINI_ONLY_INTENTS,
+                        "requires_research": resolved_intent in RESEARCH_INTENTS,
+                        "requires_4o": resolved_intent not in MINI_ONLY_INTENTS,
                     }
                 ]
 
@@ -758,6 +787,7 @@ async def classify_intents(
         - general_chat: ONLY simple greetings, thanks, goodbyes (hi, thanks, bye) - NOT outfit comments
         - small_talk: Casual conversation, emotions, sharing personal things (e.g., "I had a bad day", "I'm excited for tonight", "feeling cozy today")
         - fashion_question: Questions about fashion advice, styling tips, fashion knowledge (e.g., "what colors go with navy?", "how to style a leather jacket?", "what's the difference between chinos and khakis?")
+        - create_outfit: User wants one complete outfit or asks what to wear for an occasion/activity (e.g., "build me a look", "style me", "what should I wear to dinner?")
         - accessory_question / scent_question / grooming_question: outfit-finishing escalations
         - weather_check: User asks about CURRENT or FORECASTED conditions — "what's the weather", "is it cold today", "should I bring a jacket". NOT conceptual / comparative "weather wise" phrasings (those go to fashion_question)
         - celebrity_style: User wants to dress like a specific person
@@ -816,6 +846,9 @@ async def classify_intents(
     shop_awaiting_item = (
         bool(in_session_state.get("shop_awaiting_item")) if isinstance(in_session_state, dict) else False
     )
+    create_outfit_pending = (
+        bool(in_session_state.get("create_outfit_pending")) if isinstance(in_session_state, dict) else False
+    )
     regex_result = _try_regex_fast_path(
         user_input,
         current_flow,
@@ -826,6 +859,7 @@ async def classify_intents(
         products_shown=products_shown,
         shop_awaiting_item=shop_awaiting_item,
         frame_seen=frame_seen,
+        create_outfit_pending=create_outfit_pending,
     )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).
@@ -927,19 +961,20 @@ Available intents:
 - general_chat: ONLY greetings (hi, hey, hello), thanks, goodbyes, confirmations (yes, ok, sure) - NO outfit-related statements
 - small_talk: Casual conversation, sharing feelings/emotions, personal updates (e.g., "I had a bad day", "feeling tired", "excited for my date", "just got promoted")
 - fashion_question: General fashion advice or knowledge questions NOT about their current outfit (e.g., "what colors match with navy?", "how do I style a leather jacket?", "what's business casual?", "tell me about denim jackets")
+- create_outfit: User wants one new, complete outfit or asks what to wear for an occasion/activity (e.g., "make me an outfit", "put together a look", "style me", "what should I wear to dinner?", "brunch outfit ideas"). NOT education (fashion_question), feedback on what they are wearing (analyze_outfit), matching one owned item (find_complementary), or a named-person reference (celebrity_style).
 - weather_check: ONLY when the user wants a live forecast/condition back. Examples: "what's the weather like?", "is it going to rain?", "do I need a jacket today?", "is it cold outside?". Test: is the user expecting a temperature/condition value, or are they asking about style implications? Only the former is weather_check. Route to fashion_question instead when: (1) "weather wise" / "climate wise" comparisons ("what about weather wise", "how do they differ weather wise"); (2) climate-as-fashion-variable statements ("weather is different in NYC vs Austin"); (3) "how does weather affect what I should wear".
 - celebrity_style: User wants to dress like a specific PERSON — a celebrity, athlete, musician, actor, or influencer (e.g., "dress me like SGA", "I want Rihanna's style", "what does Zendaya wear?"). DO NOT use for BRANDS (Uniqlo, Nike, Supreme, Dior, Aime Leon Dore, etc.) — brand mentions are style/taste signals, route to general_chat or small_talk. "I really like Uniqlo", "I'm into Dior", "my Supreme stuff" → general_chat (taste preference), NOT celebrity_style.
 - accessory_question: User asks about accessories, watches, jewelry, belts for their outfit (e.g., "what watch should I wear with this?", "which belt?", "any jewelry suggestions?", "what bag goes with this?")
 - scent_question: User asks about fragrance, cologne, perfume, deodorant (e.g., "what cologne for a date?", "any fragrance suggestions?", "what perfume goes with this vibe?")
 - grooming_question: User asks about grooming, hair styling, or small detail finishing touches (e.g., "should I do something with my hair?", "any grooming tips?", "should I roll my sleeves?", "tuck or untuck?")
-- venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking) — those are handled from general knowledge.
+- venue_dress_code: User mentions a SPECIFIC venue, club, restaurant, or event and asks about dress code (e.g., "what should I wear to Carbone", "dress code at Zuma Miami", "is Delilah's strict about dress code"). Extract venue_name param. DO NOT use for generic occasions (work, date, brunch) or activities (gym, volleyball, hiking): use create_outfit when they want a complete look, or fashion_question when they only want dress-code knowledge.
 - shop_for_item: User uses EXPLICIT SEARCH language to find or buy a product (e.g., "find me a navy field jacket", "can you look for a lightweight jacket", "pull up some chelsea boots", "search for a waxed cotton jacket", "show me options for boots", "where can I get good chelsea boots under $300", "I'm looking for a good overshirt"). Extract the `item` param (the garment phrase, e.g. "navy field jacket", "chelsea boots"). KEEP A BRAND THE USER NAMES IN `item`, leading: "some pants from zara" -> "zara pants", "uniqlo oxford shirt" -> "uniqlo oxford shirt". The brand is what they asked for, not filler. DO NOT use for: styling ADVICE with no product ("what colors go with navy?" → fashion_question); matching something they ALREADY have ("what goes with my black jeans?" → find_complementary); DESIRE or INTEREST without an explicit search verb ("I kinda want some different pants", "I've been thinking I need better boots", "I need a good overshirt", "recommend me a crewneck", "suggest a jacket") → suggest_improvements (diagnose the gap and offer to search, don't auto-search).
 - unclear: Cannot determine what user wants - LAST RESORT only
 
-NOT venue_dress_code (a generic occasion or activity is not a NAMED venue — route these to fashion_question):
-- "what should I wear for dinner?" → fashion_question (dinner is a generic occasion, no named place)
-- "going to a house party Saturday, what's the vibe?" → fashion_question (generic activity)
-- "brunch outfit ideas?" → fashion_question (generic occasion)
+NOT venue_dress_code (a generic occasion or activity is not a NAMED venue):
+- "what should I wear for dinner?" → create_outfit (complete-look request for a generic occasion)
+- "going to a house party Saturday, what should I wear?" → create_outfit (complete-look request for a generic activity)
+- "brunch outfit ideas?" → create_outfit (complete-look request for a generic occasion)
 - "what's the dress code for a gallery opening?" → fashion_question (generic event type, not a specific venue)
 venue_dress_code REQUIRES a named place (Carbone, Zuma Miami, Delilah's). No venue name → it is NOT venue_dress_code.
 
@@ -983,7 +1018,7 @@ IMPORTANT (general):
   * "don't suggest X", "I told you about X", "not X" (referencing a stated preference) -> suggest_improvements (preference reassertion)
   * "good to go?", "am I good?", "is this right?", "does this work now?", "what would help" -> analyze_outfit (continuation of the current coaching read)
   * Outfit generation, refinement, and rejection routing are not part of the current taxonomy. Treat any "change the top", "build me an outfit", "another option" follow-ups as suggest_improvements or analyze_outfit.
-- BUILD-ME-AN-OUTFIT IS A STYLING QUESTION, NOT AN UNCLEAR ONE. "make me an outfit", "build me a fit", "put together a look", "style me", "what should I wear", "an outfit for a trail run" -> fashion_question. She cannot GENERATE an outfit as a visual artifact, but talking someone through what to wear is the core of the job, and it is never unclear what they are asking for.
+- BUILD-ME-AN-OUTFIT IS FIRST-CLASS. "make me an outfit", "build me a fit", "put together a look", "style me", "what should I wear", "an outfit for a trail run" -> create_outfit. A named-person reference such as "dress me like Zendaya" remains celebrity_style.
 - If user shares emotions/personal things -> small_talk (e.g., "I'm nervous", "had a rough day")
 - EMOTION WINS OVER IMPLICIT OCCASION: If the user leads with an emotional frame ("feeling X", "I'm nervous/excited/stressed", "had a rough day", "can't believe", "freaking out"), classify as small_talk EVEN IF they also mention an upcoming event or activity. Examples:
   * "feeling nervous about tomorrow's interview" → small_talk
@@ -1079,6 +1114,11 @@ User's message: "{user_input}" """
                 continue
 
             intent_name = intent_data.get("intent", "unclear")
+            if intent_name == "create_outfit":
+                import utils.config as cfg
+
+                if not getattr(cfg, "EURA_CREATE_OUTFIT_ENABLED", True):
+                    intent_name = "fashion_question"
             # Defensive: LLM output occasionally returns {"params": null} or
             # {"params": "..."}. Handlers downstream call params.get(...) and
             # would crash on a non-dict. Coerce to {} when the type is wrong
