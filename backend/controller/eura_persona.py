@@ -885,6 +885,69 @@ _OPINION_HOLD_22 = (
 
 
 # ---------------------------------------------------------------------------
+# OPENING PROBE (VS-B4) — the one beat the free-form Qwen wave found missing.
+#
+# MEASURED, 2026-09-17, four taste lanes, Qwen playing the user free-form: Sonnet opened
+# with a direction AND one diagnostic question in 4/4 runs; terra opened with a complete
+# four-piece outfit and no question in 0/4. Scripted packs cannot see this — the user's
+# lines are fixed, so a missing question costs nothing because he says the same thing
+# either way. It only shows up when the other half of the conversation is live.
+#
+# WHY THIS IS AN INJECTION AND NOT PROSE. §3.5 of the behavior register: abstract
+# instructions are too weak for a deep training tendency, and the Pass 5A A/B is the
+# measurement — prompt-prose bans moved 0/6 lanes, the same content injected adjacent to
+# the user turn moved 6/6. `_ACCESSORY_CHECK_5C1`, `_CAMERA_SHORTCUT_12_1` and
+# `_OPINION_HOLD_22` all ship this way for the same reason.
+#
+# GATED, NOT ALWAYS-ON, AND THAT IS THE WHOLE DESIGN. VS-B16 says most sessions carry ZERO
+# context questions and never one at session start unprompted; VS-B1 says ACT WHEN YOU CAN
+# and you have enough the moment you know the occasion. So a probe on every opener would
+# trade one deviation for another. It fires only where VS-B4 says it should: the occasion
+# is named but does NOT pin a formality register.
+#
+# THE GATE REUSES `_occasion_has_floor`, deliberately. That function already knows a client
+# dinner, an interview and a funeral set a minimum someone else decided — which is exactly
+# "the occasion pins the register". Its inverse is VS-B4's "house party / going out" class.
+# A second vocabulary for the same distinction is how the two drift apart.
+#
+# SHAPE IS DIRECTION-THEN-QUESTION, and this is the open ruling — see the PR. VS-B4 as
+# written says ask ONE question "and stop", prescribing on the NEXT turn, and its regression
+# signature is "What's the vibe — either way, dark jeans and a clean top", a prescription
+# wearing a question's clothes. But VS-B2 says LEAD WITH ADVICE, REFINE AFTER, and VS-B13
+# says direction first, questions second. Sonnet's wave behaviour is direction-then-question
+# and it read well. This copy implements that; if Marcus wants literal VS-B4, the change is
+# to this string alone, not to the gate.
+_OPENING_PROBE_B4_SENTINEL = "OPENING PROBE:"
+_OPENING_PROBE_B4 = (
+    "OPENING PROBE: the occasion he named does not pin the register on its own — drinks, a "
+    "party or dinner at someone's place each run from jeans to tailored, and the right answer "
+    "changes with it. Give the direction FIRST, then ask the ONE thing that would move it. "
+    "One question, at the end, and then stop.\n"
+    '  RIGHT: "Dark denim, a knit, boots. Is this someone\'s place or are you out out?"\n'
+    '  RIGHT: "Navy blazer, white shirt, dark jeans. Are her parents formal, or pretty relaxed?"\n'
+    "Ask about the thing that would actually change the outfit. If he already told you the "
+    "register, skip the question and just commit."
+)
+
+#: Time pressure and low mood, the two states VS-B11 and VS-N4 say must never be probed.
+#: Deliberately narrow and local: no detector for either exists in `coaching_keywords`, and a
+#: broad one placed there would be reached by beats that never asked for it.
+_NO_PROBE_RE = re.compile(
+    r"\b(?:in a (?:rush|hurry)|no time|quick(?:ly)?|hurry|running late|late for|leaving (?:now|in)|"
+    r"\d+\s*min(?:ute)?s?|right now|asap|"
+    r"bad day|rough day|stressed|anxious|nervous|panicking|hate how i look|nothing fits|"
+    r"feel(?:ing)? (?:gross|awful|terrible|like shit))\b",
+    re.I,
+)
+
+
+def _probe_is_suppressed(text: str) -> bool:
+    """VS-B11 rushed → decide, never probe. VS-N4 distress → the probe is skipped even when
+    the request is ambiguous; distress alone is enough, he does not also have to be rushed."""
+    return bool(_NO_PROBE_RE.search(text or ""))
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -1163,6 +1226,28 @@ def get_system_prompt(
                     import logging as _logging
 
                     _logging.getLogger(__name__).info("[WEATHER_16_1] fired tier=%s temp=%d", _tier_label, _temp)
+                except Exception:
+                    pass  # instrumentation must never break prompt assembly
+        # VS-B4 — the opening probe. Same T1 gate as 16.1 directly above (the first
+        # SUBSTANTIVE turn, so it still lands when he opened with small talk), and injected
+        # after it so the probe sits closer to the user turn: 16.1 constrains WHAT goes in the
+        # outfit, this constrains the SHAPE of the turn, and the shape instruction has to win.
+        #
+        # Cannot collide with Pass 22 below, which needs suggestion language in Eura's PRIOR
+        # turn — on a first substantive turn there isn't one. So the documented proximity order
+        # gains a member without displacing anything:
+        #   [5A vocab][5C.2][5C.1][16.1 weather][VS-B4 probe][22 opinion-hold][User said:]
+        _probe_occasion = str((coaching_context or {}).get("occasion") or "").strip()
+        if _probe_occasion and not (coaching_context or {}).get("_prior_substantive_turn"):
+            from prompts.eura_coaching_system import _occasion_has_floor  # noqa: PLC0415
+
+            _probe_text = f"{_probe_occasion}\n{(coaching_context or {}).get('transcript') or ''}"
+            if not _occasion_has_floor(_probe_occasion) and not _probe_is_suppressed(_probe_text):
+                prompt = prompt.replace("User said:", _OPENING_PROBE_B4 + "\n\n" + "User said:", 1)
+                try:  # instrument fire rate — matches the [WEATHER_16_1] idiom above
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).info("[PROBE_B4] fired occasion=%r", _probe_occasion[:60])
                 except Exception:
                     pass  # instrumentation must never break prompt assembly
         # Pass 22 — opinion maintenance after pushback. Escalation of the Pass 18
