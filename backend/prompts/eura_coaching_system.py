@@ -3217,6 +3217,162 @@ _CONDITIONAL_SECTIONS = {
 }
 
 
+# ---------------------------------------------------------------------------
+# PROMPT TAIL STABILISATION (docs/plans/EURA_PROMPT_TAIL_STABILISATION_PLAN.md)
+#
+# WHAT THIS BUYS. Providers cache a prompt PREFIX, up to the first byte that
+# differs from what they cached last. Ten-ish of the conditionals above toggle
+# WITHIN a single session and are scattered through the insertion order, so the
+# first toggle truncates the cacheable prefix and everything after it — however
+# stable — is repriced. Measured over 12 real captured sessions: `escalation`
+# (1,091 chars, index 6 of 51) alone cut the prefix in 8 of 12, stranding ~40,000
+# chars of stable sections behind it. The clean two-arm test measured 99.7%
+# cached on a byte-identical system message against 0.0% when it differed
+# anywhere, with a 21k-28k token shared prefix already in place.
+#
+# WHY IT IS A TUPLE AND NOT TWO HAND-WRITTEN DICTS. The plan asks for two ordered
+# dicts with "current relative order preserved exactly" — which is precisely what
+# deriving them from one literal guarantees, and hand-splitting a 300-line table
+# of load-bearing comments does not. Every gate keeps the comment that explains
+# it, and `_CONDITIONAL_SECTIONS` stays the single source of truth.
+#
+# SECTION ORDER IS A BEHAVIOURAL MECHANISM, NOT A LAYOUT CHOICE. The register's
+# §3.2/§3.3 finding is that recency is obedience: a directive restated last is
+# obeyed where the same directive buried mid-prompt is ignored. So the rule this
+# split obeys is NOT "sort by stability" — it is:
+#
+#   * relative order WITHIN each group is preserved (free, by construction), so
+#     every documented override relationship survives:
+#       - camera_unavailable -> camera_open -> camera_declined stay after
+#         voice_mode, which they exist to override (all four are volatile);
+#       - the commerce overrides stay after `commerce_active` (stable), because
+#         volatile renders after every stable section;
+#       - `conversation_closed` stays above `verdict_active`;
+#       - `verdict_active` stays LAST OVERALL (last of volatile, volatile last).
+#   * `accessory_default_elevation` and `low_verbal_probe` are STABLE, so they
+#     stay FIRST — the position their own comment says is load-bearing.
+#   * no volatile section moves EARLIER. Moving later strengthens a rule, which
+#     the register calls the safe-ish direction; moving earlier weakens it
+#     silently. Stable sections do move earlier RELATIVE to volatile ones; that
+#     is unavoidable in any split and is what the Sonnet-only before/after sweep
+#     in §5 of the plan exists to falsify.
+#
+# MEMBERSHIP RULE, stated so a future section can be classified without rerunning
+# the measurement: a section is VOLATILE when its gate reads a key that can change
+# between two turns of one session, OR when its body carries a {token} filled from
+# per-turn state. The asymmetry is deliberate — a section wrongly called stable
+# costs the ENTIRE cached prefix on every turn it flips, while a section wrongly
+# called volatile costs only its own bytes, and only on turns where it renders.
+# That is why this list is larger than the ten the 12-session sample caught: every
+# token-substituted section is here, because its body is per-turn by construction.
+_VOLATILE_CONDITIONALS: frozenset[str] = frozenset(
+    {
+        # Camera capability + mode. `voice_mode` gates on `camera_active`, which
+        # camera_transport.receive_invocation_frame flips when a photo lands.
+        "voice_mode",
+        "camera_unavailable",
+        "camera_open",
+        "camera_declined",
+        # THE WHOLE STORY, per the plan: gates on current_state.startswith("coaching_"),
+        # which moves on ordinary turns, and sat at index 6 ahead of ~40,000 stable chars.
+        "escalation",
+        # Commerce presence-signals + the social bid. All four are per-turn by design;
+        # commerce_purchase also carries {numbered_products}.
+        "commerce_cooldown",
+        "commerce_empty_search",
+        "commerce_search_pending",
+        "commerce_purchase",
+        # Closure / turn-shape signals.
+        "conversation_closed",
+        "filler_turn",
+        "purchase_verdict",
+        "not_an_outfit_turn",
+        "accessory_earns_its_place",
+        "outfit_locked",
+        "deictic_referent",
+        # Per-turn state tables and one-time mid-session flips.
+        "recap_unresolved",
+        "purchase_restraint",
+        "currency_qualified",
+        "occasion_reuse",
+        "floor_tradeoff",
+        "already_stated",
+        "preference_scope",
+        "lock_contract",
+        "correction_echo",
+        "unsighted_claims",
+        "item_state",
+        "multi_occasion",
+        "floor_context",
+        "floor_qualify",
+        # Read delivery. Frame-hash-checked per turn, and `verdict_active` must stay last.
+        "read_is_marginal",
+        "verdict_active",
+        # ------------------------------------------------------------------
+        # NOT VOLATILE BY GATE — these nine are `lambda ctx: True`, byte-identical on
+        # every turn of every session. They are here to PRESERVE THEIR POSITION, and
+        # they are here because a measured regression put them here.
+        #
+        # THE SPLIT MOVES STABLE SECTIONS EARLIER, and that is the half of it that is
+        # not free. A section rendered before the volatile group is a section that
+        # `voice_mode`, `escalation` and `accessory_earns_its_place` now outrank, where
+        # they used to outrank nothing. The first Sonnet-only before/after sweep over 22
+        # clean packs read that back exactly: PHANTOM OWNERSHIP 4 -> 10 over 118 spoken
+        # turns, spread across six packs, with `claim_register` — 8,035 chars and the
+        # stable half of the wardrobe-truth discipline — having dropped 10,615 chars
+        # earlier in the prompt. Real claims, not instrument noise: "Black cargos",
+        # "black tee", "cleanest sneakers" named as his in `floor_accept`, "black
+        # Chelseas" twice in `rejection`.
+        #
+        # Keeping them in the volatile group restores their position against EVERY
+        # volatile section, because relative order inside the group is the table's own.
+        # The cost is that ~17,300 chars stop being cached — stable share 84% -> ~71%,
+        # still twice the 36% break-even and above rung 2's 53%. That is the trade the
+        # register's own rule demands: recency is obedience, and cache is worth less
+        # than a rule that fires.
+        "proactive_context",
+        "answer_the_question",
+        "claim_register",
+        "answer_completeness",
+        "scoped_memory",
+        "reversal_names_the_tradeoff",
+        "options_that_differ",
+        "not_a_costume",
+        "mirroring",
+        # Same reasoning, occasion-gated rather than always-on. These three are stable
+        # once the occasion is known, but leaving them above the boundary put the FLOOR
+        # discipline behind the sections that act on it: `sensitive_occasion` (the
+        # funeral silence rule) was being jumped by `floor_context`, `floor_qualify` and
+        # `floor_tradeoff`, and `no_color_analysis` (stay off the subject of his body) by
+        # everything always-on. A floor rule outranked by the sections that apply it is
+        # the 1C.1/5C.1 shape — two rules in contradiction where the model picks one —
+        # and it is not worth 7,800 cached chars.
+        "occasion_floor",
+        "no_color_analysis",
+        "sensitive_occasion",
+    }
+)
+
+#: Session-stable half — rendered inside the cached system prefix.
+_CONDITIONAL_STABLE = {k: v for k, v in _CONDITIONAL_SECTIONS.items() if k not in _VOLATILE_CONDITIONALS}
+
+#: Per-turn half — rendered below `TURN_TAIL_MARKER`, which `PersonaClient` moves
+#: into the user message so the system message stays byte-identical within a session.
+_CONDITIONAL_VOLATILE = {k: v for k, v in _CONDITIONAL_SECTIONS.items() if k in _VOLATILE_CONDITIONALS}
+
+
+#: Boundary between the session-stable prefix and everything that moves per turn.
+#:
+#: `build_coaching_prompt()` ALWAYS emits this exactly once, even when no volatile
+#: section rendered, so the split is deterministic rather than shape-dependent.
+#: `services/llm/persona_client.py` splits here and relocates the tail to the front
+#: of the user message, dropping the marker itself — the model never reads it.
+#:
+#: Deliberately loud rather than tasteful: if a caller ever ships an unsplit prompt,
+#: `[[TURN_TAIL]]` is visible in the harness capture instead of quietly costing 9x.
+TURN_TAIL_MARKER = "\n\n---\n\n[[TURN_TAIL]]\n\n"
+
+
 #: Occasions that carry an externally enforced formality minimum (A9). Deliberately a
 #: NAME match rather than a re-derivation of services/reasoner/floors.py: that module's
 #: FLOOR_FIRES_AT / FloorSpec machinery grades an OUTFIT it can see, and a coaching turn
@@ -3635,6 +3791,19 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     The personality core (~9K chars) is always included. Situational blocks
     add ~1-3K when relevant. Total prompt is ~12-15K chars depending on
     context, down from a fixed ~18K.
+
+    SHAPE OF THE RETURN VALUE (prompt tail stabilisation). Still one string, so
+    every existing caller, probe and test is unaffected, but it now carries
+    `TURN_TAIL_MARKER` exactly once:
+
+        [core][session-stable conditionals] TURN_TAIL_MARKER [volatile conditionals]
+        [SESSION CONTEXT][position-proximate injections][User said: ...]
+
+    `PersonaClient.analyze_with_text_async` splits there and moves everything below
+    the marker to the front of the user message, leaving the system message
+    byte-identical from turn to turn. Content order is unchanged by that move — only
+    the message boundary shifts — so the position-proximate injections stay
+    immediately before "User said:", which is the A/B the register turns on.
     """
     # Fashion knowledge selection (Phase 2). The rendered body is built here
     # and injected into the volatile SESSION CONTEXT block below the cache
@@ -3676,12 +3845,29 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     fashion_knowledge_body = render_section_body(selected_entries, modality) if selected_entries else ""
     brand_graph_body = render_brand_graph_section_body(brand_records, modality) if brand_records else ""
 
-    # Assemble personality sections conditionally
-    sections = list(_CORE_SECTIONS)
-    for section_name, condition_fn in _CONDITIONAL_SECTIONS.items():
+    # Assemble personality sections conditionally, in two groups.
+    #
+    # STABLE (core + the conditionals whose gates hold for a whole session) renders
+    # first and is what the provider caches; VOLATILE renders below TURN_TAIL_MARKER,
+    # which PersonaClient moves into the user message. See the membership rule and the
+    # order argument at `_VOLATILE_CONDITIONALS`. Relative order inside each group is
+    # the table's own order, so every documented override relationship is preserved and
+    # no volatile section moves earlier than it renders today.
+    stable_sections = list(_CORE_SECTIONS)
+    for section_name, condition_fn in _CONDITIONAL_STABLE.items():
         if condition_fn(context):
-            sections.append(section_name)
-    prompt_body = "\n\n---\n\n".join(_PROMPT_SECTIONS[s] for s in sections if s in _PROMPT_SECTIONS)
+            stable_sections.append(section_name)
+    volatile_sections = [name for name, fn in _CONDITIONAL_VOLATILE.items() if fn(context)]
+    # One list for the token-substitution `in sections` checks below, which are
+    # membership tests and do not care which side of the marker a section landed on.
+    sections = stable_sections + volatile_sections
+
+    _stable_body = "\n\n---\n\n".join(_PROMPT_SECTIONS[s] for s in stable_sections if s in _PROMPT_SECTIONS)
+    _volatile_body = "\n\n---\n\n".join(_PROMPT_SECTIONS[s] for s in volatile_sections if s in _PROMPT_SECTIONS)
+    # The marker is emitted unconditionally — a turn where nothing volatile fired still
+    # has to split at the same byte, or the "deterministic boundary" is only true on the
+    # turns that happen to render something.
+    prompt_body = _stable_body + TURN_TAIL_MARKER + _volatile_body
 
     # Product-review v3: the taste_identity section has two inline tokens
     # ({synthesized_anchor} and {user_phrasing}) that we substitute ONLY

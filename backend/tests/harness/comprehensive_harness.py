@@ -76,6 +76,7 @@ _GOOGLE_EXTRA_BODY = {"extra_body": {"google": {"thinking_config": {"thinking_bu
 # SESSION CONTEXT marker — used to split the system prompt for prefix caching
 # on Anthropic. Must match the marker in PersonaClient._anthropic_system_blocks.
 _SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
+_TURN_TAIL_MARKER = "\n\n---\n\n[[TURN_TAIL]]\n\n"
 _INTER_CALL_DELAY_S = 1.0
 
 
@@ -801,6 +802,19 @@ async def send_to_coaching_model(system_prompt: str, messages: list[dict]) -> st
     Function name kept for backwards compat with existing harness call sites;
     actually dispatches on `_PROVIDER` (anthropic vs openai-compatible).
     """
+    # Prompt tail stabilisation: production relocates everything below TURN_TAIL_MARKER
+    # onto the user message. This harness re-implements the provider dispatch rather than
+    # calling PersonaClient, so it has to do the same relocation or it (a) ships the
+    # literal marker to the model and (b) measures a prompt shape production never sends.
+    # Delegated, not re-implemented — one more hand-rolled copy of this split is how the
+    # harness and prod drift apart.
+    if messages and _TURN_TAIL_MARKER in (system_prompt or ""):
+        from services.llm.persona_client import PersonaClient
+
+        _first = messages[0]
+        system_prompt, _relocated = PersonaClient._split_turn_tail(system_prompt, _first.get("content") or "")
+        messages = [{**_first, "content": _relocated}, *messages[1:]]
+
     try:
         if _PROVIDER == "anthropic":
             # Mirror PersonaClient._anthropic_system_blocks: split at SESSION
