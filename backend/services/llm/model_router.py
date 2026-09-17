@@ -174,16 +174,34 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # ask before retrieval. Small and fast on purpose — it sits in front of the search on every shop
     # turn, with a 1.3s voice / 2s text timeout. Swap with MODEL_ROUTE_SHOP_QUERY_PLANNING.
     "shop_query_planning": {"provider": "openai", "model": "gpt-4o-mini"},
-    # Pass 7 — model switch Haiku → Sonnet 4.6 (2026-06-19). Pass 7 testing
-    # (7 Final / 7B / 7C / 7D, 60+ multi-turn conversations across 9 models)
-    # showed Sonnet is the only model strong on BOTH voice quality and proactive
-    # instruction-following (the 5C accessory/camera beats) without leaning on the
-    # deterministic post-gen enforcement. Haiku had the voice but not the beats.
-    # The 5C.3 closure rewriter / phrase scrub / 5A injections stay as safety nets
-    # (Sonnet still closed early 12/36 + 3 tics at temp 0.9). Prior history: Gemini
-    # 2.5 Flash → Haiku 4.5 on 2026-05-08, Haiku → Sonnet 4.6 here.
-    # Env overrides still supported via MODEL_ROUTE_PERSONA_RESPONSE etc.
-    "persona_response": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+    # THE COACHING MODEL. History: Gemini 2.5 Flash → Haiku 4.5 (2026-05-08) → Sonnet 4.6
+    # (Pass 7, 2026-06-19) → gpt-5.6-terra (2026-09-17).
+    #
+    # Terra shipped on an env var first — MODEL_ROUTE_PERSONA_RESPONSE on Railway — which meant
+    # THE DEFAULT AND THE TRUTH WERE DIFFERENT THINGS. Every turn in production ran on terra
+    # while this table said Sonnet, so a Railway service recreated, a new environment brought up
+    # without the var, or anyone running the backend locally silently got a different model than
+    # the one being shipped. Nothing in the logs names the model, so that divergence is invisible
+    # until behaviour drifts. The default is now the thing we actually ship.
+    #
+    # The evidence for terra (bakeoff + tail round, see docs/plans/EURA_TERRA_COACHING_BAKEOFF_HANDOFF.md):
+    #   - Marcus picked terra BLIND 4/4 on paired transcripts; the differentiator he named was
+    #     that it "just talks more naturally"
+    #   - §6.2 register assertions: no reproducible regression against Sonnet at HEAD, measured
+    #     against a HEAD-vs-HEAD noise floor that flips 8/28 gate verdicts on its own
+    #   - camera wave: terra 9/12 vs Sonnet 8/12
+    #   - prompt-cache read 0% → 69.1%, ~1.8x cheaper per turn
+    #   - Sonnet's "unnatural AI phrase" tic traced to reduce_em_dash_density /
+    #     defuse_premature_closure firing ~20x per Sonnet run and 0x on terra
+    #
+    # MODEL_ROUTE_PERSONA_RESPONSE=anthropic:claude-sonnet-4-6 is the rollback, and it is a
+    # Railway variable change with no deploy. The 5C.3 closure rewriter / phrase scrub / 5A
+    # injections stay as safety nets either way.
+    "persona_response": {"provider": "openai", "model": "gpt-5.6-terra"},
+    # NOT moved with persona_response. `coaching_read` is unrouted today (its only consumers are
+    # in the routing-severed generation_handlers, and the reasoner passes an explicit model=), so
+    # there is no evidence for or against terra on it — and an unrouted route is exactly where an
+    # unevidenced swap would sit undetected until something routes to it again.
     "coaching_read": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
     # Scoring/rating/classification tasks stay on OpenAI — validated there,
     # not re-tested on Gemini yet.

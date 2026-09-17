@@ -320,7 +320,10 @@ def test_the_shared_coaching_read_route_was_NOT_touched():
     from services.llm.model_router import MODEL_ROUTES
 
     assert MODEL_ROUTES["coaching_read"] == {"provider": "anthropic", "model": "claude-sonnet-4-6"}
-    assert MODEL_ROUTES["persona_response"]["model"] == "claude-sonnet-4-6", "the voice persona is untouched"
+    # Names the model rather than the provider so this keeps meaning "the voice persona is
+    # untouched" across a coaching-model swap. It moved Sonnet 4.6 -> gpt-5.6-terra on
+    # 2026-09-17; what this test guards is that the VERDICT override did not reach it.
+    assert MODEL_ROUTES["persona_response"]["model"] == "gpt-5.6-terra", "the voice persona is untouched"
 
 
 @pytest.mark.parametrize(
