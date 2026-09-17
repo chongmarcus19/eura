@@ -31,6 +31,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -384,4 +385,34 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # os._exit, NOT sys.exit — THE EXIT CODE HAS TO BE HONEST.
+    #
+    # This process finishes its work, prints its scorecard, and then dies during interpreter
+    # shutdown, in a native destructor it does not own (torch / FashionCLIP / onnxruntime, all
+    # imported transitively by the extractors):
+    #
+    #     CARRIED ACROSS: 9/13  (69% flat, 77% weighted)
+    #     terminate called without an active exception
+    #     Aborted (core dumped)
+    #
+    # A C++ abort after `main()` has already returned 0. Nothing is wrong with the run — the
+    # user is written, the scorecard is printed — but the shell sees 134.
+    #
+    # WHAT THAT COST. `ssh_runner.trigger_coach(onboarding=True)` chains onboarding to coaching
+    # with `&&`, deliberately: coaching a user that onboarding failed to fill produces a
+    # scorecard about nothing. That guard was reading a corrupted signal, so the cold-start
+    # chain — the path 100% of TestFlight users walk, and the reason `--onboarded` exists —
+    # silently degraded to onboarding-only on every EC2 run. The onboarding half looked
+    # perfect, which is why nobody caught it: the failure was in the half that never ran.
+    #
+    # `os._exit` skips interpreter finalization, so the destructors that abort never run. The
+    # cost is that atexit hooks and GC finalizers are skipped too, which is safe here: this is
+    # a leaf script, its DB writes are committed by the writers themselves, and the streams are
+    # flushed explicitly below.
+    #
+    # Fixing it here rather than loosening the `&&` keeps the guard meaningful for every caller
+    # — a real onboarding failure must still stop the chain.
+    _rc = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(_rc if isinstance(_rc, int) else 0)
