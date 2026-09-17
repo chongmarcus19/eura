@@ -612,6 +612,28 @@ async def generate_echo_response(messages: list[dict], custom_session_id: str | 
     yield "data: [DONE]\n\n"
 
 
+async def generate_unresolved_refusal():
+    """Refuse a turn whose user we cannot name, WITHOUT killing the call.
+
+    A 401 here is the semantically correct status and the operationally wrong one. Hume reads
+    any non-2xx from a CLM as a credential failure and tears the whole chat down behind this
+    banner, on the phone, in red:
+
+        "The provided API key for language model https://api.eura.style is not valid."
+
+    Measured in production 2026-09-17 17:43:26 — the FIRST CLM turn of a session arrives with
+    `query_keys=[]` and no `custom_session_id` in the body, because the app can only name the
+    session in a `session_settings` message and Hume dispatches that first turn before it has
+    been applied. So the one turn that structurally cannot be resolved was killing every call.
+
+    This yields a well-formed, EMPTY completion instead: no assistant text, no controller, no
+    user data touched, no writes. Hume gets a turn that finished and said nothing, the call
+    survives, and turn 2 onward — which does carry `custom_session_id` — runs normally.
+    """
+    yield make_chunk("", finish_reason="stop")
+    yield "data: [DONE]\n\n"
+
+
 async def generate_stream_probe_response(delay_seconds: float = 3.0):
     """Emit two sentences around a known pause for the real Hume TTS spike."""
     yield make_chunk("Navy arrives first.")
@@ -2107,9 +2129,23 @@ async def chat_completions(request: Request):
         os.getenv("EURA_HUME_STREAM_PROBE", "").strip().lower() in {"1", "true"}
         and request.query_params.get("stream_probe") == "1"
     )
+    #
+    # AND IT MUST NOT RAISE THROUGH. See `generate_unresolved_refusal` — a 401 reaches the phone
+    # as "The provided API key for language model https://api.eura.style is not valid" and ends
+    # the call. The refusal is still a refusal (no controller, no user data, no writes); it is
+    # delivered as an empty turn so a session whose LATER turns are perfectly resolvable is not
+    # destroyed by its first one.
+    unresolved = False
     if not stream_probe and CLM_MODE != "echo":
-        _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
-    if stream_probe:
+        try:
+            _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+            unresolved = True
+    if unresolved:
+        generator = generate_unresolved_refusal()
+    elif stream_probe:
         delay = float(request.query_params.get("stream_probe_delay") or "3")
         logger.warning("[STREAM_PROBE] enabled delay_s=%.2f", delay)
         generator = generate_stream_probe_response(delay)

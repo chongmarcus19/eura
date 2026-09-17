@@ -18,6 +18,21 @@ past the reply — heard-item extraction and session distillation WRITE under th
 user_id on every turn. The refusal is the thing standing between a mis-resolved turn and silent
 cross-user data corruption, and a refusal nobody can see is the wrong half of that.
 
+THEN THE STATUS CODE BIT BACK (2026-09-17, prod). The first fix refused with the 401 the
+resolver already raised. Hume reads ANY non-2xx from a CLM as a credential failure and ends the
+chat behind a red banner on the phone:
+
+    "The provided API key for language model https://api.eura.style is not valid."
+
+And the FIRST turn of every session is structurally unresolvable: it arrives with
+`query_keys=[]` and no `custom_session_id`, because the app can only name the session in a
+`session_settings` message and Hume dispatches that turn before applying it. So a refusal aimed
+at one bad turn was destroying every call, including the ones whose later turns resolve fine.
+
+The invariant is therefore NOT the status. It is: the live generator is never constructed, no
+assistant content is produced, and nothing is written — while the call survives. This file
+pins that shape, and deliberately does NOT pin 401, because 401 is the thing that broke.
+
 Model-independent: this is on the Sonnet path today.
 """
 
@@ -56,30 +71,40 @@ def _post(client, **body):
 # ---------------------------------------------------------------------------
 
 
-def test_unresolved_identity_is_a_401_not_an_empty_200(client, monkeypatch):
-    """The regression, asserted on the STATUS the caller sees.
+def test_an_unresolved_turn_produces_no_assistant_content(client, monkeypatch):
+    """The regression, asserted on what the turn SAYS rather than on its status.
 
-    Before the fix this was `200` with `b""` — which is why it went unnoticed: every
-    instrument that checks "did the request succeed" said yes.
+    Before the first fix this was a 200 carrying `b""` because the generator raised after the
+    response had begun — an accident that happened to look like this. The difference that
+    matters is that the refusal is now deliberate and logged, and that the live generator is
+    never reached (pinned separately below).
     """
     monkeypatch.setattr(hume, "CLM_MODE", "live", raising=False)
     r = _post(client, custom_session_id="no-such-session")
-    assert r.status_code == 401, f"expected a refusal, got {r.status_code} with {len(r.content)} bytes"
-    assert r.content, "a 401 with an empty body is the same failure wearing a status code"
+    assert "[DONE]" in r.text, "the turn must terminate cleanly, or Hume waits out the timeout"
+    assert '"content"' not in r.text, f"an unresolved turn spoke: {r.text[:200]}"
 
 
-def test_the_refusal_carries_its_error_code(client, monkeypatch):
-    """`X-Error-Code` is the contract the frontend switches on (backend/CLAUDE.md). A 401 the
-    app cannot classify sends the user to a generic error instead of a re-auth."""
+def test_an_unresolved_turn_does_not_kill_the_call(client, monkeypatch):
+    """THE PRODUCTION BUG. A non-2xx here is not a refused turn to Hume — it is a refused
+    ACCOUNT. It surfaces to the user as "The provided API key for language model
+    https://api.eura.style is not valid" and ends the session.
+
+    Turn 1 of every chat lands here (no `custom_session_id` yet), so this single status code
+    took voice down completely while the underlying turn was merely unnameable.
+    """
     monkeypatch.setattr(hume, "CLM_MODE", "live", raising=False)
     r = _post(client, custom_session_id="no-such-session")
-    assert r.headers.get("X-Error-Code") == "VOICE_IDENTITY_UNRESOLVED"
+    assert r.status_code == 200, (
+        f"got {r.status_code}; Hume reads any non-2xx from a CLM as a bad API key and tears the whole chat down"
+    )
 
 
 def test_no_identity_channel_at_all_is_still_refused(client, monkeypatch):
     """No ticket, no token, no session — the case that actually happened in the smoke."""
     monkeypatch.setattr(hume, "CLM_MODE", "live", raising=False)
-    assert _post(client).status_code == 401
+    r = _post(client)
+    assert '"content"' not in r.text
 
 
 # ---------------------------------------------------------------------------
@@ -102,8 +127,9 @@ def test_the_generator_is_never_constructed_for_an_unresolved_turn(client, monke
         raise AssertionError("generate_live_response was constructed for an unresolved turn")
 
     monkeypatch.setattr(hume, "generate_live_response", _boom, raising=False)
-    assert _post(client, custom_session_id="no-such-session").status_code == 401
+    r = _post(client, custom_session_id="no-such-session")
     assert called["n"] == 0
+    assert '"content"' not in r.text
 
 
 def test_a_resolved_turn_still_streams(client, monkeypatch):
@@ -131,7 +157,10 @@ def test_echo_mode_does_not_require_identity(client, monkeypatch):
     """Echo touches no user data and exists to test the transport. Requiring identity here
     would break the one mode you reach for when identity is what you suspect."""
     monkeypatch.setattr(hume, "CLM_MODE", "echo", raising=False)
-    assert _post(client, custom_session_id="no-such-session").status_code == 200
+    r = _post(client, custom_session_id="no-such-session")
+    # Echo streams one word per chunk, so assert that content was SPOKEN, not that any
+    # particular phrase survives the chunking.
+    assert r.status_code == 200 and '"content"' in r.text
 
 
 def test_stream_probe_does_not_require_identity(client, monkeypatch):
