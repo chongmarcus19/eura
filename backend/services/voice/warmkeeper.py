@@ -77,16 +77,33 @@ async def warm_intent_client() -> str:
 async def warm_coaching_cache() -> str:
     global _last_coaching_warm_at
     try:
-        from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
+        from services.llm.persona_client import WARMUP_MAX_TOKENS, _SESSION_CONTEXT_MARKER, PersonaClient
 
         core = PersonaClient._core_section_body()
         if not core:
             logger.warning("[VOICE_WARM] stage=coaching outcome=skipped reason=no_core")
             return "skipped"
         system_message = f"{core}\n\n[warmup]{_SESSION_CONTEXT_MARKER}\nwarmup"
+        # WARMUP_MAX_TOKENS, not a literal 1. A one-token ceiling is free on Anthropic — the
+        # point is to prime the connection and the prompt cache, not to read the reply — but an
+        # OpenAI reasoning model REFUSES it outright:
+        #
+        #   400 — "Could not finish the message because max_tokens or model output limit was
+        #          reached. Please try again with higher max_tokens."
+        #   [VOICE_WARM] stage=coaching outcome=error error=BadRequestError
+        #
+        # Measured in production the day persona_response moved to gpt-5.6-terra: the warm failed
+        # on every cycle, silently, because the arm below catches and returns "error". The
+        # coaching pre-warm simply stopped happening and the first real turn of each session paid
+        # a cold connection — the exact cost this function exists to remove. It failed at its
+        # whole job while appearing to run.
+        #
+        # The budget lives in persona_client beside `_EXPECTED_TRUNCATION_MAX_TOKENS`, which is
+        # derived from it. They were two independent literals, so raising this one to satisfy
+        # terra would have started a truncation WARNING on every warm cycle.
         await asyncio.wait_for(
             PersonaClient(task="persona_response").analyze_with_text_async(
-                "ping", max_tokens=1, system_message=system_message
+                "ping", max_tokens=WARMUP_MAX_TOKENS, system_message=system_message
             ),
             timeout=30,
         )

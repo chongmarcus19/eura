@@ -137,7 +137,16 @@ async def test_anthropic_branch_success_with_cache_telemetry():
 
 @pytest.mark.asyncio
 async def test_anthropic_branch_max_tokens_stop_logs_warning(caplog):
-    """stop_reason='max_tokens' triggers the truncation warning so callers can raise the cap."""
+    """stop_reason='max_tokens' triggers the truncation warning so callers can raise the cap.
+
+    The budget is derived from `_EXPECTED_TRUNCATION_MAX_TOKENS`, not written as a literal. It
+    used to be a flat 10, which sat above the then-ceiling of 4 — until the warm-up budget rose
+    to 16 for terra and took the ceiling with it, and 10 quietly became an EXPECTED truncation
+    that logs at DEBUG. The test failed, which is the good outcome; a test asserting a warning
+    fires is worthless if its input can drift to the side of the boundary that suppresses it.
+    """
+    from services.llm.persona_client import _EXPECTED_TRUNCATION_MAX_TOKENS
+
     fake_response = _mock_anthropic_response(text="truncated...", stop_reason="max_tokens", usage=None)
 
     with patch.object(PersonaClient, "__init__", lambda self, task: None):
@@ -148,7 +157,9 @@ async def test_anthropic_branch_max_tokens_stop_logs_warning(caplog):
         client._client = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock(return_value=fake_response)))
 
         with caplog.at_level("WARNING"):
-            await client.analyze_with_text_async(prompt="hi", system_message="x", max_tokens=10)
+            await client.analyze_with_text_async(
+                prompt="hi", system_message="x", max_tokens=_EXPECTED_TRUNCATION_MAX_TOKENS + 1
+            )
 
     assert any("response truncated (stop=max_tokens)" in r.message for r in caplog.records)
 

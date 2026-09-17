@@ -82,10 +82,24 @@ from services.observability import turn_record
 logger = logging.getLogger(__name__)
 
 
+#: What the voice warm-up probe asks for. It never reads the reply — the point is to open the
+#: connection and prime the prompt cache — so the budget only has to be a number every provider
+#: will accept.
+#:
+#: NOT 1, WHICH IS WHAT IT WAS. One token is free on Anthropic and REFUSED by an OpenAI reasoning
+#: model: "Could not finish the message because max_tokens or model output limit was reached."
+#: Measured in production the day persona_response moved to gpt-5.6-terra — every warm cycle 400'd
+#: and `warm_coaching_cache` caught it, so the coaching pre-warm silently stopped happening while
+#: still appearing to run, which is the one job it has.
+WARMUP_MAX_TOKENS = 16
+
 # Below this ceiling a max_tokens stop is the CALLER'S INTENT, not a defect — the warm-up probe
-# asks for one token on purpose. Kept deliberately tiny: anything a real response could plausibly
-# want is a genuine truncation and must stay a warning.
-_EXPECTED_TRUNCATION_MAX_TOKENS = 4
+# stops here on purpose. DERIVED from the warm budget rather than written twice: the two were
+# independent constants (1 and 4), so raising the warm budget to satisfy terra would have started
+# a WARNING on every warm cycle telling us to raise a ceiling we had just set deliberately. Steady
+# noise in the warning stream is how a real truncation stops being noticed — which is the entire
+# reason this constant exists.
+_EXPECTED_TRUNCATION_MAX_TOKENS = WARMUP_MAX_TOKENS
 
 _REQUEST_TIMEOUT = 30.0
 
@@ -905,6 +919,31 @@ _SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
 _TURN_TAIL_MARKER = "\n\n---\n\n[[TURN_TAIL]]\n\n"
 
 
+def _openai_cache_suffix(response: object) -> str:
+    """` | cache_read=20024 | input_tok=28887 | output_tok=54` for the [PIPELINE] log line.
+
+    THE GAP THIS CLOSES, and it was mine. #764 added token and cache telemetry to
+    LAST_CALL_CAPTURE and to the turn record, but NOT to this log line — so the Anthropic branch
+    printed `cache_read=` and the OpenAI branch printed nothing. The whole prompt-tail round
+    turns on that number (0% on the old shape, 69.1% on the new), and the FIRST place anyone
+    looks for it is Railway's log. I told Marcus to watch a field that was never emitted.
+
+    Absent rather than zero when the provider reports no `prompt_tokens_details` — same rule the
+    turn record follows, for the same reason: a 0 reads as "the cache missed" when the truth is
+    "nobody measured".
+    """
+    u = getattr(response, "usage", None)
+    if u is None:
+        return ""
+    parts = []
+    details = getattr(u, "prompt_tokens_details", None)
+    if details is not None:
+        parts.append(f" | cache_read={int(getattr(details, 'cached_tokens', 0) or 0)}")
+    parts.append(f" | input_tok={int(getattr(u, 'prompt_tokens', 0) or 0)}")
+    parts.append(f" | output_tok={int(getattr(u, 'completion_tokens', 0) or 0)}")
+    return "".join(parts)
+
+
 def _tail_stays_in_system() -> bool:
     """EURA_TAIL_IN_SYSTEM=1 keeps the per-turn tail in the system message.
 
@@ -1681,7 +1720,7 @@ class PersonaClient:
         logger.info(
             f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
             f"model={model or self.model} | resp_chars={len(content)} | "
-            f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
+            f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_openai_cache_suffix(response)}"
         )
         # TOKEN COUNTS ON THE OPENAI-COMPATIBLE PATH — board #621/#623.
         #

@@ -97,6 +97,44 @@ def provider_for_model(model: str) -> str:
     )
 
 
+#: What each model has already told us it will not accept: {model: {"drop": {...}, "rename": {old: new}}}.
+#: PROCESS-LOCAL AND DELIBERATELY SO. It is a latency memo, not configuration — a worker that
+#: restarts simply re-learns on its first call, and a model whose API changes is re-learned by the
+#: next process rather than being wrong until someone edits a file. Nothing here is a source of
+#: truth; `_apply_learned_quirks` only ever removes a round trip the API would have forced anyway.
+_MODEL_QUIRKS: dict[str, dict[str, Any]] = {}
+
+#: Parameters this function knows how to adapt. A rejection involving anything else is re-raised
+#: untouched — learning a quirk we cannot name would be guessing.
+_ADAPTABLE = ("max_tokens", "temperature", "response_format", "reasoning_effort")
+
+
+def _remember_quirk(model: str | None, before: dict, after: dict) -> None:
+    """Record the adaptation that just worked, so the next call starts adapted."""
+    if not model:
+        return
+    q = _MODEL_QUIRKS.setdefault(model, {"drop": set(), "rename": {}})
+    for k in _ADAPTABLE:
+        if k in before and k not in after:
+            # max_tokens -> max_completion_tokens is a RENAME; the rest are drops.
+            if k == "max_tokens" and "max_completion_tokens" in after:
+                q["rename"]["max_tokens"] = "max_completion_tokens"
+            else:
+                q["drop"].add(k)
+
+
+def _apply_learned_quirks(kwargs: dict) -> None:
+    """Replay what this model already rejected, before spending a round trip rediscovering it."""
+    q = _MODEL_QUIRKS.get(kwargs.get("model"))
+    if not q:
+        return
+    for old, new in q["rename"].items():
+        if old in kwargs:
+            kwargs[new] = kwargs.pop(old)
+    for k in q["drop"]:
+        kwargs.pop(k, None)
+
+
 async def call_openai_adaptive(create_fn, **kwargs):
     """Call an OpenAI-compatible `create()`, answering the parameter complaints newer models make.
 
@@ -114,7 +152,24 @@ async def call_openai_adaptive(create_fn, **kwargs):
 
     Bounded at four attempts, and if an adaptation does not change the kwargs the ORIGINAL error is
     re-raised — the API's message is more useful than a wrapper saying "it kept rejecting things".
+
+    ADAPTIVE, NOT AMNESIAC (2026-09-17). It re-discovered the same rejection on EVERY call, and
+    on the voice path that is not free. Measured on a real production turn the day terra went
+    live:
+
+        17:37:44.677  POST -> 400   (max_tokens rejected)
+        17:37:46.119  [MODEL_ADAPT] retrying with max_completion_tokens
+        17:37:47.682  POST -> 200
+
+    1.37s of a 3.0s coaching turn spent on a request that was always going to fail — ~45% of
+    the latency, on the surface where latency is the user-felt metric. Every turn paid it.
+
+    So a successful adaptation is REMEMBERED per model and replayed before the first attempt.
+    Discovery is unchanged: an unknown model still learns by being told, which is the property
+    that keeps this from rotting into a hardcoded list. The memo only skips the round trip for a
+    model that has already answered the question once, in this process.
     """
+    _apply_learned_quirks(kwargs)
     last_exc = None
     for _ in range(4):
         try:
@@ -138,6 +193,7 @@ async def call_openai_adaptive(create_fn, **kwargs):
                 kwargs.pop("reasoning_effort", None)
             if kwargs == before:
                 raise
+            _remember_quirk(kwargs.get("model"), before, kwargs)
             logger.info("[MODEL_ADAPT] %s rejected a parameter; retrying with %s", kwargs.get("model"), sorted(kwargs))
     raise last_exc  # pragma: no cover - four distinct rejections in a row
 
