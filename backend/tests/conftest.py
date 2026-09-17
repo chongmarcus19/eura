@@ -37,6 +37,31 @@ def _no_live_shop_planner(monkeypatch):
     monkeypatch.setattr(query_planner, "_default_completer", _refuse)
 
 
+@pytest.fixture(autouse=True)
+def _forget_learned_model_quirks():
+    """`model_router._MODEL_QUIRKS` is process-global by design and must not cross test boundaries.
+
+    It memoises the parameter shape a model already rejected so the voice path stops paying 1.37s
+    per turn rediscovering it. In a process that serves turns, persisting is the point. In a
+    process that runs tests, it means one test teaches another: `test_verdict_model_override`
+    went red in CI because an earlier test in the same file taught `gpt-5.6-terra` the
+    max_completion_tokens rename, so the next test's first attempt arrived pre-adapted and its
+    attempt counts no longer described what it was asserting about.
+
+    Cleared around every test rather than in the two files that noticed, because any test that
+    routes through `call_openai_adaptive` inherits the problem and the failure reads as a logic
+    bug in the adapter rather than as leaked state.
+    """
+    try:
+        from services.llm import model_router
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    model_router._MODEL_QUIRKS.clear()
+    yield
+    model_router._MODEL_QUIRKS.clear()
+
+
 def _row(engine: str, **overrides):
     from services.mart.retrieval.base import blank_product
 

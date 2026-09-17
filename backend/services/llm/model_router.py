@@ -168,8 +168,16 @@ async def call_openai_adaptive(create_fn, **kwargs):
     Discovery is unchanged: an unknown model still learns by being told, which is the property
     that keeps this from rotting into a hardcoded list. The memo only skips the round trip for a
     model that has already answered the question once, in this process.
+
+    And the memo is DISPOSABLE. If a replayed quirk leaves nothing to adapt — we pre-answered the
+    complaint and the model made it anyway — the entry is discarded and the call rediscovers from
+    the caller's kwargs. A memo that is written once and never re-checked turns a single wrong
+    entry into a permanent failure for the process, which is a strictly worse outcome than the
+    round trip it was saving.
     """
+    original = dict(kwargs)
     _apply_learned_quirks(kwargs)
+    replaying_memo = kwargs != original
     last_exc = None
     for _ in range(4):
         try:
@@ -192,6 +200,27 @@ async def call_openai_adaptive(create_fn, **kwargs):
                 # which is the whole argument of this function.
                 kwargs.pop("reasoning_effort", None)
             if kwargs == before:
+                # Nothing left to adapt. If we arrived here REPLAYING A MEMO, the memo is the
+                # suspect: we answered this complaint before the first attempt, and the model
+                # complained anyway, so what we remembered is no longer true. Forget it and
+                # rediscover from the caller's own kwargs.
+                #
+                # Without this, one stale entry is permanently fatal for the process. The memo is
+                # written once and never re-checked, so a model that changes what it accepts — or
+                # a wrong entry learned from a confusing error — would turn every subsequent call
+                # for that model into this re-raise, on the voice path, until a redeploy. That is
+                # a strictly worse failure than the round trip the memo exists to save, and the
+                # adapter's whole argument is that it reads the API rather than trusting a list.
+                if replaying_memo:
+                    _MODEL_QUIRKS.pop(kwargs.get("model"), None)
+                    logger.warning(
+                        "[MODEL_ADAPT] %s rejected a parameter we had already adapted; "
+                        "discarding the learned quirks and rediscovering",
+                        kwargs.get("model"),
+                    )
+                    kwargs = dict(original)
+                    replaying_memo = False
+                    continue
                 raise
             _remember_quirk(kwargs.get("model"), before, kwargs)
             logger.info("[MODEL_ADAPT] %s rejected a parameter; retrying with %s", kwargs.get("model"), sorted(kwargs))

@@ -104,6 +104,35 @@ def test_a_dropped_parameter_is_remembered_as_a_drop_not_a_rename():
     assert len(calls) == 3
 
 
+def test_a_stale_memo_is_discarded_rather_than_being_permanently_fatal():
+    """A memo written once and never re-checked turns ONE wrong entry into a dead model.
+
+    CI found this from the other end: `test_verdict_model_override` went red because an earlier
+    test in the same file had taught `gpt-5.6-terra` the rename, so the next test's first attempt
+    arrived pre-adapted, the adapter had nothing left to change, and it re-raised. Leaked test
+    state — but it is the same mechanism a model that changes what it accepts would hit in
+    production, where the re-raise would repeat on every call until a redeploy.
+
+    So: pre-answering a complaint the model makes anyway means the memo is wrong. Drop it and
+    rediscover from the caller's own kwargs. Set up here with a memo that is simply untrue — the
+    model wants `max_tokens` and we have remembered the opposite.
+    """
+    calls: list[dict] = []
+
+    async def create(**kw):
+        calls.append(dict(kw))
+        if "max_completion_tokens" in kw:
+            raise RuntimeError(_MAXTOK)
+        return "ok"
+
+    mr._MODEL_QUIRKS["gpt-4o"] = {"drop": set(), "rename": {"max_tokens": "max_completion_tokens"}}
+    asyncio.run(mr.call_openai_adaptive(create, model="gpt-4o", max_tokens=150, messages=[]))
+
+    assert "max_completion_tokens" in calls[0], "the (wrong) memo should still be replayed first"
+    assert "max_tokens" in calls[-1], "after discarding it, the caller's own kwargs must come back"
+    assert "gpt-4o" not in mr._MODEL_QUIRKS, "the entry that did not hold must not survive"
+
+
 def test_an_unadaptable_rejection_still_raises():
     """The bound matters more than the memo: a rejection this function cannot name must surface
     the API's own message rather than being retried into a timeout."""
