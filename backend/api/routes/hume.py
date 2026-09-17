@@ -2079,10 +2079,36 @@ async def chat_completions(request: Request):
         _content_fp = _hashlib.sha256(_last_content.encode("utf-8")).hexdigest()[:12] if _last_content else "empty"
         logger.info(f"  Last ({last.get('role')}): chars={len(_last_content)} fp={_content_fp}")
 
+    # SEC1 PRE-FLIGHT — resolve identity BEFORE the stream opens, so a refusal is a refusal.
+    #
+    # THE BUG THIS CLOSES. `_resolve_turn_user_id_with_source` raises HTTPException(401,
+    # VOICE_IDENTITY_UNRESOLVED) — correctly — but it runs INSIDE `generate_live_response`,
+    # which is an async generator consumed by StreamingResponse. By the time it raises, the
+    # response has already begun, so Starlette cannot set a status:
+    #
+    #     [SEC1] CLM turn completely unresolved — Refusing the turn.
+    #     RuntimeError: Caught handled exception, but response already started.
+    #
+    # What Hume actually receives is **HTTP 200 with an empty body**. The turn looks
+    # successful and Eura is silent. Nothing reaches the app, nothing reaches the user, and
+    # the only trace is a server-side traceback — which is the same shape as every other
+    # failure this round: fluent-looking, wrong underneath. Measured locally against the real
+    # endpoint: three unresolved turns, three 200s, zero SSE chunks.
+    #
+    # Resolving here costs a JWT decode and at most one indexed SELECT, and it is SAFE TO RUN
+    # TWICE: `resolve_voice_ticket` is a pure read (no consume, no used_at), `decode_token` is
+    # stateless, and the session lookup is a dict hit. So the generator keeps resolving for
+    # itself and this adds a guard rather than a second source of truth — which is the version
+    # that cannot drift, since a refactor that changes resolution changes both.
+    #
+    # Echo and stream-probe modes skip it deliberately: neither touches user data, and the
+    # probe exists to test the transport with no dependencies at all.
     stream_probe = (
         os.getenv("EURA_HUME_STREAM_PROBE", "").strip().lower() in {"1", "true"}
         and request.query_params.get("stream_probe") == "1"
     )
+    if not stream_probe and CLM_MODE != "echo":
+        _resolve_turn_user_id_with_source(token, custom_session_id, voice_ticket=voice_ticket)
     if stream_probe:
         delay = float(request.query_params.get("stream_probe_delay") or "3")
         logger.warning("[STREAM_PROBE] enabled delay_s=%.2f", delay)
