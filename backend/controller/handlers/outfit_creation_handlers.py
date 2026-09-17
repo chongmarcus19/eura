@@ -193,9 +193,24 @@ class OutfitCreationHandlersMixin:
             return {"response": response_text, "data": data}
         except Exception as exc:
             logger.error("Create outfit handler failed: %s", exc, exc_info=True)
-            fallback = (
-                "Start with a softly structured navy overshirt, a clean white crewneck, "
-                "straight charcoal trousers, and dark leather sneakers. The restrained palette "
-                "keeps it cohesive while the overshirt gives the silhouette some shape."
-            )
+            # A FAILURE MUST LOOK LIKE A FAILURE. This arm used to answer ANY exception with a
+            # hardcoded outfit — navy overshirt, white crewneck, charcoal trousers, dark leather
+            # sneakers — presented as advice, with nothing in the text marking it as canned.
+            #
+            # WHAT THAT COST, measured: in the bakeoff it shipped ten times across ten unrelated
+            # packs and four personas, and in the `floor` pack it recommended DARK LEATHER
+            # SNEAKERS FOR A FUNERAL SERVICE, tripping the rewriter's own T3_BELOW_FLOOR_PROPOSAL
+            # warning on the way out. It also made a token-budget bug read as catastrophic model
+            # collapse for a whole analysis pass, because the same sentences recurring across
+            # unrelated scenarios is exactly what mode collapse looks like.
+            #
+            # TWO THINGS ARE WRONG WITH A PLAUSIBLE FALLBACK. It asserts an outfit for an occasion
+            # it has not read — the floor case is not an edge case, it is the predictable one —
+            # and it is INVISIBLE to `infra_fallback_rate`, which recognises the canned lines by
+            # text. A degraded turn that scores as coaching is worse than a degraded turn.
+            #
+            # So: the api_error line the formatter already owns, verbatim, because the harness
+            # knows that string and will book this turn as degraded instead of grading a
+            # fabrication. Model-independent — any timeout on the Sonnet path reaches here too.
+            fallback = "I'm having a temporary hiccup. Can you try that again in a moment?"
             return {"response": fallback, "data": {"question": user_input, "created_look_fallback": True}}
