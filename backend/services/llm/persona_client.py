@@ -1589,6 +1589,25 @@ class PersonaClient:
         if response_format:
             kwargs["response_format"] = response_format
 
+        # REASONING COSTS THE ANSWER, NOT JUST TIME. `PERSONA_RESPONSE_MAX_TOKENS = 150` is a
+        # VISIBLE-OUTPUT budget on Anthropic and a REASONING-PLUS-OUTPUT budget on an OpenAI
+        # reasoning model, so the model spends the whole allowance thinking and returns "".
+        # Measured on 24 real captured prompts: 5/24 empty at 150 with reasoning on, 0/24 with
+        # it capped — at BOTH 150 and 600. Raising the ceiling is not a substitute, because the
+        # clamp is min(caller, ceiling) and `create_outfit` passes 250.
+        #
+        # WHAT AN EMPTY STRING BECOMES: "I didn't catch that. Say it again?" on a coaching turn
+        # (14 of 172 in the bakeoff), and on a create_outfit turn a ValueError that the handler's
+        # `except` answers with a hardcoded outfit — the same two sentences across 10 packs and
+        # 4 personas, including dark leather sneakers proposed for a funeral service.
+        #
+        # SCOPED TO persona_response, NOT TO THE ROUTE. `coaching_read` is shared with two
+        # reasoner stages (`phases.py`) and FIT_MODEL is already terra, so a route-level setting
+        # lands in the verdict pipeline. That contaminated an entire camera wave before it was
+        # caught, and the tell was a reasoner stage's p50 moving on a stage held fixed.
+        if self.task == "persona_response":
+            kwargs["reasoning_effort"] = "none"
+
         extra = self._gemini_extra_body()
         if extra:
             kwargs["extra_body"] = extra
@@ -1610,6 +1629,21 @@ class PersonaClient:
             )
         content = response.choices[0].message.content or ""
 
+        # Fix 21b, carried across from the Anthropic branch. The 150-token cap is binding, so an
+        # overshoot gets cut mid-thought; trim to the last terminal punctuation so the user hears
+        # a complete-if-shorter line instead of a fragment. This branch shipped the fragment.
+        # `length` is OpenAI's spelling of Anthropic's `max_tokens`.
+        if finish_reason == "length" and self.task == "persona_response" and content:
+            last_terminal = max(content.rfind("."), content.rfind("?"), content.rfind("!"))
+            if last_terminal > 0:
+                content = content[: last_terminal + 1]
+
+        # A1 — THE LEAK GATE, on this branch too. It was called once, inside the anthropic
+        # branch, so changing provider silently disabled every truth arm it carries. See
+        # `_regenerate`. Same placement as the Anthropic call: after the text exists, before
+        # anything downstream can see it.
+        content = await self._reroll_if_leaked(content, kwargs)
+
         self.last_call_ms = (time.monotonic() - _t0) * 1000
         # I2 — the raw generation length as DATA, not only as a log line. The empty
         # spoken turns in the 2026-08-20 batch were hypothesised to be zero-length
@@ -1621,13 +1655,27 @@ class PersonaClient:
                 LAST_CALL_CAPTURE["finish_reason"] = finish_reason
                 LAST_CALL_CAPTURE["model"] = model or self.model
                 LAST_CALL_CAPTURE["provider"] = self.provider
-                # NO CACHE KEYS HERE, and that is deliberate — see the note beside
-                # `usage_info` below. This is the OpenAI branch; prompt caching is the
-                # Anthropic mechanism, and absent keys are what let a reader tell "no cache on
-                # this provider" from "the cache missed". Reporting 0 here would be the
-                # wrong-default mistake #588 named. (My first draft wrote them here anyway,
-                # from a variable defined thirty lines further down — a NameError straight into
-                # the bare except above, which is the same silent-failure shape twice over.)
+                # TOKENS AND THE OPENAI CACHE, both of which used to be absent here.
+                #
+                # The harness reads LAST_CALL_CAPTURE, so with these missing every OpenAI run
+                # recorded `usage: {model, provider}` and nothing else — which is why the terra
+                # arms of the prompt-tail round could not be costed from their own artifacts and
+                # the $/turn figure had to be INTERPOLATED from two endpoints measured elsewhere.
+                # A cost decision resting on an interpolation is the thing this closes.
+                #
+                # THE OLD NOTE HERE SAID CACHE KEYS STAY ABSENT because "prompt caching is the
+                # Anthropic mechanism". That was true of BREAKPOINTS, not of caching: OpenAI
+                # caches automatically and reports it under `prompt_tokens_details.cached_tokens`.
+                # Measured on gpt-5.6-terra, 20,024 cached tokens/turn once the system message is
+                # stable. Still no `cache_write` key — OpenAI has no write surcharge to report, and
+                # inventing a 0 there would be the wrong-default mistake #588 named.
+                _u = getattr(response, "usage", None)
+                if _u is not None:
+                    LAST_CALL_CAPTURE["input_tok"] = int(getattr(_u, "prompt_tokens", 0) or 0)
+                    LAST_CALL_CAPTURE["output_tok"] = int(getattr(_u, "completion_tokens", 0) or 0)
+                    _details = getattr(_u, "prompt_tokens_details", None)
+                    _cached = int(getattr(_details, "cached_tokens", 0) or 0) if _details else 0
+                    LAST_CALL_CAPTURE["cache_read"] = _cached
         except Exception:
             pass
         logger.info(
@@ -1658,6 +1706,26 @@ class PersonaClient:
                 # A reasoning model spends part of its completion thinking. On THE TASTE that share
                 # is invisible without this, exactly as it was on THE READ (#621).
                 "reasoning": reasoning_tokens_from(usage),
+                # OpenAI's automatic prompt cache, and ONLY when the provider actually reports it.
+                #
+                # The original note on this branch said cache keys stay absent because "prompt
+                # caching is the Anthropic mechanism". That was true of BREAKPOINTS and is no
+                # longer true of caching: OpenAI caches automatically and reports the hit under
+                # `prompt_tokens_details.cached_tokens`. The prompt-tail work turns entirely on
+                # this number — 0% on the old prompt shape, 69.1% on the new — and until now the
+                # only way to read it was an out-of-band probe.
+                #
+                # THE ABSENT-KEY RULE STILL HOLDS, and `test_the_openai_branch_reports_tokens_
+                # and_invents_no_cache_stat` is right to enforce it: a provider that reports
+                # nothing must produce NO key rather than a zero, because a zero reads as "the
+                # cache missed" when the truth is "nobody measured". So this is conditional on
+                # the details object EXISTING, not on its value — a real 0 from OpenAI is a
+                # measurement and is reported.
+                **(
+                    {"cache_read": int(getattr(_pt_details, "cached_tokens", 0) or 0)}
+                    if (_pt_details := getattr(usage, "prompt_tokens_details", None)) is not None
+                    else {}
+                ),
             }
             if usage is not None
             else None
@@ -1672,6 +1740,7 @@ class PersonaClient:
                 "resp_chars": len(content),
                 **({"input_tok": usage_info["input"], "output_tok": usage_info["output"]} if usage_info else {}),
                 **({"reasoning_tok": usage_info["reasoning"]} if usage_info and usage_info["reasoning"] else {}),
+                **({"cache_read": usage_info["cache_read"]} if usage_info and usage_info.get("cache_read") else {}),
             }
         )
         return self._parse_text_or_json(content, finish_reason, cache_info=usage_info)
@@ -2094,6 +2163,35 @@ class PersonaClient:
         except Exception:  # noqa: BLE001 -- an instrument must never cost the turn
             logger.debug("[LEAK_GATE] cross-arm truth check skipped", exc_info=True)
 
+    async def _regenerate(self, retry_kwargs: dict) -> str:
+        """One re-issued coaching call, on whichever provider this client is routed to.
+
+        WHY THIS EXISTS. The leak gate used to call `self._client.messages.create` directly and
+        parse `.content` as Anthropic typed blocks, which is why the whole gate sat inside
+        `if self.provider == "anthropic"`. Switching provider therefore switched OFF A1
+        leaked-reasoning, A2, false-sensory, false-affirmation, false-ownership, G2 invention,
+        O2 contradiction, C1 basket, C2 buy-verdict, O1 floor, the sentence budget and the
+        second-probe check — silently, with no error and nothing in the logs.
+
+        THE COST OF THAT WAS MEASURED, once, and it is the right defect: asked "what fabric is
+        that jacket" about a jacket NOT in the frame, Sonnet declined ("Can't tell from here")
+        and terra answered "Looks like a wool-blend overcoat." `false_affirmation` is the arm
+        that catches exactly that, and on terra it was off.
+
+        Returns "" rather than raising — every caller treats an empty regeneration as "keep the
+        original", and the gate must never cost the turn.
+        """
+        # getattr, not self.provider: the gate's own tests build a client with a stubbed
+        # `messages.create` and never set a provider, and defaulting to anthropic keeps that
+        # working. A real client always has one — this only softens the test-double path.
+        if getattr(self, "provider", "anthropic") == "anthropic":
+            retry = await self._client.messages.create(**retry_kwargs)
+            return "".join(getattr(b, "text", "") or "" for b in retry.content).strip()
+        # OpenAI-compatible. Goes through the adaptive caller for the same reason the first
+        # call does: a reasoning model rejects max_tokens / temperature one complaint at a time.
+        retry = await call_openai_adaptive(self._client.chat.completions.create, **retry_kwargs)
+        return (retry.choices[0].message.content or "").strip()
+
     async def _reroll_if_leaked(self, content: str, kwargs: dict) -> str:
         """A1. One re-roll when the turn is not addressed to the user. Never raises.
 
@@ -2443,11 +2541,10 @@ class PersonaClient:
             if not retry_kwargs:
                 return content
 
-            retry = await asyncio.wait_for(
-                self._client.messages.create(**retry_kwargs),
+            fresh = await asyncio.wait_for(
+                self._regenerate(retry_kwargs),
                 timeout=_LEAK_RETRY_TIMEOUT,
             )
-            fresh = "".join(getattr(b, "text", "") or "" for b in retry.content).strip()
             if not fresh:
                 LEAK_GATE_STATS["regeneration_failed"] += 1
                 logger.error("[LEAK_GATE] regeneration returned nothing — shipping the original")
@@ -2497,11 +2594,10 @@ class PersonaClient:
                 _kw2 = self._with_constraint(kwargs, constraint + _second_constraint)
                 if _kw2:
                     try:
-                        _retry2 = await asyncio.wait_for(
-                            self._client.messages.create(**_kw2),
+                        _fresh2 = await asyncio.wait_for(
+                            self._regenerate(_kw2),
                             timeout=_LEAK_RETRY_TIMEOUT,
                         )
-                        _fresh2 = "".join(getattr(b, "text", "") or "" for b in _retry2.content).strip()
                     except Exception:  # noqa: BLE001 -- the second call must never cost the turn
                         logger.debug("[LEAK_GATE] second regeneration failed", exc_info=True)
                         _fresh2 = ""

@@ -129,6 +129,13 @@ async def call_openai_adaptive(create_fn, **kwargs):
                 kwargs.pop("temperature", None)
             elif "response_format" in msg and ("unsupported" in msg.lower() or "does not support" in msg.lower()):
                 kwargs.pop("response_format", None)
+            elif "reasoning_effort" in msg:
+                # The mirror of the temperature case: the REASONING models accept this and the
+                # older families reject it, and `persona_response` now sets it unconditionally
+                # on the OpenAI path because leaving it off costs 14% of turns on terra. Dropping
+                # it here means a route to gpt-4o still works without a model list to maintain —
+                # which is the whole argument of this function.
+                kwargs.pop("reasoning_effort", None)
             if kwargs == before:
                 raise
             logger.info("[MODEL_ADAPT] %s rejected a parameter; retrying with %s", kwargs.get("model"), sorted(kwargs))
