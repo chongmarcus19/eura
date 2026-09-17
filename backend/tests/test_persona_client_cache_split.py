@@ -21,6 +21,27 @@ a conditional flip — rather than merely that the code path is reachable.
 If you renamed something in the prompt module and landed here: the split is now
 a no-op in production. Re-derive the boundary in `_core_section_body()`; do not
 delete the assertion.
+
+PROMPT TAIL STABILISATION (2026-09-16) added a second, larger guarantee on top,
+and the two are tested separately below because they fail for different reasons.
+`build_coaching_prompt()` now emits `TURN_TAIL_MARKER` between the session-stable
+sections and everything per-turn, and `_split_turn_tail()` relocates that tail
+onto the user message — so the SYSTEM MESSAGE IS BYTE-IDENTICAL from turn to turn
+within a session. That is the property the cost case rests on: the decisive
+two-arm test measured 99.7% cached on an identical system message and 0.0% on the
+production shape, with 21k-28k tokens of shared prefix already in place, so prefix
+length demonstrably was not the mechanism. Identity is.
+
+The failure mode here is quiet in the same way: put a per-turn value above the
+marker and nothing breaks, nothing errors, and the cached share silently goes to
+zero on OpenAI. `test_system_message_is_byte_identical_across_a_session` is what
+makes that loud. It is also the test that fails if someone adds a new conditional
+section and forgets to classify it — which is the expected way for this to rot.
+
+The older tests below still exercise `_anthropic_system_blocks` on an UNSPLIT
+prompt. That is the legacy path (warmkeeper, anything assembled before the marker
+existed), not what a live coaching turn sends; they are kept because that path is
+still reachable and still has to degrade correctly.
 """
 
 import sys
@@ -31,8 +52,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import services.llm.persona_client as pc_mod
-from prompts.eura_coaching_system import build_coaching_prompt
-from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
+from prompts.eura_coaching_system import TURN_TAIL_MARKER, build_coaching_prompt
+from services.llm.persona_client import _SESSION_CONTEXT_MARKER, _TURN_TAIL_MARKER, PersonaClient
 
 # Anthropic allows 4 cache_control breakpoints per request; the coaching call uses 2.
 MAX_BREAKPOINTS = 4
@@ -80,8 +101,295 @@ def _cached(blocks: list[dict]) -> list[dict]:
     return [b for b in blocks if b.get("cache_control")]
 
 
+def _system(**overlay) -> str:
+    """The system message a live coaching turn actually sends — post-relocation."""
+    return PersonaClient._split_turn_tail(_prompt(**overlay), "Your response:")[0]
+
+
+def _user(**overlay) -> str:
+    """The user message a live coaching turn actually sends — post-relocation."""
+    return PersonaClient._split_turn_tail(_prompt(**overlay), "Your response:")[1]
+
+
+# ---------------------------------------------------------------------------
+# IDENTITY — the property the OpenAI cost case rests on
+# ---------------------------------------------------------------------------
+
+#: Overlays that each flip at least one volatile gate. Every one of these happens
+#: inside a single real session, which is exactly why they cannot live above the
+#: marker. Keep adding to this list as conditionals are added.
+_MID_SESSION_FLIPS = [
+    ("camera opens", {"camera_active": True}),
+    ("camera declined", {"camera_declined": True}),
+    ("FSM enters coaching_*", {"current_state": "coaching_outfit"}),
+    ("user closes", {"user_closed": True}),
+    ("backchannel turn", {"filler_turn": True}),
+    ("teach-me intent", {"intent": "fashion_question"}),
+    ("outfit already stated", {"outfit_already_stated": True}),
+    ("outfit locked", {"outfit_locked": True}),
+    ("purchase question", {"purchase_question": True}),
+    ("items on the table", {"item_state": {"items": [{"name": "navy blazer"}], "accepted": ["navy blazer"]}}),
+    ("a second occasion", {"occasions": [{"name": "wedding"}, {"name": "client dinner"}]}),
+    ("a deictic referent", {"deictic_subject": "the blazer"}),
+]
+
+
+@pytest.mark.parametrize("label,overlay", _MID_SESSION_FLIPS, ids=[c[0] for c in _MID_SESSION_FLIPS])
+def test_system_message_is_byte_identical_across_a_session(label, overlay):
+    """A mid-session state change must not move a single byte of the system message.
+
+    This is the whole cost case. Measured two-arm at 20s spacing: a byte-identical
+    system message cached 99.7%, and the production shape cached 0.0% while already
+    sharing a 21,000-28,000 token prefix. So a change that merely SHORTENS the diff
+    is worth nothing here — only identity is. If this fails, a per-turn value is
+    rendering above TURN_TAIL_MARKER; the usual cause is a new conditional section
+    that was never added to `_VOLATILE_CONDITIONALS`.
+    """
+    baseline = _system()
+    assert _system(**overlay) == baseline, (
+        f"'{label}' moved the system message. Every OpenAI cache read in the session is "
+        f"now lost (measured: 0.0% cached when the system message differs anywhere). "
+        f"Classify the section that moved into _VOLATILE_CONDITIONALS."
+    )
+
+
+@pytest.mark.parametrize("label,overlay", _MID_SESSION_FLIPS, ids=[c[0] for c in _MID_SESSION_FLIPS])
+def test_the_flip_still_reaches_the_model_on_the_user_message(label, overlay):
+    """The other half, and the one that makes the test above meaningful.
+
+    Identity is trivially achievable by dropping content. These overlays are chosen
+    to each move a gate, so the relocated tail MUST differ — otherwise this file is
+    asserting that the prompt ignores state, which is the failure it would look like.
+    """
+    assert _user(**overlay) != _user(), f"'{label}' changed nothing at all — the fixture no longer moves a gate"
+
+
+def test_the_marker_never_reaches_the_model():
+    """It is deliberately ugly so a leak is visible. It must still never leak."""
+    system, user = PersonaClient._split_turn_tail(_prompt(), "Your response:")
+    assert "[[TURN_TAIL]]" not in system
+    assert "[[TURN_TAIL]]" not in user
+
+
+def test_the_marker_is_emitted_exactly_once_even_when_nothing_volatile_renders():
+    """The boundary has to be deterministic, not shape-dependent. A prompt that
+    emitted the marker only when something rendered would split at a different byte
+    on quiet turns — which is the bug this whole change exists to remove."""
+    for overlay in ({}, {"camera_active": True}, {"user_closed": True, "verdict": None}):
+        assert _prompt(**overlay).count(TURN_TAIL_MARKER) == 1
+
+
+def test_the_two_marker_constants_have_not_drifted():
+    """`persona_client` mirrors the constant rather than importing the prompt module
+    (import-graph weight). A mirror that drifts costs 9x and raises nothing."""
+    assert _TURN_TAIL_MARKER == TURN_TAIL_MARKER
+
+
+def test_relocation_moves_no_bytes_and_keeps_the_injection_point_adjacent():
+    """Content and its ORDER are unchanged — only the role boundary moves.
+
+    The adjacency assertion is the load-bearing half. The position-proximate
+    injections land immediately before "User said:", and the register's A/B is that
+    adjacency to the user turn is what makes them fire (prose bans moved 0/6 lanes;
+    the same content injected adjacent moved 6/6). Prepending the volatile sections
+    above them is fine; anything landing BETWEEN them and the marker is not.
+    """
+    prompt = _prompt()
+    system, user = PersonaClient._split_turn_tail(prompt, "Your response:")
+    assert system + user.removesuffix("\n\nYour response:") == prompt.replace(TURN_TAIL_MARKER, "")
+    assert user.index("User said:") > user.index("SESSION CONTEXT")
+    assert user.rstrip().endswith("Your response:")
+
+
+def test_the_turn_record_still_sees_the_per_turn_block(monkeypatch):
+    """The relocation must not starve `turn_record`.
+
+    `record_prompt` splits on SESSION CONTEXT and stores the volatile block verbatim on
+    every turn, because that block is what distinguishes "she ignored a known preference"
+    from "the preference never reached the prompt". Hand it the POST-split system message
+    and it records prefix_split=False and a constant per-session hash — the instrument
+    goes quiet with no error, which is the exact failure turn_record's own comment warns
+    about. So the client records the ASSEMBLED prompt, not what it put on the wire.
+    """
+    seen: list[str] = []
+    monkeypatch.setattr(pc_mod.turn_record, "record_prompt", lambda p: seen.append(p or ""))
+
+    client = PersonaClient.__new__(PersonaClient)
+    client.task = "persona_response"
+    client.provider = "anthropic"
+    client.model = "claude-sonnet-4-6"
+    client._client = None
+
+    async def _boom(**kwargs):
+        raise RuntimeError("stop before the wire")
+
+    class _Messages:
+        create = staticmethod(_boom)
+
+    client._client = type("C", (), {"messages": _Messages()})()
+
+    import asyncio
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(client.analyze_with_text_async(prompt="Your response:", system_message=_prompt()))
+
+    assert seen, "record_prompt was never called"
+    assert _SESSION_CONTEXT_MARKER in seen[0], "the per-turn block never reached the turn record"
+
+
+def test_split_is_a_no_op_off_the_coaching_path():
+    """Intent classification, the rating prompt, the warmkeeper's synthetic message."""
+    assert PersonaClient._split_turn_tail("a prompt with no markers", "hi") == ("a prompt with no markers", "hi")
+    assert PersonaClient._split_turn_tail(None, "hi") == (None, "hi")
+
+
+def test_the_relocated_system_message_is_two_cached_blocks_and_nothing_uncached():
+    """Step 2 of the plan, after the relocation: the breakpoint that is left to place
+    is core/stable, and there is no per-turn block in the system message any more.
+
+    Both blocks are cached because both are session-stable. The second still earns its
+    place: a STABLE gate can flip once — the occasion becomes known at turn 3, a taste
+    anchor loads — and when it does only the smaller block should be repaid.
+    """
+    blocks = PersonaClient._anthropic_system_blocks(_system())
+
+    assert len(blocks) == 2, f"expected [core][stable conditionals], got {len(blocks)}"
+    assert all(b.get("cache_control") for b in blocks), "a system block is uncached — nothing per-turn should be left"
+    assert all(b["text"] for b in blocks)
+    assert "".join(b["text"] for b in blocks) == _system(), "the block split moved bytes"
+    assert _SESSION_CONTEXT_MARKER not in _system(), "SESSION CONTEXT is still in the system message"
+
+
+def test_discovering_the_occasion_mid_session_moves_nothing():
+    """`occasion_floor` / `sensitive_occasion` / `no_color_analysis` are stable BY GATE —
+    they arrive once, at the turn the occasion is named, and never leave. They are
+    classified volatile anyway, so that the floor discipline keeps its position against
+    `floor_context`, `floor_qualify` and `floor_tradeoff`, which are the sections that
+    act on it. The side effect is this: discovering the occasion, which used to be a
+    guaranteed mid-session cache write, is now free."""
+    assert _system(occasion=None) == _system(occasion="funeral on saturday")
+
+
+def test_a_stable_gate_flipping_once_rewrites_only_the_second_block():
+    """What CAN still move the system message: the taste anchor, which is substituted
+    from the user's row and can be rewritten at session end. That is the one flip the
+    surviving core/stable breakpoint exists to contain — and it must not reach core."""
+    before = PersonaClient._anthropic_system_blocks(_system(taste_identity=None))
+    after = PersonaClient._anthropic_system_blocks(_system())
+
+    assert before[0]["text"] == after[0]["text"], "the taste anchor rewrote the core block"
+    assert before[1]["text"] != after[1]["text"], "the anchor did not reach the stable tail — check the fixture"
+
+
+def test_every_conditional_is_deliberately_classified():
+    """A new section must not be able to default into the cached prefix.
+
+    `_VOLATILE_CONDITIONALS` is a deny-list, so an unclassified addition lands in the
+    STABLE group by default — and if its gate moves mid-session, the whole cached
+    prefix is lost on OpenAI with no error and no other failing test. Pinning both
+    memberships makes adding a section a decision rather than an omission. If you
+    landed here after adding one: classify it by the rule at `_VOLATILE_CONDITIONALS`
+    (volatile if its gate reads a key that can change between two turns of one
+    session, or its body carries a per-turn {token}), then update this list.
+    """
+    from prompts.eura_coaching_system import _CONDITIONAL_SECTIONS, _CONDITIONAL_STABLE, _VOLATILE_CONDITIONALS
+
+    assert sorted(_CONDITIONAL_STABLE) == sorted(
+        [
+            # The two that must render FIRST — their own comment says the position is
+            # load-bearing, and stable renders before volatile, so they keep it.
+            "accessory_default_elevation",
+            "low_verbal_probe",
+            # Flag-gated and mutually exclusive; neither can move mid-session.
+            "commerce_active",
+            "commerce_ban",
+            # Modality-gated; a session does not change from voice to text.
+            "commerce_text_list_format",
+            # Loaded once per session from the user's row.
+            "first_session",
+            "taste_identity",
+        ]
+    )
+    # Not a subset — a stale name here would silently stop classifying anything.
+    assert _VOLATILE_CONDITIONALS.issubset(set(_CONDITIONAL_SECTIONS))
+    assert set(_CONDITIONAL_STABLE) | _VOLATILE_CONDITIONALS == set(_CONDITIONAL_SECTIONS)
+
+
+def test_verdict_active_is_still_last_of_everything():
+    """Its own comment: the job is overriding two CORE sections, and only last
+    position clears every other conditional too. It is last of VOLATILE, and
+    VOLATILE renders after STABLE, so it is last overall — assert both halves."""
+    from prompts.eura_coaching_system import _CONDITIONAL_SECTIONS, _CONDITIONAL_VOLATILE
+
+    assert list(_CONDITIONAL_VOLATILE)[-1] == "verdict_active"
+    assert list(_CONDITIONAL_SECTIONS)[-1] == "verdict_active"
+
+
+def test_documented_override_relationships_survive_the_split(monkeypatch):
+    """The split's whole safety argument is that relative order inside each group is
+    untouched, so every 'X renders after the thing it overrides' comment still holds.
+    These are the four the table calls out by name."""
+    from prompts.eura_coaching_system import _CD1_ACCESSORY_EARNED, _CD4_LOW_INFO_DEFAULT, _PROMPT_SECTIONS
+
+    # Both CD arms OFF — production behaviour, and the arm in which these two sections
+    # render at all. An inherited flag is how a control arm gets treated (test_cd_relocation).
+    monkeypatch.setenv(_CD1_ACCESSORY_EARNED, "0")
+    monkeypatch.setenv(_CD4_LOW_INFO_DEFAULT, "0")
+
+    p = build_coaching_prompt(
+        {
+            **BASE_CTX,
+            "camera_available": False,
+            "shop_search_empty": True,
+            "user_closed": True,
+            "verdict": None,
+        },
+        disable_knowledge_injection=True,
+    )
+
+    def _at(name: str) -> int:
+        body = _PROMPT_SECTIONS[name]
+        idx = p.find(body)
+        assert idx >= 0, f"{name} did not render — fixture no longer exercises it"
+        return idx
+
+    # accessory_default_elevation / low_verbal_probe are first on purpose: they were
+    # CORE, and rendering them last would give the words MORE authority than the move
+    # was supposed to preserve.
+    assert _at("accessory_default_elevation") < _at("voice_mode")
+    assert _at("low_verbal_probe") < _at("voice_mode")
+    # The camera trio overrides voice_mode by sitting after it.
+    assert _at("camera_unavailable") > _at("voice_mode")
+    # The commerce overrides sit after commerce_active.
+    assert _at("commerce_empty_search") > _at("commerce_active")
+
+    # conversation_closed is deliberately above verdict_active. Asserted on the render
+    # ORDER rather than a rendered prompt, because the two cannot coincide on one turn
+    # (a closure turn is not a photo-bearing rating turn) — which is the whole reason
+    # the table could place them adjacently in the first place.
+    from prompts.eura_coaching_system import _CONDITIONAL_VOLATILE
+
+    order = list(_CONDITIONAL_VOLATILE)
+    assert order.index("conversation_closed") < order.index("verdict_active")
+
+
+def test_the_stable_system_message_is_the_majority_of_the_prompt():
+    """Rung 3 of the plan's ladder is ~76% of the assembled prompt held identical.
+    Measured 84% at the time of writing. Below ~36% terra costs more than Sonnet,
+    so this floor is set well above the point where the decision would flip."""
+    system, user = PersonaClient._split_turn_tail(_prompt(), "Your response:")
+    share = len(system) / (len(system) + len(user))
+    assert share >= 0.70, f"only {share:.0%} of the prompt is session-stable (was 84%)"
+
+
 # ---------------------------------------------------------------------------
 # The split lands — these are the tests that must fail loudly, not degrade
+#
+# LEGACY SHAPE. These call `_anthropic_system_blocks` on an UNSPLIT prompt, which
+# is what the warmkeeper and anything assembled before the marker existed still
+# send. A live coaching turn no longer looks like this — see the identity tests
+# above for that path — but this one is still reachable and still has to degrade
+# to one breakpoint rather than to a mis-split.
 # ---------------------------------------------------------------------------
 
 

@@ -39,6 +39,27 @@ Prompt caching for Anthropic:
   per arc, of which this removes ~$0.38. Nothing moves — the rendered prompt is
   byte-identical, only the marker placement changes, so recency weighting
   (which is a property of token order) is untouched.
+
+  PROMPT TAIL STABILISATION (2026-09-16) changed the shape the two paragraphs
+  above describe, and the SECOND paragraph's arithmetic in particular. The
+  breakpoint scheme is unchanged; what moved is where the volatile content
+  lives. `build_coaching_prompt()` now emits a `[[TURN_TAIL]]` marker between the
+  session-stable sections and everything per-turn, and `_split_turn_tail()`
+  relocates that tail — the volatile conditionals, SESSION CONTEXT, the
+  position-proximate injections and "User said:" — onto the user message. So the
+  system message is byte-identical within a session (~84% of the assembled
+  prompt), the core/conditional breakpoint now falls inside an all-stable system
+  message, and the "SESSION CONTEXT boundary" split described above is the
+  LEGACY path: it still runs for anything assembled without the marker
+  (warmkeeper, pre-existing captures), never for a live coaching turn.
+
+  WHY IDENTITY AND NOT A LONGER PREFIX. Anthropic takes explicit breakpoints and
+  was already surviving the thrash; OpenAI's cache is automatic and, measured
+  two-arm at 20s spacing, all-or-nothing — 99.7% cached on a byte-identical
+  system message against 0.0% on the production shape, with 21,000-28,000 tokens
+  of shared prefix already in place. Prefix length had been observed buying
+  nothing, so the mechanism had to be identity.
+  See docs/plans/EURA_PROMPT_TAIL_STABILISATION_PLAN.md.
 """
 
 from __future__ import annotations
@@ -872,6 +893,28 @@ def _turn_observation() -> dict[str, Any]:
 # branch to split the system prompt for prefix caching.
 _SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
 
+# Boundary between the session-stable system prefix and everything that moves per
+# turn. `build_coaching_prompt()` emits it exactly once; `_split_turn_tail()` below
+# relocates the tail into the user message and drops the marker.
+#
+# MIRRORED, NOT IMPORTED AT MODULE SCOPE, for the same reason `turn_record` mirrors
+# `_SESSION_CONTEXT_MARKER`: importing `prompts.eura_coaching_system` here would make
+# this client depend on the whole prompt/knowledge/brand-graph import graph at import
+# time. `tests/test_persona_client_cache_split.py` asserts the two stay equal, which
+# is what makes a drift loud instead of a silent 9x.
+_TURN_TAIL_MARKER = "\n\n---\n\n[[TURN_TAIL]]\n\n"
+
+
+def _tail_stays_in_system() -> bool:
+    """EURA_TAIL_IN_SYSTEM=1 keeps the per-turn tail in the system message.
+
+    Read at CALL time, not import time, so one process can serve both arms of a sweep and
+    so this can be flipped on a running box without a deploy. Off by default: the relocation
+    is the change, and a rollback that needs a deploy is not a rollback.
+    """
+    return os.getenv("EURA_TAIL_IN_SYSTEM", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # Separator build_coaching_prompt() joins prompt sections with. The core/conditional
 # breakpoint is derived by re-joining _CORE_SECTIONS the same way and matching that
 # string against the head of the cached prefix, so this has to stay in step with
@@ -899,18 +942,24 @@ _SECTION_SEPARATOR = "\n\n---\n\n"
 #     turn 3  read 18,842   write  9,134     core hit, TAIL REWRITTEN
 #     turn 4  read 18,842   write  9,152     core hit, TAIL REWRITTEN AGAIN
 #
-# The tail is `_CONDITIONAL_SECTIONS`, and 5 of its 43 gates flip mid-session: voice_mode
-# (camera_active), camera_open, camera_declined, escalation (current_state) and not_an_outfit_turn
-# (_primary_intent). Those move on ordinary turns, so the tail is rewritten on most of them.
+# The tail was `_CONDITIONAL_SECTIONS`, and 10 of its 51 gates flip mid-session — measured over 12
+# real captured sessions, with `escalation` (current_state) alone cutting the prefix in 8 of them,
+# plus already_stated, not_an_outfit_turn, conversation_closed, floor_qualify, camera_declined,
+# filler_turn, accessory_earns_its_place, purchase_verdict and commerce_purchase. Those move on
+# ordinary turns, so the tail was rewritten on most of them.
 #
-# THAT INVERTS THE TRADE. A write it fails to save costs 1.25x at 5m and 2x at 1h, so on a ~9.1k
+# THAT INVERTED THE TRADE. A write it fails to save costs 1.25x at 5m and 2x at 1h, so on a ~9.1k
 # block rewritten most turns the extended TTL is a ~60% surcharge charged over and over, against a
 # core-write saving that lands once and only when two sessions fall inside the same hour. Roughly
 # 2 cents per turn out, a fraction of one cent back.
 #
-# "1h" REMAINS AVAILABLE and is the right call the moment the tail stops moving — see the boundary
-# work in the same investigation. The tell either way is cache_write on the [PIPELINE]
-# stage=coaching_llm line: quiet means the prefix is staying warm and an hour would buy something.
+# "1h" REMAINS AVAILABLE and is the right call the moment the tail stops moving — WHICH IS WHAT
+# PROMPT TAIL STABILISATION DID. Both cached blocks are now session-stable: the volatile sections
+# moved onto the user message, so a camera open or an FSM state change no longer rewrites anything
+# cached. The default is still "5m" because flipping it is a live cost decision, not a code one,
+# and the break-even (3 reads at 1h) depends on real session length. The tell is unchanged:
+# cache_write on the [PIPELINE] stage=coaching_llm line. Quiet now means an hour would buy
+# something, and after this change it should be quiet.
 def _normalize_cache_ttl(raw: str | None) -> str:
     """Env string -> "1h" or "5m". A PURE function so the env contract is testable without
     `importlib.reload`: reloading this module swaps `PersonaClient` and `LAST_CALL_CAPTURE` for
@@ -1051,6 +1100,50 @@ class PersonaClient:
         return _SECTION_SEPARATOR.join(_PROMPT_SECTIONS[s] for s in _CORE_SECTIONS if s in _PROMPT_SECTIONS)
 
     @staticmethod
+    def _split_turn_tail(system_message: str | None, prompt: str) -> tuple[str | None, str]:
+        """Move the per-turn tail out of the system message and onto the user message.
+
+        Returns `(system_message, prompt)`. A system message with no marker — every
+        non-coaching prompt, the warmkeeper's synthetic one, anything assembled before
+        this shipped — comes back untouched, so this is a no-op off the coaching path.
+
+        WHY THE USER MESSAGE AND NOT JUST A REORDER. Reordering the conditionals inside
+        the system message lengthens the identical PREFIX, and Anthropic pays for that
+        because it takes explicit breakpoints. OpenAI does not: the decisive two-arm test
+        measured 99.7% cached on a byte-identical system message and 0.0% when it differed
+        anywhere, with 21,000-28,000 tokens of shared prefix already in place. Prefix
+        length had already been observed buying nothing, so identity is the mechanism —
+        hold the system message fixed, and let the varying content ride the user turn.
+
+        WHAT THE MODEL SEES IS UNCHANGED. The tail is prepended to the user message in
+        the same order it appeared in the system message, so the assembled text reads
+        exactly as it did before; only the role boundary moved. That matters because the
+        position-proximate injections (5A lane vocab, 5C.1 accessory, 5C.2 camera, 12.1
+        camera shortcut, 16.1 weather, 22 opinion-hold) live in that tail immediately
+        before the "User said:" marker, and the register's A/B is unambiguous that their
+        adjacency to the user turn is what makes them fire — prose bans moved 0/6 lanes,
+        the same content injected adjacent to the turn moved 6/6. Nothing is inserted
+        BETWEEN them and "User said:".
+        """
+        if not system_message or _TURN_TAIL_MARKER not in system_message:
+            return system_message, prompt
+        if _tail_stays_in_system():
+            # ROLLBACK ARM, and the arm that isolates WHICH half of this change moved a
+            # number. Rung 1 of the plan's ladder: the conditionals are reordered but the
+            # tail stays in the system message, so Anthropic keeps the full win (it takes
+            # explicit breakpoints and the stable block is longer) and OpenAI gets only a
+            # longer prefix, which is the thing measured to buy nothing. Behaviourally it
+            # differs from the default in exactly one respect — RECENT CONVERSATION, the
+            # BACKOFF RULE and the position-proximate injections stay in the SYSTEM role
+            # rather than moving to the user turn — which is the difference a repetition
+            # regression would turn on.
+            return system_message.replace(_TURN_TAIL_MARKER, _SECTION_SEPARATOR, 1), prompt
+        stable, tail = system_message.split(_TURN_TAIL_MARKER, 1)
+        # `stable` is what gets cached, so it must not keep a trailing separator that a
+        # future section would sit on top of; `tail` carries its own leading content.
+        return stable, f"{tail}\n\n{prompt}" if prompt else tail
+
+    @staticmethod
     def _anthropic_system_blocks(system_message: str) -> list[dict]:
         """Split the system prompt into cached block(s) + a per-turn suffix.
 
@@ -1077,28 +1170,43 @@ class PersonaClient:
           before. Never a mis-split.
         """
         if _SESSION_CONTEXT_MARKER not in system_message:
-            return [
-                {"type": "text", "text": system_message, "cache_control": _cache_control()},
-            ]
+            # The coaching path now reaches here BY DESIGN: `_split_turn_tail` has already
+            # taken SESSION CONTEXT (and the volatile conditionals above it) onto the user
+            # message, so what is left is core + the session-stable conditionals. That is
+            # the whole system message and it is cacheable end to end — but still split at
+            # the core boundary, because a stable gate CAN flip once (the occasion becomes
+            # known at turn 3, a taste anchor loads) and when it does only the smaller
+            # block should be repaid. This is "move the cache breakpoint to the
+            # stable/volatile boundary" from the plan: after the relocation that boundary
+            # IS the system/user boundary, so the breakpoint left to place is core/stable.
+            return PersonaClient._core_split_blocks(system_message, None)
 
         stable, volatile = system_message.split(_SESSION_CONTEXT_MARKER, 1)
-        volatile_block = {"type": "text", "text": _SESSION_CONTEXT_MARKER + volatile}
+        return PersonaClient._core_split_blocks(stable, {"type": "text", "text": _SESSION_CONTEXT_MARKER + volatile})
 
+    @staticmethod
+    def _core_split_blocks(stable: str, volatile_block: dict | None) -> list[dict]:
+        """`stable` as [core][rest], both cached, plus an optional uncached suffix.
+
+        Falls back to one cached block when the core body is not a literal prefix of
+        `stable` (a reorder, a rename, a substitution that landed above the boundary) —
+        degrading to today's behaviour rather than to a mis-split.
+        """
         core = PersonaClient._core_section_body()
+        blocks: list[dict]
         # `len(stable) > len(core)` guards the degenerate case where nothing
         # conditional rendered: a second block would be empty, and an empty text
         # block is rejected by the API.
         if core and stable.startswith(core) and len(stable) > len(core):
-            return [
+            blocks = [
                 {"type": "text", "text": core, "cache_control": _cache_control()},
                 {"type": "text", "text": stable[len(core) :], "cache_control": _cache_control()},
-                volatile_block,
             ]
-
-        return [
-            {"type": "text", "text": stable, "cache_control": _cache_control()},
-            volatile_block,
-        ]
+        else:
+            blocks = [{"type": "text", "text": stable, "cache_control": _cache_control()}]
+        if volatile_block is not None:
+            blocks.append(volatile_block)
+        return blocks
 
     @staticmethod
     def _cache_prefix_hashes(system_blocks: list[dict] | None) -> str:
@@ -1219,6 +1327,21 @@ class PersonaClient:
         # stage=coaching_llm log line gives the per-call number + provider/model
         # directly (no session/user in scope here — correlate via the summary line).
         _t0 = time.monotonic()
+        # PROMPT TAIL STABILISATION — relocate the per-turn tail onto the user message so
+        # the system message is byte-identical from turn to turn within a session. Done
+        # HERE, at the single point every coaching call funnels through, rather than at the
+        # ~14 handler call sites that assemble their own user message: those files are on
+        # the do-not-modify list, and threading a second return value through all of them
+        # would be fourteen chances to drop it silently. The content and its order are
+        # unchanged; only the role boundary moves.
+        #
+        # BEFORE the capture below, deliberately: LAST_CALL_CAPTURE and turn_record are
+        # meant to describe what went on the wire, and after this line that is exactly what
+        # they hold — the two fields together still carry every byte of the assembled
+        # prompt, so no harness instrument loses content, it just reads it from `prompt`
+        # instead of `system_message` for the sections that moved.
+        _assembled = system_message
+        system_message, prompt = self._split_turn_tail(system_message, prompt)
         # Capture both messages for the harness (see LAST_CALL_CAPTURE). Read-only, guarded,
         # and first so a later raise still leaves the inputs of the failing call inspectable.
         try:
@@ -1278,7 +1401,15 @@ class PersonaClient:
         # spot: a coaching_read turn would record no prompt and no LLM telemetry,
         # indistinguishable from a turn where no model ran. `task` is recorded in
         # the payload, so nothing becomes ambiguous by widening this.
-        turn_record.record_prompt(system_message)
+        # THE ASSEMBLED PROMPT, NOT THE POST-SPLIT SYSTEM MESSAGE. `record_prompt` splits on
+        # SESSION CONTEXT and stores the volatile block verbatim every turn, because that
+        # block is what tells "she ignored a known preference" from "the preference never
+        # reached the prompt" (turn_record.MAX_VOLATILE_CHARS and the comment above it).
+        # After `_split_turn_tail` the system message no longer contains that marker, so
+        # passing it here would record `prefix_split=False` and a constant per-session hash
+        # — the instrument would go quiet without erroring, which is exactly the failure
+        # mode turn_record's own comment warns about.
+        turn_record.record_prompt(_assembled)
 
         if self.provider == "anthropic":
             kwargs: dict[str, Any] = {
