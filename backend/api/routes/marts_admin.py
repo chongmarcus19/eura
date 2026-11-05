@@ -161,6 +161,12 @@ async def update_mart(mart_id: uuid.UUID, body: dict[str, Any] = Body(...)):
     return {"success": True, "data": data}
 
 
+@api.put("/marts/{mart_id}/order", response_model=ApiResponse)
+async def reorder(mart_id: uuid.UUID, item_ids: list[uuid.UUID] = Body(..., embed=True)):
+    data = await _run(review.reorder_items, str(mart_id), [str(i) for i in item_ids])
+    return {"success": True, "data": data}
+
+
 @api.post("/marts/{mart_id}/publish", response_model=ApiResponse)
 async def publish(mart_id: uuid.UUID, send_email: bool = Body(True, embed=True)):
     data = await _run(review.publish, str(mart_id), _public_base(), notify.send_delivery if send_email else None)

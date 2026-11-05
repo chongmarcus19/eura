@@ -152,7 +152,7 @@
 
   function renderRefs(s) {
     const options = (ref) => [
-      h("option", { value: "", selected: !ref.mart_id }, "Match it for me (unassigned)"),
+      h("option", { value: "", selected: !ref.mart_id }, "Unassigned — customer said match it"),
       ...s.marts.map((m) => h("option", { value: m.id, selected: ref.mart_id === m.id }, m.name)),
     ];
     const picker = (ref) => h("select", {
@@ -200,7 +200,15 @@
     return h("article", { className: "mart" },
       h("div", { className: "mart-head" },
         h("h3", {}, m.name),
-        h("span", { className: `badge ${m.status}` }, m.status.replace("_", " ")),
+        open ? h("button", { type: "button", className: "quiet", title: "This is the email subject and page title",
+          onclick: () => {
+            const name = (prompt("Mart name (the customer sees this):", m.name) || "").trim();
+            if (name && name !== m.name) {
+              act(s.id, () => api(`/marts/${m.id}`, { method: "PATCH", body: { name } }), "Renamed.");
+            }
+          } }, "Rename") : null,
+        // Once delivered, status is fixed (badge); otherwise the dropdown is the status.
+        m.delivered_at ? h("span", { className: `badge ${m.status}` }, m.status.replace("_", " ")) : null,
         m.delivered_at ? h("span", { className: "meta" }, `delivered ${when(m.delivered_at)}`) : null,
         h("span", { className: "meta" }, `${approved} approved / ${m.items.length} finds`),
         statusPicker(s, m),
@@ -221,8 +229,17 @@
         }
       } }, "Archive");
     }
+    if (m.delivered_at) return null; // delivered-then-archived: nothing left to change
     return h("select", {
-      onchange: (e) => act(s.id, () => api(`/marts/${m.id}`, { method: "PATCH", body: { status: e.target.value } })),
+      title: "Status",
+      onchange: (e) => {
+        const st = e.target.value;
+        if (st === "archived" && !confirm(`Archive "${m.name}"? It leaves the queue and won't be delivered.`)) {
+          e.target.value = m.status;
+          return;
+        }
+        act(s.id, () => api(`/marts/${m.id}`, { method: "PATCH", body: { status: st } }));
+      },
     }, ["received", "in_review", "archived"].map((st) =>
       h("option", { value: st, selected: m.status === st }, st.replace("_", " "))));
   }
@@ -268,13 +285,11 @@
     const over = cap && it.price_usd !== null && it.price_usd > cap;
     const patch = (body, msg) => act(s.id, () => api(`/items/${it.id}`, { method: "PATCH", body }), msg);
     const move = (delta) => {
-      const other = m.items[idx + delta];
-      if (!other) return;
-      // Swap with the neighbour; positions are dense from add_item, but normalise anyway.
-      act(s.id, async () => {
-        await api(`/items/${it.id}`, { method: "PATCH", body: { position: idx + delta } });
-        await api(`/items/${other.id}`, { method: "PATCH", body: { position: idx } });
-      }, "Moved.");
+      if (!m.items[idx + delta]) return;
+      // The whole order in one write, so a failed save can't leave two finds tied.
+      const order = m.items.map((x) => x.id);
+      [order[idx], order[idx + delta]] = [order[idx + delta], order[idx]];
+      act(s.id, () => api(`/marts/${m.id}/order`, { method: "PUT", body: { item_ids: order } }), "Moved.");
     };
     const reasonSel = h("select", {}, h("option", { value: "" }, "Reject because…"),
       reasons.map((r) => h("option", { value: r }, r)), h("option", { value: "__other" }, "other…"));
@@ -318,9 +333,11 @@
       price: h("input", { placeholder: "Price (USD)", type: "number", min: 0, step: "0.01" }),
       url: h("input", { placeholder: "Product link *", type: "url", required: true }),
       image: h("input", { placeholder: "Image link", type: "url" }),
-      line: h("select", {},
-        m.lines.length > 1 ? h("option", { value: "" }, "For which line?") : null,
-        m.lines.map((l, i) => h("option", { value: String(i) }, l.label))),
+      // Only combined marts need a line picker; a one-line mart's finds are all for line 0.
+      line: m.lines.length > 1
+        ? h("select", {}, h("option", { value: "" }, "For which line?"),
+          m.lines.map((l, i) => h("option", { value: String(i) }, l.label)))
+        : null,
     };
     const form = h("form", { className: "add", onsubmit: (e) => {
       e.preventDefault();
@@ -328,7 +345,7 @@
         title: f.title.value, brand: f.brand.value || null,
         price_usd: f.price.value === "" ? null : Number(f.price.value),
         url: f.url.value, image_url: f.image.value || null,
-        line_index: f.line.value === "" ? null : Number(f.line.value),
+        line_index: !f.line ? 0 : f.line.value === "" ? null : Number(f.line.value),
       } }), "Find added.");
     } }, f.title, f.brand, f.price, f.url, f.image, f.line, h("button", { type: "submit" }, "Add find"));
     return h("details", { open: m.items.length === 0 }, h("summary", {}, "Add a find by hand"), form);
@@ -375,6 +392,7 @@
     key = null;
     store(false, null);
     say("");
+    $("controls").hidden = true;
     $("login").hidden = false;
     $("queue").replaceChildren();
     const err = $("login-error");
@@ -384,6 +402,7 @@
 
   async function start() {
     $("login").hidden = true;
+    $("controls").hidden = false;
     say("Loading…");
     try { await reload(); say(`${subsById.size} request(s).`); } catch (e) { if (e.message !== "unauthorized") say(e.message, true); }
   }

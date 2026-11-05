@@ -388,7 +388,7 @@
       "title": "marts.access_token_hash is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/mart_intake/review.py:422"
+        "services/mart_intake/review.py:462"
       ],
       "subject": "marts.access_token_hash",
       "candidate_only": true,
@@ -1568,7 +1568,7 @@
       "title": "mart_items.decided_at is read but nothing writes it",
       "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/mart_intake/review.py:183"
+        "services/mart_intake/review.py:184"
       ],
       "subject": "mart_items.decided_at"
     },
@@ -1578,8 +1578,8 @@
       "title": "mart_items.reason_tag is read but nothing writes it",
       "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/mart_intake/review.py:183",
-        "services/mart_intake/review.py:338"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/review.py:339"
       ],
       "subject": "mart_items.reason_tag"
     },
@@ -1617,7 +1617,7 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "123 production functions are defined and never referenced",
+      "title": "124 production functions are defined and never referenced",
       "detail": "Concentrated in other (35), coaching (26), storage (17), api (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/models.py:424 get_user_with_style_dna",
@@ -1632,12 +1632,13 @@
     {
       "class": "derived-static",
       "severity": "unreachable-table",
-      "title": "3 tables are queried by production code but no deploy creates them",
+      "title": "4 tables are queried by production code but no deploy creates them",
       "detail": "Comparing the tables production SQL reads against the schema a clean deploy actually builds (schema.sql + the migrations api/main.py runs + tables created inline by application code). Each of these would raise 'relation does not exist' the moment its code path executed on a fresh database. Some sit behind dormant feature gates, which is why nobody has noticed \u2014 dormant is not the same as safe.",
       "evidence": [
         "information_schema \u2014 services/memory/session_memory.py:147",
         "ranked \u2014 services/shopify/query.py:249",
-        "requested \u2014 services/shopify/query.py:249"
+        "requested \u2014 services/shopify/query.py:249",
+        "unnest \u2014 services/mart_intake/review.py:427"
       ],
       "subject": "schema"
     }

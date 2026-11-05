@@ -505,3 +505,62 @@ def test_route_photo_bytes_and_missing_photo(client, monkeypatch):
 
     monkeypatch.setattr(review, "get_photo", missing)
     assert client.get(f"/marts/admin/api/references/{REF}/photo", headers={"X-Admin-Key": KEY}).status_code == 404
+
+
+# ---------------------------------------------------------------- rename + reorder
+
+
+def test_rename_before_publish_only(fake_db):
+    db = fake_db(lambda sql, params: [_mart_row("in_review")] if "FROM marts" in sql else [{"id": MART}])
+    review.update_mart(MART, {"name": "  Italy,  June  "})
+    assert db.sql("UPDATE marts SET name")[0][1] == ("Italy, June", MART)
+    with pytest.raises(review.ReviewError):
+        review.update_mart(MART, {"name": "   "})
+
+    db = fake_db(lambda sql, params: [_mart_row("delivered")] if "FROM marts" in sql else [])
+    with pytest.raises(review.Conflict):
+        review.update_mart(MART, {"name": "New"})
+    assert not db.sql("UPDATE marts")
+
+
+def _order_handler(items, status="in_review"):
+    def handler(sql, params):
+        if "FROM marts" in sql:
+            return [_mart_row(status)]
+        if sql.startswith("SELECT id FROM mart_items"):
+            return [{"id": i} for i in items]
+
+    return handler
+
+
+def test_reorder_writes_the_full_order_in_one_statement(fake_db):
+    a, b, c = (str(uuid.uuid4()) for _ in range(3))
+    db = fake_db(_order_handler([a, b, c]))
+    review.reorder_items(MART, [c, a, b])
+    ((sql, params),) = db.sql("UPDATE mart_items AS i SET position")
+    assert params == ([c, a, b], MART) and "WITH ORDINALITY" in sql
+
+
+@pytest.mark.parametrize("order", [["a", "b"], ["a", "a", "b", "c"], ["a", "b", "x"], "a,b,c"])
+def test_reorder_refuses_a_list_that_is_not_the_marts_items(fake_db, order):
+    db = fake_db(_order_handler(["a", "b", "c"]))
+    with pytest.raises(review.ReviewError):
+        review.reorder_items(MART, order)
+    assert not db.sql("UPDATE mart_items")
+
+
+def test_reorder_is_locked_after_delivery(fake_db):
+    db = fake_db(_order_handler(["a"], status="delivered"))
+    with pytest.raises(review.Conflict):
+        review.reorder_items(MART, ["a"])
+    assert not db.sql("UPDATE mart_items")
+
+
+def test_reorder_route_takes_uuids(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(review, "reorder_items", lambda mart, ids: seen.append(ids) or {"id": mart})
+    h = {"X-Admin-Key": KEY}
+    ok = client.put(f"/marts/admin/api/marts/{MART}/order", json={"item_ids": [ITEM]}, headers=h)
+    assert ok.status_code == 200 and seen == [[ITEM]]
+    bad = client.put(f"/marts/admin/api/marts/{MART}/order", json={"item_ids": ["nope"]}, headers=h)
+    assert bad.status_code == 422

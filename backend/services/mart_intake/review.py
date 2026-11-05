@@ -42,6 +42,7 @@ MAX_REASON = 60
 MAX_PRICE = 100_000
 MAX_PREFERENCES = 50
 MAX_QUEUE = 100
+MAX_NAME = 200
 
 
 class ReviewError(ValueError):
@@ -376,11 +377,18 @@ def update_mart(mart_id: str, patch: dict[str, Any]) -> dict[str, Any]:
 
         sets.append("preferences = %s")
         params.append(Json(clean_preferences(patch["preferences"])))
+    if "name" in patch:
+        # The name starts as the customer's raw lines joined; it becomes the email subject
+        # and the mart page title, so the founders tidy it before publishing.
+        sets.append("name = %s")
+        params.append(_short(patch["name"], "Name", MAX_NAME, required=True))
     if not sets:
         raise ReviewError("Nothing to change.")
     with _db().get_connection() as conn:
         cur = conn.cursor()
         mart = _mart_for_write(cur, mart_id)
+        if "name" in patch and mart["status"] not in OPEN_STATUSES:
+            raise Conflict(f"This mart is {mart['status']}; rename it before publishing.")
         # Un-delivering would leave a live link pointing at a mart the queue treats as
         # unfinished. Archive is the only way out, and it's a deliberate act — including
         # for a delivered-then-archived mart, which must not drift back into the queue.
@@ -388,12 +396,44 @@ def update_mart(mart_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         if once_delivered and patch.get("status", "archived") != "archived":
             raise Conflict("A delivered mart can only be archived.")
         cur.execute(
-            f"UPDATE marts SET {', '.join(sets)} WHERE id = %s RETURNING id, status, preferences",
+            f"UPDATE marts SET {', '.join(sets)} WHERE id = %s RETURNING id, name, status, preferences",
             (*params, mart_id),
         )
         out = dict(cur.fetchone())
     out["id"] = str(out["id"])
     return out
+
+
+def reorder_items(mart_id: str, item_ids: Any) -> dict[str, Any]:
+    """Set the display order of a mart's finds in one write: item_ids is the full order.
+
+    One call, not a swap of two PATCHes: if the second of two saves failed, both items
+    would share a position. The list must name every item in the mart exactly once.
+    """
+    if not isinstance(item_ids, list) or not all(isinstance(i, str) for i in item_ids):
+        raise ReviewError("Send the full list of item ids.")
+    if len(set(item_ids)) != len(item_ids):
+        raise ReviewError("An item is listed twice.")
+    with _db().get_connection() as conn:
+        cur = conn.cursor()
+        mart = _mart_for_write(cur, mart_id)
+        if mart["status"] not in OPEN_STATUSES:
+            raise Conflict(f"This mart is {mart['status']}; its finds are locked.")
+        cur.execute("SELECT id FROM mart_items WHERE mart_id = %s", (mart_id,))
+        existing = {str(r["id"]) for r in cur.fetchall()}
+        if existing != set(item_ids):
+            raise ReviewError("The list doesn't match this mart's finds; refresh and try again.")
+        if item_ids:
+            cur.execute(
+                """
+                UPDATE mart_items AS i SET position = o.pos
+                FROM unnest(%s::uuid[]) WITH ORDINALITY AS o(id, pos)
+                WHERE i.id = o.id AND i.mart_id = %s
+                """,
+                (item_ids, mart_id),
+            )
+        _mark_in_review(cur, mart_id)
+    return {"id": mart_id, "order": item_ids}
 
 
 def publish(mart_id: str, base_url: str, send: Callable[[dict[str, Any], str], bool] | None) -> dict[str, Any]:
