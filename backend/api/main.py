@@ -111,6 +111,7 @@ from api.routes import (
     feedback_router,
     hume_router,
     mart_router,
+    marts_admin_router,
     marts_router,
     onboarding_router,
     photo_grading_router,
@@ -653,6 +654,8 @@ app.include_router(conversation_router)
 app.include_router(feedback_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
+# Before marts_router: a future GET /marts/{id} must not capture /marts/admin.
+app.include_router(marts_admin_router)
 app.include_router(marts_router)
 app.include_router(onboarding_router)
 app.include_router(photo_grading_router)

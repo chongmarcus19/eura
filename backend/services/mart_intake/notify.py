@@ -75,3 +75,30 @@ def alert_founders(submission_id: str, sub: Submission, marts: list[dict[str, st
     )
     for addr in to:
         send_email(addr, subject, body, text)
+
+
+def send_delivery(mart: dict, link: str) -> bool:
+    """Email the customer their mart. Returns False if SendGrid didn't accept it.
+
+    Product copy rule: no "taste", "vibe" or AI claims — founders picked these, say so.
+    """
+    from services.email_service import send_email
+
+    name = mart["name"]
+    n = mart["approved"]
+    finds = f"{n} find{'s' if n != 1 else ''}"
+    subject = f"Your mart is ready: {name[:60]}"
+    text = (
+        f"We went through the shops for “{name}” and picked {finds} for you.\n\n"
+        f"Open your mart: {link}\n\n"
+        "This link is yours: anyone with it can see your mart, so keep it to yourself.\n\n"
+        "— Eura"
+    )
+    body = (
+        f"<p>We went through the shops for <strong>{html.escape(name)}</strong> and picked "
+        f"{finds} for you.</p>"
+        f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
+        '<p style="color:#666">This link is yours: anyone with it can see your mart, so keep it to'
+        " yourself.</p><p>— Eura</p>"
+    )
+    return send_email(mart["email"], subject, body, text)

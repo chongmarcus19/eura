@@ -12,6 +12,7 @@ from .mart import router as mart_router
 from .onboarding import router as onboarding_router
 from .photo_grading import router as photo_grading_router
 from .marts import router as marts_router
+from .marts_admin import router as marts_admin_router
 from .pinterest import router as pinterest_router
 from .pmf import router as pmf_router
 from .profile import router as profile_router
@@ -31,6 +32,7 @@ __all__ = [
     "hume_router",
     "mart_router",
     "marts_router",
+    "marts_admin_router",
     "onboarding_router",
     "photo_grading_router",
     "pinterest_router",
