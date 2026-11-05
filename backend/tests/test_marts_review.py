@@ -159,7 +159,7 @@ def test_admin_router_registered_before_marts_router():
 
 def test_add_item_is_manual_candidate_and_starts_review(fake_db):
     def handler(sql, params):
-        if sql.startswith("SELECT id, status, lines FROM marts"):
+        if sql.startswith("SELECT id, status, lines, delivered_at FROM marts"):
             return [_mart_row("received", lines=2)]
         if sql.startswith("INSERT INTO mart_items"):
             return [{"id": ITEM, "position": 0}]
@@ -264,6 +264,14 @@ def test_mart_status_cannot_fake_or_undo_delivery(fake_db, current, target):
     db = fake_db(lambda sql, params: [_mart_row(current)] if "FROM marts" in sql else [])
     with pytest.raises((review.ReviewError, review.Conflict)):
         review.update_mart(MART, {"status": target})
+    assert not db.sql("UPDATE marts")
+
+
+def test_delivered_then_archived_mart_cannot_reenter_the_queue(fake_db):
+    row = dict(_mart_row("archived"), delivered_at=datetime(2026, 11, 5, tzinfo=timezone.utc))
+    db = fake_db(lambda sql, params: [row] if "FROM marts" in sql else [])
+    with pytest.raises(review.Conflict):
+        review.update_mart(MART, {"status": "received"})
     assert not db.sql("UPDATE marts")
 
 
@@ -447,3 +455,53 @@ def test_queue_groups_marts_items_and_refs_under_their_submission(fake_db):
 def test_queue_rejects_unknown_status():
     with pytest.raises(review.ReviewError):
         review.list_queue(("received", "nope"))
+
+
+# ---------------------------------------------------------------- route wiring (what admin.js sends)
+
+
+def test_route_unassigns_a_reference_with_null(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(review, "assign_reference", lambda ref, mart: calls.append((ref, mart)) or {"id": ref})
+    h = {"X-Admin-Key": KEY}
+    assert client.patch(f"/marts/admin/api/references/{REF}", json={"mart_id": None}, headers=h).status_code == 200
+    assert client.patch(f"/marts/admin/api/references/{REF}", json={"mart_id": MART}, headers=h).status_code == 200
+    assert calls == [(REF, None), (REF, MART)]
+
+
+def test_route_publish_without_email_passes_no_sender(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        review,
+        "publish",
+        lambda mart, base, send: (
+            seen.append((base, send)) or {"id": mart, "link": "x", "emailed": False, "approved": 1}
+        ),
+    )
+    r = client.post(f"/marts/admin/api/marts/{MART}/publish", json={"send_email": False}, headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200 and seen == [("https://eura.style", None)]
+
+
+def test_route_queue_status_filter(client, monkeypatch):
+    real = review.list_queue
+    seen = []
+    monkeypatch.setattr(review, "list_queue", lambda statuses: seen.append(statuses) or [])
+    h = {"X-Admin-Key": KEY}
+    client.get("/marts/admin/api/queue?status=delivered, archived", headers=h)
+    assert seen == [("delivered", "archived")]
+    # The real list_queue rejects unknown statuses before touching the DB -> 422.
+    monkeypatch.setattr(review, "list_queue", real)
+    assert client.get("/marts/admin/api/queue?status=bogus", headers=h).status_code == 422
+
+
+def test_route_photo_bytes_and_missing_photo(client, monkeypatch):
+    monkeypatch.setattr(review, "get_photo", lambda ref: (b"\xff\xd8jpeg", "image/jpeg"))
+    r = client.get(f"/marts/admin/api/references/{REF}/photo", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200 and r.content == b"\xff\xd8jpeg"
+    assert r.headers["content-type"] == "image/jpeg" and "no-store" in r.headers["cache-control"]
+
+    def missing(ref):
+        raise review.NotFound("No such photo.")
+
+    monkeypatch.setattr(review, "get_photo", missing)
+    assert client.get(f"/marts/admin/api/references/{REF}/photo", headers={"X-Admin-Key": KEY}).status_code == 404

@@ -29,6 +29,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 
 from api.schemas import ApiResponse
 from services.mart_intake import notify, review
@@ -130,9 +131,15 @@ async def photo(ref_id: uuid.UUID):
     return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
 
 
+class ReferenceAssign(BaseModel):
+    # Required but nullable: null = back to "match it for me". (Body(..., embed=True)
+    # treats an explicit null as missing and 422s, which broke exactly that case.)
+    mart_id: uuid.UUID | None
+
+
 @api.patch("/references/{ref_id}", response_model=ApiResponse)
-async def assign_reference(ref_id: uuid.UUID, mart_id: uuid.UUID | None = Body(..., embed=True)):
-    data = await _run(review.assign_reference, str(ref_id), str(mart_id) if mart_id else None)
+async def assign_reference(ref_id: uuid.UUID, body: ReferenceAssign):
+    data = await _run(review.assign_reference, str(ref_id), str(body.mart_id) if body.mart_id else None)
     return {"success": True, "data": data}
 
 

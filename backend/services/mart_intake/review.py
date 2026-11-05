@@ -2,8 +2,9 @@
 
 WHO CALLS THIS. Only api/routes/marts_admin.py, behind the shared MARTS_ADMIN_KEY. The
 founders are the engine for the first marts, so every decision here is also training
-data: an approved or rejected item keeps its reason_tag and decided_at forever. Items are
-never deleted by this module — a mistaken find is rejected with a reason, not erased.
+data: each item holds its LATEST decision (status, reason_tag, decided_at) — an Undo
+overwrites it, so this is the final call, not a full history. Items are never deleted by
+this module — a mistaken find is rejected with a reason, not erased.
 
 THE QUEUE IS SUBMISSIONS, NOT MARTS. A submission is one person's brief; its marts share
 sizes, the parse result and "match it for me" references (mart_id NULL). The reviewer
@@ -169,7 +170,7 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         subs = [dict(r) for r in cur.fetchall()]
         if not subs:
             return []
-        ids = [s["id"] for s in subs]
+        ids = [str(s["id"]) for s in subs]
         cur.execute(
             """
             SELECT id, submission_id, created_at, name, lines, preferences, status, delivered_at
@@ -178,7 +179,7 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
             (ids,),
         )
         marts = [dict(r) for r in cur.fetchall()]
-        mart_ids = [m["id"] for m in marts]
+        mart_ids = [str(m["id"]) for m in marts]
         cur.execute(
             """
             SELECT id, mart_id, batch_no, line_index, title, brand, price_usd, url, image_url,
@@ -256,7 +257,7 @@ def _mark_in_review(cur, mart_id: str) -> None:
 
 
 def _mart_for_write(cur, mart_id: str) -> dict[str, Any]:
-    cur.execute("SELECT id, status, lines FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
+    cur.execute("SELECT id, status, lines, delivered_at FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
     row = cur.fetchone()
     if not row:
         raise NotFound("No such mart.")
@@ -381,8 +382,10 @@ def update_mart(mart_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         cur = conn.cursor()
         mart = _mart_for_write(cur, mart_id)
         # Un-delivering would leave a live link pointing at a mart the queue treats as
-        # unfinished. Archive is the only way out, and it's a deliberate act.
-        if mart["status"] == "delivered" and patch.get("status", "archived") != "archived":
+        # unfinished. Archive is the only way out, and it's a deliberate act — including
+        # for a delivered-then-archived mart, which must not drift back into the queue.
+        once_delivered = mart["status"] == "delivered" or mart.get("delivered_at") is not None
+        if once_delivered and patch.get("status", "archived") != "archived":
             raise Conflict("A delivered mart can only be archived.")
         cur.execute(
             f"UPDATE marts SET {', '.join(sets)} WHERE id = %s RETURNING id, status, preferences",
