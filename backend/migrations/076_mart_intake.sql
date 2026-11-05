@@ -12,7 +12,10 @@
 --   marts             one per line-group; what gets reviewed, delivered and refined
 --   mart_references   photos (S3 keys) and Pinterest boards; mart_id NULL = "match it for me"
 --   mart_items        candidates and decisions (the review tool writes these)
---   mart_events       shop clicks, refine, reserve-a-spot — the demand-test scorecard
+--   mart_request_events  shop clicks, refine, reserve-a-spot — the demand-test scorecard.
+--                     NOT `mart_events`: that name is the in-app feed's tracking table
+--                     (schema.sql, tracking.py) with different columns, and IF NOT EXISTS
+--                     would silently skip ours and then fail on the index.
 --
 -- NO USER FOREIGN KEY ON THE WAY IN. Submitters have no account. `marts.user_id` is
 -- nullable and only set if the same email later claims the marts in the app; deletion of
@@ -126,14 +129,14 @@ CREATE TABLE IF NOT EXISTS mart_items (
 
 CREATE INDEX IF NOT EXISTS idx_mart_items_mart ON mart_items (mart_id, batch_no, position);
 
-CREATE TABLE IF NOT EXISTS mart_events (
+CREATE TABLE IF NOT EXISTS mart_request_events (
     id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     mart_id     UUID        NOT NULL REFERENCES marts(id) ON DELETE CASCADE,
     type        TEXT        NOT NULL,
     meta        JSONB       NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-    CONSTRAINT ck_mart_events_type CHECK (length(type) BETWEEN 1 AND 64)
+    CONSTRAINT ck_mart_request_events_type CHECK (length(type) BETWEEN 1 AND 64)
 );
 
-CREATE INDEX IF NOT EXISTS idx_mart_events_mart ON mart_events (mart_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_mart_request_events_mart ON mart_request_events (mart_id, created_at);

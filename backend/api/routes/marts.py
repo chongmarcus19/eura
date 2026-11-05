@@ -40,7 +40,10 @@ router = APIRouter(prefix="/marts", tags=["Marts"])
 _PARSE_PER_IP_PER_HOUR = 60
 # Cost ceiling across everyone. At gpt-4o-mini prices this is a small bill even if hit.
 _PARSE_GLOBAL_PER_DAY = 3000
-_SUBMIT_PER_IP_PER_HOUR = 5
+# Generous on purpose: a shared IP (an office, a campus, or — if the proxy header ever
+# goes missing — Railway's proxy for EVERYONE) must not lock real people out. The
+# per-email limit does the anti-spam work.
+_SUBMIT_PER_IP_PER_HOUR = 20
 _SUBMIT_PER_EMAIL_PER_DAY = 10
 
 _email_adapter = TypeAdapter(EmailStr)
@@ -179,7 +182,10 @@ async def create_marts(
 
     logger.info(
         f"[MART_INTAKE] submission={submission_id} marts={len(marts)} lines={len(sub.lines)} "
-        f"photos={len(photo_keys)} upload_errors={upload_errors} boards={len(sub.boards)} hook={sub.hook}"
+        f"photos={len(photo_keys)} upload_errors={upload_errors} boards={len(sub.boards)} hook={sub.hook} "
+        # Which source the rate limit keyed on. "peer" in production means the proxy header
+        # is missing and every visitor shares one limit — see the module docstring.
+        f"ip_source={'xff' if request.headers.get('x-forwarded-for') else 'peer'}"
     )
     background.add_task(notify.alert_founders, submission_id, sub, marts, len(photo_keys), upload_errors)
     return {"success": True, "data": {"submission_id": submission_id, "marts": marts}}

@@ -403,3 +403,37 @@ def test_client_ip_trusts_only_the_proxy_appended_entry():
     # A client-forged first entry is ignored; the proxy's appended one is used.
     assert marts_route.client_ip(Req("1.2.3.4, 203.0.113.9")) == "203.0.113.9"
     assert marts_route.client_ip(Req(None)) == "10.0.0.1"
+
+
+# ---------------------------------------------------------------- migration 076
+
+
+def test_076_creates_no_table_that_already_exists_elsewhere():
+    """CREATE TABLE IF NOT EXISTS silently SKIPS a name that's taken, and every later
+    statement in the file then runs against someone else's table. 076 first shipped a
+    `mart_events` that collided with the in-app feed's tracking table; its index on
+    `mart_id` would have failed and, in production, migrations re-raise — the API would
+    not have started.
+    """
+    import re
+
+    migrations = Path(__file__).parent.parent / "migrations"
+    ours = (migrations / "076_mart_intake.sql").read_text(encoding="utf-8")
+    pattern = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)", re.IGNORECASE)
+    created = {name.lower() for name in pattern.findall(ours)}
+    assert created == {"mart_submissions", "marts", "mart_references", "mart_items", "mart_request_events"}
+
+    elsewhere: set[str] = set()
+    sources = [p for p in migrations.glob("*.sql") if p.name != "076_mart_intake.sql"]
+    sources.append(Path(__file__).parent.parent / "services" / "storage" / "schema.sql")
+    for path in sources:
+        elsewhere |= {name.lower() for name in pattern.findall(path.read_text(encoding="utf-8"))}
+    assert not created & elsewhere, f"076 reuses existing table names: {sorted(created & elsewhere)}"
+
+
+def test_normalize_photo_rejects_decompression_bombs(monkeypatch):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)  # 1000 px ceiling -> 2x = bomb
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 100)).save(buf, format="PNG")
+    with pytest.raises(store.IntakeError):
+        store.normalize_photo(buf.getvalue())

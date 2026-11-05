@@ -229,7 +229,9 @@ def normalize_photo(data: bytes) -> bytes:
             out = io.BytesIO()
             img.save(out, format="JPEG", quality=85, optimize=True)
             return out.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        # DecompressionBombError: a tiny file that decodes to a gigantic image. Not an
+        # OSError, so without naming it here it would surface as a 500.
         raise IntakeError("One of the photos couldn't be read. Try a JPEG or PNG.") from None
 
 
