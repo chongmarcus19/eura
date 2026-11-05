@@ -296,6 +296,10 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     "rating_items": {"provider": "openai", "model": "gpt-4o-mini"},
     "target_inference": {"provider": "openai", "model": "gpt-4o-mini"},
     "research_extraction": {"provider": "openai", "model": "gpt-4o-mini"},
+    # Web mart intake (eura.style/make): reads a person's lines, pulls out what they
+    # already said, asks at most one question per line. Public and called while they
+    # type, so it has to be fast and cheap; structured extraction is what mini is for.
+    "mart_brief_parse": {"provider": "openai", "model": "gpt-4o-mini"},
     # Knowledge-rule sourcing (board #103.4 / step B): Claude-as-2026-stylist proposes
     # mart fit rules + Eura vets them. FRONTIER tier on purpose — structured stylist
     # judgment with conditionals is the same instruction-following class as coaching

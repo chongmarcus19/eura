@@ -1,0 +1,79 @@
+"""Tell the founders a mart request landed, so the 48h clock is visible from minute one.
+
+Recipients come from MARTS_ALERT_EMAILS (comma-separated). Unset = no alert, logged once
+per call: a missing alert must never fail or slow the submission, which is why this runs
+as a background task after the response has gone out.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import os
+
+from services.mart_intake.store import Submission
+
+logger = logging.getLogger(__name__)
+
+
+def _recipients() -> list[str]:
+    raw = os.getenv("MARTS_ALERT_EMAILS", "")
+    return [e.strip() for e in raw.split(",") if e.strip()]
+
+
+def _price(v: int | None) -> str:
+    return f"up to ${v}/piece" if v else "any price"
+
+
+def alert_founders(
+    submission_id: str, sub: Submission, marts: list[dict[str, str]], photos: int, upload_errors: int
+) -> None:
+    to = _recipients()
+    if not to:
+        logger.info(f"[MART_INTAKE] no MARTS_ALERT_EMAILS set; submission {submission_id} not announced")
+        return
+
+    from services.email_service import send_email
+
+    groups = sub.mart_groups()
+    blocks_text, blocks_html = [], []
+    for mart, members in zip(marts, groups):
+        rows = []
+        for i in members:
+            line = sub.lines[i]
+            detail = _price(line.max_price_usd)
+            if line.answer:
+                detail += f" · {line.question or 'answer'}: {line.answer}"
+            rows.append((line.label, detail))
+        blocks_text.append(f"• {mart['name']}\n" + "\n".join(f"    {label} ({detail})" for label, detail in rows))
+        blocks_html.append(
+            f"<li><strong>{html.escape(mart['name'])}</strong><ul>"
+            + "".join(f"<li>{html.escape(label)} <em>({html.escape(detail)})</em></li>" for label, detail in rows)
+            + "</ul></li>"
+        )
+
+    extras = [f"Email: {sub.email}"]
+    if sub.sizes:
+        extras.append(f"Sizes: {sub.sizes}")
+    if sub.boards:
+        extras.append(f"Pinterest boards: {len(sub.boards)}")
+    if photos or upload_errors:
+        extras.append(f"Photos: {photos}" + (f" ({upload_errors} failed to upload)" if upload_errors else ""))
+    if sub.hook:
+        extras.append(f"Ad hook: {sub.hook}")
+    if sub.utm:
+        extras.append("UTM: " + ", ".join(f"{k}={v}" for k, v in sub.utm.items()))
+    extras.append(f"Submission: {submission_id}")
+
+    n = len(marts)
+    subject = f"New mart request: {marts[0]['name'][:60]}" + (f" (+{n - 1} more)" if n > 1 else "")
+    text = "Due within 48 hours.\n\n" + "\n".join(blocks_text) + "\n\n" + "\n".join(extras)
+    body = (
+        "<p>Due within 48 hours.</p><ul>"
+        + "".join(blocks_html)
+        + "</ul><p>"
+        + "<br>".join(html.escape(e) for e in extras)
+        + "</p>"
+    )
+    for addr in to:
+        send_email(addr, subject, body, text)

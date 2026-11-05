@@ -111,6 +111,7 @@ from api.routes import (
     feedback_router,
     hume_router,
     mart_router,
+    marts_router,
     onboarding_router,
     photo_grading_router,
     pinterest_router,
@@ -363,6 +364,9 @@ async def lifespan(app: FastAPI):
                 # Outfit visual retrieval: structured local-product attributes and a
                 # separately-provenanced cache for bounded Shopify Catalog fill.
                 "075_enrich_local_products_for_outfits.sql",
+                # Web mart intake (eura.style/make): submissions, marts, references,
+                # review items and events for the founder-curated 48h demand test.
+                "076_mart_intake.sql",
             ]
 
             with db.get_connection() as conn:
@@ -647,6 +651,7 @@ app.include_router(conversation_router)
 app.include_router(feedback_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
+app.include_router(marts_router)
 app.include_router(onboarding_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
