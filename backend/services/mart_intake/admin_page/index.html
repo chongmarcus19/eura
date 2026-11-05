@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Mart review</title>
+  <link rel="stylesheet" href="/marts/admin/admin.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Mart review</h1>
+    <div class="controls">
+      <label>Show
+        <select id="filter">
+          <option value="received,in_review">Open</option>
+          <option value="delivered">Delivered</option>
+          <option value="archived">Archived</option>
+          <option value="received,in_review,delivered,archived">All</option>
+        </select>
+      </label>
+      <button id="refresh" type="button">Refresh</button>
+      <button id="signout" type="button" class="quiet">Forget key</button>
+    </div>
+  </header>
+
+  <form id="login" class="login" hidden>
+    <label>Admin key <input id="key" type="password" autocomplete="off" required></label>
+    <button type="submit">Open</button>
+    <p id="login-error" class="error" hidden></p>
+  </form>
+
+  <p id="status" class="status" role="status"></p>
+  <main id="queue"></main>
+
+  <script src="/marts/admin/admin.js"></script>
+</body>
+</html>
