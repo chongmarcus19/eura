@@ -25,9 +25,7 @@ def _price(v: int | None) -> str:
     return f"up to ${v}/piece" if v else "any price"
 
 
-def alert_founders(
-    submission_id: str, sub: Submission, marts: list[dict[str, str]], photos: int, upload_errors: int
-) -> None:
+def alert_founders(submission_id: str, sub: Submission, marts: list[dict[str, str]], photos: int) -> None:
     to = _recipients()
     if not to:
         logger.info(f"[MART_INTAKE] no MARTS_ALERT_EMAILS set; submission {submission_id} not announced")
@@ -57,8 +55,8 @@ def alert_founders(
         extras.append(f"Sizes: {sub.sizes}")
     if sub.boards:
         extras.append(f"Pinterest boards: {len(sub.boards)}")
-    if photos or upload_errors:
-        extras.append(f"Photos: {photos}" + (f" ({upload_errors} failed to upload)" if upload_errors else ""))
+    if photos:
+        extras.append(f"Photos: {photos}")
     if sub.hook:
         extras.append(f"Ad hook: {sub.hook}")
     if sub.utm:

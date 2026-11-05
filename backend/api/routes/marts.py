@@ -158,20 +158,8 @@ async def create_marts(
         raise HTTPException(status_code=422, detail=str(e)) from None
 
     submission_id = str(uuid.uuid4())
-    photo_keys: list[tuple[str, int | None]] = []
-    upload_errors = 0
-    for i, data in enumerate(photos):
-        try:
-            key = await asyncio.to_thread(store.upload_photo, submission_id, i, data)
-            photo_keys.append((key, sub.photo_for[i]))
-        except Exception:
-            upload_errors += 1
-            logger.error(f"[MART_INTAKE] photo {i + 1} upload failed for {submission_id}", exc_info=True)
-
     try:
-        marts: list[dict[str, Any]] = await asyncio.to_thread(
-            store.save_submission, sub, submission_id, photo_keys, upload_errors
-        )
+        marts: list[dict[str, Any]] = await asyncio.to_thread(store.save_submission, sub, submission_id, photos)
     except Exception:
         logger.error(f"[MART_INTAKE] could not store submission {submission_id}", exc_info=True)
         raise HTTPException(
@@ -182,10 +170,10 @@ async def create_marts(
 
     logger.info(
         f"[MART_INTAKE] submission={submission_id} marts={len(marts)} lines={len(sub.lines)} "
-        f"photos={len(photo_keys)} upload_errors={upload_errors} boards={len(sub.boards)} hook={sub.hook} "
+        f"photos={len(photos)} boards={len(sub.boards)} hook={sub.hook} "
         # Which source the rate limit keyed on. "peer" in production means the proxy header
         # is missing and every visitor shares one limit — see the module docstring.
         f"ip_source={'xff' if request.headers.get('x-forwarded-for') else 'peer'}"
     )
-    background.add_task(notify.alert_founders, submission_id, sub, marts, len(photo_keys), upload_errors)
+    background.add_task(notify.alert_founders, submission_id, sub, marts, len(photos))
     return {"success": True, "data": {"submission_id": submission_id, "marts": marts}}

@@ -262,20 +262,24 @@ def test_save_submission_maps_references_to_their_mart(monkeypatch):
     sub = _build(
         pieces=_pieces({"label": "A trip", "group": 0}, {"label": "Gym", "group": 1}, {"label": "Italy", "group": 0}),
         boards=json.dumps([{"url": "pinterest.com/a", "piece": 2}, {"url": "pinterest.com/b", "piece": None}]),
+        references_for=json.dumps([1, None]),
+        photo_count=2,
     )
-    marts = store.save_submission(sub, "sub-1", [("marts/sub-1/ref-1.jpg", 1)], upload_errors=1)
+    marts = store.save_submission(sub, "sub-1", [b"jpeg-one", b"jpeg-two"])
 
     assert marts == [{"id": "mart-1", "name": "A trip + Italy"}, {"id": "mart-2", "name": "Gym"}]
     inserts = {sql.split(" (")[0]: [] for sql, _ in _FakeDB.log}
     for sql, params in _FakeDB.log:
         inserts[sql.split(" (")[0]].append(params)
     sub_row = inserts["INSERT INTO mart_submissions"][0]
-    assert sub_row[0] == "sub-1" and sub_row[-1] == 1  # upload_errors recorded
+    assert sub_row[0] == "sub-1"
     mart_lines = [p[3].adapted for p in inserts["INSERT INTO marts"]]
     assert [len(lines) for lines in mart_lines] == [2, 1]
     refs = inserts["INSERT INTO mart_references"]
-    # Board for line 2 (Italy) -> mart-1; "match it for me" -> None; photo for line 1 -> mart-2.
-    assert [r[1] for r in refs] == ["mart-1", None, "mart-2"]
+    # Boards: line 2 (Italy) -> mart-1, "match it for me" -> None.
+    # Photos: line 1 (Gym) -> mart-2, "match it for me" -> None. Bytes stored as-is, in order.
+    assert [r[1] for r in refs] == ["mart-1", None, "mart-2", None]
+    assert [bytes(r[2].adapted) for r in refs[2:]] == [b"jpeg-one", b"jpeg-two"]
 
 
 # ---------------------------------------------------------------- routes
@@ -313,20 +317,14 @@ def _jpeg() -> bytes:
     return buf.getvalue()
 
 
-def test_submit_saves_even_when_photo_upload_fails(client, monkeypatch):
+def test_submit_stores_normalized_photos_with_the_brief(client, monkeypatch):
     saved = {}
 
-    def fake_upload(submission_id, index, data):
-        if index == 0:
-            raise RuntimeError("S3 down")
-        return f"marts/{submission_id}/ref-{index + 1}.jpg"
-
-    def fake_save(sub, submission_id, photo_keys, upload_errors):
-        saved.update(sub=sub, keys=photo_keys, errors=upload_errors)
+    def fake_save(sub, submission_id, photos):
+        saved.update(sub=sub, photos=photos)
         return [{"id": "m1", "name": "Italy in June"}]
 
     alerts = []
-    monkeypatch.setattr(store, "upload_photo", fake_upload)
     monkeypatch.setattr(store, "save_submission", fake_save)
     monkeypatch.setattr(marts_route.notify, "alert_founders", lambda *a: alerts.append(a))
 
@@ -336,8 +334,9 @@ def test_submit_saves_even_when_photo_upload_fails(client, monkeypatch):
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["success"] is True and body["data"]["marts"] == [{"id": "m1", "name": "Italy in June"}]
-    assert saved["errors"] == 1 and len(saved["keys"]) == 1
-    assert saved["keys"][0][1] is None  # second photo was "match it for me"
+    # Both photos reach the one transaction, re-encoded as JPEG, aligned with their targets.
+    assert len(saved["photos"]) == 2 and all(p[:2] == bytes([0xFF, 0xD8]) for p in saved["photos"])
+    assert saved["sub"].photo_for == [0, None]
     assert len(alerts) == 1
 
 
@@ -346,7 +345,6 @@ def test_submit_rejects_bad_input_before_writing(client, monkeypatch):
         raise AssertionError("nothing should be written for an invalid submission")
 
     monkeypatch.setattr(store, "save_submission", must_not_save)
-    monkeypatch.setattr(store, "upload_photo", must_not_save)
 
     assert client.post("/marts", data=_form(email="not-an-email")).status_code == 422
     assert client.post("/marts", data=_form(pieces="[]")).status_code == 422
@@ -437,3 +435,15 @@ def test_normalize_photo_rejects_decompression_bombs(monkeypatch):
     Image.new("RGB", (100, 100)).save(buf, format="PNG")
     with pytest.raises(store.IntakeError):
         store.normalize_photo(buf.getvalue())
+
+
+def test_077_is_idempotent_and_registered():
+    """077 re-runs safely (ADD COLUMN IF NOT EXISTS, constraints dropped before re-adding)."""
+    import re
+
+    backend = Path(__file__).parent.parent
+    body = (backend / "migrations" / "077_mart_reference_images_in_db.sql").read_text(encoding="utf-8")
+    assert not re.findall(r"ADD\s+COLUMN\s+(?!IF\s+NOT\s+EXISTS)", body, re.IGNORECASE)
+    for name in re.findall(r"ADD\s+CONSTRAINT\s+(\w+)", body, re.IGNORECASE):
+        assert re.search(rf"DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+{name}\b", body), name
+    assert '"077_mart_reference_images_in_db.sql"' in (backend / "api" / "main.py").read_text(encoding="utf-8")
