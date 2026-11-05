@@ -385,281 +385,12 @@
     {
       "class": "derived-static",
       "severity": "write-only",
-      "title": "mart_references.content_type is written and never read",
+      "title": "marts.access_token_hash is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/mart_intake/store.py:298"
+        "services/mart_intake/review.py:422"
       ],
-      "subject": "mart_references.content_type",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_references.image_data is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at utils/image_utils.py:40. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:298",
-        "possible arg-read: utils/image_utils.py:40"
-      ],
-      "subject": "mart_references.image_data",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "utils/image_utils.py:40"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_references.kind is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/handlers/selection_handlers.py:339, controller/session_state.py:1025, services/mart/harness/need_generator.py:622 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:293",
-        "services/mart_intake/store.py:298",
-        "possible arg-read: controller/handlers/selection_handlers.py:339",
-        "possible arg-read: controller/session_state.py:1025",
-        "possible arg-read: services/mart/harness/need_generator.py:622"
-      ],
-      "subject": "mart_references.kind",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "controller/handlers/selection_handlers.py:339",
-        "controller/session_state.py:1025",
-        "services/mart/harness/need_generator.py:622",
-        "services/mart_intake/parse.py:84"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_references.mart_id is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:293",
-        "services/mart_intake/store.py:298"
-      ],
-      "subject": "mart_references.mart_id",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_references.submission_id is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:293",
-        "services/mart_intake/store.py:298"
-      ],
-      "subject": "mart_references.submission_id",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_references.url is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/fashion/brand_graph_research.py:206, services/fashion/brand_graph_research.py:345, services/fashion/tavily_search.py:182 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:293",
-        "possible arg-read: services/fashion/brand_graph_research.py:206",
-        "possible arg-read: services/fashion/brand_graph_research.py:345",
-        "possible arg-read: services/fashion/tavily_search.py:182"
-      ],
-      "subject": "mart_references.url",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "services/fashion/brand_graph_research.py:206",
-        "services/fashion/brand_graph_research.py:345",
-        "services/fashion/tavily_search.py:182",
-        "services/fashion/web_enrichment.py:1212",
-        "services/mart/app_feed.py:89",
-        "services/mart/harness/engine.py:1060"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.brief is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.brief",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.email is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/auth.py:171, api/auth.py:208, api/models.py:410 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:254",
-        "possible arg-read: api/auth.py:171",
-        "possible arg-read: api/auth.py:208",
-        "possible arg-read: api/models.py:410"
-      ],
-      "subject": "mart_submissions.email",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "api/auth.py:171",
-        "api/auth.py:208",
-        "api/models.py:410",
-        "api/routes/auth.py:448",
-        "api/routes/auth.py:603"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.hook is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.hook",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.id is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/pinterest.py:356, methods/scorecard_adapter.py:68, services/pinterest/client.py:473 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:254",
-        "possible arg-read: api/routes/pinterest.py:356",
-        "possible arg-read: methods/scorecard_adapter.py:68",
-        "possible arg-read: services/pinterest/client.py:473"
-      ],
-      "subject": "mart_submissions.id",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "api/routes/pinterest.py:356",
-        "methods/scorecard_adapter.py:68",
-        "services/pinterest/client.py:473",
-        "services/pinterest/sync.py:759",
-        "services/pinterest/sync.py:773",
-        "services/pinterest/sync.py:834"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.parsed is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.parsed",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.placement is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.placement",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.sizes is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.sizes",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "mart_submissions.utm is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:254"
-      ],
-      "subject": "mart_submissions.utm",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "marts.email is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/auth.py:171, api/auth.py:208, api/models.py:410 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:283",
-        "possible arg-read: api/auth.py:171",
-        "possible arg-read: api/auth.py:208",
-        "possible arg-read: api/models.py:410"
-      ],
-      "subject": "marts.email",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "api/auth.py:171",
-        "api/auth.py:208",
-        "api/models.py:410",
-        "api/routes/auth.py:448",
-        "api/routes/auth.py:603"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "marts.lines is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/mart_intake/parse.py:76. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:283",
-        "possible arg-read: services/mart_intake/parse.py:76"
-      ],
-      "subject": "marts.lines",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "services/mart_intake/parse.py:76"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "marts.name is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/models.py:411, api/routes/auth.py:449, controller/handlers/chat_handlers.py:2321 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
-      "evidence": [
-        "services/mart_intake/store.py:283",
-        "possible arg-read: api/models.py:411",
-        "possible arg-read: api/routes/auth.py:449",
-        "possible arg-read: controller/handlers/chat_handlers.py:2321"
-      ],
-      "subject": "marts.name",
-      "candidate_only": true,
-      "possible_arg_reads": [
-        "api/models.py:411",
-        "api/routes/auth.py:449",
-        "controller/handlers/chat_handlers.py:2321",
-        "controller/handlers/closet_handlers.py:281",
-        "controller/handlers/selection_handlers.py:738",
-        "controller/handlers/selection_handlers.py:774"
-      ]
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
-      "title": "marts.submission_id is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/store.py:283"
-      ],
-      "subject": "marts.submission_id",
+      "subject": "marts.access_token_hash",
       "candidate_only": true,
       "possible_arg_reads": []
     },
@@ -1830,6 +1561,27 @@
         "services/shopify/query.py:257"
       ],
       "subject": "local_products.title"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "mart_items.decided_at is read but nothing writes it",
+      "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "services/mart_intake/review.py:183"
+      ],
+      "subject": "mart_items.decided_at"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "mart_items.reason_tag is read but nothing writes it",
+      "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "services/mart_intake/review.py:183",
+        "services/mart_intake/review.py:338"
+      ],
+      "subject": "mart_items.reason_tag"
     },
     {
       "class": "derived-static",
