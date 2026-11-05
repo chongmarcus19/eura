@@ -90,3 +90,34 @@ This link expires in 24 hours. If you didn't request this, ignore this email.
     except Exception as e:
         logger.error(f"Failed to send password reset email to {to_email}: {e}")
         return False
+
+
+def send_email(to_email: str, subject: str, html_content: str, text_content: str) -> bool:
+    """Send one transactional email. Returns True if SendGrid accepted it.
+
+    Generic sibling of send_password_reset_email, for callers that build their own body
+    (mart intake alerts, mart delivery). Never raises: a failed email must not fail the
+    request that triggered it, so callers get False and decide what that means.
+    """
+    client = _get_client()
+    if not client:
+        logger.warning(f"Email not sent (no client): {subject!r}")
+        return False
+    try:
+        from sendgrid.helpers.mail import Mail
+
+        message = Mail(
+            from_email=FROM_EMAIL,
+            to_emails=to_email,
+            subject=subject,
+            html_content=html_content,
+            plain_text_content=text_content,
+        )
+        response = client.send(message)
+        if response.status_code in (200, 201, 202):
+            return True
+        logger.error(f"SendGrid returned {response.status_code} for {subject!r}")
+        return False
+    except Exception as e:
+        logger.error(f"Failed to send {subject!r}: {e}")
+        return False

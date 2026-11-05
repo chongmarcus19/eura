@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 41,
-    "columns": 449,
-    "files_parsed": 1071
+    "tables": 45,
+    "columns": 496,
+    "files_parsed": 1107
   },
   "schema": {
     "users": {
@@ -218,7 +218,11 @@
         "drop_id",
         "event_id",
         "event_type",
+        "id",
+        "mart_id",
+        "meta",
         "product_id",
+        "type",
         "user_id"
       ],
       "defined_in": "services/storage/schema.sql"
@@ -658,6 +662,69 @@
         "result"
       ],
       "defined_in": "migrations/075_enrich_local_products_for_outfits.sql"
+    },
+    "mart_submissions": {
+      "columns": [
+        "brief",
+        "created_at",
+        "email",
+        "hook",
+        "id",
+        "parsed",
+        "placement",
+        "sizes",
+        "upload_errors",
+        "utm"
+      ],
+      "defined_in": "migrations/076_mart_intake.sql"
+    },
+    "marts": {
+      "columns": [
+        "access_token_hash",
+        "created_at",
+        "delivered_at",
+        "email",
+        "id",
+        "lines",
+        "name",
+        "preferences",
+        "status",
+        "submission_id",
+        "user_id"
+      ],
+      "defined_in": "migrations/076_mart_intake.sql"
+    },
+    "mart_references": {
+      "columns": [
+        "created_at",
+        "id",
+        "kind",
+        "mart_id",
+        "s3_key",
+        "submission_id",
+        "url"
+      ],
+      "defined_in": "migrations/076_mart_intake.sql"
+    },
+    "mart_items": {
+      "columns": [
+        "batch_no",
+        "brand",
+        "created_at",
+        "decided_at",
+        "id",
+        "image_url",
+        "line_index",
+        "mart_id",
+        "position",
+        "price_usd",
+        "reason_tag",
+        "source",
+        "status",
+        "title",
+        "url"
+      ],
+      "defined_in": "migrations/076_mart_intake.sql"
     }
   },
   "columns": {
@@ -1098,8 +1165,8 @@
         "services/visual_qa_service.py:165"
       ],
       "readers": [
-        "scripts/onboarding_drive.py:91",
-        "scripts/onboarding_drive.py:95",
+        "scripts/onboarding_drive.py:92",
+        "scripts/onboarding_drive.py:96",
         "scripts/user_journey_harness.py:137",
         "scripts/user_journey_harness.py:141",
         "services/memory/distillation_service.py:616",
@@ -1636,7 +1703,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:261",
-        "scripts/onboarding_drive.py:345",
+        "scripts/onboarding_drive.py:346",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
@@ -1892,8 +1959,8 @@
         "services/visual_qa_service.py:161"
       ],
       "readers": [
-        "scripts/onboarding_drive.py:91",
-        "scripts/onboarding_drive.py:96",
+        "scripts/onboarding_drive.py:92",
+        "scripts/onboarding_drive.py:97",
         "services/closet/profile.py:437",
         "services/memory/session_memory.py:188",
         "services/storage/closet_db.py:1322",
@@ -1981,7 +2048,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:261",
-        "scripts/onboarding_drive.py:345",
+        "scripts/onboarding_drive.py:346",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
@@ -2030,7 +2097,7 @@
         "eura_mcp/profiles.py:517",
         "scripts/cleanup_test_users.py:133",
         "scripts/cleanup_test_users.py:152",
-        "scripts/onboarding_drive.py:91",
+        "scripts/onboarding_drive.py:92",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/phase_a_taste_identity_test.py:342",
         "scripts/populate_db_from_images.py:86",
@@ -4965,6 +5032,36 @@
       "readers": [],
       "select_star": []
     },
+    "mart_events.id": {
+      "table": "mart_events",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.mart_id": {
+      "table": "mart_events",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.meta": {
+      "table": "mart_events",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
     "mart_events.product_id": {
       "table": "mart_events",
       "verdict": "write_only",
@@ -4976,6 +5073,16 @@
       "writers": [
         "api/routes/tracking.py:93"
       ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.type": {
+      "table": "mart_events",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
       "readers": [],
       "select_star": []
     },
@@ -6662,8 +6769,8 @@
         "controller/taste_context.py:228",
         "controller/taste_context.py:233",
         "methods/retrieval.py:502",
-        "scripts/onboarding_drive.py:98",
         "scripts/onboarding_drive.py:99",
+        "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:517",
         "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:111",
@@ -6749,7 +6856,7 @@
       "readers": [
         "controller/handlers/chat_handlers.py:3942",
         "controller/taste_context.py:160",
-        "scripts/onboarding_drive.py:100",
+        "scripts/onboarding_drive.py:101",
         "services/closet/profile.py:516",
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1122",
@@ -6935,7 +7042,7 @@
         "api/routes/user.py:165",
         "controller/taste_context.py:158",
         "methods/retrieval.py:501",
-        "scripts/onboarding_drive.py:97",
+        "scripts/onboarding_drive.py:98",
         "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:71",
         "services/pinterest/sync.py:264",
@@ -10651,6 +10758,515 @@
         "services/look_board/catalog_fill.py:74"
       ],
       "select_star": []
+    },
+    "mart_submissions.brief": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.created_at": {
+      "table": "mart_submissions",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.email": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.hook": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.id": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.parsed": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.placement": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.sizes": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.upload_errors": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_submissions.utm": {
+      "table": "mart_submissions",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:266"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.access_token_hash": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.created_at": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.delivered_at": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.email": {
+      "table": "marts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:296"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.id": {
+      "table": "marts",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/mart_intake/store.py:296"
+      ],
+      "select_star": []
+    },
+    "marts.lines": {
+      "table": "marts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:296"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.name": {
+      "table": "marts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:296"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.preferences": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.status": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.submission_id": {
+      "table": "marts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:296"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "marts.user_id": {
+      "table": "marts",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.created_at": {
+      "table": "mart_references",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.id": {
+      "table": "mart_references",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.kind": {
+      "table": "mart_references",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:306",
+        "services/mart_intake/store.py:311"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.mart_id": {
+      "table": "mart_references",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:306",
+        "services/mart_intake/store.py:311"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.s3_key": {
+      "table": "mart_references",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:311"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.submission_id": {
+      "table": "mart_references",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:306",
+        "services/mart_intake/store.py:311"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_references.url": {
+      "table": "mart_references",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_intake/store.py:306"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.batch_no": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.brand": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.created_at": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.decided_at": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.id": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.image_url": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.line_index": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.mart_id": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.position": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.price_usd": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.reason_tag": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.source": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.status": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.title": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_items.url": {
+      "table": "mart_items",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
     }
   },
   "fresh_db_tables": [
@@ -10669,6 +11285,10 @@
     "mart_bookmarks",
     "mart_drop_editions",
     "mart_events",
+    "mart_items",
+    "mart_references",
+    "mart_submissions",
+    "marts",
     "not",
     "onboarding_accumulator",
     "onboarding_runs",
@@ -10712,7 +11332,7 @@
       "context": "_sync_load_tier1",
       "subsystem": "memory"
     },
-    "ranked": {
+    "requested": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",
@@ -10720,7 +11340,7 @@
       "context": "batch_query_local_products",
       "subsystem": "other"
     },
-    "requested": {
+    "ranked": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",
