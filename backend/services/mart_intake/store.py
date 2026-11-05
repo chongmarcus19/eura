@@ -5,13 +5,14 @@ so build_submission() re-checks every field the page already checked, with hard 
 It raises IntakeError with a message the person can act on; the route turns that into a
 422.
 
-LOSING A BRIEF IS THE WORST OUTCOME. A photo that fails to reach S3 is counted in
-`upload_errors` and the submission is saved anyway — the reviewer sees that something is
-missing and can ask. The brief is the evidence the demand test exists to collect.
+PHOTOS ARE STORED IN POSTGRES (migration 077), in the same transaction as the brief, so
+a submission is all-or-nothing: there is no separate upload step that can half-fail.
+(076 put them in S3; production has no S3 configured, and the founders chose to keep
+everything in the one database. `upload_errors` stays in the table, always 0 now.)
 
 PHOTOS ARE RE-ENCODED, NOT STORED AS SENT. normalize_photo() decodes, applies the EXIF
 orientation, downsizes and writes a fresh JPEG. That strips EXIF (phone photos carry GPS)
-and means nothing but a decodable image ever lands in the bucket.
+and means nothing but a decodable image is ever stored.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ import io
 import json
 import logging
 import re
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
@@ -235,26 +235,12 @@ def normalize_photo(data: bytes) -> bytes:
         raise IntakeError("One of the photos couldn't be read. Try a JPEG or PNG.") from None
 
 
-def upload_photo(submission_id: str, index: int, data: bytes) -> str:
-    """Put one photo under marts/<submission_id>/ and return its key. Raises on failure."""
-    from utils.s3_uploader import S3Uploader
+def save_submission(sub: Submission, submission_id: str, photos: list[bytes]) -> list[dict[str, str]]:
+    """Write everything, photos included, in one transaction. Returns [{id, name}] per mart.
 
-    uploader = S3Uploader()
-    key = f"marts/{submission_id}/ref-{index + 1}-{uuid.uuid4().hex[:8]}.jpg"
-    uploader.s3_client.put_object(
-        Bucket=uploader.bucket_name,
-        Key=key,
-        Body=data,
-        ContentType="image/jpeg",
-        Metadata={"purpose": "mart-reference", "submission-id": submission_id},
-    )
-    return key
-
-
-def save_submission(
-    sub: Submission, submission_id: str, photo_keys: list[tuple[str, int | None]], upload_errors: int
-) -> list[dict[str, str]]:
-    """Write everything in one transaction. Returns [{id, name}] per mart created."""
+    `photos` are normalize_photo() output, aligned with `sub.photo_for`.
+    """
+    from psycopg2 import Binary
     from psycopg2.extras import Json
 
     from services.storage.closet_db import ClosetDatabase
@@ -268,8 +254,8 @@ def save_submission(
         cursor.execute(
             """
             INSERT INTO mart_submissions
-                (id, email, brief, sizes, parsed, hook, placement, utm, upload_errors)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (id, email, brief, sizes, parsed, hook, placement, utm)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 submission_id,
@@ -280,7 +266,6 @@ def save_submission(
                 sub.hook,
                 sub.placement,
                 Json(sub.utm),
-                upload_errors,
             ),
         )
         for members in groups:
@@ -309,9 +294,10 @@ def save_submission(
                 "INSERT INTO mart_references (submission_id, mart_id, kind, url) VALUES (%s, %s, 'board', %s)",
                 (submission_id, line_to_mart.get(line) if line is not None else None, url),
             )
-        for key, line in photo_keys:
+        for data, line in zip(photos, sub.photo_for):
             cursor.execute(
-                "INSERT INTO mart_references (submission_id, mart_id, kind, s3_key) VALUES (%s, %s, 'photo', %s)",
-                (submission_id, line_to_mart.get(line) if line is not None else None, key),
+                "INSERT INTO mart_references (submission_id, mart_id, kind, image_data, content_type)"
+                " VALUES (%s, %s, 'photo', %s, 'image/jpeg')",
+                (submission_id, line_to_mart.get(line) if line is not None else None, Binary(data)),
             )
     return marts_out

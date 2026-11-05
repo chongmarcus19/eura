@@ -367,6 +367,8 @@ async def lifespan(app: FastAPI):
                 # Web mart intake (eura.style/make): submissions, marts, references,
                 # review items and events for the founder-curated 48h demand test.
                 "076_mart_intake.sql",
+                # Intake photos stored in Postgres (prod has no S3 configured).
+                "077_mart_reference_images_in_db.sql",
             ]
 
             with db.get_connection() as conn:
