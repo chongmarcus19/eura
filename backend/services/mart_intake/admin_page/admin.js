@@ -374,6 +374,7 @@
   function signOut(msg) {
     key = null;
     store(false, null);
+    say("");
     $("login").hidden = false;
     $("queue").replaceChildren();
     const err = $("login-error");
