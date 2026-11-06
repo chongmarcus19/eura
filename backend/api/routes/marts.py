@@ -2,6 +2,7 @@
 
 POST /marts/parse   JSON {lines: [str]} -> {lines: [{kind, facts, question}], groups}
 POST /marts         multipart form -> one submission, one mart per line-group
+GET  /marts/{id}    X-Mart-Token header -> a delivered mart's approved finds (eura.style/m/)
 
 PUBLIC, NO ACCOUNT. These are reached from an ad landing page by people who have never
 signed up, so there is no user to rate-limit by. Limits are per client IP plus a global
@@ -25,12 +26,12 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError, field_validator
 
 from api.auth import rate_limiter
 from api.schemas import ApiResponse
-from services.mart_intake import notify, parse, store
+from services.mart_intake import notify, parse, review, store, view
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,9 @@ _PARSE_GLOBAL_PER_DAY = 3000
 # per-email limit does the anti-spam work.
 _SUBMIT_PER_IP_PER_HOUR = 20
 _SUBMIT_PER_EMAIL_PER_DAY = 10
+# Mart page loads. A real person reloads a handful of times; this only stops guessing
+# (which a 256-bit token makes pointless anyway).
+_VIEW_PER_IP_PER_HOUR = 300
 
 _email_adapter = TypeAdapter(EmailStr)
 
@@ -177,3 +181,31 @@ async def create_marts(
     )
     background.add_task(notify.alert_founders, submission_id, sub, marts, len(photos))
     return {"success": True, "data": {"submission_id": submission_id, "marts": marts}}
+
+
+@router.get("/{mart_id}", response_model=ApiResponse)
+async def get_mart(
+    mart_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    x_mart_token: str | None = Header(None),
+):
+    """A delivered mart, for whoever holds its magic link. Every miss is the same 404."""
+    if _limited(f"marts_view:{client_ip(request)}", _VIEW_PER_IP_PER_HOUR, 3600):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please try again later.",
+            headers={"X-Error-Code": "MARTS_VIEW_RATE_LIMITED"},
+        )
+    try:
+        mart = await asyncio.to_thread(view.get_delivered, str(mart_id), x_mart_token)
+    except review.NotFound:
+        raise HTTPException(
+            status_code=404,
+            detail="This link doesn't work. Check the email we sent, or reply to it and we'll help.",
+            headers={"X-Error-Code": "MART_NOT_FOUND", "Cache-Control": "no-store"},
+        ) from None
+    # The token is a credential; keep the answer out of every cache.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return {"success": True, "data": mart}
