@@ -364,7 +364,11 @@ def test_delivery_email_escapes_the_name_and_carries_the_link(monkeypatch):
 
     sent = {}
     monkeypatch.setattr(
-        email_service, "send_email", lambda to, subject, html, text: sent.update(to=to, html=html, text=text) or True
+        email_service,
+        "send_email",
+        lambda to, subject, html, text, reply_to=None: (
+            sent.update(to=to, html=html, text=text, reply_to=reply_to) or True
+        ),
     )
     link = f"https://eura.style/m/{MART}#t=abc"
     assert notify.send_delivery({"email": "a@example.com", "name": "<b>Italy</b>", "approved": 1}, link)
@@ -372,6 +376,25 @@ def test_delivery_email_escapes_the_name_and_carries_the_link(monkeypatch):
     assert link in sent["text"] and "1 find " in sent["text"]
     for word in ("taste", "vibe", " AI"):
         assert word not in sent["text"]
+    # The mart page says "reply to the email": replies reach the founders' inbox.
+    assert sent["reply_to"] == "eurastyleai@gmail.com"
+
+
+def test_send_email_sets_reply_to_only_when_given(monkeypatch):
+    import services.email_service as email_service
+
+    sent = []
+
+    class Client:
+        def send(self, message):
+            sent.append(message.get())
+            return type("R", (), {"status_code": 202})()
+
+    monkeypatch.setattr(email_service, "_get_client", lambda: Client())
+    assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t", reply_to="eurastyleai@gmail.com")
+    assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t")
+    assert sent[0]["reply_to"] == {"email": "eurastyleai@gmail.com"}
+    assert "reply_to" not in sent[1]
 
 
 # ---------------------------------------------------------------- queue

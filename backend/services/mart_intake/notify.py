@@ -15,6 +15,9 @@ from services.mart_intake.store import Submission
 
 logger = logging.getLogger(__name__)
 
+# Founders' inbox. FROM_EMAIL stays the SendGrid-verified sender; this only sets Reply-To.
+DEFAULT_REPLY_TO = "eurastyleai@gmail.com"
+
 
 def _recipients() -> list[str]:
     raw = os.getenv("MARTS_ALERT_EMAILS", "")
@@ -101,4 +104,5 @@ def send_delivery(mart: dict, link: str) -> bool:
         '<p style="color:#666">This link is yours: anyone with it can see your mart, so keep it to'
         " yourself.</p><p>— Eura</p>"
     )
-    return send_email(mart["email"], subject, body, text)
+    # The mart page tells people to reply to this email; replies go to the founders' inbox.
+    return send_email(mart["email"], subject, body, text, reply_to=os.getenv("MARTS_REPLY_TO", DEFAULT_REPLY_TO))

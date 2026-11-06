@@ -92,12 +92,15 @@ This link expires in 24 hours. If you didn't request this, ignore this email.
         return False
 
 
-def send_email(to_email: str, subject: str, html_content: str, text_content: str) -> bool:
+def send_email(to_email: str, subject: str, html_content: str, text_content: str, reply_to: str | None = None) -> bool:
     """Send one transactional email. Returns True if SendGrid accepted it.
 
     Generic sibling of send_password_reset_email, for callers that build their own body
     (mart intake alerts, mart delivery). Never raises: a failed email must not fail the
     request that triggered it, so callers get False and decide what that means.
+
+    `reply_to`: where replies go when that isn't FROM_EMAIL (which must stay a
+    SendGrid-verified sender, or every email fails).
     """
     client = _get_client()
     if not client:
@@ -113,6 +116,8 @@ def send_email(to_email: str, subject: str, html_content: str, text_content: str
             html_content=html_content,
             plain_text_content=text_content,
         )
+        if reply_to:
+            message.reply_to = reply_to
         response = client.send(message)
         if response.status_code in (200, 201, 202):
             return True
