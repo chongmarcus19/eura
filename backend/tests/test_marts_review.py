@@ -308,7 +308,7 @@ def test_publish_stores_only_the_hash_of_the_token_in_the_link(fake_db):
     out = review.publish(MART, "https://eura.style/", lambda mart, link: sent.append((mart, link)) or True)
 
     assert out["emailed"] is True and out["approved"] == 2
-    prefix = f"https://eura.style/m/{MART}#t="
+    prefix = f"https://eura.style/m/?id={MART}#t="
     assert out["link"].startswith(prefix)
     token = out["link"][len(prefix) :]
     assert len(token) >= 40

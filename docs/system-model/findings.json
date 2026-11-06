@@ -385,18 +385,6 @@
     {
       "class": "derived-static",
       "severity": "write-only",
-      "title": "marts.access_token_hash is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/mart_intake/review.py:462"
-      ],
-      "subject": "marts.access_token_hash",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
       "title": "onboarding_accumulator.audio_duration_ms is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [

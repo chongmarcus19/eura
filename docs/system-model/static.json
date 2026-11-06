@@ -2,7 +2,7 @@
   "counts": {
     "tables": 46,
     "columns": 499,
-    "files_parsed": 1110
+    "files_parsed": 1112
   },
   "schema": {
     "users": {
@@ -10898,16 +10898,20 @@
     },
     "marts.access_token_hash": {
       "table": "marts",
-      "verdict": "write_only",
+      "verdict": "live",
       "written_by": [
         "other"
       ],
-      "read_by": [],
+      "read_by": [
+        "other"
+      ],
       "star_only_in": [],
       "writers": [
         "services/mart_intake/review.py:462"
       ],
-      "readers": [],
+      "readers": [
+        "services/mart_intake/view.py:34"
+      ],
       "select_star": []
     },
     "marts.created_at": {
@@ -10941,7 +10945,8 @@
       ],
       "readers": [
         "services/mart_intake/review.py:175",
-        "services/mart_intake/review.py:261"
+        "services/mart_intake/review.py:261",
+        "services/mart_intake/view.py:34"
       ],
       "select_star": []
     },
@@ -10961,7 +10966,7 @@
       "readers": [
         "services/mart_intake/review.py:160",
         "services/mart_intake/review.py:449",
-        "services/mart_intake/review.py:467"
+        "services/mart_intake/review.py:469"
       ],
       "select_star": []
     },
@@ -10984,7 +10989,8 @@
         "services/mart_intake/review.py:398",
         "services/mart_intake/review.py:449",
         "services/mart_intake/review.py:462",
-        "services/mart_intake/store.py:283"
+        "services/mart_intake/store.py:283",
+        "services/mart_intake/view.py:34"
       ],
       "select_star": []
     },
@@ -11003,7 +11009,9 @@
       ],
       "readers": [
         "services/mart_intake/review.py:175",
-        "services/mart_intake/review.py:261"
+        "services/mart_intake/review.py:261",
+        "services/mart_intake/view.py:34",
+        "services/mart_intake/view.py:57"
       ],
       "select_star": []
     },
@@ -11024,7 +11032,9 @@
         "services/mart_intake/review.py:175",
         "services/mart_intake/review.py:398",
         "services/mart_intake/review.py:449",
-        "services/mart_intake/review.py:467"
+        "services/mart_intake/review.py:469",
+        "services/mart_intake/view.py:34",
+        "services/mart_intake/view.py:60"
       ],
       "select_star": []
     },
@@ -11064,7 +11074,8 @@
         "services/mart_intake/review.py:261",
         "services/mart_intake/review.py:327",
         "services/mart_intake/review.py:398",
-        "services/mart_intake/review.py:449"
+        "services/mart_intake/review.py:449",
+        "services/mart_intake/view.py:34"
       ],
       "select_star": []
     },
@@ -11265,7 +11276,8 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11285,7 +11297,9 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46",
+        "services/mart_intake/view.py:72"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11301,7 +11315,8 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11337,7 +11352,8 @@
         "services/mart_intake/review.py:285",
         "services/mart_intake/review.py:327",
         "services/mart_intake/review.py:339",
-        "services/mart_intake/review.py:422"
+        "services/mart_intake/review.py:422",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11357,7 +11373,9 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46",
+        "services/mart_intake/view.py:75"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11377,7 +11395,9 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46",
+        "services/mart_intake/view.py:70"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11401,7 +11421,8 @@
         "services/mart_intake/review.py:285",
         "services/mart_intake/review.py:327",
         "services/mart_intake/review.py:422",
-        "services/mart_intake/review.py:455"
+        "services/mart_intake/review.py:455",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11424,7 +11445,8 @@
         "services/mart_intake/review.py:184",
         "services/mart_intake/review.py:285",
         "services/mart_intake/review.py:297",
-        "services/mart_intake/review.py:339"
+        "services/mart_intake/review.py:339",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11444,7 +11466,8 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11504,7 +11527,8 @@
         "services/mart_intake/review.py:184",
         "services/mart_intake/review.py:327",
         "services/mart_intake/review.py:339",
-        "services/mart_intake/review.py:455"
+        "services/mart_intake/review.py:455",
+        "services/mart_intake/view.py:46"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11524,7 +11548,9 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46",
+        "services/mart_intake/view.py:71"
       ],
       "select_star": [
         "services/mart_intake/review.py"
@@ -11544,7 +11570,9 @@
         "services/mart_intake/review.py:285"
       ],
       "readers": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:184",
+        "services/mart_intake/view.py:46",
+        "services/mart_intake/view.py:74"
       ],
       "select_star": [
         "services/mart_intake/review.py"

@@ -463,7 +463,9 @@ def publish(mart_id: str, base_url: str, send: Callable[[dict[str, Any], str], b
             "UPDATE marts SET status = 'delivered', delivered_at = NOW(), access_token_hash = %s WHERE id = %s",
             (token_hash(token), mart_id),
         )
-        link = f"{base_url.rstrip('/')}/m/{mart_id}#t={token}"
+        # eura.style is static (GitHub Pages): /m/ is one page, so the id rides in the
+        # query. The token stays in the fragment, which browsers never send anywhere.
+        link = f"{base_url.rstrip('/')}/m/?id={mart_id}#t={token}"
         info = {"id": str(mart["id"]), "email": mart["email"], "name": mart["name"], "approved": approved}
         emailed = False
         if send is not None:

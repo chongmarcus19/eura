@@ -566,7 +566,8 @@ app.add_middleware(
     allow_origin_regex=_dev_origin_regex,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
+    # X-Mart-Token: eura.style/m/ sends a delivered mart's magic-link token (GET /marts/{id}).
+    allow_headers=["Authorization", "Content-Type", "X-Mart-Token"],
     expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"],
 )
 
