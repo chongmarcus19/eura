@@ -390,6 +390,7 @@ def test_send_email_sets_reply_to_only_when_given(monkeypatch):
             sent.append(message.get())
             return type("R", (), {"status_code": 202})()
 
+    monkeypatch.setattr(email_service, "_ses_client", lambda: None)  # the SendGrid fallback path
     monkeypatch.setattr(email_service, "_get_client", lambda: Client())
     assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t", reply_to="eurastyleai@gmail.com")
     assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t")
