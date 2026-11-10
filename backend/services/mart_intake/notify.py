@@ -15,7 +15,7 @@ from services.mart_intake.store import Submission
 
 logger = logging.getLogger(__name__)
 
-# Founders' inbox. FROM_EMAIL stays the SendGrid-verified sender; this only sets Reply-To.
+# Founders' inbox. Replies go here whatever address the email is sent from.
 DEFAULT_REPLY_TO = "eurastyleai@gmail.com"
 
 
