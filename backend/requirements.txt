@@ -94,8 +94,7 @@ pyasn1>=0.6.4
 # Twilio signature validation is hand-rolled (stdlib hmac) — no twilio SDK needed.
 google-api-python-client>=2.130.0
 
-# Email (SendGrid for password reset, notifications)
-sendgrid>=6.11.0
+# Email: Amazon SES via boto3 (listed above)
 
 # Error Monitoring
 sentry-sdk[fastapi]>=2.0.0
