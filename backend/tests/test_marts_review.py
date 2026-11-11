@@ -380,24 +380,6 @@ def test_delivery_email_escapes_the_name_and_carries_the_link(monkeypatch):
     assert sent["reply_to"] == "eurastyleai@gmail.com"
 
 
-def test_send_email_sets_reply_to_only_when_given(monkeypatch):
-    import services.email_service as email_service
-
-    sent = []
-
-    class Client:
-        def send(self, message):
-            sent.append(message.get())
-            return type("R", (), {"status_code": 202})()
-
-    monkeypatch.setattr(email_service, "_ses_client", lambda: None)  # the SendGrid fallback path
-    monkeypatch.setattr(email_service, "_get_client", lambda: Client())
-    assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t", reply_to="eurastyleai@gmail.com")
-    assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t")
-    assert sent[0]["reply_to"] == {"email": "eurastyleai@gmail.com"}
-    assert "reply_to" not in sent[1]
-
-
 # ---------------------------------------------------------------- queue
 
 

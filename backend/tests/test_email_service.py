@@ -1,10 +1,10 @@
-"""Email provider switch: SES when its keys are set, SendGrid otherwise, never raises.
+"""Email goes through Amazon SES; never raises.
 
 What matters:
-  1. With SES keys present every email goes through SES, From the eura.style sender,
-     with Reply-To and both bodies; SendGrid isn't touched.
+  1. Every email goes through SES, From the eura.style sender, with Reply-To and both
+     bodies.
   2. A provider rejection is False, not an exception (mart publish rolls back on False).
-  3. Password resets use the same path (they were a separate SendGrid copy before).
+  3. Password resets use the same path.
 
 Offline: no provider is called for real.
 Run:  cd backend && pytest tests/test_email_service.py -q
@@ -37,7 +37,6 @@ class FakeSES:
 def ses(monkeypatch):
     fake = FakeSES()
     monkeypatch.setattr(email_service, "_ses_client", lambda: fake)
-    monkeypatch.setattr(email_service, "_get_client", lambda: pytest.fail("SendGrid used while SES is configured"))
     return fake
 
 
@@ -62,9 +61,8 @@ def test_ses_rejection_is_false_not_an_exception(monkeypatch):
     assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t") is False
 
 
-def test_no_provider_is_false(monkeypatch):
+def test_no_ses_keys_is_false(monkeypatch):
     monkeypatch.setattr(email_service, "_ses_client", lambda: None)
-    monkeypatch.setattr(email_service, "_get_client", lambda: None)
     assert email_service.send_email("a@example.com", "s", "<p>h</p>", "t") is False
 
 
