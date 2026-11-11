@@ -68,6 +68,12 @@ class Submission:
     placement: str | None = None
     utm: dict[str, str] = field(default_factory=dict)
     parsed: Any = None
+    # "Connect Pinterest": the link's state and the boards picked from it,
+    # [(board_id, name, username, line)]. Their pins are read after save.
+    pinterest_state: str | None = None
+    picked_boards: list[tuple[str, str, str | None, int | None]] = field(default_factory=list)
+    # Filled by save_submission: [(reference_id, board_id)] for the background pin fetch.
+    picked_refs: list[tuple[str, str]] = field(default_factory=list)
 
     def mart_groups(self) -> list[list[int]]:
         """Line indexes per mart, in the order the person wrote them."""
@@ -137,6 +143,7 @@ def build_submission(
     placement: str | None = None,
     utm: str | None = None,
     parsed: str | None = None,
+    pinterest: str | None = None,
 ) -> Submission:
     """Validate the raw form fields. `email` is assumed already syntax-checked by the route."""
     raw_pieces = _json_field(pieces, "pieces", None)
@@ -173,6 +180,10 @@ def build_submission(
             raise IntakeError("A Pinterest link isn't valid.")
         board_list.append((normalize_board(raw.get("url")), _line_ref(raw.get("piece"), len(lines))))
 
+    pinterest_state, picked = _picked_boards(pinterest, len(lines))
+    if len(board_list) + len(picked) > MAX_BOARDS:
+        raise IntakeError(f"Up to {MAX_BOARDS} Pinterest boards.")
+
     if photo_count > MAX_PHOTOS:
         raise IntakeError(f"Up to {MAX_PHOTOS} photos.")
     raw_for = _json_field(references_for, "references_for", [])
@@ -205,7 +216,41 @@ def build_submission(
         placement=placement if placement in _PLACEMENTS else None,
         utm=utm_clean,
         parsed=parsed_value,
+        pinterest_state=pinterest_state,
+        picked_boards=picked,
     )
+
+
+_BOARD_ID = re.compile(r"^[0-9]{1,30}$")
+_USERNAME = re.compile(r"^[A-Za-z0-9_.-]{1,60}$")
+
+
+def _picked_boards(raw: str | None, n_lines: int) -> tuple[str | None, list[tuple[str, str, str | None, int | None]]]:
+    """{"state": str, "username": str, "boards": [{"id", "name", "piece"}]} from the form."""
+    value = _json_field(raw, "pinterest", None) if raw else None
+    if not isinstance(value, dict):
+        return None, []
+    state = value.get("state")
+    boards = value.get("boards")
+    if not isinstance(state, str) or not 10 <= len(state) <= 128 or not isinstance(boards, list) or not boards:
+        return None, []
+    username = value.get("username")
+    username = username if isinstance(username, str) and _USERNAME.match(username) else None
+    out: list[tuple[str, str, str | None, int | None]] = []
+    seen: set[str] = set()
+    for b in boards:
+        if not isinstance(b, dict):
+            raise IntakeError("A Pinterest board isn't valid.")
+        board_id = str(b.get("id", ""))
+        if not _BOARD_ID.match(board_id):
+            raise IntakeError("A Pinterest board isn't valid.")
+        if board_id in seen:
+            continue
+        seen.add(board_id)
+        out.append(
+            (board_id, _text(b.get("name"), 200) or "Pinterest board", username, _line_ref(b.get("piece"), n_lines))
+        )
+    return state, out
 
 
 def _line_ref(value: Any, n_lines: int) -> int | None:
@@ -301,6 +346,18 @@ def save_submission(sub: Submission, submission_id: str, photos: list[bytes]) ->
                 "INSERT INTO mart_references (submission_id, mart_id, kind, url) VALUES (%s, %s, 'board', %s)",
                 (submission_id, target(line), url),
             )
+        for board_id, name, username, line in sub.picked_boards:
+            cursor.execute(
+                "INSERT INTO mart_references (submission_id, mart_id, kind, url, meta)"
+                " VALUES (%s, %s, 'board', %s, %s) RETURNING id",
+                (
+                    submission_id,
+                    target(line),
+                    f"https://www.pinterest.com/{username}/" if username else "https://www.pinterest.com/",
+                    Json({"source": "connected", "board_id": board_id, "name": name}),
+                ),
+            )
+            sub.picked_refs.append((str(cursor.fetchone()["id"]), board_id))
         for data, line in zip(photos, sub.photo_for):
             cursor.execute(
                 "INSERT INTO mart_references (submission_id, mart_id, kind, image_data, content_type)"
