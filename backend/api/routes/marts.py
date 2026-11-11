@@ -193,7 +193,7 @@ async def create_marts(
 
     logger.info(
         f"[MART_INTAKE] submission={submission_id} marts={len(marts)} lines={len(sub.lines)} "
-        f"photos={len(photos)} boards={len(sub.boards)} hook={sub.hook} "
+        f"photos={len(photos)} boards={len(sub.boards)} connected_boards={len(sub.picked_boards)} hook={sub.hook} "
         # Which source the rate limit keyed on. "peer" in production means the proxy header
         # is missing and every visitor shares one limit — see the module docstring.
         f"ip_source={'xff' if request.headers.get('x-forwarded-for') else 'peer'}"
