@@ -161,18 +161,29 @@
       }), "Reference moved."),
     }, options(ref));
 
+    // One mart = nothing to choose; the picker only shows when it can move something
+    // (or when a reference somehow has no mart).
+    const needsPicker = (ref) => s.marts.length > 1 || !ref.mart_id;
+    const boards = s.references.filter((ref) => ref.kind === "board");
+    const photos = s.references.filter((ref) => ref.kind !== "board");
+    const boardLabel = (url) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
     return h("div", {},
       h("h3", {}, "References"),
-      h("div", { className: "refs" }, s.references.map((ref) => {
-        if (ref.kind === "board") {
-          return h("div", { className: `ref board${ref.mart_id ? "" : " unassigned"}` },
-            h("a", { href: ref.url, target: "_blank", rel: "noopener noreferrer" }, ref.url), picker(ref));
-        }
-        const img = h("img", { alt: "Reference photo" });
-        loadPhoto(ref.id, img);
-        img.addEventListener("click", () => zoom(img.src));
-        return h("div", { className: `ref${ref.mart_id ? "" : " unassigned"}` }, img, picker(ref));
-      })),
+      boards.length ? h("div", { className: "ref-group" },
+        h("p", { className: "ref-label" }, `Pinterest boards (${boards.length})`),
+        h("ul", { className: "boards" }, boards.map((ref) =>
+          h("li", { className: `board-row${ref.mart_id ? "" : " unassigned"}` },
+            h("a", { href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.url }, boardLabel(ref.url)),
+            needsPicker(ref) ? picker(ref) : null)))) : null,
+      photos.length ? h("div", { className: "ref-group" },
+        h("p", { className: "ref-label" }, `Photos (${photos.length}) — click to enlarge`),
+        h("div", { className: "refs" }, photos.map((ref) => {
+          const img = h("img", { alt: "Reference photo" });
+          loadPhoto(ref.id, img);
+          img.addEventListener("click", () => zoom(img.src));
+          return h("div", { className: `ref${ref.mart_id ? "" : " unassigned"}` }, img, needsPicker(ref) ? picker(ref) : null);
+        }))) : null,
     );
   }
 
