@@ -48,6 +48,9 @@ pre.json { overflow: auto; max-height: 260px; font-size: 12px; background: var(-
 .board-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--chip); border-radius: 6px; padding: 6px 10px; }
 .board-row a { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .board-row select { flex: 0 1 260px; min-width: 0; font-size: 12px; }
+.board-note { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--muted); }
+.pin-strip { flex-basis: 100%; display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.pin-strip img { flex: 0 0 72px; width: 72px; height: 96px; object-fit: cover; border-radius: 4px; background: var(--line); cursor: zoom-in; }
 .refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
 .ref { display: grid; gap: 4px; align-content: start; min-width: 0; }
 .ref img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--chip); cursor: zoom-in; display: block; }

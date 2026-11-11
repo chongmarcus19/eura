@@ -3,6 +3,7 @@
 POST /marts/parse   JSON {lines: [str]} -> {lines: [{kind, facts, question}], groups}
 POST /marts         multipart form -> one submission, one mart per line-group
 GET  /marts/{id}    X-Mart-Token header -> a delivered mart's approved finds (eura.style/m/)
+/marts/pinterest/*  "Connect Pinterest" on /make: start, callback, status, boards (pinterest_link.py)
 
 PUBLIC, NO ACCOUNT. These are reached from an ad landing page by people who have never
 signed up, so there is no user to rate-limit by. Limits are per client IP plus a global
@@ -22,16 +23,32 @@ the person but "first finds within 48 hours" — the founders curate by hand.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import html
 import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError, field_validator
 
 from api.auth import rate_limiter
 from api.schemas import ApiResponse
-from services.mart_intake import notify, parse, review, store, view
+from services.mart_intake import notify, parse, pinterest_link, review, store, view
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +137,7 @@ async def create_marts(
     placement: str | None = Form(None),
     utm: str | None = Form(None),
     parsed: str | None = Form(None),
+    pinterest: str | None = Form(None),
     references: list[UploadFile] = File(default=[]),
 ):
     """Store one make-a-mart submission. Nothing is built here; founders curate within 48h."""
@@ -151,6 +169,7 @@ async def create_marts(
             placement=placement,
             utm=utm,
             parsed=parsed,
+            pinterest=pinterest,
         )
         # Read and re-encode every photo before writing anything: a bad image is the
         # person's to fix (422), not a half-saved submission.
@@ -180,6 +199,8 @@ async def create_marts(
         f"ip_source={'xff' if request.headers.get('x-forwarded-for') else 'peer'}"
     )
     background.add_task(notify.alert_founders, submission_id, sub, marts, len(photos))
+    if sub.picked_refs and sub.pinterest_state:
+        background.add_task(pinterest_link.attach_board_pins, sub.pinterest_state, sub.picked_refs)
     return {"success": True, "data": {"submission_id": submission_id, "marts": marts}}
 
 
@@ -209,3 +230,113 @@ async def get_mart(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return {"success": True, "data": mart}
+
+
+# ---------------------------------------------------------------- Connect Pinterest
+
+_PINTEREST_START_PER_IP_PER_HOUR = 30
+_PINTEREST_READ_PER_IP_PER_HOUR = 600  # status is polled every ~2s while the popup is open
+_SITE = "https://eura.style"
+
+
+class PinterestStart(BaseModel):
+    mode: str = "popup"
+    return_to: str = "page"
+
+
+def _pinterest_limit(request: Request, kind: str, limit: int) -> None:
+    if _limited(f"marts_pinterest_{kind}:{client_ip(request)}", limit, 3600):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+
+
+@router.post("/pinterest/start", response_model=ApiResponse)
+async def pinterest_start(body: PinterestStart, request: Request, response: Response):
+    """Begin an anonymous Pinterest link. The browser keeps `state`; Pinterest gets the URL."""
+    _pinterest_limit(request, "start", _PINTEREST_START_PER_IP_PER_HOUR)
+    try:
+        data = await asyncio.to_thread(pinterest_link.start, body.mode, body.return_to)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unknown mode.") from None
+    except pinterest_link.LinkUnavailable:
+        raise HTTPException(status_code=503, detail="Pinterest isn't available right now.") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"success": True, "data": data}
+
+
+# The page Pinterest sends the popup back to. It tells the form (postMessage, a fast path;
+# the form also polls /status because Pinterest's COOP can sever window.opener) and
+# closes. No user data is rendered: only the status enum, via a data attribute.
+_CALLBACK_SCRIPT = (
+    "(function(){var s=document.body.getAttribute('data-status');"
+    "try{if(window.opener){window.opener.postMessage({type:'eura-pinterest',status:s},'" + _SITE + "');}}catch(e){}"
+    "setTimeout(function(){window.close();},400);})();"
+)
+_CALLBACK_SCRIPT_HASH = base64.b64encode(hashlib.sha256(_CALLBACK_SCRIPT.encode()).digest()).decode()
+_CALLBACK_TEXT = {
+    "connected": "Pinterest is connected. You can close this window and pick your boards.",
+    "denied": "Pinterest wasn't connected. You can close this window; your form is still there.",
+    "failed": "Something went wrong connecting Pinterest. Close this window and try again, or paste a board link.",
+}
+
+
+def _callback_page(outcome: str) -> HTMLResponse:
+    text = _CALLBACK_TEXT.get(outcome, _CALLBACK_TEXT["failed"])
+    page = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Eura</title>'
+        "<style>body{font-family:system-ui,sans-serif;background:#F3EFE6;color:#171612;margin:0;"
+        "display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center}</style></head>"
+        f'<body data-status="{html.escape(outcome)}"><p>{html.escape(text)}</p>'
+        f"<script>{_CALLBACK_SCRIPT}</script></body></html>"
+    )
+    return HTMLResponse(
+        page,
+        headers={
+            "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{_CALLBACK_SCRIPT_HASH}'; base-uri 'none'",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex",
+        },
+    )
+
+
+@router.get("/pinterest/callback", include_in_schema=False)
+async def pinterest_callback(
+    state: str | None = Query(None), code: str | None = Query(None), error: str | None = Query(None)
+):
+    try:
+        result = await pinterest_link.complete(state, code, error)
+    except pinterest_link.LinkNotFound:
+        return _callback_page("failed")
+    if result["mode"] == "redirect":
+        # The popup was blocked, so the whole page went to Pinterest: send it back to the
+        # form, which restores its draft and finishes from there.
+        path = "/make/" if result["return_to"] == "page" else "/"
+        anchor = "" if result["return_to"] == "page" else "#make"
+        return RedirectResponse(f"{_SITE}{path}?pinterest={result['status']}{anchor}", status_code=303)
+    return _callback_page(result["status"])
+
+
+@router.get("/pinterest/status", response_model=ApiResponse)
+async def pinterest_status(request: Request, response: Response, x_pinterest_state: str | None = Header(None)):
+    _pinterest_limit(request, "read", _PINTEREST_READ_PER_IP_PER_HOUR)
+    try:
+        value = await asyncio.to_thread(pinterest_link.status, x_pinterest_state)
+    except pinterest_link.LinkNotFound:
+        raise HTTPException(status_code=404, detail="That Pinterest link has expired. Connect again.") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"success": True, "data": {"status": value}}
+
+
+@router.get("/pinterest/boards", response_model=ApiResponse)
+async def pinterest_boards(request: Request, response: Response, x_pinterest_state: str | None = Header(None)):
+    _pinterest_limit(request, "read", _PINTEREST_READ_PER_IP_PER_HOUR)
+    try:
+        data = await pinterest_link.list_boards(x_pinterest_state)
+    except pinterest_link.LinkNotFound:
+        raise HTTPException(status_code=404, detail="That Pinterest link has expired. Connect again.") from None
+    except Exception as e:
+        logger.warning(f"[MART_PINTEREST] listing boards failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail="Couldn't load your boards from Pinterest.") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"success": True, "data": data}

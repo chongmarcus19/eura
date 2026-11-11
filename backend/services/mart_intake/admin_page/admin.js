@@ -172,10 +172,23 @@
       h("h3", {}, "References"),
       boards.length ? h("div", { className: "ref-group" },
         h("p", { className: "ref-label" }, `Pinterest boards (${boards.length})`),
-        h("ul", { className: "boards" }, boards.map((ref) =>
-          h("li", { className: `board-row${ref.mart_id ? "" : " unassigned"}` },
-            h("a", { href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.url }, boardLabel(ref.url)),
-            needsPicker(ref) ? picker(ref) : null)))) : null,
+        h("ul", { className: "boards" }, boards.map((ref) => {
+          // Connected boards (picked via "Connect Pinterest") carry their name and pins.
+          const meta = ref.meta || {};
+          const connected = meta.source === "connected";
+          const pins = Array.isArray(meta.pins) ? meta.pins.filter((p) => /^https:\/\//.test(p.image_url || "")) : [];
+          return h("li", { className: `board-row${ref.mart_id ? "" : " unassigned"}${connected ? " connected" : ""}` },
+            h("a", { href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.url },
+              connected ? `${meta.name || "Pinterest board"} (connected)` : boardLabel(ref.url)),
+            needsPicker(ref) ? picker(ref) : null,
+            connected ? h("p", { className: "board-note" },
+              meta.error ? meta.error : meta.pins ? `${meta.pins.length} pins read` : "Reading pins…") : null,
+            pins.length ? h("div", { className: "pin-strip" }, pins.slice(0, 24).map((p) => {
+              const img = h("img", { src: p.image_url, alt: "Pin", loading: "lazy", referrerPolicy: "no-referrer" });
+              img.addEventListener("click", () => zoom(p.image_url));
+              return img;
+            })) : null);
+        }))) : null,
       photos.length ? h("div", { className: "ref-group" },
         h("p", { className: "ref-label" }, `Photos (${photos.length}) — click to enlarge`),
         h("div", { className: "refs" }, photos.map((ref) => {

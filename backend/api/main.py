@@ -370,6 +370,8 @@ async def lifespan(app: FastAPI):
                 "076_mart_intake.sql",
                 # Intake photos stored in Postgres (prod has no S3 configured).
                 "077_mart_reference_images_in_db.sql",
+                # "Connect Pinterest" on /make: anonymous 24h links + board data on references.
+                "078_mart_pinterest_links.sql",
             ]
 
             with db.get_connection() as conn:
@@ -567,7 +569,8 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
     # X-Mart-Token: eura.style/m/ sends a delivered mart's magic-link token (GET /marts/{id}).
-    allow_headers=["Authorization", "Content-Type", "X-Mart-Token"],
+    # X-Pinterest-State: eura.style/make's anonymous Pinterest link (/marts/pinterest/*).
+    allow_headers=["Authorization", "Content-Type", "X-Mart-Token", "X-Pinterest-State"],
     expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Error-Code"],
 )
 

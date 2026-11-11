@@ -193,7 +193,7 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         items = [dict(r) for r in cur.fetchall()]
         cur.execute(
             """
-            SELECT id, submission_id, mart_id, kind, url, (image_data IS NOT NULL) AS has_image
+            SELECT id, submission_id, mart_id, kind, url, (image_data IS NOT NULL) AS has_image, meta
             FROM mart_references WHERE submission_id = ANY(%s::uuid[]) ORDER BY created_at, id
             """,
             (ids,),
