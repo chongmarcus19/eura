@@ -289,15 +289,22 @@ def save_submission(sub: Submission, submission_id: str, photos: list[bytes]) ->
             for i in members:
                 line_to_mart[i] = mart_id
 
+        # With one mart there's nothing to match: "not sure" references belong to it.
+        # (The form only asks "which mart?" when there are several.)
+        only = marts_out[0]["id"] if len(marts_out) == 1 else None
+
+        def target(line: int | None) -> str | None:
+            return line_to_mart.get(line) if line is not None else only
+
         for url, line in sub.boards:
             cursor.execute(
                 "INSERT INTO mart_references (submission_id, mart_id, kind, url) VALUES (%s, %s, 'board', %s)",
-                (submission_id, line_to_mart.get(line) if line is not None else None, url),
+                (submission_id, target(line), url),
             )
         for data, line in zip(photos, sub.photo_for):
             cursor.execute(
                 "INSERT INTO mart_references (submission_id, mart_id, kind, image_data, content_type)"
                 " VALUES (%s, %s, 'photo', %s, 'image/jpeg')",
-                (submission_id, line_to_mart.get(line) if line is not None else None, Binary(data)),
+                (submission_id, target(line), Binary(data)),
             )
     return marts_out
