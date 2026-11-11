@@ -282,6 +282,23 @@ def test_save_submission_maps_references_to_their_mart(monkeypatch):
     assert [bytes(r[2].adapted) for r in refs[2:]] == [b"jpeg-one", b"jpeg-two"]
 
 
+def test_save_submission_single_mart_takes_every_reference(monkeypatch):
+    """One mart = nothing to match: the form never asks, so "not sure" lands on that mart."""
+    import services.storage.closet_db as closet_db
+
+    _FakeDB.log = []
+    monkeypatch.setattr(closet_db, "ClosetDatabase", _FakeDB)
+    sub = _build(
+        pieces=_pieces({"label": "Knitwear", "group": 0}),
+        boards=json.dumps([{"url": "pinterest.com/a", "piece": None}]),
+        references_for=json.dumps([None, None]),
+        photo_count=2,
+    )
+    store.save_submission(sub, "sub-1", [b"jpeg-one", b"jpeg-two"])
+    refs = [p for sql, p in _FakeDB.log if sql.startswith("INSERT INTO mart_references")]
+    assert [r[1] for r in refs] == ["mart-1", "mart-1", "mart-1"]
+
+
 # ---------------------------------------------------------------- routes
 
 
