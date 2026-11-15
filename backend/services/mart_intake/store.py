@@ -51,6 +51,7 @@ class IntakeError(ValueError):
 class Line:
     label: str
     group: int
+    clothing_category: str | None = None
     max_price_usd: int | None = None
     question: str | None = None
     answer: str | None = None
@@ -163,6 +164,7 @@ def build_submission(
             Line(
                 label=label,
                 group=group,
+                clothing_category=raw.get("clothing_category") if raw.get("clothing_category") in ("women", "men", "both") else None,
                 max_price_usd=_price(raw.get("max_price_usd")),
                 question=_text(raw.get("question"), MAX_QUESTION),
                 answer=_text(raw.get("answer"), MAX_ANSWER),
@@ -319,6 +321,7 @@ def save_submission(sub: Submission, submission_id: str, photos: list[bytes]) ->
             payload = [
                 {
                     "label": line.label,
+                    "clothing_category": line.clothing_category,
                     "max_price_usd": line.max_price_usd,
                     "question": line.question,
                     "answer": line.answer,

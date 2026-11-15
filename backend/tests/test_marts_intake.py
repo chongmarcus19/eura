@@ -299,6 +299,21 @@ def test_save_submission_single_mart_takes_every_reference(monkeypatch):
     assert [r[1] for r in refs] == ["mart-1", "mart-1", "mart-1"]
 
 
+def test_clothing_category_is_saved_per_line_and_older_requests_remain_valid(monkeypatch):
+    import services.storage.closet_db as closet_db
+
+    _FakeDB.log = []
+    monkeypatch.setattr(closet_db, "ClosetDatabase", _FakeDB)
+    sub = _build(pieces=_pieces(
+        {"label": "Vintage jackets", "group": 0, "clothing_category": "women"},
+        {"label": "Running shoes", "group": 1},
+        {"label": "Everyday clothes", "group": 2, "clothing_category": "both"},
+    ))
+    store.save_submission(sub, "sub-category", [])
+    lines = [params[3].adapted[0] for sql, params in _FakeDB.log if sql.startswith("INSERT INTO marts ")]
+    assert [line["clothing_category"] for line in lines] == ["women", None, "both"]
+
+
 # ---------------------------------------------------------------- routes
 
 

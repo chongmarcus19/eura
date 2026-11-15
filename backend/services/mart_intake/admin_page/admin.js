@@ -270,9 +270,10 @@
 
   function renderLines(m) {
     return h("table", {},
-      h("tr", {}, h("th", {}, "Line"), h("th", {}, "Max / piece"), h("th", {}, "Asked"), h("th", {}, "Answer")),
+      h("tr", {}, h("th", {}, "Line"), h("th", {}, "Clothing"), h("th", {}, "Max / piece"), h("th", {}, "Asked"), h("th", {}, "Answer")),
       m.lines.map((l) => h("tr", {},
         h("td", {}, l.label),
+        h("td", {}, ({ women: "Women’s", men: "Men’s", both: "Both" })[l.clothing_category] || "Not specified"),
         h("td", {}, l.max_price_usd ? money(l.max_price_usd) : "any"),
         h("td", { className: "meta" }, l.question || ""),
         h("td", {}, l.answer || ""))));
