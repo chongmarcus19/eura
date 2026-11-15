@@ -176,4 +176,10 @@ async def publish(mart_id: uuid.UUID, send_email: bool = Body(True, embed=True))
     return {"success": True, "data": data}
 
 
+@api.post("/marts/{mart_id}/refresh", response_model=ApiResponse)
+async def refresh(mart_id: uuid.UUID):
+    data = await _run(review.publish_refresh, str(mart_id), _public_base(), notify.send_refresh)
+    return {"success": True, "data": data}
+
+
 router.include_router(api)

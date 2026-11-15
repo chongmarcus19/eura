@@ -99,7 +99,7 @@ def fake_db(monkeypatch):
 
 
 def _mart_row(status="in_review", lines=1):
-    return {"id": MART, "status": status, "lines": [{"label": f"line {i}"} for i in range(lines)]}
+    return {"id": MART, "status": status, "lines": [{"label": f"line {i}"} for i in range(lines)], "published_batch": 1}
 
 
 # ---------------------------------------------------------------- auth + page
@@ -159,7 +159,7 @@ def test_admin_router_registered_before_marts_router():
 
 def test_add_item_is_manual_candidate_and_starts_review(fake_db):
     def handler(sql, params):
-        if sql.startswith("SELECT id, status, lines, delivered_at FROM marts"):
+        if sql.startswith("SELECT id, status, lines, delivered_at, published_batch FROM marts"):
             return [_mart_row("received", lines=2)]
         if sql.startswith("INSERT INTO mart_items"):
             return [{"id": ITEM, "position": 0}]
@@ -194,8 +194,8 @@ def test_add_item_rejects_bad_fields(fake_db, fields, message):
         review.add_item(MART, fields)
 
 
-def test_add_item_refuses_a_delivered_mart(fake_db):
-    db = fake_db(lambda sql, params: [_mart_row("delivered")] if "FROM marts" in sql else [])
+def test_add_item_refuses_an_archived_mart(fake_db):
+    db = fake_db(lambda sql, params: [_mart_row("archived")] if "FROM marts" in sql else [])
     with pytest.raises(review.Conflict):
         review.add_item(MART, {"title": "x", "url": "https://x.example"})
     assert not db.sql("INSERT INTO mart_items")
@@ -206,8 +206,8 @@ def test_add_item_refuses_a_delivered_mart(fake_db):
 
 def _item_handler(mart_status="in_review"):
     def handler(sql, params):
-        if sql.startswith("SELECT i.mart_id, m.status"):
-            return [{"mart_id": MART, "status": mart_status}]
+        if sql.startswith("SELECT i.mart_id, i.batch_no, m.published_batch, m.status"):
+            return [{"mart_id": MART, "status": mart_status, "batch_no": 1, "published_batch": 1}]
         if sql.startswith("UPDATE mart_items"):
             return [{"id": ITEM, "status": params[0], "reason_tag": params[1], "position": None}]
 
@@ -412,7 +412,7 @@ def test_queue_groups_marts_items_and_refs_under_their_submission(fake_db):
                     "lines": [],
                     "preferences": [],
                     "status": "in_review",
-                    "delivered_at": None,
+                    "delivered_at": None, "last_refresh_at": None, "updates_requested_at": None,
                 },
                 {
                     "id": other_mart,
@@ -422,7 +422,7 @@ def test_queue_groups_marts_items_and_refs_under_their_submission(fake_db):
                     "lines": [],
                     "preferences": [],
                     "status": "delivered",
-                    "delivered_at": created,
+                    "delivered_at": created, "last_refresh_at": None, "updates_requested_at": None,
                 },
             ]
         if "FROM mart_items" in sql:

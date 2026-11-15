@@ -204,6 +204,39 @@ async def create_marts(
     return {"success": True, "data": {"submission_id": submission_id, "marts": marts}}
 
 
+class CustomerFeedback(BaseModel):
+    message: str
+
+
+class CustomerUpdates(BaseModel):
+    enabled: bool
+
+
+@router.post("/{mart_id}/feedback", response_model=ApiResponse)
+async def customer_feedback(mart_id: uuid.UUID, body: CustomerFeedback, request: Request, x_mart_token: str | None = Header(None)):
+    if _limited(f"marts_feedback:{client_ip(request)}", 60, 3600):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+    message = body.message.strip()
+    if not 1 <= len(message) <= 1000:
+        raise HTTPException(status_code=422, detail="Enter feedback of up to 1000 characters.")
+    try:
+        await asyncio.to_thread(view.update_customer_mart, str(mart_id), x_mart_token, message=message)
+    except review.NotFound:
+        raise HTTPException(status_code=404, detail="This link doesn't work.") from None
+    return {"success": True, "data": {}}
+
+
+@router.put("/{mart_id}/updates", response_model=ApiResponse)
+async def customer_updates(mart_id: uuid.UUID, body: CustomerUpdates, request: Request, x_mart_token: str | None = Header(None)):
+    if _limited(f"marts_updates:{client_ip(request)}", 60, 3600):
+        raise HTTPException(status_code=429, detail="Too many requests.")
+    try:
+        await asyncio.to_thread(view.update_customer_mart, str(mart_id), x_mart_token, updates_enabled=body.enabled)
+    except review.NotFound:
+        raise HTTPException(status_code=404, detail="This link doesn't work.") from None
+    return {"success": True, "data": {"enabled": body.enabled}}
+
+
 @router.get("/{mart_id}", response_model=ApiResponse)
 async def get_mart(
     mart_id: uuid.UUID,

@@ -26,31 +26,53 @@ from services.mart_intake.review import NotFound, token_hash
 MAX_TOKEN = 128
 
 
+def _valid_token(cur, mart, token):
+    hashed = token_hash(token)
+    if mart.get("access_token_hash") and hmac.compare_digest(mart["access_token_hash"], hashed):
+        return True
+    cur.execute("SELECT 1 FROM mart_access_tokens WHERE mart_id = %s AND token_hash = %s", (mart["id"], hashed))
+    return cur.fetchone() is not None
+
+
+def update_customer_mart(mart_id: str, token: str | None, *, message: str | None = None, updates_enabled: bool | None = None) -> None:
+    if not token or len(token) > MAX_TOKEN:
+        raise NotFound("No such mart.")
+    with review._db().get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT id, status, access_token_hash FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
+        mart = cur.fetchone()
+        if (not mart or mart["status"] != "delivered" or not _valid_token(cur, mart, token)):
+            raise NotFound("No such mart.")
+        if message is not None:
+            cur.execute("INSERT INTO mart_customer_feedback (mart_id, message) VALUES (%s, %s)", (mart_id, message))
+        if updates_enabled is not None:
+            cur.execute("UPDATE marts SET updates_requested_at = CASE WHEN %s AND NOT updates_enabled THEN NOW() ELSE updates_requested_at END, updates_enabled = %s WHERE id = %s", (updates_enabled, updates_enabled, mart_id))
+
+
 def get_delivered(mart_id: str, token: str | None) -> dict[str, Any]:
     if not token or len(token) > MAX_TOKEN:
         raise NotFound("No such mart.")
     with review._db().get_connection() as conn:  # looked up per call so tests can swap it
         cur = conn.cursor()
         cur.execute(
-            "SELECT id, name, lines, status, delivered_at, access_token_hash FROM marts WHERE id = %s",
+            "SELECT id, name, lines, status, delivered_at, access_token_hash, updates_enabled, last_refresh_at FROM marts WHERE id = %s",
             (mart_id,),
         )
         mart = cur.fetchone()
         if (
             not mart
             or mart["status"] != "delivered"
-            or not mart["access_token_hash"]
-            or not hmac.compare_digest(mart["access_token_hash"], token_hash(token))
+            or not _valid_token(cur, mart, token)
         ):
             raise NotFound("No such mart.")
         cur.execute(
             """
             SELECT id, line_index, title, brand, price_usd, url, image_url
             FROM mart_items
-            WHERE mart_id = %s AND status = 'approved'
-            ORDER BY batch_no, position NULLS LAST, created_at
+            WHERE mart_id = %s AND status = 'approved' AND batch_no <= (SELECT published_batch FROM marts WHERE id = %s)
+            ORDER BY batch_no DESC, position NULLS LAST, created_at
             """,
-            (mart_id,),
+            (mart_id, mart_id),
         )
         items = cur.fetchall()
 
@@ -58,7 +80,9 @@ def get_delivered(mart_id: str, token: str | None) -> dict[str, Any]:
     return {
         "id": str(mart["id"]),
         "name": mart["name"],
+        "updates_enabled": mart.get("updates_enabled", False),
         "delivered_at": mart["delivered_at"].isoformat() if mart["delivered_at"] else None,
+        "last_refresh_at": mart.get("last_refresh_at").isoformat() if mart.get("last_refresh_at") else None,
         "lines": [
             {"label": line.get("label"), "max_price_usd": line.get("max_price_usd")}
             for line in lines

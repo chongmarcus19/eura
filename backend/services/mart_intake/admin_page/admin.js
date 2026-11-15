@@ -221,6 +221,8 @@
   function renderMart(s, m) {
     const open = m.status === "received" || m.status === "in_review";
     const approved = m.items.filter((i) => i.status === "approved").length;
+    const refreshing = m.status === "delivered";
+    const newApproved = m.items.filter((i) => i.batch_no > m.published_batch && i.status === "approved").length;
     return h("article", { className: "mart" },
       h("div", { className: "mart-head" },
         h("h3", {}, m.name),
@@ -238,10 +240,19 @@
         statusPicker(s, m),
       ),
       renderLines(m),
+      h("p", {}, `Ongoing updates: ${m.updates_enabled ? "On" : "Off"}`,
+        m.updates_enabled && (m.last_refresh_at || m.updates_requested_at) ? ` · Next suggested: ${when(new Date(Math.max(...[m.last_refresh_at, m.updates_requested_at].filter(Boolean).map((date) => new Date(date).getTime())) + 7 * 86400000).toISOString())}` : ""),
+      (m.feedback || []).length ? h("div", {}, h("strong", {}, "Customer feedback"),
+        m.feedback.map((entry) => h("p", {}, `${when(entry.created_at)}: ${entry.message}`))) : null,
       renderPrefs(s, m),
-      h("div", { className: "items" }, m.items.map((it, i) => renderItem(s, m, it, i, open))),
-      open ? renderAdd(s, m) : null,
+      h("div", { className: "items" }, m.items.map((it, i) => renderItem(s, m, it, i, open || (refreshing && it.batch_no > m.published_batch)))),
+      (open || refreshing) ? renderAdd(s, m) : null,
       open ? renderPublish(s, m, approved) : null,
+      refreshing ? h("button", { type: "button", className: "primary", disabled: !m.updates_enabled || !newApproved, onclick: async () => {
+        if (!confirm(`Publish ${newApproved} new find(s) and email ${s.email}?`)) return;
+        try { const data = await api(`/marts/${m.id}/refresh`, { method: "POST" }); await reload(s.id); showLink(data); }
+        catch (e) { if (e.message !== "unauthorized") say(e.message, true); }
+      } }, m.updates_enabled ? "Publish and email new finds" : "Updates are off") : null,
     );
   }
 
@@ -331,8 +342,8 @@
       it.status !== "rejected" ? [reasonSel, h("button", { type: "button", className: "bad", onclick: reject }, "Reject")] : null,
       it.status !== "candidate" ? h("button", { type: "button", className: "quiet",
         onclick: () => patch({ status: "candidate" }, "Reset.") }, "Undo") : null,
-      h("button", { type: "button", className: "quiet", disabled: idx === 0, onclick: () => move(-1), title: "Move up" }, "↑"),
-      h("button", { type: "button", className: "quiet", disabled: idx === m.items.length - 1, onclick: () => move(1), title: "Move down" }, "↓"),
+      m.status !== "delivered" ? h("button", { type: "button", className: "quiet", disabled: idx === 0, onclick: () => move(-1), title: "Move up" }, "↑") : null,
+      m.status !== "delivered" ? h("button", { type: "button", className: "quiet", disabled: idx === m.items.length - 1, onclick: () => move(1), title: "Move down" }, "↓") : null,
     ] : [];
 
     return h("div", { className: `item ${it.status}` },
@@ -341,7 +352,7 @@
       h("div", {},
         h("div", { className: "item-title" }, h("a", { href: it.url, target: "_blank", rel: "noopener noreferrer" }, it.title)),
         h("div", { className: "meta" },
-          [it.brand, it.source, line ? `for: ${line.label}` : null].filter(Boolean).join(" · ")),
+          [it.brand, it.source, it.batch_no > m.published_batch ? "unpublished update" : null, line ? `for: ${line.label}` : null].filter(Boolean).join(" · ")),
         h("div", {}, h("span", { className: over ? "over" : "" }, money(it.price_usd)),
           over ? h("span", { className: "over" }, ` over the ${money(cap)} max`) : null),
         it.status === "rejected" ? h("div", { className: "reason" }, `rejected: ${it.reason_tag || ""}`) : null,

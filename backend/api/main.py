@@ -372,6 +372,7 @@ async def lifespan(app: FastAPI):
                 "077_mart_reference_images_in_db.sql",
                 # "Connect Pinterest" on /make: anonymous 24h links + board data on references.
                 "078_mart_pinterest_links.sql",
+                "079_mart_customer_feedback.sql",
             ]
 
             with db.get_connection() as conn:

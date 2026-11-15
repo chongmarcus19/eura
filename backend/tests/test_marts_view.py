@@ -193,7 +193,7 @@ def test_route_returns_only_page_fields_and_no_store(client, db):
     assert r.status_code == 200
     assert r.headers["cache-control"] == "no-store"
     data = r.json()["data"]
-    assert set(data) == {"id", "name", "delivered_at", "lines", "items"}
+    assert set(data) == {"id", "name", "delivered_at", "last_refresh_at", "lines", "items", "updates_enabled"}
     assert data["lines"] == [
         {"label": "Italy in June", "max_price_usd": 100},
         {"label": "White sneakers", "max_price_usd": None},

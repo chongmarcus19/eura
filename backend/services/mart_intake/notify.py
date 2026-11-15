@@ -95,14 +95,25 @@ def send_delivery(mart: dict, link: str) -> bool:
         f"We went through the shops for “{name}” and picked {finds} for you.\n\n"
         f"Open your mart: {link}\n\n"
         "This link is yours: anyone with it can see your mart, so keep it to yourself.\n\n"
-        "— Eura"
+        "— Eura Team"
     )
     body = (
         f"<p>We went through the shops for <strong>{html.escape(name)}</strong> and picked "
         f"{finds} for you.</p>"
         f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
         '<p style="color:#666">This link is yours: anyone with it can see your mart, so keep it to'
-        " yourself.</p><p>— Eura</p>"
+        " yourself.</p><p>— Eura Team</p>"
     )
     # The mart page tells people to reply to this email; replies go to the founders' inbox.
+    return send_email(mart["email"], subject, body, text, reply_to=os.getenv("MARTS_REPLY_TO", DEFAULT_REPLY_TO))
+
+
+def send_refresh(mart: dict, link: str) -> bool:
+    from services.email_service import send_email
+    name = mart["name"]
+    subject = f"New finds for your mart: {name[:60]}"
+    text = f"We found {mart['approved']} new picks for your mart, {name}.\n\nOpen your mart: {link}\n\nYou can turn off updates on your mart page.\n\n— Eura Team"
+    body = (f"<p>We found {mart['approved']} new picks for <strong>{html.escape(name)}</strong>.</p>"
+            f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
+            '<p>You can turn off updates on your mart page.</p><p>— Eura Team</p>')
     return send_email(mart["email"], subject, body, text, reply_to=os.getenv("MARTS_REPLY_TO", DEFAULT_REPLY_TO))
