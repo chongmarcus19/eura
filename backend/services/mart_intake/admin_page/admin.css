@@ -97,3 +97,8 @@ dialog.zoom::backdrop { background: rgba(0, 0, 0, .75); }
   .item img, .item .noimg { width: 56px; height: 56px; }
   .item-actions { grid-column: 1 / -1; justify-content: flex-start; max-width: none; }
 }
+
+.shop-choice { font-weight: 700; color: var(--accent); }
+.follow-up-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.follow-up { scroll-margin-top: 6rem; border-left: 3px solid var(--accent); padding-left: 12px; }
+.follow-up h4, .follow-up p, .follow-up ul { margin: 0 0 4px; }
