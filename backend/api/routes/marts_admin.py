@@ -24,6 +24,7 @@ import hmac
 import logging
 import os
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -168,12 +169,29 @@ async def reorder(mart_id: uuid.UUID, item_ids: list[uuid.UUID] = Body(..., embe
 
 
 @api.post("/marts/{mart_id}/publish", response_model=ApiResponse)
-async def publish(mart_id: uuid.UUID, send_email: bool = Body(True, embed=True)):
-    data = await _run(review.publish, str(mart_id), _public_base(), notify.send_delivery if send_email else None)
+async def publish(
+    mart_id: uuid.UUID,
+    send_email: bool = Body(True, embed=True),
+    personal_message: str | None = Body(None, embed=True, max_length=2000),
+):
+    sender = None
+    if send_email:
+        sender = (
+            partial(notify.send_delivery, personal_message=personal_message)
+            if personal_message
+            else notify.send_delivery
+        )
+    data = await _run(review.publish, str(mart_id), _public_base(), sender)
     logger.info(f"[MART_REVIEW] published mart={data['id']} approved={data['approved']} emailed={data['emailed']}")
     # The link (with its token) goes back to the founder so they can forward it by hand
     # if the email lands in spam. It is never logged.
     return {"success": True, "data": data}
+
+
+@api.post("/email-preview", response_model=ApiResponse)
+async def email_preview(personal_message: str | None = Body(None, embed=True, max_length=2000)):
+    subject, _, text = notify.delivery_content("[Your customer's private Mart link]", personal_message)
+    return {"success": True, "data": {"subject": subject, "text": text}}
 
 
 @api.post("/marts/{mart_id}/refresh", response_model=ApiResponse)

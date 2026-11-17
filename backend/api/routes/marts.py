@@ -219,20 +219,31 @@ class EngagementEvent(BaseModel):
 
 
 @router.post("/{mart_id}/engagement", response_model=ApiResponse)
-async def customer_engagement(mart_id: uuid.UUID, body: EngagementEvent, request: Request, x_mart_token: str | None = Header(None)):
+async def customer_engagement(
+    mart_id: uuid.UUID, body: EngagementEvent, request: Request, x_mart_token: str | None = Header(None)
+):
     if _limited(f"marts_engagement:{client_ip(request)}", 600, 3600):
         raise HTTPException(status_code=429, detail="Too many requests.")
     if (body.event_type == "click") != (body.item_id is not None):
         raise HTTPException(status_code=422, detail="Invalid engagement event.")
     try:
-        await asyncio.to_thread(view.record_engagement, str(mart_id), x_mart_token, body.event_type, str(body.item_id) if body.item_id else None, body.is_internal)
+        await asyncio.to_thread(
+            view.record_engagement,
+            str(mart_id),
+            x_mart_token,
+            body.event_type,
+            str(body.item_id) if body.item_id else None,
+            body.is_internal,
+        )
     except review.NotFound:
         raise HTTPException(status_code=404, detail="This link doesn't work.") from None
     return {"success": True, "data": {}}
 
 
 @router.post("/{mart_id}/feedback", response_model=ApiResponse)
-async def customer_feedback(mart_id: uuid.UUID, body: CustomerFeedback, request: Request, x_mart_token: str | None = Header(None)):
+async def customer_feedback(
+    mart_id: uuid.UUID, body: CustomerFeedback, request: Request, x_mart_token: str | None = Header(None)
+):
     if _limited(f"marts_feedback:{client_ip(request)}", 60, 3600):
         raise HTTPException(status_code=429, detail="Too many requests.")
     message = body.message.strip()
@@ -246,7 +257,9 @@ async def customer_feedback(mart_id: uuid.UUID, body: CustomerFeedback, request:
 
 
 @router.put("/{mart_id}/updates", response_model=ApiResponse)
-async def customer_updates(mart_id: uuid.UUID, body: CustomerUpdates, request: Request, x_mart_token: str | None = Header(None)):
+async def customer_updates(
+    mart_id: uuid.UUID, body: CustomerUpdates, request: Request, x_mart_token: str | None = Header(None)
+):
     if _limited(f"marts_updates:{client_ip(request)}", 60, 3600):
         raise HTTPException(status_code=429, detail="Too many requests.")
     try:

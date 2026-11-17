@@ -34,19 +34,24 @@ def _valid_token(cur, mart, token):
     return cur.fetchone() is not None
 
 
-def update_customer_mart(mart_id: str, token: str | None, *, message: str | None = None, updates_enabled: bool | None = None) -> None:
+def update_customer_mart(
+    mart_id: str, token: str | None, *, message: str | None = None, updates_enabled: bool | None = None
+) -> None:
     if not token or len(token) > MAX_TOKEN:
         raise NotFound("No such mart.")
     with review._db().get_connection() as conn:
         cur = conn.cursor()
         cur.execute("SELECT id, status, access_token_hash FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
         mart = cur.fetchone()
-        if (not mart or mart["status"] != "delivered" or not _valid_token(cur, mart, token)):
+        if not mart or mart["status"] != "delivered" or not _valid_token(cur, mart, token):
             raise NotFound("No such mart.")
         if message is not None:
             cur.execute("INSERT INTO mart_customer_feedback (mart_id, message) VALUES (%s, %s)", (mart_id, message))
         if updates_enabled is not None:
-            cur.execute("UPDATE marts SET updates_requested_at = CASE WHEN %s AND NOT updates_enabled THEN NOW() ELSE updates_requested_at END, updates_enabled = %s WHERE id = %s", (updates_enabled, updates_enabled, mart_id))
+            cur.execute(
+                "UPDATE marts SET updates_requested_at = CASE WHEN %s AND NOT updates_enabled THEN NOW() ELSE updates_requested_at END, updates_enabled = %s WHERE id = %s",
+                (updates_enabled, updates_enabled, mart_id),
+            )
 
 
 def get_delivered(mart_id: str, token: str | None) -> dict[str, Any]:
@@ -59,11 +64,7 @@ def get_delivered(mart_id: str, token: str | None) -> dict[str, Any]:
             (mart_id,),
         )
         mart = cur.fetchone()
-        if (
-            not mart
-            or mart["status"] != "delivered"
-            or not _valid_token(cur, mart, token)
-        ):
+        if not mart or mart["status"] != "delivered" or not _valid_token(cur, mart, token):
             raise NotFound("No such mart.")
         cur.execute(
             """
@@ -114,7 +115,13 @@ def record_engagement(mart_id: str, token: str | None, event_type: str, item_id:
         if not mart or mart["status"] != "delivered" or not _valid_token(cur, mart, token):
             raise NotFound("No such mart.")
         if event_type == "click":
-            cur.execute("SELECT id FROM mart_items WHERE id = %s AND mart_id = %s AND status = 'approved' AND batch_no <= (SELECT published_batch FROM marts WHERE id = %s)", (item_id, mart_id, mart_id))
+            cur.execute(
+                "SELECT id FROM mart_items WHERE id = %s AND mart_id = %s AND status = 'approved' AND batch_no <= (SELECT published_batch FROM marts WHERE id = %s)",
+                (item_id, mart_id, mart_id),
+            )
             if not cur.fetchone():
                 raise NotFound("No such mart.")
-        cur.execute("INSERT INTO mart_engagement_events (mart_id, item_id, event_type, is_internal) VALUES (%s, %s, %s, %s)", (mart_id, item_id, event_type, is_internal))
+        cur.execute(
+            "INSERT INTO mart_engagement_events (mart_id, item_id, event_type, is_internal) VALUES (%s, %s, %s, %s)",
+            (mart_id, item_id, event_type, is_internal),
+        )

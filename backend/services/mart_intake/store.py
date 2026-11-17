@@ -164,7 +164,9 @@ def build_submission(
             Line(
                 label=label,
                 group=group,
-                clothing_category=raw.get("clothing_category") if raw.get("clothing_category") in ("women", "men", "both") else None,
+                clothing_category=raw.get("clothing_category")
+                if raw.get("clothing_category") in ("women", "men", "both")
+                else None,
                 max_price_usd=_price(raw.get("max_price_usd")),
                 question=_text(raw.get("question"), MAX_QUESTION),
                 answer=_text(raw.get("answer"), MAX_ANSWER),

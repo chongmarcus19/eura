@@ -359,7 +359,7 @@ def test_publish_route_maps_failed_email_to_502(client, monkeypatch):
     assert r.status_code == 502
 
 
-def test_delivery_email_escapes_the_name_and_carries_the_link(monkeypatch):
+def test_delivery_email_carries_the_link_and_reply_address(monkeypatch):
     import services.email_service as email_service
 
     sent = {}
@@ -372,12 +372,72 @@ def test_delivery_email_escapes_the_name_and_carries_the_link(monkeypatch):
     )
     link = f"https://eura.style/m/{MART}#t=abc"
     assert notify.send_delivery({"email": "a@example.com", "name": "<b>Italy</b>", "approved": 1}, link)
-    assert "<b>Italy</b>" not in sent["html"] and "&lt;b&gt;Italy&lt;/b&gt;" in sent["html"]
-    assert link in sent["text"] and "1 find " in sent["text"]
+    assert "<b>Italy</b>" not in sent["html"]
+    assert link in sent["text"] and "Thank you so much for trying out Eura!" in sent["text"]
     for word in ("taste", "vibe", " AI"):
         assert word not in sent["text"]
     # The mart page says "reply to the email": replies reach the founders' inbox.
     assert sent["reply_to"] == "eurastyleai@gmail.com"
+
+
+def test_delivery_note_matches_preview_and_is_safe_in_html(monkeypatch, client):
+    import services.email_service as email_service
+
+    sent = {}
+    monkeypatch.setattr(
+        email_service,
+        "send_email",
+        lambda to, subject, html, text, reply_to=None: sent.update(subject=subject, html=html, text=text) or True,
+    )
+    note = "What size & width?\n<please reply>"
+    link = "https://eura.style/m/?id=123#t=secret"
+    assert notify.send_delivery({"email": "a@example.com"}, link, note)
+    assert note in sent["text"]
+    assert "\n\n" + note + "\n\n— Eura team\neura.style" in sent["text"]
+    assert (
+        '<p>What size &amp; width?<br>&lt;please reply&gt;</p><p>— Eura team<br><a href="https://eura.style">eura.style</a></p>'
+        in sent["html"]
+    )
+    assert "Anyone with your Mart link" not in sent["text"]
+    response = client.post(
+        "/marts/admin/api/email-preview", json={"personal_message": note}, headers={"X-Admin-Key": KEY}
+    )
+    assert response.status_code == 200
+    preview = response.json()["data"]
+    assert preview["subject"] == sent["subject"]
+    assert preview["text"].replace("[Your customer's private Mart link]", link) == sent["text"]
+
+
+def test_delivery_note_optional_and_preview_length_limited(client):
+    subject, body, text = notify.delivery_content("https://example.com", "  \n ")
+    assert subject == "Your Eura Mart is ready"
+    assert "\n\n\n" not in text
+    assert "Tell us what you like or want to change" in body and "opt in" in text
+    assert "you’re in charge of what we look for" in text
+    response = client.post(
+        "/marts/admin/api/email-preview", json={"personal_message": "x" * 2001}, headers={"X-Admin-Key": KEY}
+    )
+    assert response.status_code == 422
+
+
+def test_publish_passes_personal_note_to_delivery(client, monkeypatch):
+    received = {}
+
+    def delivery(mart, link, personal_message=None):
+        received.update(mart=mart, link=link, personal_message=personal_message)
+        return True
+
+    def publish(mart_id, base, send):
+        assert send({"email": "a@example.com"}, "https://example.com/m")
+        return {"id": mart_id, "link": "https://example.com/m", "emailed": True, "approved": 1}
+
+    monkeypatch.setattr(notify, "send_delivery", delivery)
+    monkeypatch.setattr(review, "publish", publish)
+    response = client.post(
+        f"/marts/admin/api/marts/{MART}/publish", json={"personal_message": "What size?"}, headers={"X-Admin-Key": KEY}
+    )
+    assert response.status_code == 200
+    assert received["personal_message"] == "What size?"
 
 
 # ---------------------------------------------------------------- queue
@@ -412,7 +472,9 @@ def test_queue_groups_marts_items_and_refs_under_their_submission(fake_db):
                     "lines": [],
                     "preferences": [],
                     "status": "in_review",
-                    "delivered_at": None, "last_refresh_at": None, "updates_requested_at": None,
+                    "delivered_at": None,
+                    "last_refresh_at": None,
+                    "updates_requested_at": None,
                 },
                 {
                     "id": other_mart,
@@ -422,7 +484,9 @@ def test_queue_groups_marts_items_and_refs_under_their_submission(fake_db):
                     "lines": [],
                     "preferences": [],
                     "status": "delivered",
-                    "delivered_at": created, "last_refresh_at": None, "updates_requested_at": None,
+                    "delivered_at": created,
+                    "last_refresh_at": None,
+                    "updates_requested_at": None,
                 },
             ]
         if "FROM mart_items" in sql:
