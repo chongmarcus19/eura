@@ -54,11 +54,23 @@ def test_customer_feedback_and_refresh(monkeypatch):
         token = parse_qs(urlparse(initial).fragment)['t'][0]
         customer = {'X-Mart-Token':token}
         assert client.get(f'/marts/{mid}', headers={'X-Mart-Token':'wrong'}).status_code == 404
+        event_path = f'/marts/{mid}/engagement'
+        assert client.post(event_path, headers={'X-Mart-Token':'wrong'}, json={'event_type':'view'}).status_code == 404
+        assert client.post(event_path, headers=customer, json={'event_type':'click'}).status_code == 422
+        assert client.post(event_path, headers=customer, json={'event_type':'click','item_id':str(uuid.uuid4())}).status_code == 404
+        assert client.post(event_path, headers=customer, json={'event_type':'view'}).status_code == 200
+        assert client.post(event_path, headers=customer, json={'event_type':'view','is_internal':True}).status_code == 200
+        assert client.post(event_path, headers=customer, json={'event_type':'click','item_id':first}).status_code == 200
+        assert client.post(event_path, headers=customer, json={'event_type':'click','item_id':first,'is_internal':True}).status_code == 200
         assert client.post(f'/marts/{mid}/feedback', headers=customer, json={'message':'More linen please'}).status_code == 200
         assert client.put(f'/marts/{mid}/updates', headers=customer, json={'enabled':True}).status_code == 200
         queue = client.get('/marts/admin/api/queue?status=delivered', headers=admin).json()['data']['submissions']
         entry = next(m for subrow in queue for m in subrow['marts'] if m['id'] == mid)
         assert entry['updates_enabled'] and entry['feedback'][0]['message'] == 'More linen please'
+        events = entry['engagement']
+        assert {(e['event_type'], e['is_internal'], e['count']) for e in events} == {('view', False, 1), ('view', True, 1), ('click', False, 1), ('click', True, 1)}
+        click = next(e for e in events if e['event_type'] == 'click' and not e['is_internal'])
+        assert click['item_id'] == first and click['first_at'] and click['last_at']
         second = client.post(path+'/items', headers=admin, json={'title':'Second', 'url':'https://example.com/second'}).json()['data']['id']
         assert client.patch(f'/marts/admin/api/items/{second}', headers=admin, json={'status':'approved'}).status_code == 200
         assert [x['title'] for x in client.get(f'/marts/{mid}', headers=customer).json()['data']['items']] == ['First']

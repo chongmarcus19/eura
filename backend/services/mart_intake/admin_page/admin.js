@@ -240,6 +240,7 @@
         statusPicker(s, m),
       ),
       renderLines(m),
+      renderEngagement(m),
       h("p", {}, `Ongoing updates: ${m.updates_enabled ? "On" : "Off"}`,
         m.updates_enabled && (m.last_refresh_at || m.updates_requested_at) ? ` · Next suggested: ${when(new Date(Math.max(...[m.last_refresh_at, m.updates_requested_at].filter(Boolean).map((date) => new Date(date).getTime())) + 7 * 86400000).toISOString())}` : ""),
       (m.feedback || []).length ? h("div", {}, h("strong", {}, "Customer feedback"),
@@ -277,6 +278,22 @@
       },
     }, ["received", "in_review", "archived"].map((st) =>
       h("option", { value: st, selected: m.status === st }, st.replace("_", " "))));
+  }
+
+  function renderEngagement(m) {
+    if (!m.delivered_at) return null;
+    const events = m.engagement || [];
+    const views = events.find(e => e.event_type === "view" && !e.is_internal);
+    const internal = events.filter(e => e.is_internal).reduce((n, e) => n + Number(e.count), 0);
+    const clicks = events.filter(e => e.event_type === "click" && !e.is_internal);
+    return h("div", { className: "engagement" },
+      h("strong", {}, "Mart engagement"),
+      h("p", {}, views ? `${views.count} view(s) · First: ${when(views.first_at)} · Latest: ${when(views.last_at)}` : "No shopper views recorded yet"),
+      clicks.length ? h("ul", {}, clicks.map(e => {
+        const item = m.items.find(i => i.id === e.item_id);
+        return h("li", {}, `${item ? item.title : "Find"}: ${e.count} click(s) · Latest: ${when(e.last_at)}`);
+      })) : h("p", {}, "No shopper product clicks recorded yet"),
+      h("p", { className: "meta" }, `${internal} internal event(s) excluded. Counts begin when tracking is enabled; views and clicks are not unique shoppers.`));
   }
 
   function renderLines(m) {

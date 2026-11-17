@@ -183,6 +183,11 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         mart_ids = [str(m["id"]) for m in marts]
         cur.execute("SELECT mart_id, message, created_at FROM mart_customer_feedback WHERE mart_id = ANY(%s::uuid[]) ORDER BY created_at", (mart_ids,))
         feedback = [dict(r) for r in cur.fetchall()]
+        cur.execute("""SELECT mart_id, item_id, event_type, is_internal, COUNT(*) AS count,
+                              MIN(created_at) AS first_at, MAX(created_at) AS last_at
+                       FROM mart_engagement_events WHERE mart_id = ANY(%s::uuid[])
+                       GROUP BY mart_id, item_id, event_type, is_internal""", (mart_ids,))
+        engagement = [dict(r) for r in cur.fetchall()]
         cur.execute(
             """
             SELECT id, mart_id, batch_no, line_index, title, brand, price_usd, url, image_url,
@@ -202,6 +207,12 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         )
         refs = [dict(r) for r in cur.fetchall()]
 
+    engagement_by_mart: dict[str, list] = {}
+    for event in engagement:
+        event["item_id"] = str(event["item_id"]) if event["item_id"] else None
+        event["first_at"] = _iso(event["first_at"])
+        event["last_at"] = _iso(event["last_at"])
+        engagement_by_mart.setdefault(str(event.pop("mart_id")), []).append(event)
     by_mart: dict[str, list] = {}
     feedback_by_mart: dict[str, list] = {}
     for entry in feedback:
@@ -223,6 +234,7 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         m["updates_requested_at"] = _iso(m["updates_requested_at"])
         m["items"] = by_mart.get(m["id"], [])
         m["feedback"] = feedback_by_mart.get(m["id"], [])
+        m["engagement"] = engagement_by_mart.get(m["id"], [])
         by_sub_marts.setdefault(sid, []).append(m)
     by_sub_refs: dict[str, list] = {}
     for r in refs:
