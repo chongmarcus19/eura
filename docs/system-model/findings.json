@@ -1556,7 +1556,7 @@
       "title": "mart_items.decided_at is read but nothing writes it",
       "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/mart_intake/review.py:184"
+        "services/mart_intake/review.py:197"
       ],
       "subject": "mart_items.decided_at"
     },
@@ -1566,8 +1566,8 @@
       "title": "mart_items.reason_tag is read but nothing writes it",
       "detail": "Read by other; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/mart_intake/review.py:184",
-        "services/mart_intake/review.py:339"
+        "services/mart_intake/review.py:197",
+        "services/mart_intake/review.py:379"
       ],
       "subject": "mart_items.reason_tag"
     },
@@ -1596,7 +1596,7 @@
       "class": "derived-static",
       "severity": "no-feedback",
       "title": "The knowledge layer reads zero user columns",
-      "detail": "Across all 47 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
+      "detail": "Across all 50 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
       "evidence": [
         "services/fashion/ (no cursor-derived column reads)"
       ],
@@ -1605,7 +1605,7 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "124 production functions are defined and never referenced",
+      "title": "125 production functions are defined and never referenced",
       "detail": "Concentrated in other (35), coaching (26), storage (17), api (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/models.py:424 get_user_with_style_dna",
@@ -1626,7 +1626,7 @@
         "information_schema \u2014 services/memory/session_memory.py:147",
         "ranked \u2014 services/shopify/query.py:249",
         "requested \u2014 services/shopify/query.py:249",
-        "unnest \u2014 services/mart_intake/review.py:427"
+        "unnest \u2014 services/mart_intake/review.py:467"
       ],
       "subject": "schema"
     }

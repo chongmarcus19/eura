@@ -304,11 +304,13 @@ def test_clothing_category_is_saved_per_line_and_older_requests_remain_valid(mon
 
     _FakeDB.log = []
     monkeypatch.setattr(closet_db, "ClosetDatabase", _FakeDB)
-    sub = _build(pieces=_pieces(
-        {"label": "Vintage jackets", "group": 0, "clothing_category": "women"},
-        {"label": "Running shoes", "group": 1},
-        {"label": "Everyday clothes", "group": 2, "clothing_category": "both"},
-    ))
+    sub = _build(
+        pieces=_pieces(
+            {"label": "Vintage jackets", "group": 0, "clothing_category": "women"},
+            {"label": "Running shoes", "group": 1},
+            {"label": "Everyday clothes", "group": 2, "clothing_category": "both"},
+        )
+    )
     store.save_submission(sub, "sub-category", [])
     lines = [params[3].adapted[0] for sql, params in _FakeDB.log if sql.startswith("INSERT INTO marts ")]
     assert [line["clothing_category"] for line in lines] == ["women", None, "both"]

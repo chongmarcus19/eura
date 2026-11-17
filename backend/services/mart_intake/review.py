@@ -181,12 +181,18 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
         )
         marts = [dict(r) for r in cur.fetchall()]
         mart_ids = [str(m["id"]) for m in marts]
-        cur.execute("SELECT mart_id, message, created_at FROM mart_customer_feedback WHERE mart_id = ANY(%s::uuid[]) ORDER BY created_at", (mart_ids,))
+        cur.execute(
+            "SELECT mart_id, message, created_at FROM mart_customer_feedback WHERE mart_id = ANY(%s::uuid[]) ORDER BY created_at",
+            (mart_ids,),
+        )
         feedback = [dict(r) for r in cur.fetchall()]
-        cur.execute("""SELECT mart_id, item_id, event_type, is_internal, COUNT(*) AS count,
+        cur.execute(
+            """SELECT mart_id, item_id, event_type, is_internal, COUNT(*) AS count,
                               MIN(created_at) AS first_at, MAX(created_at) AS last_at
                        FROM mart_engagement_events WHERE mart_id = ANY(%s::uuid[])
-                       GROUP BY mart_id, item_id, event_type, is_internal""", (mart_ids,))
+                       GROUP BY mart_id, item_id, event_type, is_internal""",
+            (mart_ids,),
+        )
         engagement = [dict(r) for r in cur.fetchall()]
         cur.execute(
             """
@@ -216,7 +222,9 @@ def list_queue(statuses: tuple[str, ...] = OPEN_STATUSES) -> list[dict[str, Any]
     by_mart: dict[str, list] = {}
     feedback_by_mart: dict[str, list] = {}
     for entry in feedback:
-        feedback_by_mart.setdefault(str(entry["mart_id"]), []).append({"message": entry["message"], "created_at": _iso(entry["created_at"])})
+        feedback_by_mart.setdefault(str(entry["mart_id"]), []).append(
+            {"message": entry["message"], "created_at": _iso(entry["created_at"])}
+        )
     for it in items:
         it["id"] = str(it["id"])
         it["mart_id"] = str(it["mart_id"])
@@ -278,7 +286,9 @@ def _mark_in_review(cur, mart_id: str) -> None:
 
 
 def _mart_for_write(cur, mart_id: str) -> dict[str, Any]:
-    cur.execute("SELECT id, status, lines, delivered_at, published_batch FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
+    cur.execute(
+        "SELECT id, status, lines, delivered_at, published_batch FROM marts WHERE id = %s FOR UPDATE", (mart_id,)
+    )
     row = cur.fetchone()
     if not row:
         raise NotFound("No such mart.")
@@ -310,7 +320,17 @@ def add_item(mart_id: str, fields: dict[str, Any]) -> dict[str, Any]:
                     (SELECT COALESCE(MAX(position), -1) + 1 FROM mart_items WHERE mart_id = %s))
             RETURNING id, position
             """,
-            (mart_id, line_index, title, brand, price, url, image_url, (mart["published_batch"] + 1 if mart["status"] == "delivered" else 1), mart_id),
+            (
+                mart_id,
+                line_index,
+                title,
+                brand,
+                price,
+                url,
+                image_url,
+                (mart["published_batch"] + 1 if mart["status"] == "delivered" else 1),
+                mart_id,
+            ),
         )
         row = cur.fetchone()
         _mark_in_review(cur, mart_id)
@@ -500,18 +520,26 @@ def publish_refresh(mart_id: str, base_url: str, send: Callable[[dict[str, Any],
     token = secrets.token_urlsafe(32)
     with _db().get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT id, email, name, status, updates_enabled, published_batch FROM marts WHERE id = %s FOR UPDATE", (mart_id,))
+        cur.execute(
+            "SELECT id, email, name, status, updates_enabled, published_batch FROM marts WHERE id = %s FOR UPDATE",
+            (mart_id,),
+        )
         mart = cur.fetchone()
         if not mart:
             raise NotFound("No such mart.")
         if mart["status"] != "delivered" or not mart["updates_enabled"]:
             raise Conflict("The customer has not enabled updates for this mart.")
         batch = mart["published_batch"] + 1
-        cur.execute("SELECT count(*) AS n FROM mart_items WHERE mart_id = %s AND batch_no = %s AND status = 'approved'", (mart_id, batch))
+        cur.execute(
+            "SELECT count(*) AS n FROM mart_items WHERE mart_id = %s AND batch_no = %s AND status = 'approved'",
+            (mart_id, batch),
+        )
         approved = cur.fetchone()["n"]
         if not approved:
             raise ReviewError("Approve at least one new find before publishing.")
-        cur.execute("INSERT INTO mart_access_tokens (mart_id, token_hash) VALUES (%s, %s)", (mart_id, token_hash(token)))
+        cur.execute(
+            "INSERT INTO mart_access_tokens (mart_id, token_hash) VALUES (%s, %s)", (mart_id, token_hash(token))
+        )
         cur.execute("UPDATE marts SET published_batch = %s, last_refresh_at = NOW() WHERE id = %s", (batch, mart_id))
         link = f"{base_url.rstrip('/')}/m/?id={mart_id}#t={token}"
         info = {"id": str(mart["id"]), "email": mart["email"], "name": mart["name"], "approved": approved}
