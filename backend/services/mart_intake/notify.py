@@ -80,40 +80,50 @@ def alert_founders(submission_id: str, sub: Submission, marts: list[dict[str, st
         send_email(addr, subject, body, text)
 
 
-def send_delivery(mart: dict, link: str) -> bool:
-    """Email the customer their mart. Returns False if SendGrid didn't accept it.
+def delivery_content(link: str, personal_message: str | None = None) -> tuple[str, str, str]:
+    """Build the same email for the admin preview and delivery."""
+    note = (personal_message or "").strip()
+    subject = "Your Eura Mart is ready"
+    opening = (
+        "Thank you so much for trying out Eura! We’ve put together your Mart and would love to hear what you think."
+    )
+    updates = (
+        "This is your Mart, so you’re in charge of what we look for. "
+        "Tell us what you like or want to change, and opt in to updates if you’d like us to keep finding new pieces for you."
+    )
+    paragraphs = ["Hey,", opening, f"Open your Mart: {link}", updates]
+    if note:
+        paragraphs.append(note)
+    paragraphs.append("— Eura team\neura.style")
+    text = "\n\n".join(paragraphs)
+    note_html = f"<p>{html.escape(note).replace(chr(10), '<br>')}</p>" if note else ""
+    body = (
+        f"<p>Hey,</p><p>{html.escape(opening)}</p>"
+        f'<p><a href="{html.escape(link, quote=True)}">Open your Mart</a></p>'
+        f"<p>{html.escape(updates)}</p>{note_html}"
+        '<p>— Eura team<br><a href="https://eura.style">eura.style</a></p>'
+    )
+    return subject, body, text
 
-    Product copy rule: no "taste", "vibe" or AI claims — founders picked these, say so.
-    """
+
+def send_delivery(mart: dict, link: str, personal_message: str | None = None) -> bool:
+    """Email the customer their Mart. Returns False if SES didn't accept it."""
     from services.email_service import send_email
 
-    name = mart["name"]
-    n = mart["approved"]
-    finds = f"{n} find{'s' if n != 1 else ''}"
-    subject = f"Your mart is ready: {name[:60]}"
-    text = (
-        f"We went through the shops for “{name}” and picked {finds} for you.\n\n"
-        f"Open your mart: {link}\n\n"
-        "This link is yours: anyone with it can see your mart, so keep it to yourself.\n\n"
-        "— Eura Team"
-    )
-    body = (
-        f"<p>We went through the shops for <strong>{html.escape(name)}</strong> and picked "
-        f"{finds} for you.</p>"
-        f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
-        '<p style="color:#666">This link is yours: anyone with it can see your mart, so keep it to'
-        " yourself.</p><p>— Eura Team</p>"
-    )
+    subject, body, text = delivery_content(link, personal_message)
     # The mart page tells people to reply to this email; replies go to the founders' inbox.
     return send_email(mart["email"], subject, body, text, reply_to=os.getenv("MARTS_REPLY_TO", DEFAULT_REPLY_TO))
 
 
 def send_refresh(mart: dict, link: str) -> bool:
     from services.email_service import send_email
+
     name = mart["name"]
     subject = f"New finds for your mart: {name[:60]}"
     text = f"We found {mart['approved']} new picks for your mart, {name}.\n\nOpen your mart: {link}\n\nYou can turn off updates on your mart page.\n\n— Eura Team"
-    body = (f"<p>We found {mart['approved']} new picks for <strong>{html.escape(name)}</strong>.</p>"
-            f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
-            '<p>You can turn off updates on your mart page.</p><p>— Eura Team</p>')
+    body = (
+        f"<p>We found {mart['approved']} new picks for <strong>{html.escape(name)}</strong>.</p>"
+        f'<p><a href="{html.escape(link, quote=True)}">Open your mart</a></p>'
+        "<p>You can turn off updates on your mart page.</p><p>— Eura Team</p>"
+    )
     return send_email(mart["email"], subject, body, text, reply_to=os.getenv("MARTS_REPLY_TO", DEFAULT_REPLY_TO))

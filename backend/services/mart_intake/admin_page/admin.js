@@ -10,6 +10,7 @@
   const KEY_STORE = "marts_admin_key";
   const $ = (id) => document.getElementById(id);
   const photoUrls = new Map(); // ref id -> blob URL, survives re-renders
+  const emailDrafts = new Map(); // per-Mart notes survive redraws in this tab
   let key = null;
   let reasons = [];
   let subsById = new Map();
@@ -235,7 +236,7 @@
     return h("article", { className: "mart" },
       h("div", { className: "mart-head" },
         h("h3", {}, m.name),
-        open ? h("button", { type: "button", className: "quiet", title: "This is the email subject and page title",
+        open ? h("button", { type: "button", className: "quiet", title: "This is the Mart page title",
           onclick: () => {
             const name = (prompt("Mart name (the customer sees this):", m.name) || "").trim();
             if (name && name !== m.name) {
@@ -427,21 +428,40 @@
 
   function renderPublish(s, m, approved) {
     const emailIt = h("input", { type: "checkbox", checked: true });
+    const note = h("textarea", { rows: 4, maxLength: 2000, placeholder: "Optional note, e.g. ask for their shoe size" });
+    note.value = emailDrafts.get(m.id) || "";
+    const preview = h("pre", { className: "email-preview", hidden: true });
+    const previewButton = h("button", { type: "button", onclick: async () => {
+      const message = note.value;
+      try {
+        const data = await api("/email-preview", { method: "POST", body: { personal_message: message } });
+        if (note.value !== message) return;
+        preview.textContent = `Subject: ${data.subject}\n\n${data.text}`;
+        preview.hidden = false;
+      } catch (e) { if (e.message !== "unauthorized") say(e.message, true); }
+    } }, "Preview email");
+    note.addEventListener("input", () => {
+      emailDrafts.set(m.id, note.value);
+      preview.hidden = true;
+    });
     const out = h("div", { className: "link-out" });
     const btn = h("button", { type: "button", className: "primary", disabled: approved === 0, onclick: async () => {
       const how = emailIt.checked ? `email the link to ${s.email}` : "give you the link to send yourself";
       if (!confirm(`Publish "${m.name}" with ${approved} approved find(s) and ${how}?\n\nThis can't be undone.`)) return;
       try {
         say("Publishing…");
-        const data = await api(`/marts/${m.id}/publish`, { method: "POST", body: { send_email: emailIt.checked } });
+        const data = await api(`/marts/${m.id}/publish`, { method: "POST", body: { send_email: emailIt.checked, personal_message: note.value } });
+        emailDrafts.delete(m.id);
         // Show the link before the card redraws: it's the only time the token is visible.
         showLink(data);
         await reload(s.id);
         showLink(data);
       } catch (e) { if (e.message !== "unauthorized") say(e.message, true); }
     } }, "Publish");
-    return h("div", { className: "publish" }, btn,
-      h("label", {}, emailIt, " Email it to them"),
+    return h("div", { className: "publish" },
+      h("label", { className: "email-note" }, "Personal note (optional)", note),
+      previewButton, preview,
+      h("label", {}, emailIt, " Email it to them"), btn,
       approved === 0 ? h("span", { className: "meta" }, "Approve at least one find first.") : null,
       out);
   }
