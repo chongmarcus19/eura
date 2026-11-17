@@ -140,6 +140,15 @@
         s.hook ? h("span", { className: "badge" }, `ad: ${s.hook}`) : null,
         s.placement ? h("span", { className: "badge" }, s.placement) : null,
       ),
+      marts.some(m => m.updates_enabled || m.feedback?.length)
+        ? h("nav", { className: "follow-up-links", "aria-label": "Shopper activity" },
+          marts.filter(m => m.updates_enabled || m.feedback?.length).map(m => {
+            const signals = [];
+            if (m.feedback?.length) signals.push(`Feedback (${m.feedback.length})`);
+            if (m.updates_enabled) signals.push("Updates requested");
+            return h("a", { href: new URL(`#follow-up-${m.id}`, location.href).href },
+              `${m.name} · ${signals.join(" · ")}`);
+          })) : null,
       h("pre", { className: "brief" }, s.brief),
       s.sizes ? h("div", {}, h("strong", {}, "Sizes: "), s.sizes) : null,
       utm ? h("div", { className: "meta" }, utm) : null,
@@ -240,11 +249,8 @@
         statusPicker(s, m),
       ),
       renderLines(m),
+      m.delivered_at ? renderFollowUp(m) : null,
       renderEngagement(m),
-      h("p", {}, `Ongoing updates: ${m.updates_enabled ? "On" : "Off"}`,
-        m.updates_enabled && (m.last_refresh_at || m.updates_requested_at) ? ` · Next suggested: ${when(new Date(Math.max(...[m.last_refresh_at, m.updates_requested_at].filter(Boolean).map((date) => new Date(date).getTime())) + 7 * 86400000).toISOString())}` : ""),
-      (m.feedback || []).length ? h("div", {}, h("strong", {}, "Customer feedback"),
-        m.feedback.map((entry) => h("p", {}, `${when(entry.created_at)}: ${entry.message}`))) : null,
       renderPrefs(s, m),
       h("div", { className: "items" }, m.items.map((it, i) => renderItem(s, m, it, i, open || (refreshing && it.batch_no > m.published_batch)))),
       (open || refreshing) ? renderAdd(s, m) : null,
@@ -280,6 +286,21 @@
       h("option", { value: st, selected: m.status === st }, st.replace("_", " "))));
   }
 
+  function renderFollowUp(m) {
+    const feedback = m.feedback || [];
+    const dates = [m.last_refresh_at, m.updates_requested_at].filter(Boolean).map(Date.parse);
+    const next = m.updates_enabled && dates.length && m.status === "delivered"
+      ? when(Math.max(...dates) + 7 * 86400000) : "";
+    return h("section", { className: "follow-up", id: `follow-up-${m.id}` },
+      h("h4", {}, "Shopper follow-up"),
+      h("p", {}, h("strong", {}, "Update preference: "), m.updates_enabled ? "On" : "Off"),
+      h("p", {}, h("strong", {}, "Last update email: "), m.last_refresh_at ? when(m.last_refresh_at) : "None sent yet"),
+      next ? h("p", { className: "meta" }, `Next suggested update: ${next}`) : null,
+      h("p", {}, h("strong", {}, "Customer feedback"), feedback.length ? ` (${feedback.length})` : ": None yet"),
+      feedback.length ? h("ul", {}, feedback.slice().reverse().map(entry =>
+        h("li", {}, h("span", { className: "meta" }, when(entry.created_at)), " · ", entry.message))) : null);
+  }
+
   function renderEngagement(m) {
     if (!m.delivered_at) return null;
     const events = m.engagement || [];
@@ -298,10 +319,10 @@
 
   function renderLines(m) {
     return h("table", {},
-      h("tr", {}, h("th", {}, "Line"), h("th", {}, "Clothing"), h("th", {}, "Max / piece"), h("th", {}, "Asked"), h("th", {}, "Answer")),
+      h("tr", {}, h("th", {}, "Line"), h("th", {}, "Shop"), h("th", {}, "Max / piece"), h("th", {}, "Asked"), h("th", {}, "Answer")),
       m.lines.map((l) => h("tr", {},
         h("td", {}, l.label),
-        h("td", {}, ({ women: "Women’s", men: "Men’s", both: "Both" })[l.clothing_category] || "Not specified"),
+        h("td", { className: l.clothing_category ? "shop-choice" : "meta" }, ({ women: "Women’s", men: "Men’s", both: "Both" })[l.clothing_category] || "Not specified"),
         h("td", {}, l.max_price_usd ? money(l.max_price_usd) : "any"),
         h("td", { className: "meta" }, l.question || ""),
         h("td", {}, l.answer || ""))));
