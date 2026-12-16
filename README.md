@@ -1,60 +1,52 @@
 # Eura
 
-**A voice-first AI style coach for iOS.** You tap a button and talk to Eura about what to wear. When you ask her to ("Eura, look at this"), she looks through the camera and gives a stylist's read of the outfit. She learns your taste from conversation, not from a closet you have to catalogue.
+**Eura is an AI personal stylist for iPhone that helps you decide what to wear and how to make an outfit work.** Talk to Eura about where you’re going, or ask it to look at what you’re wearing through your camera. It tells you what works and what it would change, and remembers your preferences across conversations.
 
-Built by **Marcus Chong** and **Wahab Akanbi**, September 2025 – December 2026.
+Built by **Marcus Chong** and **Wahab Akanbi** from September 2025 to December 2026. Released through TestFlight. The hosted app shut down in December 2026.
 
 <p align="center">
-  <img src="docs/media/eura-voice.gif" width="240" alt="Voice coaching: tap the orb and talk to Eura">
+  <img src="docs/media/eura-voice.gif" width="240" alt="Voice conversation with Eura">
   &nbsp;
-  <img src="docs/media/eura-chat.jpg" width="240" alt="A text conversation with Eura, with product suggestions inline">
+  <img src="docs/media/eura-chat.jpg" width="240" alt="Text conversation with Eura showing product suggestions">
   &nbsp;
-  <img src="docs/media/eura-mart.gif" width="240" alt="The Mart feed: products ranked to the user's taste, with like and dislike">
+  <img src="docs/media/eura-mart.gif" width="240" alt="Personalized shopping feed with like and dislike controls">
 </p>
-<p align="center"><sub>Voice coaching · a text conversation · the Mart feed (screen recordings of the iOS app)</sub></p>
+<p align="center"><sub>Voice conversation · Text chat · Personalized shopping feed</sub></p>
 
-## What it does
+## What you could do
 
-- **Voice coaching.** A spoken conversation about outfits, occasions and taste, with Hume EVI handling speech and our backend generating every reply.
-- **Camera only when invited.** The camera opens for a few seconds when the user asks, then closes. Nothing is captured passively.
-- **Stylist-level judgement.** A curated fashion knowledge layer (333 hand-reviewed rules on proportion, colour, occasion, layering and brand positioning) feeds a staged reasoning pipeline, so advice is specific rather than generic.
-- **A silent wardrobe model.** Garments seen on camera are segmented and embedded; garments mentioned in conversation are recorded as text. Eura uses both without the user ever managing an inventory.
-- **Mart.** A daily shopping feed of real products, ranked against the user's taste profile and what they already own.
+- **Talk through what to wear.** Describe the occasion, ask how to style a piece, or talk through an outfit by voice or text.
+- **Show Eura your outfit.** The camera opened briefly when asked. Eura used a curated set of 333 hand-reviewed fashion rules covering proportion, color, layering, occasion, and brand positioning to give specific feedback.
+- **Pick up where you left off.** Eura remembered your preferences and the clothes you’d shown or mentioned, so it could suggest combinations using pieces you already owned.
+- **Browse a personalized shopping feed.** The in-app feed, called Mart, refreshed daily with products ranked by your taste and the clothes you already owned. You could like or dislike items to shape future recommendations.
 
 ## Architecture
 
-The phone talks to Hume for audio, Hume calls our backend for words, and a second socket carries photos and cards.
+The iPhone app streamed audio directly to Hume EVI. Hume handled speech recognition, turn detection, and speech synthesis, while the FastAPI backend generated the replies. A separate WebSocket between the app and the backend carried photos, product cards, and camera controls.
 
 ```mermaid
 flowchart TD
-  subgraph PHONE["iPhone app"]
-    APP["Live screen, Mart tab, onboarding"]
-  end
-  subgraph HUME["Hume EVI (external)"]
-    EVI["Speech to text, turn detection, text to speech"]
-  end
-  subgraph BACKEND["FastAPI backend"]
-    CLM["Voice door: api/routes/hume.py"]
-    CTRL["Controller: intent, prompt, model call, rewriter"]
-    KNOW["Knowledge layer: 333 rules, 156-brand graph, web search"]
-    REAS["Photo reasoner and closet ingest"]
-    MART["Shopping engine"]
-    MEM["Memory: load at session start, distill at end"]
-  end
-  subgraph EXT["Outside services"]
-    LLM["OpenAI models"]
-    SRCH["Shopify Catalog, SerpAPI, Tavily"]
-  end
+  APP["iPhone app"]
+  EVI["Hume EVI"]
+  API["FastAPI voice routes"]
+  CTRL["Conversation controller"]
+  KNOW["Fashion knowledge and web search"]
+  REAS["Photo reasoning and garment extraction"]
+  MART["Shopping engine"]
+  MEM["Session memory"]
+  LLM["Language models"]
+  SRCH["Shopify Catalog, SerpAPI, Tavily"]
   DB[("PostgreSQL + pgvector")]
-  APP -- "audio socket" --> EVI
-  EVI -- "POST /chat/completions" --> CLM
-  APP -- "sidecar socket: photos, cards" --> CLM
-  CLM -- "awaits, 30 s cap" --> CTRL
+
+  APP -- "Audio WebSocket" --> EVI
+  EVI -- "POST /chat/completions" --> API
+  APP <-->|"Photos, cards, camera controls"| API
+  API --> CTRL
   CTRL --> KNOW
   CTRL --> MEM
-  CTRL -. "background" .-> REAS
-  CTRL -. "background" .-> MART
   CTRL --> LLM
+  CTRL -. "Background" .-> REAS
+  CTRL -. "Background" .-> MART
   REAS --> LLM
   KNOW --> SRCH
   MART --> SRCH
@@ -63,61 +55,79 @@ flowchart TD
   MART --> DB
 ```
 
-Solid arrows: the spoken turn waits for them. Dotted arrows: started in the background; the result arrives later, on the sidecar or on the next turn.
+The app connected to Hume using a short-lived token issued by the backend. Hume sent OpenAI-compatible chat requests to `/chat/completions`, where the controller classified intent, retrieved relevant knowledge and memory, and generated a reply. Photo analysis and shopping retrieval could run in the background, with results sent over the app’s WebSocket or used in a later turn.
 
-**Three connections make a conversation:**
+The backend stored preferences and session summaries in PostgreSQL. It used SegFormer and FashionCLIP to extract and represent garments seen on camera, and stored clothes mentioned in conversation as text.
 
-1. **Phone ↔ Hume (audio).** The app opens a WebSocket straight to Hume with a short-lived token our backend mints. Hume handles speech recognition, detects when you stop talking, and speaks the reply. Our code never touches audio.
-2. **Hume → backend (words).** Hume treats our backend as its "custom language model" and POSTs an OpenAI-style chat request to `/chat/completions`. Every word Eura says comes from our controller.
-3. **Phone ↔ backend (sidecar).** A second WebSocket carries everything that isn't speech: photos going up, product cards and "open the camera" commands coming down.
+### Model routing
 
-**Models by job:**
-
-| Job | Model |
+| Task | Model |
 |---|---|
-| Coaching reply (what she says) | OpenAI GPT-5.6 Terra, with Claude Sonnet 4.6 as the rollback |
-| Intent classification | Regex rules first, then GPT-4o-mini |
-| Photo reasoning (observation, the read, the room, the call) | GPT-4o, with structured outputs checked against the knowledge layer |
-| Photo reasoning: taste fit | GPT-5.6 Terra |
-| Memory extraction, session summaries, shopping query planning | GPT-4o-mini |
-| Garment segmentation and embeddings | SegFormer and FashionCLIP, run locally on the server |
-| Simulated users in the test harness | Qwen3-VL 8B on vLLM, on a GPU instance |
+| Styling replies | OpenAI GPT-5.6 Terra, with Claude Sonnet 4.6 available for rollback |
+| Intent classification | Regex rules, followed by GPT-4o-mini when needed |
+| Outfit analysis | GPT-4o with structured outputs checked against the fashion knowledge layer |
+| Assessing how an outfit fit the user’s taste | GPT-5.6 Terra |
+| Memory extraction, session summaries, and shopping query planning | GPT-4o-mini |
+| Garment segmentation and embeddings | SegFormer and FashionCLIP, run on the backend server |
 
-The coaching model went from Gemini 2.5 Flash to Claude Haiku 4.5, Claude Sonnet 4.6 and then GPT-5.6 Terra. Each switch followed a blind comparison on paired transcripts and a camera test wave.
+## Evaluation
 
-**Testing at scale:** eight MCP servers drive the real controller with seeded personas over multi-day arcs. Because a local model plays the user, a multi-turn coaching wave costs only Eura's own model spend.
+The [evaluation harness](harness/) ran scripted scenarios against the Eura backend. A self-hosted Qwen3-VL 8B model played users with defined personas, sent messages through a Model Context Protocol (MCP) server, and recorded full conversations and structured diagnostics. Scenarios could span multiple sessions to test whether Eura carried a user’s preferences forward.
+
+We used blind comparisons of paired transcripts and separate camera tests to choose coaching models. The coaching model moved from Gemini 2.5 Flash to Claude Haiku 4.5, Claude Sonnet 4.6, and GPT-5.6 Terra.
+
+The repository also includes MCP servers for driving the coaching and shopping flows and inspecting backend state during tests.
 
 ## Tech stack
 
-- **App:** Expo, React Native, TypeScript, NativeWind, a custom native audio module
-- **Backend:** Python 3.11, FastAPI, PostgreSQL, pgvector, psycopg2
-- **AI:** OpenAI (GPT-5.6 Terra, GPT-4o, GPT-4o-mini), Anthropic Claude, Google Gemini, Hume EVI, FashionCLIP, SegFormer
-- **Retrieval:** Shopify Catalog, SerpAPI, Tavily
-- **Infrastructure (while live):** Railway, AWS (EC2, S3, SES), Sentry, GitHub Actions
+| Layer | Technologies |
+|---|---|
+| iOS app | Expo, React Native, TypeScript, NativeWind, custom native audio module |
+| Backend | Python 3.11, FastAPI, PostgreSQL, pgvector, psycopg2 |
+| Voice and model serving | Hume EVI, OpenAI, Anthropic, Google Gemini, vLLM |
+| Product and web retrieval | Shopify Catalog, SerpAPI, Tavily |
+| Infrastructure | Railway, AWS EC2, S3, SES, Sentry, GitHub Actions |
 
 ## Repository layout
 
-| Path | What's there |
+| Path | Contents |
 |---|---|
-| `backend/` | FastAPI app: `api/` routes, `controller/`, `services/` (reasoner, fashion knowledge, closet, Mart, voice, onboarding), `migrations/`, `tests/` |
+| `backend/` | FastAPI routes, conversation controller, feature services, migrations, and tests |
 | `frontend/` | Expo iOS app |
-| `harness/` | Multi-turn test harness, simulated personas and scorecards |
-| `backend/*_mcp/` | MCP servers used to drive and inspect the real backend |
-| `docs/` | Design log, design specs, fashion-knowledge notes and three security audits ([`docs/security/`](docs/security/)) |
-| `knowledge-mining/`, `pinterest_mining/` | Pipelines used to research and draft the fashion knowledge layer |
+| `harness/` | Multi-turn evaluation harness, simulated personas, scenarios, and scorecards |
+| `backend/*_mcp/` | MCP servers for testing and inspecting the backend |
+| `docs/` | Design log, specs, fashion knowledge notes, and [security audits](docs/security/) |
+| `knowledge-mining/`, `pinterest_mining/` | Research pipelines used to build the fashion knowledge layer |
 
 ## Running it locally
 
-The code runs, but every external service needs your own keys (Anthropic, OpenAI, Hume, a PostgreSQL database with pgvector). Start with the `.env.example` files in `backend/` and `frontend/`; [`CLAUDE.md`](CLAUDE.md) covers conventions and commands.
+You’ll need Python 3.11, Node.js, Xcode for the iOS simulator, and a PostgreSQL database with pgvector. Use the `.env.example` files in `backend/` and `frontend/` to configure the app, database, and credentials for the services you plan to use. See [`CLAUDE.md`](CLAUDE.md) for project conventions and database migrations.
+
+From the repository root, create the Python environment expected by `make gates` and install the backend dependencies into it.
 
 ```bash
-# Backend
-cd backend && uvicorn api.main:app --reload --port 8000
+python3.11 -m venv backend/.venv311
+source backend/.venv311/bin/activate
+```
 
-# iOS app (simulator)
-cd frontend && npx expo run:ios
+Once you’ve installed the backend dependencies and applied the database migrations, start the API.
 
-# Tests
+```bash
+cd backend
+uvicorn api.main:app --reload --port 8000
+```
+
+In a separate terminal, start the iOS app from the repository root.
+
+```bash
+cd frontend
+npm install
+npx expo run:ios
+```
+
+Run the backend and harness test suites from the repository root.
+
+```bash
 make gates
 ```
 
@@ -125,4 +135,4 @@ make gates
 
 Third-party data and media are listed in [`CREDITS.md`](CREDITS.md). See [`LICENSE`](LICENSE) for terms.
 
-Some evaluation runs used outfit photos from public Reddit posts. Those photos were only used for internal testing and are not stored in this repository; filenames in eval fixtures refer to them.
+Some internal evaluations used outfit photos from public Reddit posts. The repository contains fixture filenames referencing those photos. The photos themselves were kept outside the repository.
