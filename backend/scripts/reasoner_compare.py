@@ -140,7 +140,7 @@ def main() -> int:
     p.add_argument("--profile", default=None, help="seeded test_ user for the reasoner arm")
     p.add_argument("--utterance", default=None)
     p.add_argument("--seed", type=int, default=0, help="blinding shuffle seed (recorded for reveal)")
-    p.add_argument("--env", default="<repo>/backend/.env")
+    p.add_argument("--env", default=".env")
     p.add_argument("--out", default=None)
     args = p.parse_args()
 

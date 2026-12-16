@@ -20,11 +20,13 @@ they argue for.
 """
 
 import asyncio, json, statistics, sys, time
+from pathlib import Path
 
-sys.path.insert(0, "<repo>/backend")
+_BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_BACKEND))
 from dotenv import load_dotenv
 
-load_dotenv("<repo>/backend/.env")
+load_dotenv(_BACKEND / ".env")
 
 SCHEMA_PROMPT = (
     "Extract garment items from the USER's message. Return JSON only:\n"

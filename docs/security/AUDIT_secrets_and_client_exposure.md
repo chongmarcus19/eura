@@ -406,7 +406,7 @@ Each was a hypothesis in the brief. Each was checked and could not be substantia
 | Garment-crop URLs are guessable | **No.** The key is `closet/{user_id}/{item_id}/{variant}.jpg` where both ids are `uuid_generate_v4()` PKs ([schema.sql:45-46](backend/services/storage/schema.sql#L45), [closet_db.py:1866](backend/services/storage/closet_db.py#L1866)) and `variant` is allowlisted. No client-supplied string reaches a key. Enumeration is not feasible. | [s3_storage.py:92](backend/services/storage/s3_storage.py#L92) |
 | Crop URLs leak to clients | **No.** No route returns `closet_items.image_url` for a real user. `/bridge/items/{id}/image` 302s to one, but only after asserting the item belongs to `MOCK_CLOSET_USER_ID` ([bridge.py:69](backend/api/routes/bridge.py#L69)). The `image_url` reads in `mart.py`, `conversation.py` and `hume.py` are product-card images, not closet crops. | grep over `api/routes/` |
 | Reverse-search images are durable and public | **No.** That path presigns with an expiry (`generate_presigned_url(… ExpiresIn=expires_in)`), keys under `reverse-search/{user_id}/`, and deletes in a `finally`. It is the closet path that is durable and unsigned — §4. | [utils/s3_uploader.py:150](backend/utils/s3_uploader.py#L150) |
-| Committed demo/reviewer account credentials | **None found.** No password-shaped assignment in `docs/`, `backend/scripts/`, or any markdown. `EXTERNAL_TESTFLIGHT.md` records the reviewer demo account as not yet existing. | `git grep` over docs and scripts |
+| Committed demo/reviewer account credentials | **None found.** No password-shaped assignment in `docs/`, `backend/scripts/`, or any markdown. The TestFlight release notes recorded the reviewer demo account as not yet existing. | `git grep` over docs and scripts |
 | `git add -A` would sweep a secret into a commit | **No.** Every secret-shaped file on disk is ignored: `backend/.env`, `frontend/.env`, `.env.harness`, `livekit/.env`, `frontend/GoogleService-Info.plist`, `frontend/ios/`, `frontend/android/`, `frontend/.expo/`. Zero untracked non-ignored files match a secret name pattern. (The `git add -A` hazard in this repo remains the ~300 untracked eval artifacts, which is a different problem.) | `git status --porcelain -uall` + `git check-ignore` |
 
 ---
@@ -463,7 +463,7 @@ now carries a standing instruction not to add it back, and a build-time prefligh
 that fails loudly on a missing required `EXPO_PUBLIC_*` rather than shipping `""`.
 
 The timing matters for whether the key needs rotating, and the repo's evidence says
-it does not: `EXTERNAL_TESTFLIGHT.md` recorded "Production or preview build ever
+it does not: The TestFlight release notes recorded "Production or preview build ever
 made: **No. Not one.**" and the first App Store Connect upload it documents is
 `1.0.0 (2)` on **2026-08-28** — three days after the removal. So on the repo's own
 record, no distributed binary ever carried the account key. §5.1 is the check that

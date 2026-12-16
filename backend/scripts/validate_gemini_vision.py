@@ -88,7 +88,7 @@ async def main():
 
     # Add more if they exist
     for name, path in [
-        ("blazer (formal)", "data/clothing_images/blue_jacket.jpg"),
+        ("blazer (formal)", "data/clothing_images/pexels_oversized_styled.jpg"),
         ("80s fit (bold)", "data/clothing_images/80s_fit.jpg"),
     ]:
         full_path = _backend_root / path

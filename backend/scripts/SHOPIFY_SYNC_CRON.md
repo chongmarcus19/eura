@@ -1,9 +1,7 @@
 # Shopify Local Index — recurring sync (step 7)
 
-> **ACTIVE PATH: GitHub Actions** — [.github/workflows/shopify-sync.yml](../../.github/workflows/shopify-sync.yml)
-> runs the daily sync. `backend/railway.cron.json` (below) is an **unused fallback**, kept for
-> reference; do not wire it while the Actions workflow is live. Marcus's only step: add the
-> `DATABASE_URL` repo secret, then trigger a manual `workflow_dispatch` run to verify.
+> **HISTORICAL.** While Eura was live, a scheduled GitHub Actions workflow (`shopify-sync.yml`, since removed)
+> ran the daily sync. `backend/railway.cron.json` (below) was the unused fallback.
 
 Refreshes `local_products` daily from the 8 vouched brands' `/products.json`. Runs as a
 **standalone Railway cron service** (a separate service from the web app — the sync is a heavy

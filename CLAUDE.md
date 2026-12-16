@@ -228,8 +228,7 @@ with db.get_connection() as conn:
 
 ## EC2 Dual-Instance Setup
 Two parallel Eura instances share this EC2 and PostgreSQL:
-- `/home/ubuntu/<founder>/Mira` — Marcus's instance
-- `/home/ubuntu/<founder>/Mira` — cofounder's instance
+- `/home/ubuntu/<founder>/Mira` — one checkout per founder
 
 ## Curated data — travels alone, never as a passenger
 `backend/services/fashion/data/brand_graph.jsonl` and `entries.jsonl` are **human-vouched**.
@@ -279,7 +278,7 @@ GitHub Actions workflow at `.github/workflows/ci.yml`. Runs on push/PR to `main`
 - **Frontend Type Check**: Node 20, `npx tsc --noEmit`
 - **Frontend Tests**: `npm test` over `frontend/tests/*.mjs`
 
-A second workflow, `.github/workflows/shopify-sync.yml`, syncs `local_products` on a schedule.
+The daily `local_products` sync (`backend/scripts/sync_shopify_products.py`) ran as a scheduled GitHub Actions workflow while the product was live; it was removed when Eura shut down.
 
 ## Eura Improvement Principles
 

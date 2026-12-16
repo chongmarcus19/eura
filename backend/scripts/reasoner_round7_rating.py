@@ -20,7 +20,7 @@ Checks the two written predictions:
 
 Usage (from backend/):
   python -m scripts.reasoner_round7_rating --profiles test_rm_rugged,test_rm_minimal \
-     --env <repo>/backend/.env
+     --env .env
 """
 
 from __future__ import annotations

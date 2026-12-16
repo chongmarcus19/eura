@@ -172,8 +172,8 @@ def test_case_insensitive_match_survives_the_server_side_filter(monkeypatch):
 
 
 def test_an_explicit_id_never_costs_a_lookup(drive):
-    fid = drive_images.resolve_folder("DRIVE_ID_PLACEHOLDER")
-    assert fid == "DRIVE_ID_PLACEHOLDER"
+    fid = drive_images.resolve_folder("1FakeDriveFolderIdForTests0000000")
+    assert fid == "1FakeDriveFolderIdForTests0000000"
     assert drive.list_calls == []
 
 

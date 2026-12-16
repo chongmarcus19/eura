@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-for _line in Path(r"<repo>\backend\.env").read_text().splitlines():
+for _line in (Path(__file__).resolve().parents[1] / ".env").read_text().splitlines():
     _line = _line.strip()
     if _line and not _line.startswith("#") and "=" in _line:
         _k, _v = _line.split("=", 1)

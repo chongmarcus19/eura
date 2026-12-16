@@ -57,9 +57,9 @@ def test_an_absolute_path_is_returned_as_is_and_drive_is_never_called(tmp_path, 
 
 
 def test_a_path_relative_to_backend_still_resolves(drive_bytes):
-    # The historical form: callers pass "data/clothing_images/gray_tee.jpg" and rely on the
+    # The historical form: callers pass "data/clothing_images/pexels_oversized_styled.jpg" and rely on the
     # server running from backend/. Breaking this would break every existing caller.
-    rel = "data/clothing_images/gray_tee.jpg"
+    rel = "data/clothing_images/pexels_oversized_styled.jpg"
     if not (BACKEND / rel).is_file():
         pytest.skip("the local calibration set is not present in this checkout")
 
