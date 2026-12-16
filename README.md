@@ -87,16 +87,6 @@ The coaching model went from Gemini 2.5 Flash to Claude Haiku 4.5, Claude Sonnet
 
 **Testing at scale:** eight MCP servers drive the real controller with seeded personas over multi-day arcs. Because a local model plays the user, a multi-turn coaching wave costs only Eura's own model spend.
 
-## By the numbers
-
-| | |
-|---|---|
-| Commits on `main` | 2,700 over 15 months, 720+ pull requests |
-| Backend | about 197,000 lines of Python across 28 service packages |
-| iOS app | about 21,000 lines of TypeScript |
-| Tests | about 14,000 backend test cases in 551 files, plus 2,300 harness tests and 21 frontend suites |
-| Database | 80 migrations, PostgreSQL with pgvector |
-
 ## Tech stack
 
 - **App:** Expo, React Native, TypeScript, NativeWind, a custom native audio module
