@@ -1,4 +1,4 @@
-"""Unit tests for retailer-link + thumbnail enrichment (board #133).
+"""Unit tests for retailer-link + thumbnail enrichment.
 
 Fully offline: a FAKE resolver stands in for the SerpAPI Immersive Product API, and
 fake search results carry (or omit) an immersive_token. Covers the token plumbing
@@ -129,7 +129,7 @@ def test_resolve_immersive_picks_the_best_store_not_the_first(monkeypatch):
 
 
 def test_resolve_immersive_always_picks_the_best_store_now_that_the_flag_is_gone(monkeypatch):
-    """FLAG-REMOVAL SAFETY NET (R4 Pass C). This used to pin the pre-Pass-B first-store-with-a-link
+    """FLAG-REMOVAL SAFETY NET. This used to pin the pre-Pass-B first-store-with-a-link
     behaviour one env var away. `EURA_MART_BEST_STORE` shipped ON by config default and is now baked
     in, so the assertion is inverted: best-store selection must be unconditional. `resolve_immersive`
     is shared by the feed, the shop and the look resolver, so a missed call site would regress all

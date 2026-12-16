@@ -407,7 +407,7 @@ _SOURCE_ONLY_CURATED_RESALE: frozenset[str] = frozenset({"GOAT"})
 # OFF-PRICE and MASS/DEPARTMENT (R3 Pass B, Step 15 / Problem 10). Neither had ANY representation
 # before this: `classify_source` returned `unclassified` for Nordstrom Rack, Kohl's, Macy's and Old
 # Navy, and `unclassified` is rank 0 — the same rank as taylorstitch.com. That is the whole of
-# Problem 10. Outlet had a
+# Outlet had a
 # half-representation: a `\b(factory|outlet)\b` regex applied to the SOURCE string inside
 # `_retailer_rank`, which caught "Gap Factory" and nothing else ("Rack" is not "outlet").
 #
@@ -568,7 +568,7 @@ MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
         "editorialist.com",
     }
 )
-# "editorialist" added R4 Pass A (board id 37) — the 38th merchant, ruled after the other 37: an
+# "editorialist" added R4 Pass A — the 38th merchant, ruled after the other 37: an
 # editorial / affiliate interstitial, so the user lands on a write-up rather than the store. Same
 # class as lyst. A safe NAME token: it cannot occur as a whole word in a garment title or brand.
 MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy", "lyst", "editorialist"})
@@ -684,7 +684,7 @@ def classify_domain(domain_or_url: str) -> str:
     'unclassified' means "NOTHING RECOGNISED THIS MERCHANT" — not "vetted retailer", and not
     "fine". It was called `ok` until board 102, and that name was actively misleading: it is the
     FALLTHROUGH, so a shop nobody has ever heard of reads identically to Taylor Stitch. Measured on
-    the women's ungated counterfactual (board 97): 30 of 30 results were `ok`, including VICI,
+    the women's ungated counterfactual: 30 of 30 results were `ok`, including VICI,
     ShopPromesa and Impressions Online Boutique. The rename is load-bearing rather than cosmetic —
     a source-quality-filtered fallback cannot be built while the quality signal's default answer
     reads as approval.
@@ -728,7 +728,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     """The authoritative source tier, combining DOMAIN and merchant-NAME signals (CD #240).
 
     Live SerpAPI gives `source` as a merchant display name and `product_url` as a Google
-    redirect, so a domain-only check misses resale/marketplace entirely (#237). This checks
+    redirect, so a domain-only check misses resale/marketplace entirely. This checks
     the source host, then the URL host, then falls back to display-name matching over
     (source, brand, title) — the same `_matches_name_set` machinery `is_value_brand` uses.
     Returns one of: 'junk', 'junk_resale', 'curated_resale', 'low_credibility', 'value',

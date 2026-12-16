@@ -1,5 +1,5 @@
 """
-Tests for scheduling and date parsing in MiraController.
+Tests for scheduling and date parsing in EuraController.
 
 Tests cover:
 - _parse_natural_date: "Saturday", "tomorrow", "today", "March 15", empty, gibberish
@@ -20,17 +20,17 @@ sys.path.insert(0, str(backend_path))
 
 
 # ---------------------------------------------------------------------------
-# Helper: build a MiraController with a stubbed __init__ so we can call
+# Helper: build a EuraController with a stubbed __init__ so we can call
 # instance methods without needing a real DB / user.
 # ---------------------------------------------------------------------------
 
 
 def _make_controller():
-    """Return a MiraController whose __init__ is bypassed."""
-    with patch("controller.mira_controller.MiraController.__init__", return_value=None):
-        from controller.mira_controller import MiraController
+    """Return a EuraController whose __init__ is bypassed."""
+    with patch("controller.eura_controller.EuraController.__init__", return_value=None):
+        from controller.eura_controller import EuraController
 
-        ctrl = MiraController()  # __init__ is a no-op
+        ctrl = EuraController()  # __init__ is a no-op
     return ctrl
 
 

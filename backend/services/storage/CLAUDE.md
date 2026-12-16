@@ -3,7 +3,7 @@
 
 The single source of truth for everything Eura persists: users, conversational entries, raw session logs, distilled sessions, taste ledger, outcome logs, product library. Every other module reads/writes via this layer.
 
-**Phase 0 (May 2026)** severed routing into the *user-facing* closet-management pipeline. The `closet_items` table remains in the schema and historical rows are still readable. Per the internal-closet ratification (#264 D1, 2026-07-02), `closet_items` is the **extended unified store** for the silent two-track wardrobe model (seen / heard / bought), reached via **add-only `ALTER TABLE` migrations** (e.g. `source`, `confidence`, `last_referenced_at`, url columns) — not a fresh table. It is no longer treated as frozen legacy; extend it only through additive migrations (never edit `schema.sql` in place).
+**Phase 0 (May 2026)** severed routing into the *user-facing* closet-management pipeline. The `closet_items` table remains in the schema and historical rows are still readable. Per the internal-closet ratification (2026-07-02), `closet_items` is the **extended unified store** for the silent two-track wardrobe model (seen / heard / bought), reached via **add-only `ALTER TABLE` migrations** (e.g. `source`, `confidence`, `last_referenced_at`, url columns) — not a fresh table. It is no longer treated as frozen legacy; extend it only through additive migrations (never edit `schema.sql` in place).
 
 ## Layout
 ```
@@ -21,8 +21,8 @@ Migrations live in `backend/migrations/*.sql` and run on startup via `api/main.p
 | Table | Purpose | Notes |
 |---|---|---|
 | `users` | accounts, gender_preference, style_dna JSONB | UUID PK |
-| `closet_items` | Unified internal-closet store (seen / heard / bought) per #264 D1 — camera-confirmed items today, extended via add-only ALTERs | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state`. Extend only via additive migrations; historical reads unaffected |
-| ~~`conversational_entries`~~ | **DROPPED by migration 049.** Heard items moved to `closet_items` with `source='heard'` (PR #308), carrying `confidence` with read-time decay and a FashionCLIP `text_embedding`. | |
+| `closet_items` | Unified internal-closet store (seen / heard / bought) — camera-confirmed items today, extended via add-only ALTERs | `image_embedding vector(512)` (FashionCLIP), `semantic_data JSONB`, `lifecycle_state`. Extend only via additive migrations; historical reads unaffected |
+| ~~`conversational_entries`~~ | **DROPPED by migration 049.** Heard items moved to `closet_items` with `source='heard'`, carrying `confidence` with read-time decay and a FashionCLIP `text_embedding`. | |
 | `raw_session_logs` | every turn of every session | future training data, never queried at runtime |
 | `distilled_sessions` | Haiku summaries | feeds Tier 1/Tier 2 memory |
 | `outfits` + `outfit_items` | generated outfits | score, reasoning, preview_image |
@@ -73,7 +73,7 @@ Railway kills idle connections at 120-300s, so keepalive params are set in the p
 - [ ] Vector indexes use HNSW's `m=16, ef_construction=64` (not `lists`, an ivfflat-only parameter that no longer applies post-migration-017) — fine at current scale; tune later.
 
 ## Eura context
-- **Wardrobe knowledge** lives in `closet_items` — seen (camera), heard (`source='heard'`, since mig 049 replaced `conversational_entries`) and bought. `known_facts` is identity-only. Per #264 D1, `closet_items` is being revived as the unified seen/heard/bought internal-closet store (extended via add-only ALTERs), not a frozen legacy table — still silent/internal, never a user-facing upload surface.
+- **Wardrobe knowledge** lives in `closet_items` — seen (camera), heard (`source='heard'`, since mig 049 replaced `conversational_entries`) and bought. `known_facts` is identity-only. `closet_items` is being revived as the unified seen/heard/bought internal-closet store (extended via add-only ALTERs), not a frozen legacy table — still silent/internal, never a user-facing upload surface.
 - **Outcome logging is the highest-signal taste data.** Treat `outfit_outcomes` like sacred — never delete, never silently overwrite.
 - The `style_dna` JSONB on `users` is editable by user during onboarding only. Post-onboarding, drift detection updates it via session distillation.
 

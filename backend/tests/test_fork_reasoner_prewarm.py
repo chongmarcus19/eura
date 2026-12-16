@@ -1,10 +1,10 @@
-"""P4.1 async pre-warm (board #442/#450): the reasoner runs in the BACKGROUND off the frame and
+"""P4.1 async pre-warm: the reasoner runs in the BACKGROUND off the frame and
 stashes its verdict via set_verdict, so the fork's considered read is ready by the user's next beat.
 
 These test the fire-and-forget runner in isolation (no controller, no LLM): it sets the verdict on
 success, is a no-op with no frame, and NEVER raises — a reasoner failure must not cost the voice turn.
 
-Since c2 (board #467c) the runner composes run_ab + run_c directly (so it can partial-re-run via the
+Since c2 the runner composes run_ab + run_c directly (so it can partial-re-run via the
 A/B cache); these stub those two calls rather than run_outfit_photo.
 """
 
@@ -38,11 +38,11 @@ async def _no_setting_facts():
 
 def _fake_self(frame=b"jpgbytes"):
     me = SimpleNamespace(state=_State(frame), user_id="u1", _frame_hash=lambda f=None: "H")
-    # Compression is a passthrough here (board #513): these tests are about PIPELINE ROUTING —
+    # Compression is a passthrough here: these tests are about PIPELINE ROUTING —
     # partial vs full re-run, verdict stashing — not about image bytes. A passthrough keeps the
     # frame identity they assert on intact while satisfying the call.
     me._compress_frame_for_vision = lambda f=None: f
-    # #530: no tier-1 memory in this fixture, so THE ROOM simply gets nothing and asks.
+    # No tier-1 memory in this fixture, so THE ROOM simply gets nothing and asks.
     me._setting_facts_for_reasoner = _no_setting_facts
     # _fire_background_reasoner is now a thin failure-swallowing wrapper around the shared core
     # (board #488: text takes the same core but does NOT swallow). Bind the core onto the double so

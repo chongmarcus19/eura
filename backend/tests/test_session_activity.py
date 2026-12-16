@@ -313,9 +313,9 @@ def test_a_missing_milestones_table_cannot_cost_the_session_row(db, user_id, ses
 
 
 def _controller(user_id: str, session_id: str, modality: str = "voice"):
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    c = MiraController(user_id=user_id, session_id=session_id, modality=modality)
+    c = EuraController(user_id=user_id, session_id=session_id, modality=modality)
     c.init_fsm()
     return c
 

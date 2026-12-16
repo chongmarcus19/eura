@@ -377,7 +377,7 @@ def test_a_legacy_ledger_already_past_the_threshold_still_reads_as_rejected():
 
 
 # --------------------------------------------------------------------------- #
-# Board id 28 — an off-graph brand on the gesture channel must not write a lane
+# An off-graph brand on the gesture channel must not write a lane
 # --------------------------------------------------------------------------- #
 
 _FEED = {

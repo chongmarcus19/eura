@@ -910,7 +910,7 @@ def row_to_feed_dict(row: dict[str, Any]) -> dict[str, Any]:
         # (engine.Product carries fifteen fields and none of the three), which is why R2 put
         # re-introduction out of scope this round.
         "available": row.get("available"),
-        # F2 (CD board id 28): the direct brand URL IS the destination, so mirror it into
+        # F2: the direct brand URL IS the destination, so mirror it into
         # retailer_url. SerpAPI leaves retailer_url None until enrichment; local fills it here so
         # the iOS card reads retailer_url uniformly and local cards don't render dead links.
         "retailer_url": product_url,

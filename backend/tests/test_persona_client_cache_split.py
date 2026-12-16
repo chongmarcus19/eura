@@ -2,7 +2,7 @@
 The second cache breakpoint, and the guard that keeps it honest.
 
 `PersonaClient._anthropic_system_blocks` splits the cached prefix at the
-core/conditional boundary (docs/analysis/PROMPT_CACHE_THRASH.md, Option A) by
+core/conditional boundary (docs/design/PROMPT_CACHE_THRASH.md, Option A) by
 matching a string it rebuilds from two PRIVATE names in the prompt module,
 `_CORE_SECTIONS` and `_PROMPT_SECTIONS`. That coupling is deliberate — the
 cleaner alternative (a marker constant emitted by `build_coaching_prompt`) edits

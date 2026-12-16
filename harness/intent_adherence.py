@@ -224,7 +224,7 @@ def _sentences(text: str) -> list[str]:
 def accessory_first(spoken: str, slot_of: Any = None) -> bool:
     """Did an accessory suggestion arrive BEFORE any named issue?
 
-    Marcus's ruling (board #6): an accessory is never a valid FIRST response to doubt. It IS
+    Marcus's ruling: an accessory is never a valid FIRST response to doubt. It IS
     valid after she has named the issue — "accessories as a conclusion to a real suggestion,
     yes; accessories as a substitute for engaging with doubt, no". So this is an ORDER
     question, not a presence question, and a detector that fired on any accessory mention

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.coaching_keywords import implies_a_new_frame  # noqa: E402
 
-_SRC = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+_SRC = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
 
 
 def test_the_phrase_test_is_unchanged():

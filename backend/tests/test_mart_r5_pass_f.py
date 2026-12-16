@@ -43,7 +43,7 @@ from services.mart.harness.need_generator import _LANE_MAX_TERMS, _record_taste_
 
 _SLOT = "scarves"  # the Pass C defect term, verbatim
 _MODIFIER = "linen"  # reaches the 3-category cap, the widest modifier fan-out in the vocabulary
-# Board 73: was "elevated basics" until the vocabulary expansion gave `staples` its aliases, at
+# Was "elevated basics" until the vocabulary expansion gave `staples` its aliases, at
 # which point it resolved to a TAG and this file's own guard below caught it — which is exactly what
 # that guard was written for. Re-pointed, not deleted.
 _UNROUTED = "cottagecore"  # resolves to nothing and names nothing
@@ -694,7 +694,7 @@ def test_a_scoped_user_ceiling_replaces_the_global_rather_than_min_ing_it():
 
 
 # ---------------------------------------------------------------------------------------------
-# F5 — the adjacency instrument (board id 36)
+# F5 — the adjacency instrument
 #
 # The first live F1 probe asked "who else makes stuff like Filson" and the next drop served Taylor
 # Stitch and Red Wing. Both are in Filson's authored lateral set, so the mechanism looks like it
@@ -937,12 +937,12 @@ def test_the_allowlist_reaches_the_need_that_the_gate_reads():
 
 def test_an_allowlist_brand_enters_the_or_filter_it_would_not_have_made():
     """SYMPTOM 1's ACCEPTANCE CRITERION, and it is an ATTRIBUTION test rather than an outcome one
-    (board id 50). Id 31's criterion — "the next drop contains a brand from the lateral set" — was
-    satisfiable by a brand the lane already served, which is exactly what happened on both personas
-    at id 41 and why criterion 2 was never closed.
+    . Id 31's criterion — "the next drop contains a brand from the lateral set" — was
+     satisfiable by a brand the lane already served, which is exactly what happened on both personas
+     at id 41 and why criterion 2 was never closed.
 
-    This can only pass if the allowlist BOUND retrieval: the brand must be in the returned filter,
-    must be recorded as promoted, and its fit WITHOUT the bonus must have left it outside the cut."""
+     This can only pass if the allowlist BOUND retrieval: the brand must be in the returned filter,
+     must be recorded as promoted, and its fit WITHOUT the bonus must have left it outside the cut."""
     from services.mart.harness.brand_gate import select_brands
     from services.mart.harness.engine import _safe_graph
 
@@ -1098,7 +1098,7 @@ def test_the_price_band_is_the_median_not_the_mean():
     assert lane["price"] == 40.0  # the mean is ~1476, which is off the top of the scale
     # The band the OUTLIER would have bought, versus the one the merchant actually sits in.
     assert _tier_for_price(1476.0) == "luxury"
-    # THE CLAIM IS THE MEDIAN, NOT A PARTICULAR BAND (board 92). `_tier_calibration` is the MEDIAN
+    # THE CLAIM IS THE MEDIAN, NOT A PARTICULAR BAND. `_tier_calibration` is the MEDIAN
     # `price_min` of the graph's own rows per tier, so authoring 14 women's brands moved the
     # `accessible` anchor from 50.0 to 57.5 and a $40 merchant now files entry_plus. That is the
     # calibration doing its job on a graph that genuinely changed, not this test breaking — so it
@@ -1179,7 +1179,7 @@ def test_the_allowlist_is_deterministic_for_one_lane():
 
 
 def test_depth_one_bounds_the_catalog_path_too():
-    """Depth 1 is ruled (board id 32) and the cap ALSO bounds crowding: a catalog lane can match
+    """Depth 1 is ruled and the cap ALSO bounds crowding: a catalog lane can match
     far more brands than an author would ever list, and CD's id 57 crowding measurement was taken
     on a four-brand allowlist."""
     from services.mart.harness.catalog_adjacency import _MAX_NEIGHBOURS, neighbours_for_lane, read_lane
@@ -1352,7 +1352,7 @@ def test_the_f5_instrument_already_reads_the_source_it_was_built_before():
 
 
 # ======================================================================================
-# F4 INSTRUMENT (board id 66) — the reason reached the log and not the page
+# F4 INSTRUMENT — the reason reached the log and not the page
 # ======================================================================================
 
 

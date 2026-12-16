@@ -1,6 +1,6 @@
 """O2 — the turn that argues with itself, and the two places it gets caught.
 
-ONE SEAM, TWO TRIGGERS (#162). O2 is the second trigger on G2's arm in
+ONE SEAM, TWO TRIGGERS. O2 is the second trigger on G2's arm in
 `persona_client._reroll_if_leaked`, not a second mechanism — and the log line and the counters
 say which fired, because "two mechanisms is a wrong plan" and a shared counter could not tell
 you whether G2 or O2 was doing the work.
@@ -149,7 +149,7 @@ class TestThePostChainGuard:
 
     def test_every_chain_stage_is_guarded(self):
         """The wiring, asserted: a stage added later without the guard is the hole this closes."""
-        src = (_REPO / "backend" / "controller" / "mira_controller.py").read_text()
+        src = (_REPO / "backend" / "controller" / "eura_controller.py").read_text()
         assert src.count("_rw.preserve_consistency(") == src.count("_rw.note_stage("), (
             "a rewrite stage runs without the consistency guard"
         )
@@ -224,7 +224,7 @@ class TestI4TheSelfCollisionGuard:
         assert not fires, f"the collision guard would revert working stages: {fires[:3]}"
 
     def test_every_chain_stage_is_guarded(self):
-        src = (_REPO / "backend" / "controller" / "mira_controller.py").read_text()
+        src = (_REPO / "backend" / "controller" / "eura_controller.py").read_text()
         assert src.count("_rw.preserve_no_self_collision(") == src.count("_rw.note_stage("), (
             "a rewrite stage runs without the collision guard"
         )

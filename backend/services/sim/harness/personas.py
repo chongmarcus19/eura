@@ -1,7 +1,7 @@
 """SimPersona — the join of the coaching seed shape and the feed persona, plus a closet manifest.
 
 A `SimPersona` stands in for one synthetic user end-to-end. It joins the two shapes that already
-exist in TWO synced places (board #66 / #290):
+exist in TWO synced places:
 
   - `services/mart/harness/personas.py` (Marcus / Dev / Theo / Cole — taste, preferences,
     rejections, owns_cold / owns_warm) — the FEED side, and
@@ -17,7 +17,7 @@ Two variants per persona (the v1 blank-vs-onboarded axis, plan §2.2):
   - ONBOARDED: seed taste_identity + known_facts (+ occasion). Owns are NOT seeded — capture
     writes them as seen rows. Confidence 0.7 keeps the taste anchor live.
   - BLANK: seed NOTHING (bare users row). taste_identity confidence gate (<0.5) drops the anchor
-    -> Eura must ELICIT taste in conversation (#289). Same manifest; capture still runs.
+    -> Eura must ELICIT taste in conversation. Same manifest; capture still runs.
 
 The mart roster stays the single source of truth for taste/preferences/rejections/owns — this
 module only adds the sim-side metadata (slug, occasion, route hints) and reshapes to the seed.
@@ -50,7 +50,7 @@ _SIM_META: dict[str, dict[str, Any]] = {
     # feed). She flows into the sim roster too; give her a deliberate slug/occasion rather than
     # letting her fall through to the mens-flavored defaults.
     "ava": {"slug": "test_sim_minimal_w", "occasion": "brunch", "unowned": ["a wrap dress", "ankle boots"]},
-    # R3 Pass D (P-D1): Jules is the forward pin for tag resolution and flows into the sim roster
+    # Jules is the forward pin for tag resolution and flows into the sim roster
     # like Ava did. Given a deliberate slug/occasion rather than left to fall through to defaults,
     # for the same reason Ava was — an unnamed persona silently inherits another's shape.
     "jules": {

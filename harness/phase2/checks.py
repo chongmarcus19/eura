@@ -1,6 +1,6 @@
 """The mechanical half of Phase 2: pass/fail over a run artifact, no human read needed.
 
-WHAT THIS IS FOR. Phase 0 (board #2) established that the coaching prompt itself was never touched
+WHAT THIS IS FOR. Phase 0 established that the coaching prompt itself was never touched
 by the thinking-pipeline work — same 13 core sections, same conditional order, same sentinels, same
 tail order, same injection proximity, same few-shots bar one line. So Phase 2 is not "did everything
 drift". It is a narrow test of six named risks, each traceable to ONE merged commit, and that

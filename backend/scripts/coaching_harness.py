@@ -2,7 +2,7 @@
 """
 Coaching end-to-end harness.
 
-Runs scripted multi-turn conversations against MiraController.process_user_request()
+Runs scripted multi-turn conversations against EuraController.process_user_request()
 with no transport layer involved. Prints response, FSM transitions, camera mode,
 latency, and structured data so coaching quality can be judged by reading output.
 
@@ -35,7 +35,7 @@ from pathlib import Path
 # Allow imports from backend/ when run as a script
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 
 # Suppress noisy library logs during harness runs. Keep our own logs audible.
 logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -201,7 +201,7 @@ async def run_scenario(name: str, scenario: dict, user_id: str, camera: bool, fr
     print(f"{scenario['description']}")
     print("=" * 72)
 
-    controller = MiraController(user_id=user_id, modality="voice")
+    controller = EuraController(user_id=user_id, modality="voice")
     controller.init_fsm()
     controller.set_camera(camera)
     if camera and frame_bytes:

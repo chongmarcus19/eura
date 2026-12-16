@@ -41,7 +41,7 @@ import Animated, {
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
 import * as ImagePicker from "expo-image-picker";
-import { MIRA_ORB_SIZES, MiraOrb } from "../components/MiraOrb";
+import { EURA_ORB_SIZES, EuraOrb } from "../components/EuraOrb";
 import { useTheme } from "../theme/ThemeContext";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
@@ -555,7 +555,7 @@ export function LiveScreen() {
     // animated layout position rather than appearing to sink as it shrinks.
     transform: [
       {
-        scale: 1 - (1 - MIRA_ORB_SIZES.md / MIRA_ORB_SIZES.lg) * artifactOrbProgress.value,
+        scale: 1 - (1 - EURA_ORB_SIZES.md / EURA_ORB_SIZES.lg) * artifactOrbProgress.value,
       },
     ],
   }));
@@ -1709,24 +1709,24 @@ export function LiveScreen() {
                 <Animated.View
                   layout={artifactLayoutTransition}
                   style={{
-                    width: MIRA_ORB_SIZES.lg,
+                    width: EURA_ORB_SIZES.lg,
                     // The layout footprint contracts with the visual while the
                     // rendered orb stays large enough to scale as one intact mark.
-                    height: hasActiveArtifact ? MIRA_ORB_SIZES.md : MIRA_ORB_SIZES.lg,
+                    height: hasActiveArtifact ? EURA_ORB_SIZES.md : EURA_ORB_SIZES.lg,
                     alignItems: "center",
                   }}
                 >
                   <Animated.View
                     style={[
                       {
-                        width: MIRA_ORB_SIZES.lg,
-                        height: MIRA_ORB_SIZES.lg,
+                        width: EURA_ORB_SIZES.lg,
+                        height: EURA_ORB_SIZES.lg,
                         transformOrigin: "top center",
                       },
                       artifactOrbStyle,
                     ]}
                   >
-                    <MiraOrb
+                    <EuraOrb
                       state={
                         isHandoffBeatActive
                           ? beats.isSpeaking

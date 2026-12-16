@@ -63,7 +63,7 @@ _ASSEMBLY = re.compile(
     r"stage=prompt_assembly \| handler=(?P<handler>\S+) \| chars=(?P<chars>\d+) \| "
     r"has_taste_identity=(?P<ti>\w+)"
 )
-_SESSION = re.compile(r"Initialized MiraController for user \S+ session \w+")
+_SESSION = re.compile(r"Initialized EuraController for user \S+ session \w+")
 # One cached block's label + digest, e.g. "core:16a123b7". 8 hex chars is what
 # persona_client._PREFIX_HASH_CHARS emits; the leading letter keeps a clock
 # fragment like "14:22:31" from being read as a label.

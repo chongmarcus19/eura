@@ -1,7 +1,7 @@
 """The two `_cd_on`-shaped helpers must answer identically, including for an UNSET variable.
 
 WHY THIS FILE EXISTS. `prompts/eura_coaching_system.py` cannot import `controller.cd_flags`
-at module level -- `controller/__init__.py` imports `MiraController`, which imports that
+at module level -- `controller/__init__.py` imports `EuraController`, which imports that
 module -- so it carries a private `_cd_on`. Until 2026-09-04 that copy returned False for an
 unset variable while `cd_flags.cd_on` returned True, and the two gates that consult it are
 INVERTED (`not _cd_on(...)`). So on a production process with no CD variables set,

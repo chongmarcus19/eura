@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class SchedulingHandlersMixin:
-    """Mixin providing scheduling handler methods for MiraController."""
+    """Mixin providing scheduling handler methods for EuraController."""
 
     async def _handle_schedule_outfit(self, params: dict, user_input: str, context: dict) -> dict:
         """

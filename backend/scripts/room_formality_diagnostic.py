@@ -1,4 +1,4 @@
-"""Does the merged ROOM catch a FORMALITY miss, or only a weather one? (board #573)
+"""Does the merged ROOM catch a FORMALITY miss, or only a weather one?
 
 WHY THIS EXISTS. Merge 1 made THE ROOM grade one step harder on two cases — and BOTH were
 black_tank, and BOTH were WEATHER mismatches. The defect CD actually wants fixed is FORMALITY: at

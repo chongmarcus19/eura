@@ -145,7 +145,7 @@ sessions later — she invents a memory of something they never told her.
 def _ground_identity_name(identity_facts: dict, transcript: str) -> dict:
     """Drop a `name` the transcript never literally contains.
 
-    Structural backstop for the few-shot leak (board #52): the prompt's identity
+    Structural backstop for the few-shot leak: the prompt's identity
     example used to carry a realistic name, and gpt-4o-mini copied it into
     sessions with no stated identity at a measured 66% rate. The prompt fix
     removes the vector; this removes the CLASS — identity_facts is the only

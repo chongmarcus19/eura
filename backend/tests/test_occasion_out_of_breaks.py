@@ -1,6 +1,6 @@
-"""Occasion double-count fix (board #467a).
+"""Occasion double-count fix.
 
-Occasion/formality fit is graded ONLY by the situation layer (#435). B no longer emits
+Occasion/formality fit is graded ONLY by the situation layer. B no longer emits
 mechanic=='occasion' breaks, and even a STRAY one must never cap the disposition. Before this,
 an occasion MAJOR break fed _max_break_severity and capped disposition at 'almost' regardless of
 the situation read — green_linen (a beach-bar-appropriate look) was pinned to 'almost' for "a night
@@ -29,7 +29,7 @@ def _sit(occasion_fit, needs_clarification=False):
 
     needs_clarification defaults False so every existing call site keeps meaning what it meant:
     these tests are about whether an OCCASION break can cap the disposition, and the clarification
-    path (#467b) is a separate axis that must not quietly move any of these expectations. It is
+    path is a separate axis that must not quietly move any of these expectations. It is
     here because derive_disposition_from_verdict now reads it (pipeline.py), so a namespace without
     it raises AttributeError before the assertion under test is ever reached.
     """

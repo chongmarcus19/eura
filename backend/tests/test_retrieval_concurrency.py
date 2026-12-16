@@ -151,7 +151,7 @@ def test_mixed_branches_under_concurrency_are_each_counted(monkeypatch):
     monkeypatch.setattr("utils.config.EURA_RETRIEVAL_ENGINE", "hybrid")
     monkeypatch.setattr("utils.config.EURA_CATALOG_MIN_SURVIVING", 3)
     monkeypatch.setattr("utils.config.EURA_CATALOG_ACCESSORIES_SERP", True)
-    # R4 Pass B: pinned because this test asserts `serp.calls`, and tier 2 legitimately moves
+    # Pinned because this test asserts `serp.calls`, and tier 2 legitimately moves
     # Branch A needs off SerpAPI. Unpinned, the assertion silently depends on whether the developer
     # happens to have EURA_CATALOG_TIER2_UNGATED set in their .env — which is how a local override
     # turned into a phantom failure during this pass. Tier-2 routing has its own suite

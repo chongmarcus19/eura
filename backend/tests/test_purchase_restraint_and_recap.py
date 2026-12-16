@@ -140,7 +140,7 @@ class TestThePrecedenceInTheEndgame:
         assert [st.name for st in unresolved_recap_items(states)] == ["white knit"]
 
     def test_e3_cannot_mint_a_purchase_inside_an_e4_beat(self):
-        """§0a item 3, as an assertion rather than a sentence in a plan (CD board #29).
+        """§0a item 3, as an assertion rather than a sentence in a plan.
 
         The resolving beat ASKS which garment he means. Once restraint is on the record,
         the answer to "which one" must not arrive as "buy the other one" — so the

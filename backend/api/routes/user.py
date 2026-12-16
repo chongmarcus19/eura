@@ -151,7 +151,7 @@ async def update_style_profile(
         avoid_colors=request.avoid_colors,
     )
     if extraction:
-        # source="onboarding_quiz" — the same base as speech (#67): picking an avoid off the
+        # source="onboarding_quiz" — the same base as speech: picking an avoid off the
         # quiz IS an explicit statement, the user actively chose it. The session marker is a
         # FIXED string rather than a session id, so re-submitting the quiz can't manufacture
         # conviction — that's the same answer given twice, not the user insisting.

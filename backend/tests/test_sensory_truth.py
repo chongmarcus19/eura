@@ -860,7 +860,7 @@ class TestTheEquipmentNounsNameTheMachineToo:
         assert not names_a_subsystem("I'm not getting anything.")
 
     def test_the_quality_word_is_still_out_and_that_is_scoped_not_missed(self):
-        """Phase H, R3 (board #159). "The frame's coming through dark" is the same defect class and
+        """Phase H, R3. "The frame's coming through dark" is the same defect class and
         stays uncaught: `dark` is a QUALITY word, and `read_is_marginal` — shipped this round —
         deliberately has her say a photo is dim and coach it anyway. Where marginal ends and failed
         begins is a design question. This test pins the gap so the next round reads a decision
@@ -869,7 +869,7 @@ class TestTheEquipmentNounsNameTheMachineToo:
 
 
 # ---------------------------------------------------------------------------
-# R3 (Phase H) — THE CLAUSE SPLIT WAS SEPARATING THE NOUN FROM THE PREDICATE.
+# R3 — THE CLAUSE SPLIT WAS SEPARATING THE NOUN FROM THE PREDICATE.
 #
 # Board #159 widened `_SUBSYSTEM_RE` to reach the wave's worst line and it STILL read clean,
 # because the clause split ran first:

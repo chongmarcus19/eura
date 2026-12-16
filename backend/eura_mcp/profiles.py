@@ -106,7 +106,7 @@ def slug_to_uuid(slug: str) -> str:
 def resolve_user_id(value: str) -> str:
     """Take EITHER a readable slug or a UUID and return the UUID. Idempotent for UUID input.
 
-    THE TRAP THIS CLOSES (board #698): every seeding tool here speaks slugs — set_profile is called
+    THE TRAP THIS CLOSES: every seeding tool here speaks slugs — set_profile is called
     with `test_audit_jordan` and hands back `resolved_uuid` — but the read-only inspect tools queried
     `users` by UUID directly, so the natural next call died on a raw Postgres error:
 

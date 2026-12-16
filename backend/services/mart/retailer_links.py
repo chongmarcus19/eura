@@ -1,4 +1,4 @@
-"""Post-select retailer-link + thumbnail enrichment (board #133).
+"""Post-select retailer-link + thumbnail enrichment.
 
 The `url` on a feed/shop item is SerpAPI's `product_link` — Google's intermediate
 shopping page, NOT the retailer. Marcus wants the real store URL (and it's a

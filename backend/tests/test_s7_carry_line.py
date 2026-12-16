@@ -36,17 +36,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 
 
 class TestOnlyANounPhraseIsSpliced:
     def test_a_bare_head_noun_gets_its_article_back(self):
-        assert MiraController._s7_with_article("funeral service on saturday") == ("a funeral service on saturday")
-        assert MiraController._s7_with_article("interview") == "an interview"
+        assert EuraController._s7_with_article("funeral service on saturday") == ("a funeral service on saturday")
+        assert EuraController._s7_with_article("interview") == "an interview"
 
     def test_an_existing_determiner_is_left_alone(self):
-        assert MiraController._s7_with_article("a wedding") == "a wedding"
-        assert MiraController._s7_with_article("my brother's wedding") == "my brother's wedding"
+        assert EuraController._s7_with_article("a wedding") == "a wedding"
+        assert EuraController._s7_with_article("my brother's wedding") == "my brother's wedding"
 
     def test_a_clause_is_refused_rather_than_spliced(self):
         """The three lines the flag flip actually produced."""
@@ -56,16 +56,16 @@ class TestOnlyANounPhraseIsSpliced:
             "i'm going to a wedding",
             "got a funeral saturday",
         ):
-            assert MiraController._s7_with_article(clause) is None, clause
+            assert EuraController._s7_with_article(clause) is None, clause
 
     def test_a_bare_class_is_refused(self):
         """ "For a casual" is not English, and `casual` is not an occasion he named."""
         for cls in ("casual", "formal", "work"):
-            assert MiraController._s7_with_article(cls) is None, cls
+            assert EuraController._s7_with_article(cls) is None, cls
 
     def test_empty_is_refused(self):
-        assert MiraController._s7_with_article("") is None
-        assert MiraController._s7_with_article("   ") is None
+        assert EuraController._s7_with_article("") is None
+        assert EuraController._s7_with_article("   ") is None
 
 
 class TestTheTemplatesStayOneLiteralEach:
@@ -74,7 +74,7 @@ class TestTheTemplatesStayOneLiteralEach:
     above edits the code immediately around them."""
 
     def test_each_carry_line_is_a_single_literal(self):
-        src = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+        src = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
         for name, stem in (
             ("_S7_SENSITIVE", "the safe version is your darkest plain pieces"),
             ("_S7_ORDINARY", "you're safe in something plain and dark on the bottom"),

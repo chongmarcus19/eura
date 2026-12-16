@@ -86,7 +86,7 @@ def test_keyword_scanners():
     assert not has_full_outfit("oxford shirt and chinos")  # no shoe
     assert has_camera_invite("want to show me how it is sitting?")
     assert not has_camera_invite("that looks clean on you")
-    # Pass 21 — warmth scanner: warmth accessories match, style accessories don't.
+    # Warmth scanner: warmth accessories match, style accessories don't.
     assert has_warmth_accessory_term("grab a wool scarf") and has_warmth_accessory_term("leather gloves")
     assert not has_warmth_accessory_term("a leather watch") and not has_warmth_accessory_term("silk tie")
 
@@ -102,7 +102,7 @@ def test_detect_lane():
 # 5C.1 / 5C.2 injection gates + ordering + tail removal
 # --------------------------------------------------------------------------- #
 def test_base_case_accessory_first_camera_gated_and_old_tails_gone():
-    # Pass 9.1 — with accessories not yet addressed, the accessory beat fires and
+    # With accessories not yet addressed, the accessory beat fires and
     # the camera offer is GATED (depends on has_accessory_term). The two beats are
     # mutually exclusive in a single turn → no shoes-before-accessories camera offer.
     p = _prompt()
@@ -115,7 +115,7 @@ def test_base_case_accessory_first_camera_gated_and_old_tails_gone():
 
 
 def test_camera_unlocks_once_accessories_addressed():
-    # Pass 9.1 — once accessories are in the transcript (Eura asked, or user
+    # Once accessories are in the transcript (Eura asked, or user
     # mentioned them), the accessory beat suppresses and the camera offer fires.
     # This is the sequencing handoff: shoes → accessories → camera.
     p = _prompt(accessories=True)
@@ -147,7 +147,7 @@ _JEWELRY = ("chain", "ring", "watch", "bracelet")
 
 
 def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
-    # Pass 11.2 position-bias fix (board #7): every lane's accessory beat must lead
+    # Pass 11.2 position-bias fix: every lane's accessory beat must lead
     # with an occasion-appropriate non-jewelry option and demote jewelry to a
     # fallback. A revert to jewelry-first passes test_accessory_copy_is_lane_matched
     # but must fail here.
@@ -163,7 +163,7 @@ def test_accessory_beat_leads_with_non_jewelry_before_jewelry():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 17.1 — context-aware 5C.1 tiers (cold / formal / blend / lane default)
+# Context-aware 5C.1 tiers (cold / formal / blend / lane default)
 # --------------------------------------------------------------------------- #
 def test_5c1_cold_tier_leads_with_warmth():
     p = _prompt(weather="42°F, clear")
@@ -202,7 +202,7 @@ def test_5c1_casual_falls_through_to_lane_default():
 
 
 def test_5c1_gloves_gated_below_50f():
-    # Pass 17.2 — gloves only in the cold tier (below 50°F), never warmer. Use a
+    # Gloves only in the cold tier (below 50°F), never warmer. Use a
     # glove-free lane (anchor="" → _default) for the warm cases so the assertion
     # isolates the tier — the classic lane default already mentions gloves.
     assert "gloves" in _prompt(weather="42°F", anchor="")  # cold → gloves offered
@@ -243,7 +243,7 @@ def test_5c1_logs_inputs_and_selected_tier(caplog):
 
 
 def test_always_on_accessory_line_leads_with_non_jewelry():
-    # Pass 11.2 follow-up (board #9): the always-on "ACCESSORIES ARE THE FASTEST
+    # Pass 11.2 follow-up: the always-on "ACCESSORIES ARE THE FASTEST
     # ELEVATION" line feeds organic asks (before the 3-turn gate fires). Non-jewelry
     # must lead there too, else organic asks default to jewelry.
     from prompts.eura_coaching_system import EURA_COACHING_PROMPT as p
@@ -263,7 +263,7 @@ def test_accessory_gate_suppressed_when_already_covered():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 21 — cold/blend tiers gate on WARMTH coverage, not all accessories
+# Cold/blend tiers gate on WARMTH coverage, not all accessories
 # --------------------------------------------------------------------------- #
 def test_5c1_cold_still_fires_when_only_style_accessory_mentioned():
     # 38°F + a watch (style accessory) raised, but no warmth piece → the cold tier
@@ -313,7 +313,7 @@ def test_camera_gate_needs_full_outfit():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 12.1 — vague-description camera shortcut (scanners + injection gate)
+# Vague-description camera shortcut (scanners + injection gate)
 # --------------------------------------------------------------------------- #
 def test_vague_scanner_counts_and_threshold():
     assert count_vague_garment_mentions("I have a blue sweater\nblack pants today") == 2
@@ -540,7 +540,7 @@ def test_closure_send_off_left_alone_when_finished():
 # --------------------------------------------------------------------------- #
 def test_clean_close_guard():
     from controller.fsm_session import EuraState
-    from controller.mira_controller import _COACHING_STATES, _is_clean_close
+    from controller.eura_controller import _COACHING_STATES, _is_clean_close
 
     # greeting/goodbye/thanks — keep the clean close, do NOT remap
     assert _is_clean_close("thanks")
@@ -561,7 +561,7 @@ def test_should_keep_in_coaching_decision():
     # The actual remap predicate used in process_user_request (extracted so the
     # decision — not just its helpers — is pinned).
     from controller.fsm_session import EuraState
-    from controller.mira_controller import _should_keep_in_coaching as keep
+    from controller.eura_controller import _should_keep_in_coaching as keep
 
     # casual turn mid-coaching, not a clean close → remap into the coaching handler
     assert keep("general_chat", EuraState.COACHING_CLOTHING, "ok cool")
@@ -575,7 +575,7 @@ def test_should_keep_in_coaching_decision():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 16.1 — cold-weather layer guarantee (T1 injection in get_system_prompt) #
+# Cold-weather layer guarantee (T1 injection in get_system_prompt) #
 # --------------------------------------------------------------------------- #
 _WEATHER_SENTINEL = "WEATHER NOTE"
 
@@ -713,7 +713,7 @@ def test_pass24_styling_knowledge_fewshots_are_scrub_safe():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 22 — opinion maintenance after pushback
+# Opinion maintenance after pushback
 # --------------------------------------------------------------------------- #
 
 
@@ -759,7 +759,7 @@ def test_pass22_suggestion_detector_incl_contraction():
     assert has_suggestion_language("try the loafers instead of sneakers")
     assert has_suggestion_language("the overshirt would land better")
     assert has_suggestion_language("the boots is the call")
-    # Pass 22.2 — contraction form is how Eura usually phrases it.
+    # Contraction form is how Eura usually phrases it.
     assert has_suggestion_language("bomber's the call")
     assert has_suggestion_language("the knit's the pick")
     assert has_suggestion_language("that's the right move")
@@ -803,7 +803,7 @@ def test_pass22_opinion_hold_suppressed_on_first_turn():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 26.1 — "you're there" joins the premature-closure SWAP family            #
+# "you're there" joins the premature-closure SWAP family            #
 # --------------------------------------------------------------------------- #
 def test_closure_defuses_youre_there():
     # Same premature-closer family as done/set/good; swaps to "that's the base".
@@ -819,7 +819,7 @@ def test_closure_youre_there_left_alone_when_accessory_present():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 26.4 — below 45°F folds warmth accessories into the 16.1 opening injection #
+# Below 45°F folds warmth accessories into the 16.1 opening injection #
 # --------------------------------------------------------------------------- #
 _DEEP_COLD_MARKER = "scarf, gloves, or beanie"  # unique to the deep_cold tier text
 
@@ -840,7 +840,7 @@ def test_16_1_deep_cold_boundary_at_45():
 
 
 # --------------------------------------------------------------------------- #
-# Pass 26.5 — MISSING-ITEM BRIDGE (STRICT) renders inside the assembled prompt   #
+# MISSING-ITEM BRIDGE (STRICT) renders inside the assembled prompt   #
 # --------------------------------------------------------------------------- #
 def test_missing_item_bridge_strict_renders_in_prompt():
     # Guards against section-key drift: the directive lives in the styling_knowledge

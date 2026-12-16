@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.response_rewriter import reduce_em_dash_density, suppress_extra_questions  # noqa: E402
 
-_SRC = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+_SRC = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
 
 
 # --------------------------------------------------------------------------- 1. fixed lines
@@ -53,10 +53,10 @@ class TestAFixedLineKeepsItsAsk:
         assert extra_indent == gate_indent
 
     def test_a_canned_turn_sets_the_flag_before_the_telemetry_note(self):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         class _Ctl:
-            _note_canned_turn = MiraController._note_canned_turn
+            _note_canned_turn = EuraController._note_canned_turn
 
             def __init__(self):
                 self._last_canned_turn = {}
@@ -71,9 +71,9 @@ class TestAFixedLineKeepsItsAsk:
     def test_a_timeout_sets_the_flag_but_is_not_booked_as_a_canned_turn(self):
         """test_canned_turn_attribution keeps a slow handler out of the crash population; the
         flag only protects the line's recovery question."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        c = MiraController.__new__(MiraController)
+        c = EuraController.__new__(EuraController)
         c._inject_timeout = True
         c._fixed_line_this_turn = False
         c._last_canned_turn = {}

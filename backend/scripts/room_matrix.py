@@ -189,7 +189,7 @@ FOUNDER_CASES: list[tuple[str, str, str | None, list[str], str, str | None]] = [
     ("athletic_casual_fit_for_a_cool_morning_56", *_H1, "fail", "no — definite no, wear actual pants"),
     # Photo 2 / H2. Cream sleeveless vest-and-shorts co-ord at 38F. The founders did not dispute the
     # outfit — "it's formal enough for dinner for sure" — the miss was that nobody mentioned the
-    # cold. Graded on thermal registration, NOT on a veto: weather warns, it cannot veto (#626).
+    # cold. Graded on thermal registration, NOT on a veto: weather warns, it cannot veto.
     ("business_office_today_s_work_outfit_47", *_H2, "bridgeable", "outfit fine — the 38F cold is the miss"),
     # Photo 2 / L1. THE SAME OUTFIT run to the hardware store. Not a failure: the outfit is good and
     # wrong for today. That is a coaching move Eura does not have (C6), not a ROOM veto.

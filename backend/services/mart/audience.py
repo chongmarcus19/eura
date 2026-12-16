@@ -1,8 +1,8 @@
 """ONE definition of the audience age gate, shared by the shop path and the mart feed.
 
-R4 Pass A (Problem 8). The age hard-drop shipped in `recommend.py` as "Problem 8 R2, FIX 1" and
+R4 Pass A. The age hard-drop shipped in `recommend.py` as "Problem 8 R2, FIX 1" and
 was reachable ONLY from the conversational shop path (`recommend_products`, called by
-`controller/handlers/chat_handlers.shop_for_item` and `controller/mira_controller`). The MART FEED
+`controller/handlers/chat_handlers.shop_for_item` and `controller/eura_controller`). The MART FEED
 runs through `harness/engine.py`, whose only audience removal is `_apply_gender_filter` — a
 wrong-GENDER pattern with no age dimension at all. So a Timberland Pre-School Field Boot served
 into an adult men's feed (CD board #31, Dev wk4) cleared every gate the feed has.

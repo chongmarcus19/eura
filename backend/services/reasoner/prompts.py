@@ -16,7 +16,7 @@ Two builders:
   - build_fit_prompt(): the serial Sonnet call. TASTE-BEARING. Receives B's verdict_block (breaks,
     intent, mechanics), the user's taste_identity, closet matches, and taste/brand knowledge.
 
-STANDING NOTE (#346/#348): the verdict node has NO WORD CAP. It must not inherit the coaching
+STANDING NOTE: the verdict node has NO WORD CAP. It must not inherit the coaching
 prompt's 30-word density instinct — assessments are full-length and falsifiable.
 """
 
@@ -41,10 +41,10 @@ from .config import (
 from .schema import SubjectBlock
 
 # ---------------------------------------------------------------------------
-# Phase A — perception (gpt-4o vision), TASTE-BLIND. Names what is on the body, no valuation.
+# Perception (gpt-4o vision), TASTE-BLIND. Names what is on the body, no valuation.
 # ---------------------------------------------------------------------------
 # The one-line JSON contract every phase system prompt ends on. Named because the merged
-# OBSERVATION+ROOM prompt (board #568/#571) has to end on the SAME sentence, and a second copy of it
+# OBSERVATION+ROOM prompt has to end on the SAME sentence, and a second copy of it
 # would be the first thing to drift.
 _JSON_ONLY_TAIL = "You always answer in strict JSON with exactly the requested keys and nothing else."
 
@@ -156,7 +156,7 @@ _READ_VISIBILITY_RULE = (
 PERCEPTION_SYSTEM = f"{_PERCEPTION_INTRO}\n\nHARD RULES:\n{PERCEPTION_RULES}\n\n{_JSON_ONLY_TAIL}"
 
 # ---------------------------------------------------------------------------
-# Phase B — verdict (Sonnet 4.6, MULTIMODAL: sees A's perception AND the image), TASTE-BLIND.
+# Verdict (Sonnet 4.6, MULTIMODAL: sees A's perception AND the image), TASTE-BLIND.
 # ---------------------------------------------------------------------------
 VERDICT_SYSTEM = (
     "You are the verdict stage of a fashion reasoning instrument. You are given a taste-blind "
@@ -569,7 +569,7 @@ def build_verdict_prompt(
         # proportions", so hems pooling over the shoe EXECUTE that direction, so the mechanic is
         # working. A direction defined as deliberate excess makes excess compliant.
         #
-        # SO SEVERITY IS NOW PHYSICAL AND INTENT PLAYS NO PART IN IT (#648). The descriptors name
+        # SO SEVERITY IS NOW PHYSICAL AND INTENT PLAYS NO PART IN IT. The descriptors name
         # failures NO INTENT PRODUCES, and the closing line bans the reasoning that broke the last
         # version. THE MIRROR RISK IS OVER-CALLING — Eura declaring deliberate volume broken, which
         # reads as not understanding the aesthetic — so:
@@ -613,7 +613,7 @@ def build_verdict_prompt(
             "      - trouser hem stacking, pooling or breaking heavily over the shoe; or ending "
             "above the ankle bone when the cut is not cropped\n"
             "      - waist cinched hard enough to gather the fabric, or standing away from the body\n"
-            # BOARD #189/#191 — THE ONE VOCABULARY. The focused fit call emits rungs; this list is
+            # THE ONE VOCABULARY. The focused fit call emits rungs; this list is
             # what THE READ grades against; and they did not intersect. NOT ONE of the 47
             # defect-bearing rungs measured in the sweep mapped onto an item here. Demonstrated on
             # the frame the founders labelled "shirt is too baggy, too much fabric at the belt
@@ -639,7 +639,7 @@ def build_verdict_prompt(
 
 
 # ---------------------------------------------------------------------------
-# Phase C — fit (serial Sonnet call), TASTE-BEARING.
+# Fit (serial Sonnet call), TASTE-BEARING.
 # ---------------------------------------------------------------------------
 # T2 — THE REMEDY LADDER. Measured on the frozen fixture, before and after every change this run:
 # `styling_move_fixes` was 0 across all 40 cells, and 18 of the 24 fix-bearing cells prescribed
@@ -1095,12 +1095,12 @@ def build_situation_prompt(
     setting_facts: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the occasion-fit call. Sees the garments (from perception) + the
-    occasion + weather + (e) what the user already said + (#530) the setting facts he gave in
+    occasion + weather + (e) what the user already said + the setting facts he gave in
     earlier sessions — NOT the garment verdict, so it cannot inherit or contradict garment quality.
 
     STILL THE SHIPPING PATH for the c2 partial re-run (rerun_situation_only): the frame is unchanged
     and only the occasion was refined, so the observation is already in hand and re-observing it
-    would be paying for a vision call to learn what we know. Merge 1 (board #571) routes the COLD
+    would be paying for a vision call to learn what we know. Merge 1 routes the COLD
     path through build_observation_room_prompt instead.
     """
     user = (
@@ -1209,7 +1209,7 @@ def build_observation_room_prompt(subject: SubjectBlock, floor: Any = None) -> t
 # "interviews WHERE A SUIT IS NOT EXPLICITLY EXPECTED" — it looked at the outfit, inferred a lenient
 # reading of the occasion from it, and judged the outfit against that. Isolation is the fix: with
 # nothing in front of it to argue the bar down, a call that sees only the occasion string produces a
-# correct floor for a bank interview with no founder table involved (board #585).
+# correct floor for a bank interview with no founder table involved.
 # ---------------------------------------------------------------------------
 FLOOR_SYSTEM = (
     "You work out what an OCCASION DEMANDS of what someone wears. You are told where he is going. "

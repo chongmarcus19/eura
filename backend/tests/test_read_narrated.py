@@ -11,7 +11,7 @@ Why the third state is not laziness: "nobody asked" is the COMMON case, and fold
 would make the True/False ratio a statement about a biased subset — only the turns that tried. That
 is the same flattery #588 refused when it insisted reads which LOST the frame race still get written.
 
-TWO FINDINGS FROM THE TRACE (#617) SHAPE EVERY TEST HERE, and both would have produced a column
+TWO FINDINGS FROM THE TRACE SHAPE EVERY TEST HERE, and both would have produced a column
 that looks right and undercounts:
 
   1. THE MARK POINT IS NOT WHERE IT LOOKS LIKE IT IS. The obvious home is _narrate_from_fork_verdict
@@ -91,7 +91,7 @@ def test_a_declined_read_is_marked_false(monkeypatch):
 def test_no_artifact_id_writes_nothing_and_leaves_it_null(monkeypatch):
     """NULL is a REAL third value, not a gap. A turn with no held verdict — prod narration with the
     fork off, or a verdict that never landed — has nothing to record against, and inventing a row
-    to mark would be the wrong-default mistake (#588) in a new place."""
+    to mark would be the wrong-default mistake in a new place."""
     rec = _install(monkeypatch)
 
     async def go():

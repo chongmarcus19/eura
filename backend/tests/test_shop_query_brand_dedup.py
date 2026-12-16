@@ -1,4 +1,4 @@
-"""Offline tests for conversational-shop Problems 2+3 (board #17).
+"""Offline tests for conversational-shop Problems 2+3.
 
 Part A — query construction: `_clean_shop_query` reduces a chatty utterance to a clean
 garment phrase, never returns empty / bare-gender garbage.
@@ -39,7 +39,7 @@ def test_keeps_stacked_modifiers_within_cap():
 
 
 def test_noun_less_request_asks_rather_than_searching_a_bare_gender():
-    # A vague request must never become a bare q="mens" search. Since W7 (Round 2) "" is the
+    # A vague request must never become a bare q="mens" search. Since W7 "" is the
     # handler's empty-query deflect — she asks what he is after — so a request made only of
     # generic words ("something nice") returns "" on purpose.
     q = _clean_shop_query("find me something nice")
@@ -50,7 +50,7 @@ def test_noun_less_request_asks_rather_than_searching_a_bare_gender():
 
 
 def test_strips_shop_for_a_lead_in():
-    # board #19: "shop for a" was surviving -> q="mens Shop for a heavyweight overshirt".
+    # "shop for a" was surviving -> q="mens Shop for a heavyweight overshirt".
     assert _clean_shop_query("Shop for a heavyweight overshirt") == "heavyweight overshirt"
     assert _clean_shop_query("buy me a navy field jacket") == "navy field jacket"
 
@@ -204,7 +204,7 @@ def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
     assert rc._resolve_brand(p) == "Kestrel Trading Post"
 
 
-# --- R2 Pass D2 (board #14): the six multi-brand retailers now recover the real brand ---------
+# --- R2 Pass D2: the six multi-brand retailers now recover the real brand ---------
 # Previously Huckberry/SSENSE/Mr Porter/END/Nordstrom/Farfetch counted as the BRAND for
 # max_per_brand (a Taylor Stitch listing via Huckberry surfaced brand="Huckberry"), letting one
 # brand exceed its cap via two retailers. They are now known multi-brand retailers, so the brand

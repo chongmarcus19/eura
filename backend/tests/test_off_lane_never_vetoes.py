@@ -57,7 +57,7 @@ def test_the_disposition_signature_cannot_see_taste_at_all():
     alignment or register parameter here, that is the moment the rule stops being enforced by
     construction, and this is the test that says so.
 
-    ASSERTED AS TWO PROPERTIES RATHER THAN AS AN EXACT SET (board #743). This used to read
+    ASSERTED AS TWO PROPERTIES RATHER THAN AS AN EXACT SET. This used to read
     `params == {"occasion_fit", "max_break_severity"}`, which fired on the arrival of
     needs_clarification — a parameter that carries no taste and violates nothing. An exact-set
     assertion cannot tell "something taste-bearing got in" from "the function grew a legitimate

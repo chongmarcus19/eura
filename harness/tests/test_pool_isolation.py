@@ -1,7 +1,7 @@
 """V1 — one run is one user, so two runs may share a persona.
 
 WHY THIS TEST EXISTS AND WHY IT IS WORTH ITS OWN FILE. The Phase D plan priced ~15 new persona
-YAMLs into the validation wave, on the standing belief (board #27) that the controller pool is
+YAMLs into the validation wave, on the standing belief that the controller pool is
 keyed on the persona and that seven packs therefore need seven personas. That belief was true
 and is no longer: `coach_drive` stamps the user id per run.
 
@@ -62,7 +62,7 @@ class TestOneRunIsOneUser:
             / "eura_mcp"
             / "controller_pool.py"
         ).read_text()
-        assert "dict[tuple[str, str], MiraController]" in pool_src
+        assert "dict[tuple[str, str], EuraController]" in pool_src
         assert "key = (user_id, modality)" in pool_src
 
     def test_the_prefix_is_taken_from_the_server_not_hardcoded(self):

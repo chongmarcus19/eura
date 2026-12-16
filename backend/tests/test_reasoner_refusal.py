@@ -205,7 +205,7 @@ class TestTheAnthropicRefusalPath:
     `returned non-JSON` and gets blamed on max_tokens, which is precisely the defect this file
     exists to close, surviving on the provider nobody checked.
 
-    Thread B's model is overridable per call (#545/#549), so this route is one config change from
+    Thread B's model is overridable per call, so this route is one config change from
     being the live one.
     """
 

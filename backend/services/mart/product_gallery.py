@@ -122,7 +122,7 @@ def _get(url: str, is_safe_url: Callable[[str], bool], *, accept: str) -> reques
             current,
             timeout=8,
             allow_redirects=False,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)", "Accept": accept},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; EuraBot/1.0)", "Accept": accept},
         )
         if response.status_code in {301, 302, 303, 307, 308}:
             location = response.headers.get("Location")

@@ -1,4 +1,4 @@
-"""V3 (item 7) — generalised praise standing in for the observation underneath it.
+"""V3 — generalised praise standing in for the observation underneath it.
 
 THE EXISTING INSTRUMENT COUNTS THE WRONG UNIT. `closings.distinct_formulae` casefolds the whole
 sentence, so two closings differing by one word count as two. Over 447 archived runs it reports 89

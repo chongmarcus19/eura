@@ -740,7 +740,7 @@ def reinject_modifiers(item: str, utterance: str) -> str:
     return " ".join(missing) + " " + item
 
 
-# R5 Pass A (Problem 15). A product NAMES something if its title carries a run of at least three
+# A product NAMES something if its title carries a run of at least three
 # letters. Lives here rather than in either caller because two layers need the identical rule: the
 # blend DROPS an unnamed standalone piece, and the look grader FLAGS an unnamed look item (a look is
 # a unit — removing an item moves role coverage, which moves selection). Two copies of a rule that

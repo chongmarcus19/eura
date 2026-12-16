@@ -48,4 +48,4 @@ api/
 ## Pitfalls
 - Rate limiter is in-memory: meaningless on multi-worker deploys (Railway runs one worker — fine for now).
 - Keep router prefixes/paths identical when refactoring a route file, to avoid frontend changes.
-- The `/conversation/*` routes share state with the Hume CLM endpoint via `MiraController` — changing the controller's signature breaks both.
+- The `/conversation/*` routes share state with the Hume CLM endpoint via `EuraController` — changing the controller's signature breaks both.

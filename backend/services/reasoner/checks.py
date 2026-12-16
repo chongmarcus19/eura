@@ -1,4 +1,4 @@
-"""Tier-1 mechanical checks + the Tier-2 invariant (board #352). No taste judgment lives here —
+"""Tier-1 mechanical checks + the Tier-2 invariant. No taste judgment lives here —
 these are the checks CODE drives to green ALONE, before Marcus spends attention on rows.
 
 Every check takes an artifact dict (artifact_to_dict output) and returns a list of problem strings
@@ -60,7 +60,7 @@ def check_schema_validity(art: dict[str, Any]) -> list[str]:
     for f in ("artifact_id", "session_id", "endpoint", "derived", "diet_audit"):
         if art.get(f) in (None, ""):
             p.append(f"missing top-level field: {f}")
-    # "probe" joins the set with V2 (board #467c): an unresolved occasion suppresses the verdict
+    # "probe" joins the set with V2: an unresolved occasion suppresses the verdict
     # rather than guessing at it, so it is a first-class disposition and not a malformed one.
     if _g(art, "derived", "disposition") not in ("yes", "almost", "no", "probe"):
         p.append(f"derived.disposition invalid: {_g(art, 'derived', 'disposition')!r}")
@@ -133,7 +133,7 @@ def check_phase_runs(art: dict[str, Any]) -> list[str]:
     a consumer that disagrees with the shape is exactly what that claim is about. A Tier-1 check
     that reports a problem on every row is a check nobody can use to find a real one.
 
-    The four rows are [perception, verdict, situation, fit]. Merge 1 (#571) put OBSERVATION and THE
+    The four rows are [perception, verdict, situation, fit]. Merge 1 put OBSERVATION and THE
     ROOM in one physical call but deliberately kept both rows, with the cost on `perception` and
     `merged_into` on the situation twin — so this list is correct before and after the merge.
     """
@@ -383,7 +383,7 @@ def stability(runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Flicker RATE (board #356) — 5 photos x N passes, aggregated into a RATE, not a per-photo report.
+# Flicker RATE — 5 photos x N passes, aggregated into a RATE, not a per-photo report.
 #
 # stability() answers "does ONE photo flicker". flicker_rate() answers "what FRACTION of photos
 # flicker", which is what Step 4 needs: when Marcus disagrees with a break, the rate estimates how

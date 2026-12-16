@@ -1,6 +1,6 @@
-"""The P9 variance probe's statistics (board #6 Problem 9).
+"""The Mart variance probe's statistics.
 
-These functions produce the numbers `docs/plans/EURA_MART_R3_VALIDATION_PROTOCOL.md` gates on —
+These functions produce the numbers the Mart validation protocol gates on —
 the minimum detectable effect and the required run count. Every downstream pass (Problems 3, 4,
 5, 15) inherits an acceptance criterion computed here, and a wrong MDE mis-gates all of them
 SILENTLY: the run completes, prints a confident number, and the criterion is simply wrong.

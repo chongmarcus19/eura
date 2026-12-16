@@ -237,7 +237,7 @@ def test_warm_prompt_omits_cold_directive():
 
 
 def test_palette_absent_prompt_unchanged():
-    # board #96: no color_palette -> prompt is byte-identical (graceful degradation).
+    # No color_palette -> prompt is byte-identical (graceful degradation).
     assert "COLOR (soft preference" not in build_generation_prompt(_PROFILE, n=7)
 
 

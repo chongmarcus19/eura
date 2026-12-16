@@ -1,5 +1,5 @@
-"""Board #350 coverage: taste resolution precedence (item 2), the AESTHETIC_LANES alias (item 5),
-the three-call split + B-multimodal wiring (item 1), and the image media-type sniff.
+"""Board #350 coverage: taste resolution precedence, the AESTHETIC_LANES alias,
+the three-call split + B-multimodal wiring, and the image media-type sniff.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from services.reasoner.taste import TasteResolutionError, resolve_taste_identity
 
 
 # ---------------------------------------------------------------------------
-# item 2 — taste resolution precedence
+# Taste resolution precedence
 # ---------------------------------------------------------------------------
 def test_inline_taste_wins(monkeypatch):
     monkeypatch.setenv("VISUAL_QA_TASTE_JSON", '{"lane": "env"}')
@@ -75,7 +75,7 @@ def test_bad_env_json_degrades_to_null(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# item 1 — three-call split, B multimodal
+# Three-call split, B multimodal
 # ---------------------------------------------------------------------------
 def test_the_phases_are_separate_calls_on_separate_models():
     """#350's actual property, restated so it survives a model change.
@@ -115,7 +115,7 @@ def test_media_type_sniff():
 
 
 # ---------------------------------------------------------------------------
-# item 5 — AESTHETIC_LANES alias
+# AESTHETIC_LANES alias
 # ---------------------------------------------------------------------------
 def test_aesthetic_lanes_alias_is_the_source_vocab():
     from services.fashion.brand_graph_schema import TASTE_DIRECTIONS

@@ -55,7 +55,7 @@ def meta(mentions: int, source: str = SOURCE_CONVERSATION, base: float = 0.75) -
 @pytest.mark.parametrize(
     "mentions,tier",
     [
-        (1, "medium"),  # 0.75 — said once, a strong lean but not yet a block (#71)
+        (1, "medium"),  # 0.75 — said once, a strong lean but not yet a block
         (2, "high"),  # 0.90 — one re-statement in a later session: it's a rule
         (3, "high"),  # 0.95 — capped
     ],
@@ -239,7 +239,7 @@ def test_onboarding_positives_floor_at_core_a_single_spoken_one_stays_considerin
 
 def test_an_onboarding_only_user_gets_core_treatment_from_session_1():
     """The load-bearing case: a user who only onboarded. Their picks render CORE on the main
-    line, no 'not yet confirmed' hedge — Eura runs with what they chose (#76)."""
+    line, no 'not yet confirmed' hedge — Eura runs with what they chose."""
     prompt = _positive_prompt(
         {"aesthetic_references": ["quiet luxury"], "term_meta": {"quiet luxury": meta(1, "onboarding_quiz")}},
         {
@@ -425,7 +425,7 @@ def test_a_profile_with_no_colour_avoids_is_byte_identical():
 
 
 def test_a_legacy_colour_avoid_with_no_meta_reads_as_high_conviction():
-    """Consistent with every other legacy taste term (#414): we don't know how convinced
+    """Consistent with every other legacy taste term: we don't know how convinced
     they were, and softening on that guess costs more than assuming they meant it."""
     block = _dislikes_block(_avoids_prompt({}, {"avoids": ["bright colors"]}))
     assert block == "Colors to avoid: bright colors"

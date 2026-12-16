@@ -24,7 +24,7 @@ def _prompt_version(artifact: VerdictArtifact) -> str:
     # Identifies the run for cross-run comparison (REDLINE 3). taste_fit is C-only.
     if artifact.endpoint == "taste_fit":
         return FIT_PROMPT_VERSION
-    # READ THE VERSIONS OFF THE RUN, DO NOT RECOMPOSE THEM FROM CONFIG (board #586).
+    # READ THE VERSIONS OFF THE RUN, DO NOT RECOMPOSE THEM FROM CONFIG.
     #
     # This used to build the string from PERCEPTION_PROMPT_VERSION + VERDICT + FIT. After merge 1
     # the observation half runs on OBSERVATION_ROOM_PROMPT_VERSION, so the column would have
@@ -125,7 +125,7 @@ def read_artifacts(
 
 
 def mark_read_narrated(artifact_id: str, narrated: bool, db: ClosetDatabase | None = None) -> None:
-    """Record whether this read was SPOKEN to the user as the rating (board #616/#618).
+    """Record whether this read was SPOKEN to the user as the rating.
 
     A SECOND TOUCH, AND IT HAS TO BE. store_artifact runs in _run_verdict_once — the PREWARM — which
     is BEFORE anyone has decided whether to voice the read. Merge 2 would have moved the write onto
@@ -142,7 +142,7 @@ def mark_read_narrated(artifact_id: str, narrated: bool, db: ClosetDatabase | No
     never be able to cost a user their coaching turn:
       * PK-keyed UPDATE, so it is a single index lookup on artifact_id (the primary key).
       * NEVER RAISES. Callers are on the voice path.
-      * WARNING on failure, not debug (#588): a persistent failure here silently drops the signal
+      * WARNING on failure, not debug: a persistent failure here silently drops the signal
         while every turn still looks healthy.
 
     Idempotent-by-nature: the same artifact narrated once and marked twice lands the same value.

@@ -15,7 +15,7 @@ SELF-CONTAINED HTML WITH INLINE CSS, no external anything. That is what lets CD 
 artifact in a chat, which is how these actually get read (board #766 established the flow after
 Drive turned out to preview .html as source text rather than rendering it).
 
-FLAGS ARE DESCRIPTIVE, NOT EVALUATIVE. v1 is ungraded by CD's ruling (#768), so a flag says "a
+FLAGS ARE DESCRIPTIVE, NOT EVALUATIVE. v1 is ungraded by CD's ruling, so a flag says "a
 canned error was served" or "the verdict never went active", never "this coaching was bad". They
 point a founder at the turns worth reading. A scorer that marked its own homework would be worse
 than nothing, and harder to remove later than to leave out now.

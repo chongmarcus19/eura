@@ -99,7 +99,7 @@ def test_session_state_clear_temporary_state():
 
 
 def _make_controller_with_state():
-    """Create a MiraController with mocked DB/LLM for signal tests."""
+    """Create a EuraController with mocked DB/LLM for signal tests."""
     from controller.session_state import SessionState
 
     # Mock controller without full init
@@ -110,9 +110,9 @@ def _make_controller_with_state():
     controller.state.awaiting_outcome_outfit_id = "outfit-123"
 
     # Bind the real method
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    controller._check_outcome_signal = MiraController._check_outcome_signal.__get__(controller)
+    controller._check_outcome_signal = EuraController._check_outcome_signal.__get__(controller)
 
     return controller
 
@@ -186,10 +186,10 @@ def test_check_outcome_weak_signal_long_input():
 
 def test_format_outcome_positive():
     """Positive outcome acknowledgement contains 'noted'."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
 
     result = ctrl._format_outcome_acknowledgement("saved")
     assert "Noted" in result or "noted" in result.lower()
@@ -197,10 +197,10 @@ def test_format_outcome_positive():
 
 def test_format_outcome_negative():
     """Negative outcome acknowledgement offers alternative."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
 
     result = ctrl._format_outcome_acknowledgement("rejected")
     assert "different" in result.lower() or "adjust" in result.lower()
@@ -213,14 +213,14 @@ def test_format_outcome_negative():
 
 def test_taste_context_cache_hit():
     """Cached taste context is returned within 5 minutes."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl._taste_context_cache = "MY NOTES ON THIS USER:\nShe likes navy."
     ctrl._taste_context_loaded_at = datetime.now()
     ctrl.db = MagicMock()
 
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
     result = ctrl._get_taste_context_block()
 
     assert result == "MY NOTES ON THIS USER:\nShe likes navy."
@@ -229,7 +229,7 @@ def test_taste_context_cache_hit():
 
 def test_taste_context_cache_miss():
     """Expired cache triggers DB reload."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl._taste_context_cache = "old data"
@@ -238,7 +238,7 @@ def test_taste_context_cache_miss():
     ctrl.db.get_taste_context.return_value = "NEW NOTES"
     ctrl.user_id = "test-user"
 
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
     result = ctrl._get_taste_context_block()
 
     assert result == "NEW NOTES"
@@ -247,7 +247,7 @@ def test_taste_context_cache_miss():
 
 def test_taste_context_cold_start():
     """Cold start (None from DB) returns empty string."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl._taste_context_cache = None
@@ -256,7 +256,7 @@ def test_taste_context_cold_start():
     ctrl.db.get_taste_context.return_value = None
     ctrl.user_id = "test-user"
 
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
     result = ctrl._get_taste_context_block()
 
     assert result == ""
@@ -366,7 +366,7 @@ def test_extraction_skips_short_conversation():
     """Extraction doesn't run with < 2 conversation turns."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -374,7 +374,7 @@ def test_extraction_skips_short_conversation():
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(
         ctrl._extract_signals_and_memories(
@@ -392,7 +392,7 @@ def test_extraction_skips_non_style_intents():
     """Extraction doesn't run for greetings/small talk only."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -403,7 +403,7 @@ def test_extraction_skips_non_style_intents():
     ctrl.db = MagicMock()
     ctrl.llm_client = MagicMock()
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(
         ctrl._extract_signals_and_memories(
@@ -420,7 +420,7 @@ def test_extraction_runs_for_style_intent():
     """Extraction runs when style-relevant intent is present."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -439,7 +439,7 @@ def test_extraction_runs_for_style_intent():
     ctrl.user_id = "test-user"
     ctrl._extraction_turn_counter = 2  # So counter becomes 3, and 3 % 3 == 0 (passes debounce)
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(
         ctrl._extract_signals_and_memories(
@@ -460,13 +460,13 @@ def test_extraction_writes_off_the_event_loop_with_arguments_intact():
 
       1. Neither write executes on the loop's thread.
       2. Both still receive exactly the arguments they did before — the taste upsert's
-         source/session/user_text triple is what keeps conviction honest (#63), so a
+         source/session/user_text triple is what keeps conviction honest, so a
          threading change that quietly dropped one would be a data bug, not a perf bug.
     """
     import asyncio
     import threading
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     loop_thread = threading.get_ident()
     write_threads = []
@@ -494,7 +494,7 @@ def test_extraction_writes_off_the_event_loop_with_arguments_intact():
             ],
         }
     )
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(
         ctrl._extract_signals_and_memories(
@@ -533,7 +533,7 @@ def test_extraction_handles_llm_failure_gracefully():
     """Extraction swallows exceptions without affecting caller."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -547,7 +547,7 @@ def test_extraction_handles_llm_failure_gracefully():
     ctrl.user_id = "test-user"
     ctrl._extraction_turn_counter = 2  # becomes 3, passes debounce
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     # Should NOT raise
     asyncio.run(
@@ -737,7 +737,7 @@ def test_upsert_returns_false_for_empty_extraction():
 
 def test_turn_expiry_walkthrough_4_turns():
     """Full walkthrough: 3 non-outcome turns expire the window, turn 4 signal is ignored."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -746,7 +746,7 @@ def test_turn_expiry_walkthrough_4_turns():
     ctrl.state.awaiting_outcome_turns = 0
     ctrl.state.awaiting_outcome_outfit_id = "outfit-123"
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     # Simulate the outcome check block from process_user_request (lines 174-193)
     def simulate_outcome_check(user_input):
@@ -793,7 +793,7 @@ def test_turn_expiry_walkthrough_4_turns():
 
 def test_turn_expiry_signal_on_turn_3_still_captured():
     """Outcome signal on turn 3 (the last valid turn) IS captured."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -802,7 +802,7 @@ def test_turn_expiry_signal_on_turn_3_still_captured():
     ctrl.state.awaiting_outcome_turns = 0
     ctrl.state.awaiting_outcome_outfit_id = "outfit-123"
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     def simulate_outcome_check(user_input):
         if ctrl.state.awaiting_outcome:
@@ -832,7 +832,7 @@ def test_turn_expiry_signal_on_turn_3_still_captured():
 
 def test_turn_expiry_immediate_signal_turn_1():
     """Outcome signal on turn 1 is captured immediately."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -841,7 +841,7 @@ def test_turn_expiry_immediate_signal_turn_1():
     ctrl.state.awaiting_outcome_turns = 0
     ctrl.state.awaiting_outcome_outfit_id = "outfit-123"
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     def simulate_outcome_check(user_input):
         if ctrl.state.awaiting_outcome:
@@ -867,7 +867,7 @@ def test_turn_expiry_immediate_signal_turn_1():
 
 def test_turn_expiry_no_signal_after_cleared():
     """After window expires, subsequent inputs never trigger outcome detection."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -876,7 +876,7 @@ def test_turn_expiry_no_signal_after_cleared():
     ctrl.state.awaiting_outcome_turns = 0
     ctrl.state.awaiting_outcome_outfit_id = "outfit-123"
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     def simulate_outcome_check(user_input):
         if ctrl.state.awaiting_outcome:
@@ -915,14 +915,14 @@ def test_turn_expiry_no_signal_after_cleared():
 
 def test_check_outcome_pass_substring_no_false_positive():
     """'pass' must not match inside 'passionflower', 'compass', etc."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
     ctrl.state = SessionState(user_id="test-user")
     ctrl.state.awaiting_outcome = True
     ctrl.state.awaiting_outcome_turns = 1
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     # These should NOT trigger because 'pass' is a substring, not a word
     assert ctrl._check_outcome_signal("that passionflower print is nice") is None
@@ -933,14 +933,14 @@ def test_check_outcome_pass_substring_no_false_positive():
 
 def test_check_outcome_next_substring_no_false_positive():
     """'next' must not match inside 'next-level' when used as compound word."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
     ctrl.state = SessionState(user_id="test-user")
     ctrl.state.awaiting_outcome = True
     ctrl.state.awaiting_outcome_turns = 1
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     # "next" as standalone word IS a valid rejection signal
     assert ctrl._check_outcome_signal("next") == "rejected"
@@ -951,14 +951,14 @@ def test_check_outcome_next_substring_no_false_positive():
 
 def test_check_outcome_love_substring_no_false_positive():
     """'love it' must not match inside 'I'd love it if you explained the shoes'."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
     ctrl.state = SessionState(user_id="test-user")
     ctrl.state.awaiting_outcome = True
     ctrl.state.awaiting_outcome_turns = 1
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     # "love it" is a multi-word phrase, these should still match
     assert ctrl._check_outcome_signal("I love it") == "saved"
@@ -967,14 +967,14 @@ def test_check_outcome_love_substring_no_false_positive():
 
 def test_check_outcome_pass_standalone_still_works():
     """'pass' as a standalone word or in 'hard pass' should still trigger."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
     ctrl.state = SessionState(user_id="test-user")
     ctrl.state.awaiting_outcome = True
     ctrl.state.awaiting_outcome_turns = 1
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
 
     assert ctrl._check_outcome_signal("pass") == "rejected"
     assert ctrl._check_outcome_signal("I'll pass") == "rejected"
@@ -988,7 +988,7 @@ def test_check_outcome_pass_standalone_still_works():
 
 def test_taste_context_cache_uses_total_seconds():
     """Cache should use total_seconds(), not .seconds (which wraps at 86400)."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -996,7 +996,7 @@ def test_taste_context_cache_uses_total_seconds():
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.db.get_taste_context = MagicMock(return_value="fresh context")
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
 
     # Prime the cache
     ctrl._taste_context_cache = "old cached context"
@@ -1019,7 +1019,7 @@ def test_extraction_drops_malformed_dict_fields():
     """Extraction should drop fields where dict is expected but string received."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -1046,7 +1046,7 @@ def test_extraction_drops_malformed_dict_fields():
         {"user": "And minimalism", "mira": "Got it"},
     ]
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(ctrl._extract_signals_and_memories("test input", "test response", ["fashion_question"]))
 
@@ -1068,7 +1068,7 @@ def test_fashion_question_prepends_taste_before_closet():
     taste_block = "MY NOTES ON THIS USER:\nShe gravitates toward navy."
     closet_context = "User has 12 items in closet."
 
-    # Replicate the logic from mira_controller.py:3521-3522
+    # Replicate the logic from eura_controller.py:3521-3522
     combined = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
     assert combined.startswith("MY NOTES ON THIS USER:")
     assert "User has 12 items" in combined
@@ -1103,7 +1103,7 @@ def test_process_user_request_voice_outcome_full_path():
     should shortcircuit to _log_voice_outcome and return acknowledgement."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     outfit_id = "00000000-0000-0000-0000-000000000010"
@@ -1120,9 +1120,9 @@ def test_process_user_request_voice_outcome_full_path():
     ctrl.db.get_taste_context = MagicMock(return_value=None)
 
     # Bind real methods
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
-    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = EuraController._log_voice_outcome.__get__(ctrl)
     ctrl._taste_context_cache = None
 
     # Simulate the outcome-check section of process_user_request (lines 176-194)
@@ -1153,7 +1153,7 @@ def test_process_user_request_voice_outcome_rejected_path():
     """Integration test: 'pass' while awaiting_outcome triggers rejected outcome."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     outfit_id = "00000000-0000-0000-0000-000000000011"
@@ -1167,9 +1167,9 @@ def test_process_user_request_voice_outcome_rejected_path():
     ctrl.db = MagicMock()
     ctrl._taste_context_cache = None
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
-    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = EuraController._log_voice_outcome.__get__(ctrl)
 
     ctrl.state.awaiting_outcome_turns += 1
     outcome = ctrl._check_outcome_signal("pass")
@@ -1186,7 +1186,7 @@ def test_process_user_request_voice_outcome_rejected_path():
 
 def test_process_user_request_voice_outcome_no_outfit_id_skips_log():
     """When awaiting_outcome_outfit_id is None, outcome is captured but not logged."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -1196,8 +1196,8 @@ def test_process_user_request_voice_outcome_no_outfit_id_skips_log():
     ctrl.state.awaiting_outcome_outfit_id = None  # No outfit ID
     ctrl.db = MagicMock()
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
 
     ctrl.state.awaiting_outcome_turns += 1
     outcome = ctrl._check_outcome_signal("love it!")
@@ -1219,7 +1219,7 @@ def test_process_user_request_voice_outcome_generated_id_skips_db():
     _log_voice_outcome should skip DB persistence (no FK-backed row exists)."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     generated_id = "generated_test-user_0"
@@ -1233,9 +1233,9 @@ def test_process_user_request_voice_outcome_generated_id_skips_db():
     ctrl.db = MagicMock()
     ctrl._taste_context_cache = None
 
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
-    ctrl._log_voice_outcome = MiraController._log_voice_outcome.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._log_voice_outcome = EuraController._log_voice_outcome.__get__(ctrl)
 
     ctrl.state.awaiting_outcome_turns += 1
     outcome = ctrl._check_outcome_signal("love it!")
@@ -1266,7 +1266,7 @@ def test_extraction_fires_first_three_then_every_third():
     """
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -1283,7 +1283,7 @@ def test_extraction_fires_first_three_then_every_third():
         {"user": "q2", "mira": "a2"},
     ]
 
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     def run(text):
         asyncio.run(ctrl._extract_signals_and_memories(text, "r", ["fashion_question"]))
@@ -1304,7 +1304,7 @@ def test_extraction_fires_first_three_then_every_third():
 
 def test_taste_context_block_fallback_on_db_error():
     """_get_taste_context_block should return '' on DB error, not crash."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -1315,7 +1315,7 @@ def test_taste_context_block_fallback_on_db_error():
     ctrl._taste_context_cache = None
     ctrl._taste_context_loaded_at = None
 
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
 
     result = ctrl._get_taste_context_block()
     assert result == ""
@@ -1375,7 +1375,7 @@ class TestDislikeOverrideGateIntegration:
 
     def _make_extraction_controller(self, history, counter):
         from controller.session_state import SessionState
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         controller = MagicMock()
         controller.user_id = "test-user"
@@ -1385,7 +1385,7 @@ class TestDislikeOverrideGateIntegration:
         controller._extraction_turn_counter = counter
         # Empty taste_signals/memories -> proceeds, calls LLM, writes nothing.
         controller.llm_client.analyze_with_text_async = AsyncMock(return_value={"taste_signals": {}, "memories": []})
-        controller._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(controller)
+        controller._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(controller)
         return controller
 
     def test_override_lets_dislike_reach_extraction_despite_small_talk(self):
@@ -1499,7 +1499,7 @@ def test_memories_persist_even_when_no_taste_signal_survived_validation():
     a single `if`, so it is worth an assertion."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -1519,7 +1519,7 @@ def test_memories_persist_even_when_no_taste_signal_survived_validation():
             "memories": [{"type": "event", "content": "moved to Chicago"}],
         }
     )
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     asyncio.run(
         ctrl._extract_signals_and_memories(
@@ -1538,7 +1538,7 @@ def test_one_bad_memory_does_not_take_the_others_down():
     turn's memories would be silently half-saved."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     def _explode_on_second(**kwargs):
         if kwargs.get("content") == "boom":
@@ -1567,7 +1567,7 @@ def test_one_bad_memory_does_not_take_the_others_down():
             ],
         }
     )
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     # Must not raise into the caller — this is a fire-and-forget task.
     asyncio.run(
@@ -1584,13 +1584,13 @@ def test_the_taste_context_prewarm_does_not_re_read_a_warm_cache():
     and a DB round-trip on every coaching turn instead of once a session."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl._taste_context_cache = "already warm"
     reads = []
     ctrl._get_taste_context_block = lambda: reads.append(1)
-    ctrl._ensure_taste_context_cached = MiraController._ensure_taste_context_cached.__get__(ctrl)
+    ctrl._ensure_taste_context_cached = EuraController._ensure_taste_context_cached.__get__(ctrl)
 
     asyncio.run(ctrl._ensure_taste_context_cached())
     assert reads == [], "warm cache was re-read"

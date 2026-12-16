@@ -107,7 +107,7 @@ KNOWN_RETAILERS: frozenset[str] = frozenset(
         # explicit Walmart sub-store variants (also caught by the prefix-before-" - " rule)
         "walmart - affordable family clothing",
         "walmart - digital aboard",
-        # R2 Pass D2 (board #14) — the six multi-brand retailers that dominate rugged-casual /
+        # The six multi-brand retailers that dominate rugged-casual /
         # elevated-menswear feeds by counting against the RETAILER name instead of the product
         # brand for max_per_brand. Previously only in recommend._MAJOR_RETAILERS (dedup tie-break),
         # which never drove brand recovery, so e.g. a Flint and Tinder jacket via Huckberry

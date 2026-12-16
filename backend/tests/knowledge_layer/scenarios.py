@@ -28,7 +28,7 @@ from __future__ import annotations
 #   the Round 10b dilution bug would have failed for the 3 marked cases.
 KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
     (
-        # Round 12: tuck_as_wide_leg_counterbalance now lands at top-1.
+        # Tuck_as_wide_leg_counterbalance now lands at top-1.
         "How should I tuck my shirt with these wide leg pants?",
         ["tuck_as_wide_leg_counterbalance", "french_tuck_as_waist_anchor_for_wide_leg"],
         "Wide-leg + tuck should retrieve tuck rules",
@@ -68,7 +68,7 @@ KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
         "Trend query should retrieve any quiet-luxury entry",
     ),
     (
-        # Round 12: dark_palette_evening_lighting_amplification (second listed) now
+        # Dark_palette_evening_lighting_amplification (second listed) now
         # lifts into top-3 alongside date_outfit_calibration_sweet_spot (top-1).
         "I have a first date tonight at a bar",
         ["date_outfit_calibration_sweet_spot", "dark_palette_evening_lighting_amplification"],
@@ -108,7 +108,7 @@ KEYWORD_RETRIEVAL_CASES: list[tuple[str, list[str], str]] = [
 
 
 # ---------------------------------------------------------------------------
-# Part 1.1b — Canonical-in-production-top-3 lock-in (Round 12)
+# Part 1.1b — Canonical-in-production-top-3 lock-in
 # ---------------------------------------------------------------------------
 #
 # KEYWORD_RETRIEVAL_CASES above is intentionally loose — "at least one expected

@@ -37,7 +37,7 @@ DeliverFn = Callable[[], Awaitable[bool]]
 # Strong references to in-flight milestone writes. asyncio holds only a WEAK reference
 # to a running task, so without this the write can be garbage-collected mid-flight and
 # the milestone silently never lands — the same reason `turn_record_store._INFLIGHT` and
-# `MiraController._pending_bg_tasks` exist.
+# `EuraController._pending_bg_tasks` exist.
 _MILESTONE_TASKS: set = set()
 
 
@@ -133,11 +133,11 @@ def receive_invocation_frame(
     and START the reasoner — and skips the two that are camera-specific (Camera Mode, and the
     "shown" camera-trail event, which records that she asked and a camera answered; neither happened).
 
-    `prewarm=False` goes with it once the TEXT path runs the fork SYNCHRONOUSLY (board #488): the
+    `prewarm=False` goes with it once the TEXT path runs the fork SYNCHRONOUSLY: the
     turn computes its own verdict, so starting a background one at attach time would duplicate a
     ~42s pipeline and put two writers on set_verdict for the same frame. The SUPERSEDE still runs —
     that is what keeps a stored verdict from outliving its photo, and text stores verdicts precisely
-    so a follow-up about the same photo is instant (#488).
+    so a follow-up about the same photo is instant.
 
     The supersede is why this is a FIX and not just plumbing: the text door previously called a bare
     `set_frame`, so a verdict computed for a PREVIOUS photo stayed in session state. The fork
@@ -148,14 +148,14 @@ def receive_invocation_frame(
     `settle_camera_invoke` extracted the "did her ask reach a phone?" half. This is its mirror —
     what happens when the phone answers with an actual photo — and it was still inlined in two
     places that had drifted apart: `closet_ingest.spawn_invocation_frame` called
-    `MiraController.set_frame`, while `eura_mcp` called `SessionState.set_frame`. Those are NOT the
+    `EuraController.set_frame`, while `eura_mcp` called `SessionState.set_frame`. Those are NOT the
     same method. The controller's one additionally fires `_pre_score_frame()`; the state's does not.
     So the sim could never exercise speculative scoring, and nobody noticed, because the sim looked
     green.
 
     ENTERING CAMERA MODE IS THE POINT. `camera_active` is described in fsm_session as "the SINGLE
     SOURCE OF TRUTH for Voice Mode vs Camera Mode" — and until now NOTHING in production ever set it
-    True. Not hume.py, not the sidecar, not the FSM. `MiraController.set_camera()` was called only by
+    True. Not hume.py, not the sidecar, not the FSM. `EuraController.set_camera()` was called only by
     tests and two dev scripts. So every branch behind it had never run for a real user: the parallel
     scoring architecture, the Case-A occasion gate, and `_pre_score_frame` — speculative scoring that
     starts the moment the photo lands, before she is even asked, and whose whole reason to exist is
@@ -219,7 +219,7 @@ def receive_invocation_frame(
     except Exception:
         logger.debug(f"{prefix}invocation frame: could not clear the stale verdict", exc_info=True)
 
-    # FIRE-AT-FRAME-ARRIVAL (board #470): kick the background reasoner off THIS frame now, so its
+    # FIRE-AT-FRAME-ARRIVAL: kick the background reasoner off THIS frame now, so its
     # considered verdict is ready a beat or two before the user's rating turn instead of only starting
     # then. Fork-gated + fire-and-forget inside the controller hook; a SEPARATE try because the
     # head-start is an optimisation and landing the photo is the product — a prewarm miss must not

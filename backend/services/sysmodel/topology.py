@@ -20,7 +20,7 @@ break visibly.
 ASSERTED findings live here too, deliberately in the same file as the authored
 topology, because they are the same kind of thing: human judgement about what
 Eura should be. They are dated and owned, and the renderer draws them in a
-visually distinct class from anything a collector produced (board #81).
+visually distinct class from anything a collector produced.
 """
 
 from __future__ import annotations
@@ -123,10 +123,10 @@ NODES: list[Node] = [
     ),
     Node(
         "controller",
-        "MiraController",
+        "EuraController",
         "coaching",
         "Orchestration router — process_user_request",
-        files=["controller/mira_controller.py", "controller/handlers/"],
+        files=["controller/eura_controller.py", "controller/handlers/"],
     ),
     Node(
         "prompt",
@@ -424,7 +424,7 @@ ASSERTED: list[Asserted] = [
 
 
 # --------------------------------------------------------------------------
-# The prototype's five gaps, treated as a HYPOTHESIS LIST (board #81)
+# The prototype's five gaps, treated as a HYPOTHESIS LIST
 # --------------------------------------------------------------------------
 # The prototype was hand-drawn from docs and board messages, and board #80 says
 # outright that it "may have stale data". So its five gaps are not content — they

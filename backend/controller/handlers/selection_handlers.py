@@ -57,7 +57,7 @@ def _grooming_line(state) -> str:
 
 
 def _may_send_off(user_input: str, state=None) -> bool:
-    """W3 (board #25) — may this turn end with a farewell?
+    """W3 — may this turn end with a farewell?
 
     TWO CONDITIONS, and the plan's exit criteria are exactly these: session-ending language
     fires only on a closure signal in the user's own speech, and at most once per session.
@@ -90,7 +90,7 @@ def _may_send_off(user_input: str, state=None) -> bool:
 
 
 def _selection_lead(user_input: str, verdict: dict, state=None) -> str:
-    """W2 (board #25) — the lead for a selection turn, from what he actually asked.
+    """W2 — the lead for a selection turn, from what he actually asked.
 
     The same computation the fork rating narrator does, on the path the crossed replay showed
     the failing acts take. Never raises: a lead is a hint, and losing it must cost the hint
@@ -138,7 +138,7 @@ def _followup_scope_repair(state, user_input: str) -> str:
 
 
 class SelectionHandlersMixin:
-    """Mixin providing selection/rejection/complementary handler methods for MiraController."""
+    """Mixin providing selection/rejection/complementary handler methods for EuraController."""
 
     async def _fork_improvement_answer(self, user_input: str) -> dict | None:
         """Y2 (fable review, board #497): answer "what would you change?" from the FORK's ranked fix
@@ -153,7 +153,7 @@ class SelectionHandlersMixin:
         for the previous outfit would answer confidently and invisibly.
 
         Voiced through the SAME selection narrator prod uses, so the register, density and persona are
-        untouched (#438) — only the brain behind the answer changes.
+        untouched — only the brain behind the answer changes.
         """
         try:
             from prompts.eura_coaching_system import verdict_present
@@ -280,7 +280,7 @@ class SelectionHandlersMixin:
             # standing taste decision — see DESIGN_LOG). No occasion floor means no room with a
             # code, so there is nothing left to check and he is simply done.
             #
-            # W3 (board #25) — BUT ONLY IF HE IS ACTUALLY DONE. This was unconditional, and the
+            # W3 — BUT ONLY IF HE IS ACTUALLY DONE. This was unconditional, and the
             # crossed replay caught it firing on every clean-yes turn: 15 of 15 rejections and
             # 9 of 9 change requests ended with a send-off, which is approve-and-close answering
             # a man who just said he wants to try something else.
@@ -342,7 +342,7 @@ class SelectionHandlersMixin:
                 issue_text = "; ".join(str(i) for i in issues[:3]) or "no specific issues"
                 data_line = f"Rating feedback to translate: {issue_text}."
                 length_hint = "1 sentence, under 25 words. Pick the ONE most important fix. Never list more than one."
-                # Y2 (board #497): on a FORK turn the caller hands over the held read and the
+                # Y2: on a FORK turn the caller hands over the held read and the
                 # follow-up rule, so this answer comes from the same brain that gave the verdict he is
                 # following up on — and, like every other fork surface, declines to invent when the
                 # read does not cover what he asked.
@@ -373,7 +373,7 @@ class SelectionHandlersMixin:
                     "Do NOT restate both item names back — the user said them."
                 )
             elif kind == "clean_yes":
-                # W2 ROUTING (board #25). THIS BRANCH DID NOT EXIST, and its absence is the whole
+                # W2 ROUTING. THIS BRANCH DID NOT EXIST, and its absence is the whole
                 # mechanism. `_answer_a_clean_yes` handed the narrator kind=clean_yes, nothing
                 # matched, and control fell to `return base_response` below — so the handler's
                 # authored strings went out VERBATIM, never narrated and never touched by the act.
@@ -812,7 +812,7 @@ class SelectionHandlersMixin:
         products actually carried, minus the one he is asserting. `reject(X)` is the other shape
         ("nothing technical", "I don't want merino"), where X genuinely is the thing to push away.
 
-        Mirrors the precedent at `mira_controller._maybe_adjust_prior_query`'s call site, which
+        Mirrors the precedent at `eura_controller._maybe_adjust_prior_query`'s call site, which
         already flips routable non-shop intents to `shop_for_item` when a prior query is live.
         """
         from services.mart.aesthetic_vocab import detect_aesthetic
@@ -968,7 +968,7 @@ class SelectionHandlersMixin:
         improvements = rating_data.get("improvements", [])
 
         if not improvements:
-            # BOARD #80 — A CONSTANT THAT ASSERTS AN OUTFIT IS GREAT, WITHOUT CONSULTING
+            # A CONSTANT THAT ASSERTS AN OUTFIT IS GREAT, WITHOUT CONSULTING
             # WHETHER THERE IS AN OUTFIT.
             #
             # Found by the board-75 diagnostic firing a close-up of a golden retriever:
@@ -1023,7 +1023,7 @@ class SelectionHandlersMixin:
         )
 
         # If Eura proactively offered to shop a gap here, arm the pending-shop slot so a
-        # follow-up "yeah" runs a real search instead of dead-ending in chat (Problem 6).
+        # follow-up "yeah" runs a real search instead of dead-ending in chat.
         self._maybe_arm_shop_offer(response)
         # A visual reference for the piece she just named as the fix.
         #
@@ -1037,7 +1037,7 @@ class SelectionHandlersMixin:
         # outfit endpoint, not to this result.
         # `getattr`, not a direct call: `_maybe_reference_card` is defined on ChatHandlersMixin
         # and this is SelectionHandlersMixin — a CROSS-MIXIN reach, resolved only by
-        # MiraController composing both. An AttributeError here would escape into the handler
+        # EuraController composing both. An AttributeError here would escape into the handler
         # and cost the user the whole answer over a decoration, which is exactly what a card is
         # never allowed to do. (Caught by test_improvement_suggestions_call_site_arms_offer,
         # whose fake controller composes one mixin and not the other.)
@@ -1128,7 +1128,7 @@ class SelectionHandlersMixin:
             # controller's except arm never sees it and nothing marks the turn as canned.
             # A traceback in the log is not the same as a turn a rate can count.
             # DEFENSIVE ON THE ATTRIBUTE, not just inside the helper. `_note_canned_turn`
-            # lives on MiraController and this is a MIXIN, so an uncomposed use -- a test
+            # lives on EuraController and this is a MIXIN, so an uncomposed use -- a test
             # binding one method to a bare object, which this suite does elsewhere -- would
             # raise AttributeError out of the except arm whose whole job is to RETURN a
             # handled error. Telemetry must not convert a handled failure into an unhandled one.

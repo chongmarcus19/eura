@@ -104,7 +104,7 @@ CONTESTED: dict[tuple[str, str], str] = {
     ),
 }
 
-#: THE VISIBILITY PRE-PASS (board #183). Every one of the eleven frames was fetched from Drive and
+#: THE VISIBILITY PRE-PASS. Every one of the eleven frames was fetched from Drive and
 #: LOOKED AT, and each role is recorded as one of three states.
 #:
 #: THE THREE STATES ARE THE WHOLE POINT, AND THE FIRST VERSION OF THIS TABLE HAD TWO AND WAS WRONG.

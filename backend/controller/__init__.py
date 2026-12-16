@@ -8,17 +8,17 @@ Handles:
 - Session state management (remember context)
 
 Usage:
-    from controller import MiraController
+    from controller import EuraController
 
-    controller = MiraController(user_id="user-123")
+    controller = EuraController(user_id="user-123")
     response = await controller.process_user_request("Create a casual outfit")
     print(response)
 """
 
 from .fsm_session import EuraState, FSMSession
-from .mira_controller import MiraController
+from .eura_controller import EuraController
 from .session_state import ConversationFlow, SessionState
 
-__all__ = ["ConversationFlow", "EuraState", "FSMSession", "MiraController", "SessionState"]
+__all__ = ["ConversationFlow", "EuraState", "FSMSession", "EuraController", "SessionState"]
 
 __version__ = "0.1.0"

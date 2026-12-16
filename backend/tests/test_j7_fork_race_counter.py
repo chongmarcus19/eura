@@ -1,8 +1,8 @@
-"""J7 — the production-side counter, and it ships before the fix.
+"""The production-side fork-race counter, and it ships before the fix.
 
-WHY A COUNTER IS THE DELIVERABLE AND NOT THE FIX. Board #163 diagnosed the fork race from ONE
+WHY A COUNTER IS THE DELIVERABLE AND NOT THE FIX. The fork race was diagnosed from ONE
 Railway session. The harness cannot reproduce it -- the harness PREWARMS and production races --
-and `EURA_PHASE_I_BOARD163_CHECK.md` confirmed the fork was taken and the verdict fresh on 15 of
+and a check across the run archive confirmed the fork was taken and the verdict fresh on 15 of
 15 photo turns. So a 629-run archive contains no instance, there is no offline number to fix
 against, and a behaviour change shipped now could not be shown to have worked.
 """
@@ -69,9 +69,9 @@ class TestItIsWiredWhereTheDefectHappens:
         assert 'if reason != "fork_off":' in body
 
     def test_the_clarification_hijack_is_counted_at_its_site(self):
-        from controller import mira_controller
+        from controller import eura_controller
 
-        text = Path(mira_controller.__file__).read_text()
+        text = Path(eura_controller.__file__).read_text()
         assert 'note_fork_race("clarification_hijack")' in text
         assert "clarification_response severed" in text
 
@@ -100,9 +100,9 @@ class TestNoBehaviourChanged:
         the counter says how often it fires first. Checked on CODE, not on prose: the comment
         this commit adds names the two rating fields, so a substring search over the region
         would fail on my own explanation of the defect."""
-        from controller import mira_controller
+        from controller import eura_controller
 
-        text = Path(mira_controller.__file__).read_text()
+        text = Path(eura_controller.__file__).read_text()
         i = text.index("clarification_response severed")
         region = text[i : i + 1200]
         code = "\n".join(ln for ln in region.splitlines() if not ln.strip().startswith("#"))

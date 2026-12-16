@@ -79,7 +79,7 @@ def assigned_occasion(stem: str) -> tuple[str | None, str | None]:
 
 
 async def run_turn(image: bytes, occasion: str | None, weather: str | None, said: str, uid: str) -> dict:
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from services.reasoner import artifact_to_dict, run_ab, run_c
     from services.reasoner.schema import RawRef, SubjectBlock
 
@@ -96,7 +96,7 @@ async def run_turn(image: bytes, occasion: str | None, weather: str | None, said
     art = await run_c(ab, session_id="coach-one", turn_index=0, base_subject=subject, user_id=uid)
     verdict = artifact_to_dict(art)
 
-    controller = MiraController(user_id=uid, modality="voice")
+    controller = EuraController(user_id=uid, modality="voice")
     controller.state.set_verdict(verdict)
     line = await controller._narrate_rating_coaching(
         base_response="(template)",

@@ -64,7 +64,7 @@ class Product:
     source: str  # raw merchant string from SerpAPI (e.g. "Nike", "nordstrom.com")
     domain: str  # parsed host of product_url (may be the Google Shopping host)
     image_urls: list[str] = field(default_factory=list)
-    # R3 Pass E: the bucketed taste tier this candidate sorted at, stamped by
+    # The bucketed taste tier this candidate sorted at, stamped by
     # `_apply_taste_sourcing`. Carried so `feed._rotate_picks` can exempt a strongly-scored brand
     # from the prior-drop demote — that boolean outranks the engine's whole sort, so without a
     # stamp the rotation caps the score model at alternating drops. 0 when no scores were present,
@@ -73,10 +73,10 @@ class Product:
     rating: float | None = None
     reviews: int | None = None
     # Structured attribute chips from Google Shopping (e.g. ["Black", "Cotton"]) — board
-    # #163. Color frequently lives here when the title omits it; the look resolver scores
+    # Color frequently lives here when the title omits it; the look resolver scores
     # palette on these + the title. Empty on mock/fixture data.
     extensions: list[str] = field(default_factory=list)
-    # Immersive Product API token (board #133) — carried through so the post-select
+    # Immersive Product API token — carried through so the post-select
     # retailer-link enrichment can resolve the real store URL. Empty on mock/fixture
     # data, which is exactly what makes enrichment a no-op offline.
     immersive_token: str = ""
@@ -169,10 +169,8 @@ class EngineConfig:
     legitimacy_filter: bool = False  # W1.1c — post-fetch drop of scam/junk sources (the floor)
     brand_match: bool = False  # W1.1d — enforce steered brands; floor-fallback when they don't come back
     budget_cap: bool = False  # W1.2b — cap the SEARCH at the budget (live prices, google_shopping max_price)
-    knowledge_rules: bool = False  # board #88 — shape query + drop results from knowledge-layer fit rules
-    budget_substitution: bool = (
-        False  # board #114 — over-budget on-taste brand -> its value counterpart (cut-or-substitute)
-    )
+    knowledge_rules: bool = False  # Shape query + drop results from knowledge-layer fit rules
+    budget_substitution: bool = False  # Over-budget on-taste brand -> its value counterpart (cut-or-substitute)
     # CD Pass D (D1) — symmetric fit guard: drop results whose title names a cut contradicting
     # the one the query asked for (the LOOSE side too, not just the trend rules' tight side).
     # Reads `fit_default`, which only exists under knowledge_rules, so it's a no-op without it.
@@ -183,7 +181,7 @@ class EngineConfig:
     # backfilled zero-fit floor. Changes which brands make the max_brands cut — the only part
     # of the OR-list that has any search effect. OFF until the mandatory A/B.
     lane_purity: bool = False
-    # CD #207 P0-A/P0-C (board #207) — post-fetch taste-aware sourcing: REORDER the results
+    # CD #207 P0-A/P0-C — post-fetch taste-aware sourcing: REORDER the results
     # graph-brand-FIRST (open web backfills), DEMOTE items on an `away` taste direction, and
     # hard-DROP explicitly rejected brands. Reads the user's mart signals off
     # spec.user_context['mart_signals'] (absent -> graph-first reorder only, no taste effect).
@@ -244,16 +242,16 @@ class EngineConfig:
 # baseline and stays the default. brand_gate is the W1.1 selection ranker (vouched
 # intent only; open intent bypasses to identical raw behavior). brand_gate_filtered
 # is the SHIP config: gate + post-fetch constraint pass (W1.1b) + gender construction
-# + knowledge-layer fit rules (board #103) + budget substitution (board #121).
+# + knowledge-layer fit rules + budget substitution.
 # rerank/affiliate_wrap remain Phase 3 and guarded.
 ENGINE_CONFIGS: dict[str, EngineConfig] = {
     "raw_serpapi": EngineConfig(name="raw_serpapi"),
     "brand_gate": EngineConfig(name="brand_gate", brand_gate=True),
-    # SHIP config (board #103 + #121): brand gate + per-product constraint filter +
+    # SHIP config: brand gate + per-product constraint filter +
     # knowledge-layer fit rules + budget substitution. knowledge_rules ALSO makes
     # need-generation rule-aware (mart_mcp _run_feed reads it off the resolved config), so
     # the whole pipeline — generation AND search — flips on one flag. budget_substitution
-    # (board #114) routes an over-budget on-taste brand DOWN to its value counterpart;
+    # routes an over-budget on-taste brand DOWN to its value counterpart;
     # promoted to ship after the Theo A/B (board #121: substitution fired correctly across
     # lanes with the all-104 edges, item quality 0.85->0.87, no-harm elsewhere).
     "brand_gate_filtered": EngineConfig(
@@ -274,7 +272,7 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         knowledge_rules=True,
         budget_substitution=True,
     ),
-    # Rollback / debug baseline (board #103): the pre-rules ship config (gate + filter,
+    # Rollback / debug baseline: the pre-rules ship config (gate + filter,
     # NO knowledge_rules). Roll the fit rules back by pointing at this; it also stays the
     # frozen gate-vs-raw baseline whose recorded fixtures predate query-shaping, so the
     # locked +0.083/+0.075 stays measurable without a billable re-record.
@@ -307,7 +305,7 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         fit_guard=True,  # CD Pass D (D1)
         budget_cap=True,
     ),
-    # Rollback / regression baseline for substitution (board #121): the PRE-substitution
+    # Rollback / regression baseline for substitution: the PRE-substitution
     # ship config (gate + filter + knowledge_rules, NO budget_substitution). The old
     # `brand_gate_filtered` — point here to roll substitution back, or to re-measure the
     # substitution lift (ship vs this). `brand_gate_filtered_substitution` was REMOVED
@@ -501,7 +499,7 @@ def _call_search(
     as a coverage failure), but it has to be told, because the retriever cannot tell a
     second call apart from a first one.
 
-    `gender` (board 26/27) rides the same opt-in for the third time, and it is the RESOLVED
+    `gender` rides the same opt-in for the third time, and it is the RESOLVED
     per-query value the caller already computed — never re-derived here. `resolve_query_gender`
     owns that decision (a woman asking for a "men's crewneck" gets men's), and deriving it a
     second time at this seam would be two readers for one question, which is the defect class
@@ -710,7 +708,7 @@ def _apply_constraint_filter(
     if not any(constraints.get(k) is not None for k in ("color", "budget_max")):
         return products  # nothing checkable to filter on
     ok = [p for p in products if not _violates_constraints(p, constraints)]
-    # R5 Pass C — THE EXCLUSION (board id 18, option (b)), and it has to happen HERE as well as in
+    # THE EXCLUSION (board id 18, option (b)), and it has to happen HERE as well as in
     # `_violates_constraints`. The backfill re-admits violations inside `_BACKFILL_CEILING_MULTIPLE`,
     # and an uncomparable price cannot be measured against that cap any more than against the
     # ceiling. Without this, 34976 INR stays out (it fails 2x280) and 87 GBP walks straight back in
@@ -759,7 +757,7 @@ def _apply_constraint_filter(
 def _apply_knowledge_filter(
     products: list[Product], exclude_terms: tuple[str, ...], *, min_results: int = 3
 ) -> list[Product]:
-    """Post-fetch pass (board #88): drop results whose title hits a knowledge rule's
+    """Post-fetch pass: drop results whose title hits a knowledge rule's
     exclude_terms (e.g. a men's straight-default category dropping 'skinny' / 'slim'),
     with a backfill floor so the feed is never emptied if EVERYTHING came back excluded.
     Mirrors the constraint / legitimacy / gender floors."""
@@ -1072,7 +1070,7 @@ def _title_of(p: Any) -> str:
 def _source_class(p: Any) -> str:
     """junk/junk_resale/curated_resale/value/marketplace/ok for a Product or a result dict.
     Combines DOMAIN and merchant-NAME signals (CD #240) — SerpAPI gives display-name sources
-    + Google-redirect URLs, so a domain-only check misses resale entirely (#237)."""
+    + Google-redirect URLs, so a domain-only check misses resale entirely."""
     return classify_source(_src_of(p), _url_of(p), _brand_of(p), _title_of(p))
 
 
@@ -1178,7 +1176,7 @@ def _retailer_rank(p: Any, *, lift: bool = False) -> int:
         except Exception:  # a rank must never raise — it sorts every candidate on every path
             pass
     return {
-        # Board 102: `unclassified`, renamed from `ok`. This key would have kept WORKING after the
+        # `unclassified`, renamed from `ok`. This key would have kept WORKING after the
         # rename by pure coincidence — `.get(cls, 0)` defaults to 0 and `ok` ranked 0 — so a stale
         # key here would have read as authoritative while matching nothing. That is the eighth
         # gating site and the one my own re-enumeration missed.
@@ -1787,14 +1785,14 @@ def _apply_taste_sourcing(
     # sinks fashion-forward items below everything else instead of cutting those brands outright.
     away_tags, away_raw = _resolve_taste_tags([*away, *demote_terms])
 
-    # R3 Pass E — the continuous score ledger. Absent (a plain profile, a frozen A/B config, any
+    # The continuous score ledger. Absent (a plain profile, a frozen A/B config, any
     # non-Mart caller) -> every candidate scores 0 -> `taste_tier` is 0 -> the tuple below
     # degenerates to the shipped one and the output is byte-identical.
     scores = (getattr(spec, "user_context", None) or {}).get("mart_scores") or {}
     brand_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("brand") or {}).items()}
     tag_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("tag") or {}).items()}
 
-    # R5 Pass C — THE REGISTER AXIS. The away terms the user spoke, resolved to the style registers
+    # THE REGISTER AXIS. The away terms the user spoke, resolved to the style registers
     # they dial down, at the magnitude those same terms already deposited on their tags.
     register_scores, register_resolution = _resolve_register_scores([*away, *demote_terms], tag_scores)
 
@@ -2086,7 +2084,7 @@ def run_spec_through_engine(
     query, brands, apply_floor = _build_query(spec, cfg, counters=counters, gender=gender)
     q_sent = _gender_query(query, gender)
 
-    # Knowledge-layer fit rules (board #88): fold the entry's fit_default into the query
+    # Knowledge-layer fit rules: fold the entry's fit_default into the query
     # (e.g. men's jeans -> "... straight fit") and remember its exclude_terms for a post-
     # fetch drop. Gated by cfg.knowledge_rules, so every other config (and the frozen
     # fixtures) sees a byte-identical query. The gender is the RESOLVED query gender, so a
@@ -2141,7 +2139,7 @@ def run_spec_through_engine(
     # (incl. the locked frozen fixtures, where an empty call simply misses) byte-identical;
     # the voice path passes requery_below=3 to also backfill 1-2 item results (board P2/P6).
     # The brand_match config has its own attribution-driven requery -> skip.
-    # R3 Pass D (P-D5): count SERPAPI rows only. The threshold asks "did the vouched-brand query
+    # Count SERPAPI rows only. The threshold asks "did the vouched-brand query
     # come back thin", and locally-injected rows are not an answer to that question — they were
     # never searched for. Counting them let 1+ surviving local rows hold a ZERO-result gated
     # SerpAPI call above the threshold and SUPPRESS this fallback entirely, so the need shipped on

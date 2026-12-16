@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.version        = package['version']
   s.summary        = 'Native photo capture using existing AVCaptureSession'
   s.description    = 'Attaches AVCapturePhotoOutput to LiveKit session for artifact-free captures'
-  s.homepage       = 'https://github.com/mirafashionai/mira'
+  s.homepage       = 'https://github.com/chongmarcus19/eura'
   s.license        = package['license']
   s.authors        = package['author']
   s.platform       = :ios, '15.1'

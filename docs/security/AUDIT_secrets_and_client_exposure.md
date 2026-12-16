@@ -559,9 +559,8 @@ One line each, not chased.
 - `backend/.env.example` documents `PUBLIC_API_URL` defaulting to
   `http://203.0.113.10:8000` — plaintext, and the same EC2 host whose proxy was
   deleted as prior F3.
-- `docs/reference/LOCAL_SETUP.md:183` publishes a real-looking LiveKit host
-  (`wss://mira-rvhbkbvn.livekit.cloud`); harmless with the stack retired, and worth
-  removing with it.
+- The old local-setup guide published a real-looking LiveKit host; harmless with the stack
+  retired, and the guide has since been removed.
 - `.env.harness` sits at the repo root, gitignored, and is covered by neither
   `.dockerignore` (it is outside the `backend/` context) — fine today, a trap if the
   context ever moves to the root.

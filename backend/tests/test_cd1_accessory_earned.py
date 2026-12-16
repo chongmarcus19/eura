@@ -1,13 +1,13 @@
-"""CD1 / board #197 item 1 — the accessory stops being a generic completion move.
+"""The accessory stops being a generic completion move.
 
-#197: "Watches and chains appear as a generic completion move regardless of context, including
+The finding: "Watches and chains appear as a generic completion move regardless of context, including
 funerals. A watch does not fill a neckline."
 
-THE TENSION, AND IT IS ALREADY RESOLVED IN THE REPO. `EURA_PHASE_I_WAVE_REPORT.md:263-269`
-REFUSED "remove the accessory completion heuristic entirely", citing
-`EURA_PHASE_I_I1_ACCESSORY.md:30` — she is SILENT on 76.1% of frames a human labelled as wanting
+THE TENSION, AND IT WAS ALREADY RESOLVED. The accessory evaluation
+REFUSED "remove the accessory completion heuristic entirely", because
+she was measured SILENT on 76.1% of frames a human labelled as wanting
 an accessory — and named the correct fix in the same breath: "conditioning on the read and the
-occasion". #197 asks for that narrower version. So CD1 CONDITIONS; it does not remove, and every
+occasion". The finding asks for that narrower version. So this CONDITIONS; it does not remove, and every
 test here is written to hold that line.
 
 THE FALSIFIER IS A COLLAPSE. `eura_coaching_system.py:2835` states it: the section is not a ban,

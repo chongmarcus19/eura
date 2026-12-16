@@ -34,13 +34,13 @@ from controller.fsm_session import EuraState
 
 def _make_controller(user_id="test-user-session-end"):
     with (
-        patch("controller.mira_controller.ClosetDatabase"),
-        patch("controller.mira_controller.OpenAIClient"),
-        patch("controller.mira_controller.UserMemoryModel"),
+        patch("controller.eura_controller.ClosetDatabase"),
+        patch("controller.eura_controller.OpenAIClient"),
+        patch("controller.eura_controller.UserMemoryModel"),
     ):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        ctrl = MiraController(user_id=user_id)
+        ctrl = EuraController(user_id=user_id)
         ctrl.init_fsm()
         ctrl._tier1_memory = {"taste_identity": None}
         ctrl._user_profile_cache = {}
@@ -102,9 +102,9 @@ class TestBothEntryPointsConverge:
         """The pre-unification sync path lived in `_trigger_distillation`. It is
         gone, and nothing may reintroduce a parallel boundary alongside
         `_run_session_end` — that is how #107 happened."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert not hasattr(MiraController, "_trigger_distillation")
+        assert not hasattr(EuraController, "_trigger_distillation")
 
 
 class TestStageOrder:

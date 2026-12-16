@@ -249,7 +249,7 @@ def normalize_pinterest_preferences(prefs: Any) -> NormalizedPreferences:
 
     colors = _clean_terms(prefs.get("color_palette"))
     if colors:
-        # COLOR axis (#173/#223): positive colors -> color_preferences, never
+        # COLOR axis: positive colors -> color_preferences, never
         # the style lane.
         taste["color_preferences"] = {"gravitates_toward": colors}
 

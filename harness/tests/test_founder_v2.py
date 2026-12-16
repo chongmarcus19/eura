@@ -218,7 +218,7 @@ def test_pixel_dimensions_ride_on_every_row(data):
         assert isinstance(r["height"], int) and r["height"] > 0
 
 
-# ---------------------------------------------------------------- visibility pre-pass (board #183)
+# ---------------------------------------------------------------- visibility pre-pass
 
 
 def test_every_frame_has_a_visibility_row():

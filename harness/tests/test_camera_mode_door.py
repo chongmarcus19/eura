@@ -102,7 +102,7 @@ class TestThePackContractForTheFlag:
         )
 
     def test_the_photo_packs_moved_to_the_prod_door_on_purpose(self):
-        """THE GUARD INVERTED BY RULING, NOT DELETED (Phase F, board #94).
+        """THE GUARD INVERTED BY RULING, NOT DELETED.
 
         This asserted the opposite until 2026-08-31: that no `photo_*` pack had moved to the
         prod frame door, because every number they produced was measured on the other seam and

@@ -6,7 +6,7 @@
 
 ## 1. What this is
 
-An MCP server that lets Claude Desktop (or any MCP client) drive Eura's coaching layer against synthetic user profiles. The user has known `taste_identity`, `known_facts`, session history, and lifecycle state. The MCP seeds that state, sends messages through the real `MiraController`, and returns the response plus diagnostics.
+An MCP server that lets Claude Desktop (or any MCP client) drive Eura's coaching layer against synthetic user profiles. The user has known `taste_identity`, `known_facts`, session history, and lifecycle state. The MCP seeds that state, sends messages through the real `EuraController`, and returns the response plus diagnostics.
 
 This is **not** a coaching playground. It is a structured eval harness designed to expose specific failure modes before they ship to real users. It is also a **guideline document for what "correct coaching" looks like** — the success criteria below define the product's behavioral contract.
 
@@ -111,7 +111,7 @@ def send_message(
 ) -> dict
 ```
 
-Routes through the real `MiraController.process_user_request()`. Returns:
+Routes through the real `EuraController.process_user_request()`. Returns:
 - `response` — the coaching text Eura produces
 - `state_diff` — FSM transitions, memory writes, known_facts updates from this turn
 - `knowledge_fired` — which fashion knowledge entries the selector retrieved
@@ -230,7 +230,7 @@ These are the behavioral contracts the MCP exists to verify. They should be the 
 - Four tools above
 - Test users prefixed with `test_`
 - Profile schema matching current `taste_identity` + `known_facts` shape
-- Integration through real `MiraController` — no reimplementation
+- Integration through real `EuraController` — no reimplementation
 - `lifecycle_state` as a new top-level field on `users` table (coordinate with Marcus first — he owns the migration)
 
 ### OUT
@@ -239,7 +239,7 @@ These are the behavioral contracts the MCP exists to verify. They should be the 
 - No comparison/diff views across profiles (Claude Desktop conversation handles this)
 - No profile preset library (build profiles in conversation, save the JSON if useful)
 - No connections to external systems (Google Drive, Photos, etc.) — keep it Eura-specific
-- No editing of high-risk files (`mira_controller.py`, `eura_coaching_system.py`, `schema.sql`)
+- No editing of high-risk files (`eura_controller.py`, `eura_coaching_system.py`, `schema.sql`)
 - No "general MCP framework" thinking — this MCP exists for Eura profile injection. Scope discipline is the feature.
 
 ---
@@ -254,7 +254,7 @@ These are the behavioral contracts the MCP exists to verify. They should be the 
 
 ### High-risk file discipline
 The MCP must not edit:
-- `backend/controller/mira_controller.py`
+- `backend/controller/eura_controller.py`
 - `backend/prompts/eura_coaching_system.py`
 - `backend/scripts/schema.sql`
 
@@ -283,7 +283,7 @@ None of this is V0. V0 is four tools and the lifecycle axis. Build that, use it,
 
 - `EURA_COACHING_VOICE_SPEC.md` — behavioral rules the MCP is testing against
 - `EURA_IMPLEMENTATION_PLAN.md` — Phase 5 context and dependency graph
-- `EURA_CODEBASE_ARCHITECTURE.md` — `MiraController` and memory system layout
+- `EURA_CODEBASE_ARCHITECTURE.md` — `EuraController` and memory system layout
 - `eura_scenario_conversations.pdf` — Batch A + B stress-test scenarios already written
 - `EURA_SESSION_CONTEXT.md` — full scenario list and existing coaching harness state
 

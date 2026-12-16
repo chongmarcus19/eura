@@ -84,7 +84,7 @@ _PREFERENCE_CUE_RE = re.compile(
 
 
 class TasteContextMixin:
-    """Mixin providing taste ledger methods for MiraController."""
+    """Mixin providing taste ledger methods for EuraController."""
 
     def _get_taste_context_block(self) -> str:
         """Load user's taste profile and format for system prompt injection.
@@ -438,7 +438,7 @@ class TasteContextMixin:
                     # preferences the user directly expressed," so everything it emits is an
                     # explicit statement in the user's own words. The session id is what
                     # keeps conviction honest — this extractor fires several times per
-                    # session and re-emits an in-window term on ~40% of later turns (#63),
+                    # session and re-emits an in-window term on ~40% of later turns,
                     # and those repeats must not read as the user insisting.
                     # A term only earns conviction if the USER re-stated it THIS turn,
                     # which needs BOTH the term and an actual preference statement. Without
@@ -494,7 +494,7 @@ class TasteContextMixin:
             # round-trip each, and a to_thread per row would trade a loop stall for
             # N pool checkouts (the pool is ThreadedConnectionPool, maxconn=30).
             #
-            # Same shape as `_log_raw_session_turn` (mira_controller) and
+            # Same shape as `_log_raw_session_turn` (eura_controller) and
             # `conversational_entry_service._sync_save`, which already do this. This was
             # the last fire-and-forget path still writing on the loop.
             def _sync_persist() -> int:
@@ -825,7 +825,7 @@ class TasteContextMixin:
             else:
                 confidence = 0.40
 
-            # R3 Pass D (P-D1): the brand-graph tags this identity resolves to, validated
+            # The brand-graph tags this identity resolves to, validated
             # code-side against the real vocabulary. Absent/unparseable -> ([], 0.0), which the
             # lane gate reads as "no resolution" and answers with the Constraint 3 fallback
             # (gender + budget + category, no lane restriction) rather than silence.
@@ -867,7 +867,7 @@ class TasteContextMixin:
         Note: distilled_sessions uses `distilled_at` (see migration 029),
         NOT `created_at` — double-check against migrations before renaming.
 
-        R3 Pass D (P-D10): `taste_signals` is selected here. It was not, and it is where the
+        R3 Pass D: `taste_signals` is selected here. It was not, and it is where the
         distiller puts preference DIRECTION ("prefers clean lines and neutral palette",
         "dislikes flashy styles") plus the soft rejections it folds in as negatives. So the
         formation prompt could receive a row whose every taste-bearing field was empty while the
@@ -956,7 +956,7 @@ class TasteContextMixin:
         `services/closet/profile._read_recent_distilled_signals`, which FLATTENS
         taste_signals across sessions for the Mart feed. Two-strike counts DISTINCT
         SESSIONS, so it needs one row per session with `session_id` intact — a flat
-        list makes the rule unenforceable (board #109/#110).
+        list makes the rule unenforceable.
 
         OFFSET skips the `set_at_session` formation-era rows and reads the rest,
         oldest-first so the prompt reads chronologically, capped at 20. Degrades to
@@ -1059,7 +1059,7 @@ class TasteContextMixin:
 
             existing_conf = float(existing.get("confidence") or 0.0)
             pending = [p for p in (existing.get("pending_experiments") or []) if isinstance(p, dict)]
-            # R3 Pass D (P-D1). Re-resolved every review, so tags track taste as it evolves
+            # Re-resolved every review, so tags track taste as it evolves
             # rather than freezing at whatever session 3 happened to see. `reviewed_tags` is what
             # this review resolved; how it combines with the existing set depends on change_type
             # below, and that mirrors what each branch does to the ANCHOR — a facet added keeps
@@ -1178,7 +1178,7 @@ class TasteContextMixin:
 def _clean_taste_tags(result: dict) -> tuple[list[str], float]:
     """Validate the model's `resolved_taste_tags` / `tag_confidence` against the real vocabulary.
 
-    R3 Pass D (P-D1). CODE owns the vocabulary check, the model never does — the same
+    R3 Pass D. CODE owns the vocabulary check, the model never does — the same
     ground-truth discipline `_review_taste_identity` already applies to `evidence_session_ids`,
     where a hallucinated id contributes nothing. A tag outside the graph's vocabulary cannot
     open a lane gate keyed on that vocabulary, so admitting one would store a value guaranteed
@@ -1260,7 +1260,7 @@ def _unwrap_llm_json_response(result: dict) -> dict:
 def _fmt_taste_signals(v) -> str:
     """Render `distilled_sessions.taste_signals` for a prompt, DIRECTION INTACT.
 
-    ONE renderer, shared by the formation and review prompts (R3 Pass D, P-D10). It was nested
+    ONE renderer, shared by the formation and review prompts. It was nested
     inside the review builder; formation now needs the same column, and a second hand-written
     join is how the two would come to describe one column differently.
 
@@ -1392,7 +1392,7 @@ def _taste_tag_schema_lines() -> str:
 def _taste_tag_rules() -> str:
     """The Constraint 2 instruction: INFER the tags from signals, never from self-description.
 
-    R3 Pass D (P-D1). The lane gate used to resolve taste by token-matching the user's
+    R3 Pass D. The lane gate used to resolve taste by token-matching the user's
     natural-language identity against these tag words, and it returned NOTHING for anyone who
     did not happen to phrase their taste in the vocabulary — which is nearly everyone, because
     the string it reads is an LLM-written sentence, not a tag list. Resolution moves HERE, where
@@ -1433,7 +1433,7 @@ def _build_identity_extraction_prompt(
             return v
         return ""
 
-    # R3 Pass D (P-D10): `taste_signals` is rendered LAST and on its own line, because it is the
+    # `taste_signals` is rendered LAST and on its own line, because it is the
     # densest taste evidence in the row and it was absent entirely. Direction is preserved
     # verbatim by `_fmt_taste_signals` — see that function on why dropping it inverts rejections.
     distilled_summary = (

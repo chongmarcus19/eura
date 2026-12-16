@@ -563,7 +563,7 @@ def test_lane_gate_admits_a_positively_scored_off_lane_brand(monkeypatch):
 
 
 def test_the_magnitude_prompt_is_what_ships_now_that_the_flag_is_gone():
-    """FLAG-REMOVAL SAFETY NET (R4 Pass C). This used to pin the legacy prompt on the off path.
+    """FLAG-REMOVAL SAFETY NET. This used to pin the legacy prompt on the off path.
     `EURA_MART_MAGNITUDE_CLASSIFIER` shipped ON by config default and is now baked in, so the
     assertion is inverted: the classifier prompt must be what `build_feedback_prompt` returns
     unconditionally. If a call site were missed and the flag lookup silently went falsy, the legacy

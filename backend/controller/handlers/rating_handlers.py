@@ -51,7 +51,7 @@ _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 # the one the old line failed: it does not claim the image failed to arrive, and it does not claim
 # the image was unreadable either — that is a DIFFERENT state with its own line.
 #
-# Lives here rather than at a call site because two paths need it: the synchronous text turn (#488)
+# Lives here rather than at a call site because two paths need it: the synchronous text turn
 # and the narration-failure fallback (Y3, #497).
 FORK_READ_FAILED_LINE = "I got it, but my read didn't come together. Give me one more? [LOOK]"
 
@@ -164,7 +164,7 @@ SITUATIONAL_CONTEXT_TURNS = 3  # recent user turns handed to the situation layer
 
 
 def _current_turn_index() -> int:
-    """The real turn number for the artifact row (board #586).
+    """The real turn number for the artifact row.
 
     Was hardcoded 0. With every row at turn 0 the corpus could not order a session's reads — and
     that defect is permanent per row: nothing written before the fix can be repaired afterwards,
@@ -186,7 +186,7 @@ def _current_turn_index() -> int:
 def _asked_a_question_last_turn(state) -> bool:
     """Did Eura's previous turn end in a question?
 
-    Marcus's doubt ruling (board #6) caps consecutive questions: if she probed last turn she
+    Marcus's doubt ruling caps consecutive questions: if she probed last turn she
     ACTS this turn, even into a direction she is not confident about, because two questions
     running is an intake form rather than a stylist reading the room.
 
@@ -240,7 +240,7 @@ def _note_prewarm_ordering(state) -> dict | None:
 
 
 def _persist_verdict_artifact(art, pending: list | None = None) -> None:
-    """Write the finished read to verdict_artifacts. Fire-and-forget, isolated (board #586).
+    """Write the finished read to verdict_artifacts. Fire-and-forget, isolated.
 
     THE GAP THIS CLOSES. store_artifact had exactly two callers, both offline harnesses, so every
     production coaching turn since the reasoned path went primary computed a full structured read —
@@ -285,14 +285,14 @@ def _persist_verdict_artifact(art, pending: list | None = None) -> None:
 
 
 def _mark_read_narrated(verdict: dict | None, narrated: bool, pending: list | None = None) -> None:
-    """Record on the artifact whether this read was SPOKEN as the rating (board #616/#618).
+    """Record on the artifact whether this read was SPOKEN as the rating.
 
     Fire-and-forget, isolated, never raises — the same posture as _persist_verdict_artifact and for
     the same reason: a column added for observability must never cost a user their coaching turn.
 
     NO ARTIFACT ID, NO MARK. A turn with no held verdict (prod narration with the fork off, or a
     verdict that never landed) has nothing to record against, and NULL is the honest state for it:
-    "nobody asked" is a real third value here, not a missing one (#618).
+    "nobody asked" is a real third value here, not a missing one.
     """
     artifact_id = (verdict or {}).get("artifact_id") if isinstance(verdict, dict) else None
     if not artifact_id:
@@ -348,7 +348,7 @@ def _situational_context(history: list | None, utterance: str = "") -> list[str]
     return out[-SITUATIONAL_CONTEXT_TURNS:]
 
 
-# Board #530 item 3 — the known_facts keys THE ROOM is allowed to see. An ALLOWLIST, never the blob.
+# The known_facts keys THE ROOM is allowed to see. An ALLOWLIST, never the blob.
 #
 # known_facts also holds name, pronouns, relationship_status and body_notes. None of those bear on
 # whether an outfit suits a ROOM: body_notes is about his body (which the reasoner may never judge),
@@ -450,7 +450,7 @@ def _build_fork_rating_user_msg(
     verdict still returns None and the caller keeps the prod message.
 
     Amendment: the score is dropped from speech. It is not merely unstylist-like (#394 §6) — it is
-    unreliable, ~3 points of run-to-run noise on a 10-point scale (#404), so a spoken number is a
+    unreliable, ~3 points of run-to-run noise on a 10-point scale, so a spoken number is a
     correctness bug, not only a register one. The LEVEL comes from the DISPOSITION (floor+severity),
     not the score.
 
@@ -516,7 +516,7 @@ def _build_fork_rating_user_msg(
     # for work"; at `almost` he hears a trouser-hem note and at `no` he hears a verdict with no path
     # forward. That is the case the bridge exists for and it is exactly where it failed.
     #
-    # WHY A DELETION AND NOT A RULE (#654). CHOOSE_RULE already tells coaching to pick; today we
+    # WHY A DELETION AND NOT A RULE. CHOOSE_RULE already tells coaching to pick; today we
     # pre-empt that choice and then hand it a list of one. This removes the pre-selection and lets the
     # rule that already exists do the job it already claims to do. It is also the option with no new
     # concept in it — and this session's evidence is that added concepts get reasoned around: the
@@ -705,7 +705,7 @@ def _build_fork_rating_user_msg(
             )
         body = f"{level_line}\n{fix_line}"
 
-    # (d) REASONER-AS-ADVISOR (board #476/#477/#478): the full structured reasoning — B's mechanical
+    # (d) REASONER-AS-ADVISOR: the full structured reasoning — B's mechanical
     # read, the situation occasion read, C's taste read with its RANKED fixes — instead of the five
     # scalars this narrator used to project. Coaching holds the conversation history, the taste
     # identity and his actual words, so coaching chooses what to lead with; the reasoner still owns
@@ -916,7 +916,7 @@ def _phantom_recapture_repair(state, user_input: str) -> str:
 
         now = hashlib.md5(current).hexdigest() if current else None
         if now and now != claimed:
-            # A2 (Phase G, wave 1) — A DIFFERENT HASH IS NOT PROOF OF A NEWER FRAME. md5 gives
+            # A2 — A DIFFERENT HASH IS NOT PROOF OF A NEWER FRAME. md5 gives
             # IDENTITY, NOT SEQUENCE, so inequality alone cannot tell a new photo from an OLDER
             # one arriving again, and a comparison turn is exactly where an older one comes back.
             # `camera_frames_seen` is monotonic and `last_claimed_frame_seq` stamps it onto the
@@ -944,7 +944,7 @@ def _phantom_recapture_repair(state, user_input: str) -> str:
 
 
 def _one_of_two_repair(state, user_input: str) -> str:
-    """A1 (Phase G, wave 1) — he asked her to compare two looks and she has read one.
+    """A1 — he asked her to compare two looks and she has read one.
 
     THE SHAPE FOUR TURNS GOT WRONG IN PHASE F, in the most damaging possible way. `73729169` T1 and
     `aaa049e8` T1 answered "I don't have a photo or description to compare" and "you didn't send
@@ -1175,7 +1175,7 @@ def _record_look_state(state, *, artifact=None, reasoner_failed: bool = False, r
 #: A stale pending_clarification then hijacks the next turn at classify_ms=0.
 #:
 #: THE HARNESS CANNOT SEE ANY OF IT, and that is why a 629-run archive never reported it: the
-#: harness PREWARMS, production races. EURA_PHASE_I_BOARD163_CHECK.md ran the check and found the
+#: harness PREWARMS, production races. A dedicated check across the run archive found the
 #: fork taken and the verdict fresh on 15 of 15 photo turns. So there is no offline number to fix
 #: against, and "instrument before optimizing" is not a style preference here -- it is the only
 #: way this fix can be known to have worked.
@@ -1193,7 +1193,7 @@ FORK_RACE_STATS: dict[str, int] = {
     "ready": 0,
     #: DEFECT 2's fingerprint, counted where it happens rather than inferred from a log grep.
     #: intent_classifier short-circuits on a pending_clarification before any model call, so the
-    #: intent leg reads 0ms -- that is the signature, and mira_controller then severs the turn
+    #: intent leg reads 0ms -- that is the signature, and eura_controller then severs the turn
     #: into _handle_unclear_request unconditionally.
     "clarification_hijack": 0,
     #: DEFECT 3. A ready, current, unrefused verdict refused because turn 1 never voiced it.
@@ -1212,7 +1212,7 @@ def note_fork_race(key: str, n: int = 1) -> None:
 
 
 class RatingHandlersMixin:
-    """Mixin providing rating/analysis handler methods for MiraController."""
+    """Mixin providing rating/analysis handler methods for EuraController."""
 
     async def _handle_outfit_analysis(self, params: dict, user_input: str, context: dict) -> dict:
         """
@@ -1448,7 +1448,7 @@ class RatingHandlersMixin:
             if self._frame_hash(lr["frame_data"]) == fh and _occasion_matches(lr):
                 return True
 
-        # Secondary path: vision_cache on MiraController
+        # Secondary path: vision_cache on EuraController
         vc = getattr(self, "_vision_cache", {})
         if fh in vc:
             ts, cached_result = vc[fh]
@@ -1547,7 +1547,7 @@ class RatingHandlersMixin:
             # answer how often the considered read is actually reached — the same trap #497 called
             # out ten lines down, where one line covered three situations.
             #
-            # `fork_off` was a FIFTH reason and is gone with the flag (board #711). Nothing else
+            # `fork_off` was a FIFTH reason and is gone with the flag. Nothing else
             # collapses: the remaining four stay distinguishable for exactly the reason above.
             verdict = self.state.get_verdict()
             if not isinstance(verdict, dict):
@@ -1560,7 +1560,7 @@ class RatingHandlersMixin:
             if not _verdict_matches_frame(self.state.get_verdict_frame_hash(), self._frame_hash()):
                 # A turn ASKED and this read could not serve it — an honest False, not a NULL.
                 # not_ready and fork_off are deliberately NOT marked: not_ready has no stored
-                # artifact to mark yet, and fork_off is a steady state rather than an event (#617).
+                # artifact to mark yet, and fork_off is a steady state rather than an event.
                 _mark_read_narrated(verdict, False, getattr(self, "_pending_bg_tasks", None))
                 return self._fork_ready(False, "frame_mismatch", "verdict is for a superseded photo")
             want = occasion if occasion_known else None
@@ -1586,7 +1586,7 @@ class RatingHandlersMixin:
         So this hands over the same two things in fork-shaped form: a SCORELESS base response (used
         only if narration fails, where a number would be a correctness bug) and whatever prod read
         happens to exist for THIS frame — passed solely so [REASONER_DIVERGENCE] keeps comparing the
-        two brains during the comparison window (#492). When the scorer is gone that argument is
+        two brains during the comparison window. When the scorer is gone that argument is
         simply empty, and nothing here changes.
         """
         score_result: dict = {}
@@ -1616,7 +1616,7 @@ class RatingHandlersMixin:
         detail while cutting upload bytes ~16×. Falls back to the original
         frame if compression fails (corrupt image, OOM, etc.).
         """
-        # `frame` explicit (board #513): the reasoner CAPTURES the frame at the top of its run and
+        # `frame` explicit: the reasoner CAPTURES the frame at the top of its run and
         # checks later whether it was superseded. Re-reading state.current_frame here would compress
         # whatever photo is current AT CALL TIME — so a photo landing mid-run would be sent to the
         # vision calls while the verdict was stored against the captured frame's hash. Different
@@ -1673,7 +1673,7 @@ class RatingHandlersMixin:
             logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
 
     def prewarm_reasoner_from_frame(self) -> None:
-        """Fire-at-frame-arrival (board #470): start the background reasoner the MOMENT a photo lands
+        """Fire-at-frame-arrival: start the background reasoner the MOMENT a photo lands
         (from camera_transport.receive_invocation_frame), not on the first rating beat — so its
         considered verdict is ready ~10-20s sooner, before the user has even asked for a rating.
 
@@ -1698,7 +1698,7 @@ class RatingHandlersMixin:
             logger.debug("reasoner prewarm-on-frame skipped", exc_info=True)
 
     async def _fire_background_reasoner(self, occasion: str | None, utterance: str, weather: str | None = None) -> None:
-        """P4.1 async (board #442/#450): run the REASONER (A+B+C+situation) in the BACKGROUND off the
+        """P4.1 async: run the REASONER (A+B+C+situation) in the BACKGROUND off the
         same frame, and stash its verdict via set_verdict when done. The live turn already returned a
         fast warm read; by the user's next beat the verdict is ready and the fork narrator voices the
         considered read. NEVER blocks the voice path — a reasoner failure just means the fork falls
@@ -1721,17 +1721,17 @@ class RatingHandlersMixin:
             logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; no claim may be made: {e}")
 
     async def _await_text_verdict(self, occasion: str | None, utterance: str, weather: str | None = None) -> bool:
-        """SYNCHRONOUS fork run for the TEXT door (board #488/#492). Returns True when a verdict is
-        stored and voiceable, False when it is not.
+        """SYNCHRONOUS fork run for the TEXT door. Returns True when a verdict is
+         stored and voiceable, False when it is not.
 
-        Text is one-message-in-one-reply-out, so there is no later beat to voice a considered read on
-        and no head-start to hide the wait behind — the turn waits for the real answer. Marcus's call
-        (#485): people wait for AI tools; a placeholder they have to prompt past is worse than a wait.
+         Text is one-message-in-one-reply-out, so there is no later beat to voice a considered read on
+         and no head-start to hide the wait behind — the turn waits for the real answer. Marcus's call
+        : people wait for AI tools; a placeholder they have to prompt past is worse than a wait.
 
-        NO BOUND, NO FALLBACK (#488): the fork is the product. False here means the turn tells the
-        user the read did not come through — it does NOT quietly become the prod scorer's read. That
-        matters beyond principle: the prod scorer is deleted after the comparison window (#492 says
-        before Aug 7), so a UX built on its presence would fall off a cliff the day it goes.
+         NO BOUND, NO FALLBACK: the fork is the product. False here means the turn tells the
+         user the read did not come through — it does NOT quietly become the prod scorer's read. That
+         matters beyond principle: the prod scorer is deleted after the comparison window (#492 says
+         before Aug 7), so a UX built on its presence would fall off a cliff the day it goes.
         """
         try:
             return await self._compute_and_store_verdict(occasion, utterance, weather, stage="text_sync")
@@ -1801,7 +1801,7 @@ class RatingHandlersMixin:
                 self._reasoner_run_task = None
 
     async def _setting_facts_for_reasoner(self) -> dict[str, str]:
-        """The allowlisted setting facts for THE ROOM (#530 item 3), from tier-1 memory.
+        """The allowlisted setting facts for THE ROOM, from tier-1 memory.
 
         Loads tier-1 if it is not up yet rather than reading whatever happens to be cached: the
         prewarm can be the FIRST thing that runs in a session, and a verdict that asks about his job
@@ -1838,13 +1838,13 @@ class RatingHandlersMixin:
                 # fire-at-frame prewarm the utterance is empty and history carries it instead; on a
                 # rating beat both are present and the de-dupe collapses them.
                 situational_context=_situational_context(getattr(self.state, "conversation_history", None), utterance),
-                # #530 item 3: what he told her in EARLIER sessions, so THE ROOM stops asking about
+                # What he told her in EARLIER sessions, so THE ROOM stops asking about
                 # his workplace once it knows. Tier-1 memory is session-cached, so this is one DB
                 # read per session at worst — and it happens on the background prewarm, never on the
                 # path that produces the spoken reply.
                 setting_facts=await self._setting_facts_for_reasoner(),
             )
-            # c2 (board #467c): PARTIAL RE-RUN. Perception (A) + the taste-blind verdict (B) are
+            # c2: PARTIAL RE-RUN. Perception (A) + the taste-blind verdict (B) are
             # occasion-INDEPENDENT — so when this re-warm is for the SAME frame as a cached A+B (e.g.
             # defer-and-ask refined the occasion, garments unchanged), reuse them and re-run ONLY the
             # situation layer for the new occasion (~12s: situation + C), instead of a fresh ~42s
@@ -1855,7 +1855,7 @@ class RatingHandlersMixin:
             if partial:
                 ab = await rerun_situation_only(cached[1], subject)
             else:
-                # COMPRESS BEFORE THE VISION CALLS (board #511/#513). The reasoner was sending the
+                # COMPRESS BEFORE THE VISION CALLS. The reasoner was sending the
                 # RAW camera frame to both OBSERVATION and THE READ — a 4032x3024 iPhone capture,
                 # ~1.5MB, uploaded twice — while prod's own vision path has always compressed to
                 # 1024px for the SAME task. This is not a quality trade: _compress_frame_for_vision's
@@ -1877,7 +1877,7 @@ class RatingHandlersMixin:
             # occasion. parent_artifact_id links them so the corpus shows the defer-and-ask pair
             # as one exchange rather than two unrelated reads of the same outfit. The column was
             # designed for exactly this and has never been exercised, because nothing has ever
-            # written a production row (board #584).
+            # written a production row.
             parent_id = ((self.state.get_verdict() or {}).get("artifact_id")) if partial else None
             art = await run_c(
                 ab,
@@ -1901,7 +1901,7 @@ class RatingHandlersMixin:
             # this now-stale verdict — that would defeat the receive_invocation_frame clear and voice the
             # previous outfit's read for the new look.
             if self.state.current_frame is not frame:
-                # Y4 (board #497) falls out of R2: the task clears itself on the way out, so the NEXT
+                # Y4 falls out of R2: the task clears itself on the way out, so the NEXT
                 # caller starts a fresh run for the new frame instead of finding a stuck flag and
                 # silently skipping the head-start on exactly the beat the outfit changed.
                 logger.info(f"[REASONER_PREWARM] stage={stage} | no_verdict=frame_superseded_mid_run")
@@ -2085,7 +2085,7 @@ class RatingHandlersMixin:
                 if hasattr(self, "_pending_bg_tasks"):
                     self._pending_bg_tasks.append(scoring_task)
 
-                # P4.1 async (board #442/#450): pre-warm the REASONER off the same frame, fire-and-forget,
+                # P4.1 async: pre-warm the REASONER off the same frame, fire-and-forget,
                 # so the fork's considered read is ready by the user's next beat. Only when the fork is
                 # enabled (no point running a 3-call reasoner if the fork narrator won't voice it), and
                 # only once per frame (a fresh verdict already in hand means it ran on a prior beat).
@@ -2150,7 +2150,7 @@ class RatingHandlersMixin:
             # answer it was started upstream, which is why `reasoner_ms` is populated on these
             # very turns. The bridge hands the user a beat and the next turn delivers the read.
             #
-            # THE TEXT DOOR IS UNTOUCHED. It waits by design (board #488) and reports the
+            # THE TEXT DOOR IS UNTOUCHED. It waits by design and reports the
             # failure when the fork does not come back; bridging there would replace a real
             # answer with a holding line.
             if self.modality != "text" and self._read_is_in_flight():
@@ -2177,7 +2177,7 @@ class RatingHandlersMixin:
                 user_profile=user_profile,
             )
 
-            # SYNCHRONOUS TEXT FORK (board #488/#492). Text has no second beat to voice a considered
+            # SYNCHRONOUS TEXT FORK. Text has no second beat to voice a considered
             # read on and no head-start to hide the wait behind, so the turn WAITS for the real
             # answer. Voice keeps its two-beat flow and is untouched by this branch.
             #
@@ -2193,7 +2193,7 @@ class RatingHandlersMixin:
                     self._await_text_verdict(_reasoner_occasion, user_input, weather),
                 )
                 if not _verdict_ready:
-                    # NO FALLBACK (#488): the fork is the product. Narrating the prod read here would
+                    # NO FALLBACK: the fork is the product. Narrating the prod read here would
                     # build the UX on a scorer that is being deleted, and would hide fork failures
                     # behind a plausible answer — the exact thing that makes a bad brain survive.
                     logger.warning("[REASONER_TEXT] stage=text_sync | no verdict — reporting the failure to the user")
@@ -2285,7 +2285,7 @@ class RatingHandlersMixin:
     def _read_is_in_flight(self) -> bool:
         """A frame is in hand and no read for THAT frame has come back yet. Never raises.
 
-        Delegates to `MiraController._evidence_is_pending`, which was written in Phase E for
+        Delegates to `EuraController._evidence_is_pending`, which was written in Phase E for
         exactly this distinction and is the one implementation of it. Falls back to the same two
         hash comparisons when the controller method is unavailable, so a mixin used outside the
         full controller still answers rather than raising.
@@ -2578,13 +2578,13 @@ class RatingHandlersMixin:
                 coaching_context=coaching_ctx,
             )
 
-            # THE ONLY MESSAGE (board #711). There used to be a prod message built from score_result
+            # THE ONLY MESSAGE. There used to be a prod message built from score_result
             # here, with the reasoned message overwriting it when a verdict was present. The score
             # message is deleted, so there is nothing to fall back TO — a turn without a voiceable
             # verdict returns the honest failure line instead of a score-derived read.
             #
             # THIS IS WHAT THE TEXT DOOR ALREADY DID. See the no-verdict return ~250 lines up:
-            # "NO FALLBACK (#488): the fork is the product... would hide fork failures behind a
+            # "NO FALLBACK: the fork is the product... would hide fork failures behind a
             # plausible answer". #711 applies that existing decision to the voice door. Voice keeps
             # its own wording, because on voice there is a next beat to recover on.
             from prompts.eura_coaching_system import verdict_present
@@ -2605,7 +2605,7 @@ class RatingHandlersMixin:
             # SHE STILL SPEAKS. A parse failure stops verdict-derived CLAIMS, not speech —
             # silence is a worse failure than a wrong answer, and on voice there is a next
             # beat to recover on only if she asks for one.
-            # ONE IMPLEMENTATION, TWO CALLERS (Phase G, wave 1). This was the only place the
+            # ONE IMPLEMENTATION, TWO CALLERS. This was the only place the
             # three checks ran, and the dispatch seam now runs them too for every intent that does
             # not arrive here. Extracted rather than duplicated: a second copy of a precedence
             # order is a second copy that drifts, and this file has already watched that happen.
@@ -2623,7 +2623,7 @@ class RatingHandlersMixin:
                     occasion,
                     analysis_mode,
                     occasion_known,
-                    # Marcus's consecutive-question cap (board #6). Passed IN rather than read
+                    # Marcus's consecutive-question cap. Passed IN rather than read
                     # from `self` inside: this builder is module-level — deliberately, so the
                     # narrator fixtures can call it without constructing a controller — and
                     # reaching for an instance from inside it broke nine of them at once.
@@ -2682,7 +2682,7 @@ class RatingHandlersMixin:
             # pixels". Only a turn that actually voices a verdict-derived claim gets here.
             try:
                 self.state.last_claimed_frame_hash = self._frame_hash()
-                # A2 (Phase G, wave 1) — AND WHICH FRAME IN ORDER. Stamped in the same breath as
+                # A2 — AND WHICH FRAME IN ORDER. Stamped in the same breath as
                 # the hash because the two answer different questions about the same moment: the
                 # hash says WHICH pixels, the sequence says HOW MANY frames had arrived by then.
                 # A comparison claim needs the second, and md5 cannot supply it.
@@ -2705,7 +2705,7 @@ class RatingHandlersMixin:
             except Exception:
                 logger.debug("could not mark the read as voiced", exc_info=True)
 
-            # F4 (board #463): MEASURE-ONLY, and it OUTLIVES the routing deletion on purpose. The
+            # F4: MEASURE-ONLY, and it OUTLIVES the routing deletion on purpose. The
             # scorer is still computed upstream until PR #2, so this keeps measuring how often the
             # reasoned read disagrees with the score-implied one — the diagnostic surface that has to
             # stay alive ACROSS this change, so a spoken-quality shift after it can be attributed to
@@ -2756,14 +2756,14 @@ class RatingHandlersMixin:
         turn it leads with "X out of 10". Returning it from a FORK turn broke two settled invariants
         on one shared failure path: the spoken line carried a number (#394 §6 / #404 — the score is
         ~3 points of run-to-run noise, so speaking it is a correctness bug), and on text the turn
-        quietly became the prod read despite the no-fallback rule (#488). It also narrates `score: 0`
+        quietly became the prod read despite the no-fallback rule. It also narrates `score: 0`
         once the prod scorer is deleted, because that is what it returns on error rather than raising.
 
         So: on a fork turn, never the scored template. Text gets the same failure line the rest of
         that path uses; voice gets a scoreless graceful line, because on voice a silent beat is worse
         than an honest one and there IS a next beat to recover on. Prod turns are untouched.
         """
-        # BOARD #711: the `not used_fork -> base_response` branch is gone with the flag. base_response
+        # The `not used_fork -> base_response` branch is gone with the flag. base_response
         # is format_rating_response over the PROD scorer and leads with "X out of 10"; returning it
         # was only ever correct on a prod turn, and there are no prod turns now. Every failure —
         # no verdict, wrong frame, malformed verdict, a narration call that failed — lands here and

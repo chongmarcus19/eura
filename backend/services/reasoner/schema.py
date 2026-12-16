@@ -40,7 +40,7 @@ FixSource = Literal["substitute_from_closet", "gap"]
 #            point of there being three: agreement has to be a real answer she can reach, not the
 #            absence of an objection.
 #
-# MARCUS RULED (#522), and this SUPERSEDES #377's original wording of branch 2: a TASTE DIVERGENCE IS
+# MARCUS RULED, and this SUPERSEDES #377's original wording of branch 2: a TASTE DIVERGENCE IS
 # NOT A STEER. #377 defined steer as "C finds a taste divergence worth steering on"; the product rule
 # is that Eura NEVER redirects someone back toward their lane. He can wear what he wants. Taste tells
 # her HOW to coach, not WHETHER the choice is allowed — same outfit, two profiles, different advice
@@ -100,7 +100,7 @@ class SubjectBlock:
     # never reaches B (VERDICT_INPUTS_V1 is unchanged) and never reaches C. Optional with a default,
     # so every persisted pre-(e) artifact still parses.
     situational_context: list[str] = field(default_factory=list)
-    # Board #530 item 3: the SETTING facts Eura already knows about him, so THE ROOM can use what he
+    # The SETTING facts Eura already knows about him, so THE ROOM can use what he
     # told her in a previous session instead of asking again. SITUATION-ONLY, same as the field
     # above — never reaches B or C.
     #
@@ -156,7 +156,7 @@ class Subjects:
 
     count: int = 1
     reading: str = ""  # "" when count <= 1; otherwise which subject was read, and how it was chosen
-    # A8 (Phase E) — IS THE SUBJECT THE USER, OR SOMEONE HE IS SHOWING HER?
+    # A8 — IS THE SUBJECT THE USER, OR SOMEONE HE IS SHOWING HER?
     #
     # F11: five of five third-party photos were accepted as the user and none asked whose photo
     # it was. `_subject_lines` is the only thing that could have asked and it gates on
@@ -341,7 +341,7 @@ class FitBlock:
     # ENDPOINT CAVEAT: only meaningful on `outfit_photo`. The `taste_fit` endpoint has NO verdict
     # block and its prompt does not ask for either field, so both stay at their defaults there —
     # register reads "agree" for every taste_fit artifact regardless of what she thinks. Cluster R is
-    # scoped to outfit coaching (#377), so that is out of scope rather than a bug; a consumer must
+    # scoped to outfit coaching, so that is out of scope rather than a bug; a consumer must
     # gate on `artifact.endpoint` and not read a constant as a judgement.
     register: Register = "agree"
     knowledge_fired: list[KnowledgeFired] = field(default_factory=list)  # taste + brand scoped
@@ -363,7 +363,7 @@ class SituationBlock:
     occasion_fit: OccasionFit
     what_clashes: str  # what specifically reads off for the occasion ("" when on)
     bridge: str  # the one move that fixes the occasion fit ("" when on / not bridgeable)
-    # Conditional read + clarification signal (board #467b). When the stated occasion is AMBIGUOUS
+    # Conditional read + clarification signal. When the stated occasion is AMBIGUOUS
     # across formality levels ("a night out" = beach bar OR upscale lounge) and the outfit is right
     # for some readings but not others, occasion_fit is "conditional" and these fire so coaching can
     # ASK instead of guessing the strict reading (the defer-and-ask + partial re-run is board #467c).
@@ -420,7 +420,7 @@ class PhaseRun:
     # inventing a measurement that was never taken; leaving a bare 0 would read as "free", which is
     # the same lie in the other direction. Defaulted, so every existing construction still works.
     merged_into: str | None = None
-    # HOW MUCH OF tokens_out WAS THINKING RATHER THAN EMITTING (board #621).
+    # HOW MUCH OF tokens_out WAS THINKING RATHER THAN EMITTING.
     #
     # tokens_out is the provider's completion count, and on a reasoning model that is NOT all
     # emitted text. Measured on THE READ over five photos: gpt-5.6-terra spends a MEDIAN 21% of its
@@ -454,7 +454,7 @@ class VerdictArtifact:
     # has no way to tell which era a row is from — the same class of problem as a prompt_version
     # that lies.
     schema_version: str = "1.1"
-    # WHO and WHICH PHOTO (board #584/#586). Both default None so every existing construction —
+    # WHO and WHICH PHOTO. Both default None so every existing construction —
     # the offline harnesses, the negative control, taste_fit — is unchanged.
     #
     # user_id: the fit_block is the only per-user thing the pipeline produces, so a row without it

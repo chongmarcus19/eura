@@ -283,10 +283,10 @@ def test_a_womens_account_reaches_the_catalog_client_as_female(monkeypatch):
 
       1. `["gated", "ungated"]` — a women's account took a tier-1 call steered by MEN'S brands with
          a female filter on top. It could only ever return nothing.
-      2. `["ungated"]` (board 73) — the gender filter existed and no women's rows did, so the gate
+      2. `["ungated"]` — the gender filter existed and no women's rows did, so the gate
          correctly selected NOTHING and she went straight to ungated Catalog. The UNSTEERED state,
          predicted at board 64 before the drop rather than discovered on it.
-      3. `["gated", "ungated"]` again (board 92) — steps 3 and 4 authored women's rows, so the gate
+      3. `["gated", "ungated"]` again — steps 3 and 4 authored women's rows, so the gate
          steers her into WOMEN'S brands and tier 1 is reachable for the first time.
 
     Same call sequence as (1), opposite meaning: the difference is WHOSE brands are in the gate, so

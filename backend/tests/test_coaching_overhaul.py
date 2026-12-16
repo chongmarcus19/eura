@@ -5,7 +5,7 @@ Covers:
 - FSM state transitions (valid, invalid, IDLE reset)
 - FSM camera_active single source of truth
 - FSM escalation tracking
-- MiraController FSM integration (init_fsm, set_camera, camera_active property)
+- EuraController FSM integration (init_fsm, set_camera, camera_active property)
 - Coaching prompt construction + Voice Mode / Camera Mode variants
 - eura_persona delegation shim (coaching_context opt-in vs fallback)
 - Intent classifier: new intents (accessory, scent, grooming)
@@ -134,20 +134,20 @@ class TestFSMEscalation:
 
 
 # ---------------------------------------------------------------------------
-# MiraController FSM Integration
+# EuraController FSM Integration
 # ---------------------------------------------------------------------------
 
 
-class TestMiraControllerFSM:
+class TestEuraControllerFSM:
     def _make_controller(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            return MiraController(user_id="test-user-id")
+            return EuraController(user_id="test-user-id")
 
     def test_camera_active_default_without_fsm(self):
         ctrl = self._make_controller()
@@ -624,13 +624,13 @@ class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_output_has_all_required_keys(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             # Mock the profile cache to avoid DB calls
             ctrl._user_profile_cache = {}
@@ -674,13 +674,13 @@ class TestBuildCoachingContext:
         Absent evidence she treats the user as returning — over-claiming would put a
         returning user back through the guided first-session flow."""
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {}
@@ -698,13 +698,13 @@ class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_transcript_passed_through(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {}
@@ -716,13 +716,13 @@ class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_camera_active_reflects_fsm(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {}
@@ -738,13 +738,13 @@ class TestBuildCoachingContext:
     async def test_cv_context_flows_through(self):
         """cv_context set on process_user_request should appear in coaching context."""
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {}
@@ -759,13 +759,13 @@ class TestBuildCoachingContext:
     @pytest.mark.asyncio
     async def test_cv_context_absent_defaults_empty(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {}
@@ -827,13 +827,13 @@ class TestItemsWornCoercion:
 class TestFSMMutatorWiring:
     def _make_controller(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             ctrl.init_fsm()
             return ctrl
 
@@ -929,13 +929,13 @@ class TestOnSessionEnd:
 
     def _make_controller(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            return MiraController(user_id="test-user-id")
+            return EuraController(user_id="test-user-id")
 
     def test_on_session_end_transitions_to_ended(self):
         from controller.fsm_session import EuraState
@@ -965,6 +965,6 @@ class TestOnSessionEnd:
 
     def test_on_session_end_is_public(self):
         """Transport layer calls this method — must be public API."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert not MiraController.on_session_end.__name__.startswith("_")
+        assert not EuraController.on_session_end.__name__.startswith("_")

@@ -1,6 +1,6 @@
 """extract_seen_items — the pure orchestrator of the seen-items pipeline.
 
-This is the single canonical extractor the founder-lane wires prod against (#266): the
+This is the single canonical extractor the founder-lane wires prod against: the
 voice fire-and-forget hook and a de-scoped `image_processing` both call it, so there is one
 extraction core, not a third parallel pipeline. It does zero I/O and has zero controller
 coupling — segmentation and embedding are INJECTED:

@@ -115,7 +115,7 @@ def get_search_fn(
     a fixed `search` signature, so forwarding unconditionally would TypeError in exactly the
     places router.py's `_graph_row` note warns about.
 
-    `gender` (board 26/27) rides the SAME opt-in shape, for the same reason and with one more:
+    `gender` rides the SAME opt-in shape, for the same reason and with one more:
     only the Catalog retriever has a gender filter at all. SerpAPI takes its gender through the
     QUERY (`engine._gender_query` prepends "mens"/"womens"), so forwarding it to that retriever
     would be a second mechanism for one question — the seam this thread keeps re-opening. One

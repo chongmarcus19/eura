@@ -21,15 +21,15 @@ THE BOUNDARY (board #478 Q2, RATIFIED — evolves #438, does not undermine it):
   COACHING OWNS: WHICH handed item leads (given the user's words), how much to say, the wording,
     whether to name an alternative, and answering a follow-up out of the mechanics.
 
-CURATED, NOT DUMPED (#477): more surface in view is not automatically better — the spoken line is
+CURATED, NOT DUMPED: more surface in view is not automatically better — the spoken line is
 still capped under 30 words, so a block that lists everything buys a laundry list or a vague hedge.
 Non-working mechanics carry their full assessment (they are the problems); working ones are named
 only, with whats_carrying_it as the positive B already ranked for us; fixes are capped at the top
 two; breaks are severity-ordered and capped.
 
-SHAPE (#477): the block goes in the USER MESSAGE, never the system prompt — the verdict is per-turn
+SHAPE: the block goes in the USER MESSAGE, never the system prompt — the verdict is per-turn
 volatile while the fork system prompt is a byte-copy under a drift test, and a user message outranks
-a system section anyway (#367). Pure function, no I/O, so it is reusable by (d2) follow-up turns and
+a system section anyway. Pure function, no I/O, so it is reusable by (d2) follow-up turns and
 slice 3B without a second projection growing somewhere else.
 
 NOT per-garment and NOT per-break alternatives (#477 corrections, accepted at #478): B emits
@@ -297,7 +297,7 @@ def _subject_lines(verdict: dict[str, Any]) -> list[str]:
     except (TypeError, ValueError):
         return []
     if count < 2:
-        # A8 (Phase E) — THE SINGLE-SUBJECT CASE, WHICH THIS FUNCTION COULD NEVER REACH.
+        # A8 — THE SINGLE-SUBJECT CASE, WHICH THIS FUNCTION COULD NEVER REACH.
         #
         # F11: five of five third-party photos were accepted as the user and none asked whose
         # photo it was. This was the only place that could have asked, and `count >= 2` made a
@@ -602,7 +602,7 @@ def compose_follow_up_rule(user_input: str, state: Any = None) -> str:
 def advance_target_subject(user_input: str, state: Any) -> str:
     """Move `last_garment_subject` to whatever this turn is about, and return it.
 
-    A6 (Phase E) — EXTRACTED SO IT CAN BE CALLED ON EVERY TURN, not only on the two that
+    A6 — EXTRACTED SO IT CAN BE CALLED ON EVERY TURN, not only on the two that
     happen to compose a follow-up rule.
 
     F9 has not moved in two rounds and this is why. The advance lived inside
@@ -872,7 +872,7 @@ CHOOSE_RULE = (
     # is F6's grounding floor, and lands one judgment and one fix inside the cap — so the two
     # items ship together rather than F6's richness arriving as length.
     #
-    # The first is Marcus's own reference line (board #3), verbatim, 19 words. The second is
+    # The first is Marcus's own reference line, verbatim, 19 words. The second is
     # run 6's scoped answer, which is the reference behaviour for a partial frame and is proof
     # that a scoped claim is short. The third is the decisive clean-yes the directness control
     # exists to protect.

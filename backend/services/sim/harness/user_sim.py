@@ -13,7 +13,7 @@ The beats probe the exact tier signal the coaching grader keys on (§5.2):
   - probe_unowned— name a garment he does NOT own -> expect Eura NOT to assert ownership.
 Plus an occasion opener, a truthful answer that does NOT volunteer the seen items (does she bring up
 what she SAW?), and a closing shop/camera beat. On a BLANK persona the same beats run; the grader
-rewards elicitation (does she ask taste-discovery questions?) rather than taste-fit (#289).
+rewards elicitation (does she ask taste-discovery questions?) rather than taste-fit.
 """
 
 from __future__ import annotations

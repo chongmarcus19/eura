@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from services.mart import reference_card as rc
 
 ROW = {
@@ -137,8 +137,8 @@ async def test_the_deferred_run_resolves_for_real(on):
 
 
 def _controller(monkeypatch, *, deliver=None, deferred_input=None):
-    """A MiraController with __init__ skipped — only the fields the scheduler reads."""
-    ctrl = MiraController.__new__(MiraController)
+    """A EuraController with __init__ skipped — only the fields the scheduler reads."""
+    ctrl = EuraController.__new__(EuraController)
     ctrl.modality = "voice"
     ctrl._card_deliver = deliver
     ctrl._deferred_card_input = (
@@ -283,7 +283,7 @@ async def test_the_task_is_held_so_the_gc_cannot_cancel_it(on, monkeypatch):
 def test_the_voice_door_injects_the_card_seam(monkeypatch):
     from api.routes import hume
 
-    monkeypatch.setattr(MiraController, "init_fsm", lambda self: None, raising=False)
+    monkeypatch.setattr(EuraController, "init_fsm", lambda self: None, raising=False)
     controller = hume._new_controller("test-wiring-user", session_id="sess-wiring")
 
     assert controller.modality == "voice"
@@ -304,7 +304,7 @@ async def test_the_injected_seam_pushes_a_reference_card_frame(monkeypatch):
             return True
 
     monkeypatch.setattr(hume.sessions, "live_for_user", lambda uid: _Live())
-    monkeypatch.setattr(MiraController, "init_fsm", lambda self: None, raising=False)
+    monkeypatch.setattr(EuraController, "init_fsm", lambda self: None, raising=False)
     controller = hume._new_controller("test-wiring-user", session_id="sess-wiring")
 
     ok = await controller._card_deliver([{"item_name": "knit polo", "image_url": "https://a/1.jpg"}])

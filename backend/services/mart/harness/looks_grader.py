@@ -1,4 +1,4 @@
-"""Set-coherence grader — piece 3 of the look-resolution prototype (board #149).
+"""Set-coherence grader — piece 3 of the look-resolution prototype.
 
 This grades the RESOLVED SET (the products the resolver picked), not each item — does
 this specific outfit, at these specific price points, cohere as the look Eura intended?
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 Completer = Callable[[str], Awaitable[str]]
 
 # Reuse the feed_judge route (claude-sonnet-4-6) — a set-coherence verdict is the same
-# kind of holistic SET judgment, and only sonnet discriminates (board #140).
+# kind of holistic SET judgment, and only sonnet discriminates.
 _JUDGE_TASK = "feed_judge"
 
 
@@ -93,7 +93,7 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
         if on is None:
             on = color_match(r["product"], color)
         if not on:
-            # R5 Pass A (Problem 15). Collapse whitespace runs BEFORE truncating. Merchant titles
+            # Collapse whitespace runs BEFORE truncating. Merchant titles
             # arrive with them ("ALD  / New Balance  650R" is the measured case, in 4 reports), and
             # this flag is read by a human deciding whether the palette call was right — spending
             # 6 of the 48 characters on padding is the difference between naming the product and
@@ -105,7 +105,7 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
             # problem and the card already handles them.
             title = " ".join(((r["product"] or {}).get("title") or "").split())
             entry = {"slot": r["slot"], "color": color, "title": title[:60]}
-            # Provenance (#166): show whether vision was even tried, so the learning flags
+            # Provenance: show whether vision was even tried, so the learning flags
             # distinguish "text couldn't confirm + no key" from "vision looked and disagreed".
             if r.get("color_confirmed_by") is not None:
                 entry["confirmed_by"] = r["color_confirmed_by"]
@@ -209,7 +209,7 @@ async def judge_set(resolved: dict[str, Any], *, completer: Completer | None = N
     }
 
 
-# --- Deterministic-vs-judge divergence (board #168) -----------------------------
+# --- Deterministic-vs-judge divergence -----------------------------
 
 # Surface (don't auto-resolve) when the cheap token-palette axis and the holistic judge
 # disagree by more than this on the 0-1 scale. The divergence is itself signal — it's what
@@ -220,7 +220,7 @@ _DIVERGENCE_THRESHOLD = 0.3
 
 
 def _vision_grounding(resolved: dict[str, Any]) -> list[dict[str, Any]]:
-    """The wash/finish + logo-loudness reads vision captured per role (#166) — the grounded
+    """The wash/finish + logo-loudness reads vision captured per role — the grounded
     signals BOTH the deterministic palette axis AND the text-only judge are blind to. We
     surface them on a divergence to help a human see WHICH side is right (e.g. 'washed black'
     or a 'loud' logo explains a low judge against a high token-palette)."""
@@ -290,7 +290,7 @@ async def grade_look_set(
     """Grade a resolved look: the deterministic sub-axes + flags (always) and, when
     with_judge, the holistic LLM verdict vs intent. Returns the full grade — the
     diagnostic the refine loop reads to decide v2 constraints. When both the deterministic
-    palette axis and the judge are available, a `divergence` block (#168) reports the gap
+    palette axis and the judge are available, a `divergence` block reports the gap
     between them (surfaced, never auto-deferred), grounded by vision's wash/logo reads."""
     det = grade_deterministic(resolved)
     grade: dict[str, Any] = {

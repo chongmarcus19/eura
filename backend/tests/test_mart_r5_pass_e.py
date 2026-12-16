@@ -191,7 +191,7 @@ def test_an_explicit_now_decays_at_the_simulated_instant():
     """The measurement step 35 exists to take. Numbers are the arithmetic, not a fixture: a -10 at a
     56-day half-life reads -5.946 at 42 days and -3.2825 at 90."""
     # UNCLOCKED — this exercises the PARAMETER seam. A Mart with a now_fn plus an explicit now is
-    # forbidden (board id 48 item 2a), and the guard caught this test the moment it landed.
+    # forbidden, and the guard caught this test the moment it landed.
     # R5 Pass E (36d): driven on the TAG channel. The brand channel no longer decays at all
     # (Marcus, board id 59), so a brand exemplar would assert the curve against a constant and
     # pass for the wrong reason. The clock seam under test is unchanged.
@@ -470,7 +470,7 @@ def test_the_weight_is_brand_only_and_a_card_like_is_untouched():
 # ======================================================================================
 # E-c — SYMPTOM 2: accumulated brand demotion reaches RETRIEVAL (36a)
 #
-# Acceptance is ATTRIBUTION, not outcome (board id 51). "The brand is absent from the
+# Acceptance is ATTRIBUTION, not outcome. "The brand is absent from the
 # filter" was satisfiable without the mechanism doing anything — it may never have been
 # in the cut. Every test below names the debug record AND the counterfactual.
 # ======================================================================================
@@ -548,7 +548,7 @@ def test_the_score_is_read_signed_so_a_correction_ends_the_demote():
 
     assert _brand_verdict("filson", {"filson": -9.0}, drop_at=-8.0) == ("drop", 9.0)
     assert _brand_verdict("filson", {"filson": -8.0}, drop_at=-8.0) == ("drop", 8.0), "at the door"
-    # NO DEMOTE BAND (board id 74). Below the threshold the gate returns the brand untouched — the
+    # NO DEMOTE BAND. Below the threshold the gate returns the brand untouched — the
     # soft band lives post-fetch at `_candidate_score`, where ranking means something.
     assert _brand_verdict("filson", {"filson": -3.0}, drop_at=-8.0) == ("keep", 0.0)
     assert _brand_verdict("filson", {"filson": 4.0}, drop_at=-8.0) == ("keep", 0.0)
@@ -709,7 +709,7 @@ def test_the_1_2_band_is_no_longer_shelf_depth_dependent():
 
 
 # ======================================================================================
-# THE BRAND LEDGER ON THE REPORT (board id 72)
+# THE BRAND LEDGER ON THE REPORT
 #
 # E-c computed `eliminated_by_brand_score` / `below_brand_gate` specifically so the
 # accumulation curve would be readable, and did not carry them out of the gate debug.

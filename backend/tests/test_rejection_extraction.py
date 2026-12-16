@@ -336,26 +336,26 @@ async def test_extract_rejection_llm_failure_returns_empty():
 @pytest.mark.asyncio
 async def test_check_outcome_signal_returns_optional_str():
     """Regression: _check_outcome_signal must return Optional[str], not dict."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.state = MagicMock()
     ctrl.state.awaiting_outcome = True
 
     # Call the real method
-    result = MiraController._check_outcome_signal(ctrl, "pass")
+    result = EuraController._check_outcome_signal(ctrl, "pass")
     assert result is None or isinstance(result, str)
 
-    result = MiraController._check_outcome_signal(ctrl, "love it")
+    result = EuraController._check_outcome_signal(ctrl, "love it")
     assert result is None or isinstance(result, str)
 
 
 @pytest.mark.asyncio
 async def test_log_voice_outcome_invalidates_cache_synchronously():
     """Cache must be invalidated BEFORE any async work starts."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl._taste_context_cache = "stale_data"
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
@@ -365,7 +365,7 @@ async def test_log_voice_outcome_invalidates_cache_synchronously():
     ctrl.state.last_suggested_outfit = None
 
     # Call the real method
-    await MiraController._log_voice_outcome(ctrl, "outfit-123", "saved", "")
+    await EuraController._log_voice_outcome(ctrl, "outfit-123", "saved", "")
 
     # Cache must be None immediately (synchronous invalidation)
     assert ctrl._taste_context_cache is None
@@ -376,9 +376,9 @@ async def test_log_voice_outcome_invalidates_cache_synchronously():
 @pytest.mark.asyncio
 async def test_log_voice_outcome_fires_extraction_for_rejection_with_reason():
     """Rejection with reason text fires async extraction task."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl._taste_context_cache = "stale"
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
@@ -386,12 +386,12 @@ async def test_log_voice_outcome_fires_extraction_for_rejection_with_reason():
     ctrl.db.rebuild_outcomes_summary = MagicMock()
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = {"items": [{"name": "blazer"}], "occasion": "work"}
-    ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
+    ctrl._get_rejection_context = EuraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
     with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "that's way too formal")
+        await EuraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "that's way too formal")
 
         # Should have called create_task for extraction
         mock_asyncio.create_task.assert_called_once()
@@ -400,9 +400,9 @@ async def test_log_voice_outcome_fires_extraction_for_rejection_with_reason():
 @pytest.mark.asyncio
 async def test_log_voice_outcome_skips_extraction_for_bare_pass():
     """Bare 'pass' should NOT fire extraction (no useful signal)."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl._taste_context_cache = "stale"
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
@@ -413,7 +413,7 @@ async def test_log_voice_outcome_skips_extraction_for_bare_pass():
 
     with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "pass")
+        await EuraController._log_voice_outcome(ctrl, "outfit-123", "rejected", "pass")
 
         # Should NOT have fired extraction
         mock_asyncio.create_task.assert_not_called()
@@ -422,20 +422,20 @@ async def test_log_voice_outcome_skips_extraction_for_bare_pass():
 @pytest.mark.asyncio
 async def test_log_voice_outcome_skips_db_for_generated_outfits():
     """generated_* outfit IDs skip DB persistence but still fire extraction."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl._taste_context_cache = "stale"
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = {"items": [{"name": "blazer"}]}
-    ctrl._get_rejection_context = MiraController._get_rejection_context.__get__(ctrl)
+    ctrl._get_rejection_context = EuraController._get_rejection_context.__get__(ctrl)
     ctrl._extract_and_store_rejection = AsyncMock()
 
     with patch("controller.taste_context.asyncio") as mock_asyncio:
         mock_asyncio.create_task = MagicMock()
-        await MiraController._log_voice_outcome(ctrl, "generated_abc123", "rejected", "too formal")
+        await EuraController._log_voice_outcome(ctrl, "generated_abc123", "rejected", "too formal")
 
         # DB insert should NOT have been called (generated_ prefix)
         ctrl.db.insert_outcome.assert_not_called()
@@ -451,9 +451,9 @@ async def test_log_voice_outcome_skips_db_for_generated_outfits():
 @pytest.mark.asyncio
 async def test_extract_and_store_rejection_above_threshold_writes_taste():
     """Confidence >= 0.6 should write to taste ledger."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.db.get_taste_context = MagicMock(return_value=None)
@@ -472,7 +472,7 @@ async def test_extract_and_store_rejection_above_threshold_writes_taste():
     with patch(
         "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
     ):
-        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
+        await EuraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
 
     ctrl.db.update_outcome_rejection_reason.assert_called_once()
     ctrl.db.upsert_taste_extraction.assert_called_once()
@@ -481,9 +481,9 @@ async def test_extract_and_store_rejection_above_threshold_writes_taste():
 @pytest.mark.asyncio
 async def test_extract_and_store_rejection_audit_tier_no_taste_write():
     """Confidence 0.5-0.6 should store rejection_reason but NOT write taste."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.db.get_taste_context = MagicMock(return_value=None)
@@ -502,7 +502,7 @@ async def test_extract_and_store_rejection_audit_tier_no_taste_write():
     with patch(
         "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
     ):
-        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
+        await EuraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
 
     # Should store rejection_reason for auditing (above 0.5 floor)
     ctrl.db.update_outcome_rejection_reason.assert_called_once()
@@ -513,9 +513,9 @@ async def test_extract_and_store_rejection_audit_tier_no_taste_write():
 @pytest.mark.asyncio
 async def test_extract_and_store_rejection_below_audit_floor_skips_db():
     """Confidence < 0.5 should skip DB storage entirely (too noisy)."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.db.get_taste_context = MagicMock(return_value=None)
@@ -534,7 +534,7 @@ async def test_extract_and_store_rejection_below_audit_floor_skips_db():
     with patch(
         "methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=mock_extraction
     ):
-        await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
+        await EuraController._extract_and_store_rejection(ctrl, "outfit-123", "not really my style", {}, False)
 
     # Below audit floor — no DB storage at all
     ctrl.db.update_outcome_rejection_reason.assert_not_called()
@@ -544,9 +544,9 @@ async def test_extract_and_store_rejection_below_audit_floor_skips_db():
 @pytest.mark.asyncio
 async def test_extract_and_store_rejection_failure_is_non_fatal():
     """Extraction failure must not propagate — non-fatal warning only."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.user_id = "test-user"
     ctrl.db = MagicMock()
     ctrl.db.get_taste_context = MagicMock(side_effect=Exception("DB down"))
@@ -554,7 +554,7 @@ async def test_extract_and_store_rejection_failure_is_non_fatal():
     ctrl._taste_context_cache = None
 
     # Should not raise
-    await MiraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
+    await EuraController._extract_and_store_rejection(ctrl, "outfit-123", "too formal", {}, False)
 
 
 # ============================================
@@ -564,16 +564,16 @@ async def test_extract_and_store_rejection_failure_is_non_fatal():
 
 def test_get_rejection_context_with_last_suggested_outfit():
     """Context includes outfit items from session state."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = {
         "items": [{"name": "navy blazer"}, {"name": "chinos"}],
         "occasion": "date night",
     }
 
-    result = MiraController._get_rejection_context(ctrl, "too formal")
+    result = EuraController._get_rejection_context(ctrl, "too formal")
 
     assert result["outfit_items"] == [{"name": "navy blazer"}, {"name": "chinos"}]
     assert result["occasion"] == "date night"
@@ -581,14 +581,14 @@ def test_get_rejection_context_with_last_suggested_outfit():
 
 def test_get_rejection_context_without_outfit():
     """Context is minimal when no outfit in session state."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    ctrl = MagicMock(spec=MiraController)
+    ctrl = MagicMock(spec=EuraController)
     ctrl.state = MagicMock()
     ctrl.state.last_suggested_outfit = None
     ctrl.state.current_session_context = None
 
-    result = MiraController._get_rejection_context(ctrl, "too formal")
+    result = EuraController._get_rejection_context(ctrl, "too formal")
 
     assert result["raw_input"] == "too formal"
     assert "outfit_items" not in result

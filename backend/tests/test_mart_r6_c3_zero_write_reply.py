@@ -10,7 +10,7 @@ The machinery already existed and already fired correctly for the OTHER shape â€
 `toward` that then failed to resolve gets bucket four's ratified hedge. What had no copy was the
 case where the utterance produced no state write at all.
 
-COPY IS FOUNDER-AUTHORED AND FINAL (board id 5). No "Got it" prefix: the other four buckets lead
+COPY IS FOUNDER-AUTHORED AND FINAL. No "Got it" prefix: the other four buckets lead
 with it because they confirm acceptance, and this bucket is the opposite. That is the whole point
 of C3, so `test_bucket_five_does_not_read_as_acceptance` is the test that matters here.
 

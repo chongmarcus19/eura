@@ -45,7 +45,7 @@ def _load_env():
     agree on all 48 keys currently in the file, so the difference is latent rather than active.
 
     WHAT WAS WRONG. This assigned `os.environ[key] = value` UNCONDITIONALLY at import, and
-    `methods.rating` is pulled in by `controller.mira_controller` -> `handlers.rating_handlers`,
+    `methods.rating` is pulled in by `controller.eura_controller` -> `handlers.rating_handlers`,
     so merely importing the controller silently replaced every variable the caller had exported.
     Nothing could be overridden from the environment once the controller was in the process.
 

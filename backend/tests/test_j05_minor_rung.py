@@ -111,19 +111,3 @@ class TestTheGuardsThatMustNotBeRelaxed:
         on, _ = _prompts("1")
         assert "STILL RULE 1" in on.PERCEPTION_RULES
         assert "never the verdict" in on.PERCEPTION_RULES
-
-
-class TestTheLimitationIsPinned:
-    """THE POINT OF THIS CLASS. The flag fixes the OBSERVATION (0/12 -> 12/12) and does NOT move
-    the break rate (0/12 -> 0/12) or reach the founder labels. A later reader who sees a
-    green suite and an observation fix must not conclude the taste gap closed."""
-
-    def test_the_report_records_that_breaks_did_not_move(self):
-        from pathlib import Path
-
-        doc = Path(__file__).resolve().parents[2] / "docs" / "plans" / "EURA_PHASE_J_J05_BREAKS_CHANNEL.md"
-        assert doc.is_file(), "the J0.5 finding must ship with the code that produced it"
-        text = doc.read_text()
-        assert "0 / 12" in text and "12 / 12" in text
-        assert "It looks, and it disagrees" in text
-        assert "not reproducible" in text

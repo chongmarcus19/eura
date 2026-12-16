@@ -65,7 +65,7 @@ def _run_gate(me, occasion="a night out", occasion_known=True):
 
 # --- guard exits: defer-and-ask must NOT fire -------------------------------------------------
 def test_gate_skips_without_a_verdict():
-    """The flag half of this gate went with the flag (board #711); no-verdict is the condition that
+    """The flag half of this gate went with the flag; no-verdict is the condition that
     was always doing the work - there is no conditional read to defer on."""
     assert _run_gate(_gate_self(verdict=None)) is None
 

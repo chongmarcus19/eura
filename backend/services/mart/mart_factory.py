@@ -70,7 +70,7 @@ def _select(
 ) -> tuple[list[Any], dict[str, Any]]:
     """The ONE implementation of candidate selection, returning both the looks and the trace.
 
-    R3 Pass F (item 1): `select_looks_for_taste` and `explain_look_selection` are both thin
+    R3 Pass F: `select_looks_for_taste` and `explain_look_selection` are both thin
     wrappers over this, so the trace can never describe a different computation than the one that
     actually ran. Reporting the selection from a second, parallel implementation is the same shape
     as the paired-implementation defect this pass keeps finding — a report that agrees with itself
@@ -138,7 +138,7 @@ def _select(
             "selection_scores": {},
         }
 
-    # Tier 1 — the user's resolved graph tags against the look's OWN graph tags. R3 Pass F (item 6)
+    # Tier 1 — the user's resolved graph tags against the look's OWN graph tags. R3 Pass F
     # made this a set intersection; it used to substring-match the tags against the free-text
     # `taste_lane`, which meant only two of the ten graph tags could ever hit a look (`streetwear`
     # and `minimalist` happen to appear verbatim in a lane string; `workwear`, `outdoor`, `classic`,
@@ -196,7 +196,7 @@ def _select(
         return any(t in text for t in tokens)
 
     lexical = [lk for lk in looks if _matches(lk)] if tokens else []
-    # R3 Pass F (item 3): rank the matched list before truncating it. Tier-1 tag hits still lead
+    # Rank the matched list before truncating it. Tier-1 tag hits still lead
     # (a resolved tag is a stronger claim than an incidental word), and within tier 2 a look that
     # matched THREE of the user's tokens outranks one that matched a single shared adjective —
     # Richard's whole lane read is the token "casual", which hits a rugged-workwear look and a
@@ -381,7 +381,7 @@ def select_looks_for_taste(
     No match (or no taste) -> fall back to ALL looks, so a user with an unrecognized taste string
     still gets a look rather than a silently look-less drop.
 
-    R3 Pass D (P-D9): `tags` — the user's resolved brand-graph taste tags — are consulted FIRST,
+    R3 Pass D: `tags` — the user's resolved brand-graph taste tags — are consulted FIRST,
     matched against the look's `taste_lane`. The lexical string match stays underneath as the
     fallback, for the same reason the lane gate keeps its tier 2: the roster resolves through it
     today and dropping it would move every prior measurement.
@@ -453,7 +453,7 @@ def build_mart(
             profile = {**profile, "calendar_season": season}
 
     if looks is None:
-        # R3 Pass F (item 1): this door NO LONGER narrows. It used to call `select_looks_for_taste`
+        # This door NO LONGER narrows. It used to call `select_looks_for_taste`
         # here, and `build_blended_feed` then called it AGAIN on the already-narrowed list — an
         # idempotent no-op, so it was invisible, but it made the pool unobservable: a trace taken
         # at the second call reports `pool_size=3` for a 4-look set, which is a true number about

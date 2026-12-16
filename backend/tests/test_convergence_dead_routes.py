@@ -1,4 +1,4 @@
-"""Regression guards for the convergence cleanup Phase 1 deletions (board #313/#314/#315).
+"""Regression guards for the convergence cleanup Phase 1 deletions.
 
 Pure-subtraction PR. These tests pin the deletions so the dead surface can't
 silently come back, and — critically — a negative control per router so the

@@ -107,10 +107,10 @@ class TestNeitherWardrobeDoorTakesAThirdPartysClothes:
     """
 
     def _controller(self, provenance):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         probe = types.SimpleNamespace(state=types.SimpleNamespace(get_verdict=lambda: _verdict(1, provenance)))
-        return MiraController._subject_is_third_party(probe)
+        return EuraController._subject_is_third_party(probe)
 
     def test_a_third_party_turn_refuses_the_heard_extractor(self):
         assert self._controller("third_party") is True
@@ -122,10 +122,10 @@ class TestNeitherWardrobeDoorTakesAThirdPartysClothes:
         assert self._controller(provenance) is False
 
     def test_a_broken_verdict_does_not_block_the_wardrobe(self):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         probe = types.SimpleNamespace(state=types.SimpleNamespace(get_verdict=lambda: "not-a-dict"))
-        assert MiraController._subject_is_third_party(probe) is False
+        assert EuraController._subject_is_third_party(probe) is False
 
     def test_the_image_door_consults_provenance_too(self):
         """Source-level: the seen-item ingest is the OTHER open door, and a seen item outranks
@@ -137,7 +137,7 @@ class TestNeitherWardrobeDoorTakesAThirdPartysClothes:
         assert "subject_is_not_the_user" in src
 
     def test_the_transcript_door_consults_provenance_too(self):
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "_subject_is_third_party()" in code
         assert code.index("_subject_is_third_party()") < code.index("extract_and_save_entries("), (

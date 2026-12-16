@@ -69,7 +69,7 @@ def test_held_read_reaches_a_followup_turn(monkeypatch):
 
 
 def test_an_unrelated_turn_gets_nothing_even_with_a_voiced_read(monkeypatch):
-    """THE OVER-FIRE (board #3 item 1). Same session, same photo, read already voiced — and "what
+    """THE OVER-FIRE. Same session, same photo, read already voiced — and "what
     should I get my brother for his birthday" must carry none of it. Before the continuation gate
     this turn received the full structured read plus "You ALREADY gave him this read", at the highest
     recency in the call, competing with 1C.1 and the 5C.1 accessory beat."""

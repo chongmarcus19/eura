@@ -987,7 +987,7 @@ def run_coach(
             if not folder:
                 # A local path is legitimate; a bare filename with nowhere to look is not.
                 #
-                # W0.5 (Phase G) — THIS ASKS THE RESOLVER THAT WILL RUN, rather than
+                # W0.5 — THIS ASKS THE RESOLVER THAT WILL RUN, rather than
                 # reimplementing its first branch. It used to be `Path(fname).is_file()`, which is
                 # one of the TWO candidates `eura_mcp._resolve_photo` tries, and the missing one is
                 # the backend-relative branch. `nonfashion_black_frame` and
@@ -1026,7 +1026,7 @@ def run_coach(
                     "photo": fname, "folder": folder, "drive_unchecked": str(e)
                 }
 
-        # BOARD #30 — THE PERSONA HAS TO EXIST. This door accepted any string: a dry run with
+        # THE PERSONA HAS TO EXIST. This door accepted any string: a dry run with
         # a name that is not in the roster validated clean, and a real run would have fired
         # and produced something indistinguishable from the other six in a wave. Refused with
         # the roster in the message, the way the trials refuse, and checked HERE so it costs

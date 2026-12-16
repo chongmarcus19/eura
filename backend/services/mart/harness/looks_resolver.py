@@ -1,4 +1,4 @@
-"""Set-aware look resolver — piece 2 of the look-resolution prototype (board #149).
+"""Set-aware look resolver — piece 2 of the look-resolution prototype.
 
 REUSE, not new machinery (CD #153 guardrail): the feed already resolves a need to a
 real product across tiers (`runner.run_spec` -> the locked `brand_gate_filtered`
@@ -285,8 +285,8 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
         # field that distinguishes them was being discarded one layer above where it was read.
         "engine": p.get("engine") or "",
         "seller_domain": p.get("seller_domain") or "",
-        "immersive_token": p.get("immersive_token") or "",  # rides along for retailer-link enrichment (#167)
-        "extensions": p.get("extensions") or [],  # structured color/material chips (#163)
+        "immersive_token": p.get("immersive_token") or "",  # rides along for retailer-link enrichment
+        "extensions": p.get("extensions") or [],  # structured color/material chips
     }
 
 
@@ -478,12 +478,12 @@ async def resolve_look(
     # PRESENT so a signal-less resolve is byte-identical to today (the frozen look measurement
     # and grader tuning are untouched); the looks ship config (brand_gate_filtered_budget) has
     # no graph_prefer, so — exactly like the source-quality pass below — we invoke it here.
-    # R3 Pass F (item 7): the gate now opens for EITHER channel. It used to test `mart_signals`
+    # The gate now opens for EITHER channel. It used to test `mart_signals`
     # alone, and that is the same silent-zero trap the SIGNAL_KEYS comment above describes, one
     # class up: a user whose ledger is scores-only — every signal typed, nothing in the legacy
     # free-text buckets — reads as signal-less, so `_apply_taste_sourcing` never runs and the whole
     # of item 7's wiring reports a clean zero that is indistinguishable from working correctly.
-    # R4 Pass D: ANY populated channel, derived rather than named. This clause used to list
+    # ANY populated channel, derived rather than named. This clause used to list
     # ("brand", "tag") and the `cat` channel would have been invisible to it — a user whose only
     # scores are category affinities (every liked brand off-graph, so nothing reaches
     # `brand_scores`) would have read as signal-less, which is the precise failure the comment
@@ -492,7 +492,7 @@ async def resolve_look(
     _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS)) or any(
         (mart_scores or {}).values()
     )
-    # Looks get an EXPLICIT local-merge policy (CD board id 37), read at call time so the looks A/B
+    # Looks get an EXPLICIT local-merge policy, read at call time so the looks A/B
     # can flip it per run. Live default is "serp_leads" (SerpAPI leads, the control); "local_leads" is
     # the A/B alternative (argued to give better set/tier coherence). Standalone uses "alternate".
     import utils.config as _config
@@ -670,7 +670,7 @@ async def resolve_look(
         # so a rejected brand leaves the look; never drops to empty (the pass keeps the original
         # pool if a rejection matched everything). Only when signals are present.
         #
-        # R5 Pass C: this call now also carries the REGISTER axis, which it gets for free — the
+        # This call now also carries the REGISTER axis, which it gets for free — the
         # register contribution lives inside `_candidate_score`, and this is the same pass. What it
         # did NOT get for free was the trace: `counters` was omitted here, so every register demote
         # on the look half would have measured as a clean zero, indistinguishable from an axis that
@@ -733,7 +733,7 @@ async def resolve_look(
                     "considered": rot_stats["considered"],
                 }
         pool_trace["after_rotation"] = len(products)
-        # POST-HOC color re-rank (board #163): prefer candidates whose color matches
+        # POST-HOC color re-rank: prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
         # off-palette. Color is no longer a hard filter, so it can't cascade to floor-backfill.
@@ -764,7 +764,7 @@ async def resolve_look(
         role_pools.append(substitutes)
         on_color = bool(target_color and pick and color_match(pick, target_color))
 
-        # Vision color deep-check (board #166): vision NEVER changes which product was
+        # Vision color deep-check: vision NEVER changes which product was
         # picked — it only confirms/flags the already-chosen pick. It fires ONLY when text
         # couldn't confirm color (no title color word + no extensions chip), and is a total
         # no-op when use_vision is False or the checker is unavailable (keyless env). Same
@@ -796,10 +796,10 @@ async def resolve_look(
                 "descriptor": role.descriptor,
                 "required": role.required,
                 "palette_hint": role.palette_hint,
-                "color_target": target_color,  # the color we biased + re-ranked toward (#163)
+                "color_target": target_color,  # the color we biased + re-ranked toward
                 "on_color": on_color,  # did the chosen pick match it (extensions/title/family/vision)?
-                "color_confirmed_by": color_confirmed_by,  # "text" | "vision" | "unconfirmed" (#166)
-                "vision": vision_meta,  # gpt-4o-mini read (color/wash/logo) when vision ran, else None (#166)
+                "color_confirmed_by": color_confirmed_by,  # "text" | "vision" | "unconfirmed"
+                "vision": vision_meta,  # gpt-4o-mini read (color/wash/logo) when vision ran, else None
                 "eura_pov": role.eura_pov,
                 "covered": bool(pick),
                 "score": res["aggregate"]["overall"],
@@ -808,7 +808,7 @@ async def resolve_look(
                 "alternatives": [_summary(p) for p in picks[1:]],
                 "ceiling": gate.get("budget_ceiling"),
                 "ceiling_source": gate.get("ceiling_source"),
-                # R5 Pass C: what the shared taste pass did to THIS role — register resolution and
+                # What the shared taste pass did to THIS role — register resolution and
                 # drops included. Present only when the pass ran (signals present), so an absent key
                 # means "no signals", never "signals that did nothing".
                 **({"taste_sourcing": ts} if (ts := counters.get("taste_sourcing")) else {}),
@@ -825,7 +825,7 @@ async def resolve_look(
             }
         )
 
-    # Board #167: resolve real retailer links on ONLY the final assembled per-role picks
+    # Resolve real retailer links on ONLY the final assembled per-role picks
     # (mirrors feed.build_feed). Post-assembly decoration — selection/scoring is done, so
     # this never touches the set measurement. Token-gated + graceful (None resolver = no-op).
     if resolve_links:
@@ -875,7 +875,7 @@ async def resolve_look(
         "look_id": look.look_id,
         "name": look.name,
         "taste_lane": look.taste_lane,
-        # R3 Pass F (item 6): the lane in graph vocabulary rides through to the feed entry, because
+        # The lane in graph vocabulary rides through to the feed entry, because
         # `assemble_blend` orders on it. Without this the blend would fall back to matching the
         # free-text lane, which is the N2 defect the tags exist to remove.
         "taste_tags": list(getattr(look, "taste_tags", None) or []),

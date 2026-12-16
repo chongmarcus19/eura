@@ -38,7 +38,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(_backend_root / ".env")
 
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 from services.storage.closet_db import ClosetDatabase  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -218,7 +218,7 @@ async def _run_session(
     user_id: str,
     session_spec: dict,
 ) -> dict:
-    controller = MiraController(user_id=user_id, modality="voice")
+    controller = EuraController(user_id=user_id, modality="voice")
     controller.init_fsm()
 
     # Pre-load Tier 1 so we can snapshot what she knows at session start.

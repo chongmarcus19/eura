@@ -1,4 +1,4 @@
-"""THE READ is provider-agnostic (board #545/#547) so models can be A/B'd on the same photo.
+"""THE READ is provider-agnostic so models can be A/B'd on the same photo.
 
 WHY THIS WAS NOT A ONE-LINE PARAMETER: call_verdict_llm was hand-wired to the Anthropic SDK and
 hand-built the image as an Anthropic content block. Passing an OpenAI model string sent it to
@@ -39,7 +39,7 @@ def test_the_provider_follows_from_the_model_name(model, expected):
 
 @pytest.mark.parametrize("model", ["mistral-large", "mistral-small"])
 def test_the_shared_table_also_knows_the_other_configured_providers(model):
-    """provider_for_model moved to model_router (#549) so THE READ and THE TASTE share ONE table.
+    """provider_for_model moved to model_router so THE READ and THE TASTE share ONE table.
     That table covers every provider PROVIDERS configures, not just the two the reasoner used."""
     assert phases.provider_for_model(model) == "mistral"
 
@@ -274,12 +274,12 @@ def test_a_repeated_complaint_surfaces_the_REAL_error_rather_than_spinning(_open
     assert len(rej.attempts) == 2, "one adaptation, one confirmation that it did not help, then stop"
 
 
-# --- the production defaults, pinned (board #553) ----------------------------
+# --- the production defaults, pinned ----------------------------
 
 
 def test_the_shipped_models_are_what_we_measured():
     """Pinned because these constants ARE the decision, and a silent revert would undo it with
-    nothing else in the suite noticing. This guard has now caught one deliberate change (#153)
+    nothing else in the suite noticing. This guard has now caught one deliberate change
     and that is the job — it forces the edit to be argued rather than slipped in.
 
     THE READ moved to gpt-4o at board #153, retiring D18 for this node. Measured over #143-#152,
@@ -295,7 +295,7 @@ def test_the_shipped_models_are_what_we_measured():
     THE OPEN RISK, recorded so a reverter knows what to look for: gpt-4o flagged ZERO mechanics
     as non-working across 20 slots where terra flagged 2 and Sonnet 7. On a photo set with no
     confirmed faults that is indistinguishable from correct calibration. If the labelled fault set
-    (#151) shows gpt-4o is blind to real faults, put terra back — it is one line.
+    shows gpt-4o is blind to real faults, put terra back — it is one line.
     """
     from services.reasoner.config import FIT_MODEL, SITUATION_MODEL, VERDICT_MODEL
 
@@ -312,7 +312,7 @@ def test_the_shipped_models_are_what_we_measured():
 def test_the_shared_coaching_read_route_was_NOT_touched():
     """THE BLAST-RADIUS GUARD, and the reason the flip used config constants instead of the route.
 
-    `coaching_read` is also the route for mira_controller.coaching_read_llm — the PRODUCTION OUTFIT
+    `coaching_read` is also the route for eura_controller.coaching_read_llm — the PRODUCTION OUTFIT
     NARRATOR — and for THE ROOM. Neither was probed. Moving the route would have swapped the model
     under two surfaces nobody measured, which is the kind of change that looks like a two-line config
     edit and is not.
@@ -351,7 +351,7 @@ def test_each_layer_SELECTS_by_its_own_constant_not_the_shared_route(fn, constan
 
 
 def test_recognition_no_longer_hands_the_model_a_ready_made_answer():
-    """fit-5 (#551). The old line ended with the literal string Terra then returned as its answer 5
+    """fit-5. The old line ended with the literal string Terra then returned as its answer 5
     times in 8. The field is now DESCRIBED, and both alignment values that count as a departure are
     named — the second edit was my own wording bug, not the model's."""
     from services.reasoner.config import FIT_PROMPT_VERSION

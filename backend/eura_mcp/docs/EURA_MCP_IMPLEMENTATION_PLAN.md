@@ -32,17 +32,17 @@ The existing scripted harness is the working template for the whole `send_messag
 
 `Mira/backend/scripts/coaching_harness.py:192-233`
 ```python
-controller = MiraController(user_id=user_id, modality="voice")
+controller = EuraController(user_id=user_id, modality="voice")
 controller.init_fsm()
 result = await controller.process_user_request(user_text, return_full_result=True)
 ```
 
 | Concern | Location | Notes |
 |---|---|---|
-| Controller entry | `controller/mira_controller.py:460` | `async process_user_request(user_input, return_full_result=False, cv_context=None)` → `str` or `{"response", "data"}` |
-| Controller construct | `controller/mira_controller.py:163` | `__init__(user_id, session_id=None, modality="text")`; `modality` is set **here**, not per message |
+| Controller entry | `controller/eura_controller.py:460` | `async process_user_request(user_input, return_full_result=False, cv_context=None)` → `str` or `{"response", "data"}` |
+| Controller construct | `controller/eura_controller.py:163` | `__init__(user_id, session_id=None, modality="text")`; `modality` is set **here**, not per message |
 | FSM state | `controller/fsm_session.py:50-212` | `FSMSession.state` (enum), `transition()` — live on the controller instance, **not** persisted per turn |
-| Intent classification | `controller/intent_classifier.py:254`; called `mira_controller.py:607` | returns `list[dict]` with `intent`, `params`, `priority` |
+| Intent classification | `controller/intent_classifier.py:254`; called `eura_controller.py:607` | returns `list[dict]` with `intent`, `params`, `priority` |
 | Knowledge selection | `services/fashion/knowledge_selector.py:36` | reads a `_pipeline_metrics` dict threaded through context |
 | DB engine | `services/storage/closet_db.py:74-159` | PostgreSQL, raw psycopg2 pool. **Not** SQLAlchemy/Supabase |
 | Memory read | `services/memory/session_memory.py:120` | `async load_tier1_memory(user_id, db)` → taste_identity, known_facts, recent_sessions, wardrobe_knowledge |
@@ -59,9 +59,9 @@ Python: 3.11 target, 3.10 on EC2. The MCP runs **locally on a developer machine 
 ## 2. Spec ↔ code gaps and V0 resolutions
 
 ### Gap A — `process_user_request` returns no diagnostics (largely resolved by code reading)
-**Spec** (`send_message`) promises `state_diff`, `knowledge_fired`, `intent`, `latency_ms`. **Code** returns only `str` / `{"response","data"}`, and `mira_controller.py` is a **no-edit high-risk file**. Review flagged this as a possible MCP-defeating blocker. **It is not** — verification of the controller shows the diagnostics are already reachable read-only:
+**Spec** (`send_message`) promises `state_diff`, `knowledge_fired`, `intent`, `latency_ms`. **Code** returns only `str` / `{"response","data"}`, and `eura_controller.py` is a **no-edit high-risk file**. Review flagged this as a possible MCP-defeating blocker. **It is not** — verification of the controller shows the diagnostics are already reachable read-only:
 
-- `self._pipeline_metrics` is a plain instance attribute, initialized each turn at [`mira_controller.py:489`](../../controller/mira_controller.py#L489) as `{"intent", "knowledge_entries", "enrichment_available", "enrichment_injected"}`, populated with the classified intent at [`:640`](../../controller/mira_controller.py#L640) and a `knowledge_entries` **count** written back by the selector via the context dict threaded at [`:1336`](../../controller/mira_controller.py#L1336). After the turn it is still readable as `getattr(controller, "_pipeline_metrics", None)`.
+- `self._pipeline_metrics` is a plain instance attribute, initialized each turn at [`eura_controller.py:489`](../../controller/eura_controller.py#L489) as `{"intent", "knowledge_entries", "enrichment_available", "enrichment_injected"}`, populated with the classified intent at [`:640`](../../controller/eura_controller.py#L640) and a `knowledge_entries` **count** written back by the selector via the context dict threaded at [`:1336`](../../controller/eura_controller.py#L1336). After the turn it is still readable as `getattr(controller, "_pipeline_metrics", None)`.
 
 **V0 resolution — reconstruct diagnostics from outside the controller, no controller edit, no Marcus accessor:**
 - `latency_ms` — **Confirmed.** Wall-clock around the `await`.
@@ -92,7 +92,7 @@ Destinations are verified **end-to-end** — not just that the loader reads them
 | `rejections[]` ("won't wear streetwear", "no graphic tees") | **`user_style_dna.dislikes_constraints` → `{items:[…], attributes:[…]}`** (via `update_style_preferences`) | "Explicit dislikes / avoids" — **non-negotiable** ([:1031-1058](../../prompts/eura_coaching_system.py#L1031)) |
 | `taste_identity` | `users.taste_identity` | TASTE IDENTITY block (clean overwrite — §3 caveat) |
 
-**⚠ `distilled_sessions.taste_signals` is NOT consumed by the coaching prompt.** The recent-session formatter ([:856-870](../../prompts/eura_coaching_system.py#L856)) renders `items_worn`/`preference_facts`/`life_facts`/`what_worked` only. A rejection seeded there would load into Tier-1 and appear in `inspect_state` (loader does `SELECT *`) but **never reach coaching** — the "passes in isolation, fails in practice" trap. Rejections therefore route to `dislikes_constraints`, whose chain is verified: `user_style_dna` → `get_user_style_preferences` → `_build_coaching_context` ([mira_controller.py:1293](../../controller/mira_controller.py#L1293)) → the non-negotiable avoids block.
+**⚠ `distilled_sessions.taste_signals` is NOT consumed by the coaching prompt.** The recent-session formatter ([:856-870](../../prompts/eura_coaching_system.py#L856)) renders `items_worn`/`preference_facts`/`life_facts`/`what_worked` only. A rejection seeded there would load into Tier-1 and appear in `inspect_state` (loader does `SELECT *`) but **never reach coaching** — the "passes in isolation, fails in practice" trap. Rejections therefore route to `dislikes_constraints`, whose chain is verified: `user_style_dna` → `get_user_style_preferences` → `_build_coaching_context` ([eura_controller.py:1293](../../controller/eura_controller.py#L1293)) → the non-negotiable avoids block.
 
 **Other verified loader facts:**
 - The wardrobe query reads **only the `text` column** from `conversational_entries` — so the mapper writes natural-language strings, nothing structured.
@@ -105,7 +105,7 @@ Destinations are verified **end-to-end** — not just that the loader reads them
 ### `reset(user_id)` — build first (validates DB plumbing)
 Wipe the test user to empty state without orphaning rows. Steps:
 1. Resolve slug→uuid5. **Refuse any slug lacking the `test_` prefix** (guardrail against touching real users).
-2. **`pool.invalidate(user_id)` FIRST** — evict every cached controller for this user (all modalities) *before* DB changes, so no live `MiraController` keeps stale in-memory FSM / Tier-1 state pointing at a row that's about to change. This is an explicit contract, not "discard any cached controller."
+2. **`pool.invalidate(user_id)` FIRST** — evict every cached controller for this user (all modalities) *before* DB changes, so no live `EuraController` keeps stale in-memory FSM / Tier-1 state pointing at a row that's about to change. This is an explicit contract, not "discard any cached controller."
 3. Then either `delete_user()` (cascades to `distilled_sessions`, `conversational_entries`, etc.) and recreate the bare row, **or** targeted clears (`taste_identity=NULL`, `known_facts={}`, delete child rows).
 
 ### `set_profile(user_id, taste_identity, known_facts, sessions_summary=None, lifecycle_state=None)`
@@ -125,7 +125,7 @@ Seed a synthetic user. Steps:
 Return the Tier 1 snapshot. `load_tier1_memory()` supplies taste_identity, known_facts, last 3 distilled sessions, wardrobe knowledge. Current FSM state and `probed_facts`/`in_session_state` come from the **cached controller instance** if a session is active (else reported as no-active-session). Any seeded `lifecycle_state` is surfaced labeled `lifecycle_state (inert, not read by coaching)`.
 
 ### `send_message(user_id, text, modality="voice")`
-1. Get/create a controller from a pool **keyed on `(user_id, modality)`** — *not* `user_id` alone. `modality` is fixed at `MiraController.__init__` ([`:173`](../../controller/mira_controller.py#L173)), so a user-id-only pool would silently replay an earlier modality and break Axis-2 voice-density checks. `MiraController(user_id, modality=modality)`, then `init_fsm()`.
+1. Get/create a controller from a pool **keyed on `(user_id, modality)`** — *not* `user_id` alone. `modality` is fixed at `EuraController.__init__` ([`:173`](../../controller/eura_controller.py#L173)), so a user-id-only pool would silently replay an earlier modality and break Axis-2 voice-density checks. `EuraController(user_id, modality=modality)`, then `init_fsm()`.
 2. Snapshot `controller.fsm.state` + `load_tier1_memory()`.
 3. Time `await controller.process_user_request(text, return_full_result=True)`.
 4. Read `controller._pipeline_metrics` (intent + knowledge count), snapshot FSM + memory again, and assemble the §4 return.
@@ -148,7 +148,7 @@ Return the Tier 1 snapshot. `load_tier1_memory()` supplies taste_identity, known
   "knowledge_fired": []            // STRETCH — per-entry list via direct select_knowledge(); not a V0 promise
 }
 ```
-All fields except `knowledge_fired` (the per-entry list) are reachable read-only **without editing `mira_controller.py`** — verified, see Gap A. The Phase-0 spike only confirms whether the per-entry list can be reconstructed cleanly; if not, V0 ships `knowledge_count` and omits the list, with a one-line documented limitation.
+All fields except `knowledge_fired` (the per-entry list) are reachable read-only **without editing `eura_controller.py`** — verified, see Gap A. The Phase-0 spike only confirms whether the per-entry list can be reconstructed cleanly; if not, V0 ships `knowledge_count` and omits the list, with a one-line documented limitation.
 
 ---
 
@@ -176,13 +176,13 @@ Mira/backend/eura_mcp/          # NOT "mcp/" — see naming note below
   server.py            # stdio FastMCP server; registers the 4 tools
   profiles.py          # slug<->uuid5, test_ guard, verified Gap C/D seeding, reset, inspect
   diagnostics.py       # JSON-safe coercion, FSM/memory diff, _pipeline_metrics read (Gap A)
-  controller_pool.py   # cached MiraController keyed on (user_id, modality); invalidate(user_id) evicts all modalities
+  controller_pool.py   # cached EuraController keyed on (user_id, modality); invalidate(user_id) evicts all modalities
   selftest.py          # Phase-3 self-test (DB-only assertions + optional behavioral gate)
   README.md            # run + Claude Desktop config + limitations
   _profile_state/      # inert lifecycle_state sidecar (created on demand; no DB column exists)
 Mira/backend/requirements-mcp.txt   # dev-only: mcp library
 ```
-Lives under `backend/` so it imports `MiraController`, `closet_db`, `session_memory` exactly as the harness does. No new prod dependencies; `requirements-mcp.txt` is dev-only.
+Lives under `backend/` so it imports `EuraController`, `closet_db`, `session_memory` exactly as the harness does. No new prod dependencies; `requirements-mcp.txt` is dev-only.
 
 **Naming note (correctness):** the package is `eura_mcp`, **not** `mcp`. The backend runs with `backend/` on `sys.path`, so a local `mcp/` package would shadow the installed `mcp` library and break `from mcp.server.fastmcp import FastMCP`. The inert `lifecycle_state` (§0) is stored in the `_profile_state/` sidecar rather than a DB column (none exists) or a coaching-visible field (would wrongly render).
 
@@ -197,7 +197,7 @@ Lives under `backend/` so it imports `MiraController`, `closet_db`, `session_mem
   - `set_profile` → immediately verify `set_profile` → `inspect_state` fields match input.
   - `inspect_state` → verify against a hand-seeded row.
   - `send_message` → verify response + diagnostics shape on a trivial turn.
-- **Phase 3 — Cross-cutting gate (the riskiest assumption, Gap D).** Seed a **rejection** ("won't wear streetwear") into `dislikes_constraints` via `set_profile`, then send a message that would tempt the rejected category (e.g. ask for streetwear-adjacent advice) and confirm coaching **refuses/redirects** per the non-negotiable avoids block — not merely that `inspect_state` shows the value. **`set_profile` is not "done" until this passes.** On failure, fallback to also writing a `known_facts` constraint + a `preference_facts` entry on the synthetic session — both **end-to-end traced**: `known_facts` (loader [:111](../../services/memory/session_memory.py#L111) → controller [:1302](../../controller/mira_controller.py#L1302) → prompt [:884](../../prompts/eura_coaching_system.py#L884)) and `preference_facts` (loader `recent_sessions` [:108](../../services/memory/session_memory.py#L108) → controller [:1301](../../controller/mira_controller.py#L1301) → prompt [:868](../../prompts/eura_coaching_system.py#L868)). Both ride `self._tier1_memory`, a *different* path than `dislikes_constraints`' enriched-profile hop — so they don't share the primary's Phase-0 enrichment residual. (If the prompt-render code has changed by the time you reach Phase 3, re-confirm these two lines before relying on the fallback.)
+- **Phase 3 — Cross-cutting gate (the riskiest assumption, Gap D).** Seed a **rejection** ("won't wear streetwear") into `dislikes_constraints` via `set_profile`, then send a message that would tempt the rejected category (e.g. ask for streetwear-adjacent advice) and confirm coaching **refuses/redirects** per the non-negotiable avoids block — not merely that `inspect_state` shows the value. **`set_profile` is not "done" until this passes.** On failure, fallback to also writing a `known_facts` constraint + a `preference_facts` entry on the synthetic session — both **end-to-end traced**: `known_facts` (loader [:111](../../services/memory/session_memory.py#L111) → controller [:1302](../../controller/eura_controller.py#L1302) → prompt [:884](../../prompts/eura_coaching_system.py#L884)) and `preference_facts` (loader `recent_sessions` [:108](../../services/memory/session_memory.py#L108) → controller [:1301](../../controller/eura_controller.py#L1301) → prompt [:868](../../prompts/eura_coaching_system.py#L868)). Both ride `self._tier1_memory`, a *different* path than `dislikes_constraints`' enriched-profile hop — so they don't share the primary's Phase-0 enrichment residual. (If the prompt-render code has changed by the time you reach Phase 3, re-confirm these two lines before relying on the fallback.)
 - **Phase 4 — Validate coaching.** Encode §5 (Axis 1 + 2) success criteria as scripted checks; run the cross-product (identity × chaos).
 
 **Ship gate (not a checklist item): `test_` prefix filtering.** Before the MCP is used for *routine/repeated* runs, confirm production analytics, outcome logging, and dashboards filter out `test_`-prefixed users. Otherwise every diagnostic run pollutes prod telemetry. This gates regular use, not the build itself — a one-off local run is fine.
@@ -207,9 +207,9 @@ Lives under `backend/` so it imports `MiraController`, `closet_db`, `session_mem
 ## 8. Guardrails (from spec §7)
 
 - No web UI, no presets, no external connections (Drive/Photos), no general MCP framework.
-- **No edits** to `controller/mira_controller.py`, `prompts/eura_coaching_system.py`, `services/storage/schema.sql`.
+- **No edits** to `controller/eura_controller.py`, `prompts/eura_coaching_system.py`, `services/storage/schema.sql`.
 - All test users carry the `test_` prefix in `name`/`email`; tools refuse non-`test_` slugs.
-- Integration only — route through the real `MiraController`, never reimplement coaching.
+- Integration only — route through the real `EuraController`, never reimplement coaching.
 
 ---
 

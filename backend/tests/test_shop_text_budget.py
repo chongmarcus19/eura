@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
-from controller.mira_controller import _HANDLER_TIMEOUTS, MiraController
+from controller.eura_controller import _HANDLER_TIMEOUTS, EuraController
 
 PRODUCTS = [{"brand": "Uniqlo", "title": "Oxford Shirt", "price": 39.9, "url": "https://x/1"}]
 BUDGET = float(_HANDLER_TIMEOUTS["shop_for_item"])
@@ -174,7 +174,7 @@ async def test_a_search_still_running_at_the_reveal_mark_is_deferred_not_cancell
 
 @pytest.mark.asyncio
 async def test_a_deferred_text_result_is_narrated_on_the_next_message(shop_on):
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.modality = "text"
 
     async def _search():
@@ -228,7 +228,7 @@ async def test_voice_is_untouched(shop_on):
 
 
 def _controller(pending):
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c._pending_shop = pending
     c.state = types.SimpleNamespace(session_id="sess")
     return c
@@ -267,7 +267,7 @@ async def test_a_timed_out_shop_handler_returns_its_products(monkeypatch):
     async def _hangs(self, params, user_input, context):
         await asyncio.sleep(5)
 
-    monkeypatch.setattr(MiraController, "_handle_shop_for_item", _hangs)
+    monkeypatch.setattr(EuraController, "_handle_shop_for_item", _hangs)
     out = await c._execute_handler("shop_for_item", {}, "find me some uniqlo shirts", {})
     assert out["data"]["products"] == PRODUCTS
 
@@ -281,7 +281,7 @@ async def test_a_timed_out_shop_handler_with_nothing_in_hand_falls_back_as_befor
     async def _hangs(self, params, user_input, context):
         await asyncio.sleep(5)
 
-    monkeypatch.setattr(MiraController, "_handle_shop_for_item", _hangs)
+    monkeypatch.setattr(EuraController, "_handle_shop_for_item", _hangs)
     out = await c._execute_handler("shop_for_item", {}, "find me some uniqlo shirts", {})
     assert out["data"] is None
     assert "taking longer" in out["response"]

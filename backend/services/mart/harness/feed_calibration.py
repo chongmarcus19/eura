@@ -1,4 +1,4 @@
-"""Calibration log for the CD-in-the-loop feed evaluation (board #66).
+"""Calibration log for the CD-in-the-loop feed evaluation.
 
 Every feed run records what the system produced (profile, generated needs, assembled
 feed, judge verdict) PLUS blank fields for the human evaluators (Wahab + CD) to fill

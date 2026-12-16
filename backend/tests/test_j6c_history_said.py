@@ -9,7 +9,7 @@ them hands `owns` in directly"). The join between the WRITER and the READER is t
 test, and the join is where the defect is.
 
 THE DEFECT. session_state.add_to_history appends {"user", "mira", "timestamp", "intents"}.
-mira_controller._build_coaching_context read {"role": "user"} / {"content"}. No such keys, so
+eura_controller._build_coaching_context read {"role": "user"} / {"content"}. No such keys, so
 `history_said` was [] on every live turn, forever -- while `her_recent`, built four lines below
 off m.get("mira"), was correct. C1 is cross-turn by construction, so it could never fire.
 """
@@ -25,14 +25,14 @@ from controller.session_state import SessionState
 
 
 def _history_said(state) -> list[str]:
-    """THE READER, extracted verbatim from mira_controller._build_coaching_context.
+    """THE READER, extracted verbatim from eura_controller._build_coaching_context.
 
     Kept as a copy on purpose: the controller's own line sits inside a 200-line async method
     behind an LLM call, and a test that needed the whole method to run would not have been
     written. What this pins is the SHAPE CONTRACT between the two modules, which is all the
     defect ever was.
     """
-    from controller.mira_controller import history_said_from
+    from controller.eura_controller import history_said_from
 
     return history_said_from(getattr(state, "conversation_history", []) or [])
 
@@ -105,7 +105,7 @@ class TestC1FiresLiveOnceTheReaderIsFixed:
     def _replay(self, run_dir: Path, *, old_reader: bool) -> list[tuple]:
         """Drive one archived run turn by turn. `old_reader=True` reproduces the shipped defect."""
         import services.llm.persona_client as pc
-        from controller.mira_controller import history_said_from
+        from controller.eura_controller import history_said_from
 
         doc = json.loads((run_dir / "run.json").read_text())
         state, hers, fired = SessionState(user_id="j6c-c1"), [], []

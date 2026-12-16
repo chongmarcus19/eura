@@ -1,4 +1,4 @@
-"""V4 (item 7) — is it worth it.
+"""V4 — is it worth it.
 
 THE ITEM AS SCOPED AT BOARD #144 DOES NOT SURVIVE READING THE FIXTURE. It says he asks whether a
 piece is worth buying and gets a COLOUR answer, never price, material, construction or the gap it

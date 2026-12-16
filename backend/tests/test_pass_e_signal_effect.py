@@ -144,7 +144,7 @@ def test_fallback_counter_fires_when_gated_pool_empties():
     assert sig["needs"] == 1
     # WHICH reason is environment-dependent and deliberately not pinned. `thin` is
     # `bool(products)` at engine.py:1107, and `products` still holds any LOCALLY-INJECTED rows —
-    # which are not SerpAPI rows and so did not stop `_serp_count` reaching the threshold (P-D5).
+    # which are not SerpAPI rows and so did not stop `_serp_count` reaching the threshold.
     # So the same fallback reports `empty_gated_result` with the local index off and
     # `thin_result` with it on. Pinning either would make this test pass or fail on
     # SHOPIFY_LOCAL_INDEX_ENABLED rather than on the behaviour it is about.

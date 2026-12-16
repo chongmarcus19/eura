@@ -1,6 +1,6 @@
 """A sim user talks to Eura, shows her a photo, and we keep what she thought.
 
-The founder-review loop (plan: docs/plans/EURA_REVIEW_HARNESS_PLAN.md, board #771). Qwen holds a
+The founder-review loop. Qwen holds a
 persona, Eura is seeded with the matching profile, they have a real multi-turn conversation, and
 somewhere in the middle the persona SENDS A PHOTO and asks about it.
 

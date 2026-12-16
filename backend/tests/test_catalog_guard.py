@@ -128,7 +128,7 @@ def test_hard_wrong_outranks_a_compatible_noun():
     assert verdict == FLAG_HARD_WRONG
 
 
-# --- the guard is gender-scoped (board 116/118) -------------------------------------------------
+# --- the guard is gender-scoped -------------------------------------------------
 
 
 @pytest.mark.parametrize(

@@ -112,9 +112,9 @@ class TestTheChainWiringItself:
     def test_the_chain_calls_it_and_guards_it(self):
         from pathlib import Path
 
-        from controller import mira_controller
+        from controller import eura_controller
 
-        src = Path(mira_controller.__file__).read_text()
+        src = Path(eura_controller.__file__).read_text()
         assert "_rw.suppress_repeat_sendoff(" in src, "the stage is not wired into the chain"
         i = src.index("_rw.suppress_repeat_sendoff(")
         block = src[i : i + 1100]
@@ -136,7 +136,7 @@ class TestTheChainWiringItself:
         line the farewell stage was about to cut."""
         from pathlib import Path
 
-        from controller import mira_controller
+        from controller import eura_controller
 
-        src = Path(mira_controller.__file__).read_text()
+        src = Path(eura_controller.__file__).read_text()
         assert src.index('_rw.note_stage("suppress_repeat_farewell"') < src.index("_rw.suppress_repeat_sendoff(")

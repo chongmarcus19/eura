@@ -31,7 +31,6 @@
       "title": "closet_items.material is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/coaching_keywords.py:1342, controller/response_formatter.py:547, services/llm/openai_client.py:528 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891",
         "possible arg-read: controller/coaching_keywords.py:1342",
@@ -76,15 +75,15 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:5307. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_controller.py:5307. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/memory/distillation_service.py:563",
-        "possible arg-read: controller/mira_controller.py:5307"
+        "possible arg-read: controller/eura_controller.py:5307"
       ],
       "subject": "distilled_sessions.decisions_made",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/mira_controller.py:5307"
+        "controller/eura_controller.py:5307"
       ]
     },
     {
@@ -882,7 +881,7 @@
       "title": "raw_session_logs.camera_active is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:4066"
+        "controller/eura_controller.py:4066"
       ],
       "subject": "raw_session_logs.camera_active",
       "candidate_only": true,
@@ -894,7 +893,7 @@
       "title": "raw_session_logs.fsm_state is written and never read",
       "detail": "Written by coaching + memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "subject": "raw_session_logs.fsm_state",
@@ -939,7 +938,6 @@
       "title": "session_activity.last_turn_at is written and never read",
       "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "subject": "session_activity.last_turn_at",
@@ -952,7 +950,6 @@
       "title": "session_activity.modality is written and never read",
       "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:3844, services/fashion/knowledge_selector.py:263. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127",
         "possible arg-read: prompts/eura_coaching_system.py:3844",
         "possible arg-read: services/fashion/knowledge_selector.py:263"
@@ -1006,7 +1003,6 @@
       "title": "session_activity.started_at is written and never read",
       "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "subject": "session_activity.started_at",
@@ -1031,7 +1027,6 @@
       "title": "session_activity.turn_count is written and never read",
       "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "subject": "session_activity.turn_count",
@@ -1086,22 +1081,22 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "turn_records.intent is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/intent_classifier.py:1116, controller/mira_controller.py:1967, controller/mira_controller.py:2224 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_controller.py:1967, controller/eura_controller.py:2224, controller/eura_controller.py:2267 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/observability/turn_record_store.py:91",
-        "possible arg-read: controller/intent_classifier.py:1116",
-        "possible arg-read: controller/mira_controller.py:1967",
-        "possible arg-read: controller/mira_controller.py:2224"
+        "possible arg-read: controller/eura_controller.py:1967",
+        "possible arg-read: controller/eura_controller.py:2224",
+        "possible arg-read: controller/eura_controller.py:2267"
       ],
       "subject": "turn_records.intent",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/intent_classifier.py:1116",
-        "controller/mira_controller.py:1967",
-        "controller/mira_controller.py:2224",
-        "controller/mira_controller.py:2267",
-        "controller/mira_controller.py:2395",
-        "controller/mira_controller.py:3289"
+        "controller/eura_controller.py:1967",
+        "controller/eura_controller.py:2224",
+        "controller/eura_controller.py:2267",
+        "controller/eura_controller.py:2395",
+        "controller/eura_controller.py:3289",
+        "controller/eura_controller.py:4894"
       ]
     },
     {
@@ -1190,22 +1185,22 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "user_feedback.category is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/hume.py:443, controller/handlers/closet_handlers.py:282, controller/handlers/closet_handlers.py:318 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/hume.py:443, controller/eura_controller.py:3998, controller/handlers/closet_handlers.py:282 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/feedback.py:162",
         "possible arg-read: api/routes/hume.py:443",
-        "possible arg-read: controller/handlers/closet_handlers.py:282",
-        "possible arg-read: controller/handlers/closet_handlers.py:318"
+        "possible arg-read: controller/eura_controller.py:3998",
+        "possible arg-read: controller/handlers/closet_handlers.py:282"
       ],
       "subject": "user_feedback.category",
       "candidate_only": true,
       "possible_arg_reads": [
         "api/routes/hume.py:443",
+        "controller/eura_controller.py:3998",
         "controller/handlers/closet_handlers.py:282",
         "controller/handlers/closet_handlers.py:318",
         "controller/handlers/generation_handlers.py:534",
-        "controller/handlers/generation_handlers.py:641",
-        "controller/handlers/selection_handlers.py:737"
+        "controller/handlers/generation_handlers.py:641"
       ]
     },
     {
@@ -1726,8 +1721,8 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "75 production functions are defined and never referenced",
-      "detail": "Concentrated in other (21), coaching (20), storage (17), mart (8). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "title": "85 production functions are defined and never referenced",
+      "detail": "Concentrated in other (26), coaching (22), storage (17), mart (10). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/models.py:424 get_user_with_style_dna",
         "api/models.py:774 cleanup_expired_tokens",

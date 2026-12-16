@@ -2,7 +2,7 @@
   "counts": {
     "tables": 50,
     "columns": 524,
-    "files_parsed": 1084
+    "files_parsed": 1017
   },
   "schema": {
     "users": {
@@ -804,8 +804,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -833,8 +831,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -866,8 +862,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -894,8 +888,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -915,8 +907,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -951,14 +941,11 @@
         "api/models.py:281",
         "api/routes/pmf.py:94",
         "scripts/cleanup_test_users.py:80",
-        "scripts/cleanup_test_users.py:133",
-        "scripts/test_inspo_routes.py:65"
+        "scripts/cleanup_test_users.py:133"
       ],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -982,8 +969,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1007,8 +992,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1032,8 +1015,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1074,15 +1055,11 @@
         "scripts/cleanup_test_users.py:80",
         "scripts/cleanup_test_users.py:111",
         "scripts/cleanup_test_users.py:133",
-        "scripts/reset_mart_drop.py:43",
-        "scripts/reset_mart_drop.py:45",
         "scripts/seed_test_data.py:51"
       ],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1110,8 +1087,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1139,8 +1114,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1169,8 +1142,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1194,7 +1165,6 @@
       "writers": [
         "api/models.py:659",
         "eura_mcp/profiles.py:286",
-        "scripts/phase_a_taste_identity_test.py:286",
         "services/memory/distillation_service.py:626",
         "services/onboarding/voice/finalize.py:360",
         "services/visual_qa_service.py:165"
@@ -1217,8 +1187,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1242,8 +1210,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1275,8 +1241,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1308,8 +1272,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1342,8 +1304,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1376,8 +1336,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1409,8 +1367,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1446,8 +1402,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1486,8 +1440,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1518,8 +1470,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1549,8 +1499,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1579,8 +1527,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1610,8 +1556,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1642,8 +1586,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1674,8 +1616,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1694,7 +1634,6 @@
         "memory"
       ],
       "writers": [
-        "scripts/reset_mart_drop.py:63",
         "services/sim/harness/state_store.py:249",
         "services/storage/closet_db.py:285",
         "services/storage/closet_db.py:341",
@@ -1702,7 +1641,6 @@
         "services/storage/closet_db.py:662"
       ],
       "readers": [
-        "scripts/reset_mart_drop.py:52",
         "services/storage/closet_db.py:224",
         "services/storage/closet_db.py:226",
         "services/storage/closet_db.py:322",
@@ -1713,8 +1651,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1739,7 +1675,6 @@
         "api/models.py:199",
         "eura_mcp/profiles.py:261",
         "scripts/onboarding_drive.py:346",
-        "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
         "services/storage/closet_db.py:182",
@@ -1755,28 +1690,13 @@
         "api/models.py:160",
         "api/models.py:199",
         "api/models.py:281",
-        "scripts/populate_db_from_images.py:86",
-        "scripts/reasoner_blind_ab.py:200",
-        "scripts/reasoner_breakfloor_probe.py:63",
         "scripts/reasoner_c_invariance.py:50",
-        "scripts/reasoner_compare.py:78",
-        "scripts/reasoner_control_arm.py:58",
-        "scripts/reasoner_flicker.py:60",
         "scripts/reasoner_inspect.py:124",
-        "scripts/reasoner_negctl.py:70",
-        "scripts/reasoner_prompt_dump.py:216",
-        "scripts/reasoner_round7_rating.py:169",
-        "scripts/reasoner_round7_realphoto.py:112",
-        "scripts/reasoner_run1.py:60",
-        "scripts/reasoner_strip_capture2.py:105",
-        "scripts/reasoner_strip_capture3.py:99",
-        "scripts/repopulate_with_real_pipeline.py:73"
+        "scripts/reasoner_negctl.py:70"
       ],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1806,8 +1726,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1827,8 +1745,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1858,8 +1774,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1887,8 +1801,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1924,8 +1836,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1952,8 +1862,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -1976,7 +1884,6 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:286",
         "services/storage/closet_db.py:1480",
         "services/visual_qa_service.py:161"
       ],
@@ -1996,8 +1903,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -2043,8 +1948,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -2069,7 +1972,6 @@
         "api/models.py:199",
         "eura_mcp/profiles.py:261",
         "scripts/onboarding_drive.py:346",
-        "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
         "tests/test_onboarding_accumulator.py:303",
@@ -2112,30 +2014,10 @@
         "scripts/cleanup_test_users.py:133",
         "scripts/cleanup_test_users.py:152",
         "scripts/onboarding_drive.py:92",
-        "scripts/phase_a_taste_identity_test.py:286",
-        "scripts/phase_a_taste_identity_test.py:342",
-        "scripts/populate_db_from_images.py:86",
-        "scripts/reasoner_blind_ab.py:200",
-        "scripts/reasoner_breakfloor_probe.py:63",
         "scripts/reasoner_c_invariance.py:50",
-        "scripts/reasoner_compare.py:78",
-        "scripts/reasoner_control_arm.py:58",
-        "scripts/reasoner_flicker.py:60",
         "scripts/reasoner_inspect.py:124",
         "scripts/reasoner_negctl.py:70",
-        "scripts/reasoner_prompt_dump.py:216",
-        "scripts/reasoner_round7_rating.py:169",
-        "scripts/reasoner_round7_realphoto.py:112",
-        "scripts/reasoner_run1.py:60",
-        "scripts/reasoner_strip_capture2.py:105",
-        "scripts/reasoner_strip_capture3.py:99",
-        "scripts/repopulate_with_real_pipeline.py:73",
-        "scripts/reset_mart_drop.py:43",
-        "scripts/reset_mart_drop.py:45",
-        "scripts/reset_mart_drop.py:52",
-        "scripts/reset_mart_drop.py:63",
         "scripts/seed_test_data.py:89",
-        "scripts/test_inspo_routes.py:65",
         "scripts/user_journey_harness.py:73",
         "scripts/user_journey_harness.py:83",
         "scripts/user_journey_harness.py:137",
@@ -2190,8 +2072,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -2222,8 +2102,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -2251,8 +2129,6 @@
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py",
         "services/memory/session_memory.py",
         "services/storage/closet_db.py"
       ]
@@ -2299,17 +2175,12 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891",
         "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "methods/retrieval.py:381",
-        "scripts/backfill_display_images.py:100",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
-        "scripts/find_clothing_items.py:26",
         "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2302",
         "services/storage/closet_db.py:2347",
@@ -2345,16 +2216,12 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891",
         "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "methods/retrieval.py:382",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
-        "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2302",
@@ -2412,7 +2279,6 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "services/memory/divestment.py:241",
         "services/storage/closet_db.py:1958"
       ],
@@ -2446,9 +2312,6 @@
       ],
       "readers": [
         "controller/taste_context.py:917",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
-        "scripts/find_clothing_items.py:26",
         "services/storage/closet_db.py:2983",
         "services/storage/closet_db.py:3071"
       ],
@@ -2474,12 +2337,10 @@
         "other"
       ],
       "writers": [
-        "scripts/backfill_display_images.py:145",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891"
       ],
       "readers": [
-        "scripts/backfill_display_images.py:100",
         "services/storage/closet_db.py:2256",
         "services/storage/closet_db.py:2258"
       ],
@@ -2557,7 +2418,6 @@
         "other"
       ],
       "writers": [
-        "scripts/backfill_semantic_enrichment.py:116",
         "services/storage/closet_db.py:1891"
       ],
       "readers": [
@@ -2612,8 +2472,6 @@
         "services/storage/closet_db.py:1891"
       ],
       "readers": [
-        "scripts/backfill_display_images.py:100",
-        "scripts/backfill_semantic_enrichment.py:213",
         "services/storage/closet_db.py:2248",
         "services/storage/closet_db.py:2250"
       ],
@@ -2755,15 +2613,7 @@
         "controller/handlers/__init__.py:30",
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
-        "scripts/backfill_display_images.py:100",
-        "scripts/backfill_display_images.py:145",
-        "scripts/backfill_semantic_enrichment.py:116",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
-        "scripts/backfill_semantic_enrichment.py:213",
-        "scripts/find_clothing_items.py:26",
         "scripts/seed_test_data.py:444",
-        "scripts/update_mock_closet_aesthetics.py:335",
         "services/compatibility.py:597",
         "services/memory/conversational_entry_service.py:282",
         "services/memory/conversational_entry_service.py:294",
@@ -2857,7 +2707,6 @@
       "writers": [
         "eura_mcp/profiles.py:346",
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "services/memory/conversational_entry_service.py:294",
         "services/storage/closet_db.py:1958"
       ],
@@ -2946,7 +2795,6 @@
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "services/memory/divestment.py:234",
         "services/memory/divestment.py:241",
         "services/storage/closet_db.py:1958",
@@ -2957,8 +2805,6 @@
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "methods/retrieval.py:129",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
@@ -2991,13 +2837,10 @@
         "storage"
       ],
       "writers": [
-        "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891"
       ],
-      "readers": [
-        "scripts/find_clothing_items.py:26"
-      ],
+      "readers": [],
       "select_star": [
         "api/models.py",
         "methods/retrieval.py",
@@ -3022,7 +2865,6 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1958"
       ],
@@ -3121,9 +2963,7 @@
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891"
       ],
-      "readers": [
-        "scripts/find_clothing_items.py:26"
-      ],
+      "readers": [],
       "select_star": [
         "api/models.py",
         "methods/retrieval.py",
@@ -3147,9 +2987,7 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
-        "scripts/update_mock_closet_aesthetics.py:335",
         "services/storage/closet_db.py:1891",
         "services/storage/closet_db.py:1958"
       ],
@@ -3158,11 +2996,6 @@
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "methods/retrieval.py:365",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
-        "scripts/repopulate_with_real_pipeline.py:198",
-        "scripts/update_mock_closet_aesthetics.py:314",
-        "scripts/update_mock_closet_aesthetics.py:363",
         "services/memory/conversational_entry_service.py:282",
         "services/pinterest/profile_computer.py:55",
         "services/pinterest/profile_computer.py:99",
@@ -3264,14 +3097,12 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "services/storage/closet_db.py:1958"
       ],
       "readers": [
         "controller/taste_context.py:917",
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
-        "scripts/phase_a_taste_identity_test.py:312",
         "services/memory/conversational_entry_service.py:282",
         "services/reasoner/retriever.py:123",
         "tests/test_profiles_seed.py:248"
@@ -3299,13 +3130,10 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_semantic_enrichment.py:116",
         "scripts/seed_test_data.py:444",
-        "scripts/update_mock_closet_aesthetics.py:335",
         "services/storage/closet_db.py:1891"
       ],
       "readers": [
-        "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2302",
@@ -3341,14 +3169,11 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/backfill_semantic_enrichment.py:116",
-        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891",
         "services/storage/closet_db.py:1958"
       ],
       "readers": [
-        "scripts/find_clothing_items.py:26",
         "services/reasoner/retriever.py:123",
         "services/storage/closet_db.py:2459",
         "services/storage/closet_db.py:2498",
@@ -3383,8 +3208,6 @@
         "services/storage/closet_db.py:2226"
       ],
       "readers": [
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
         "services/storage/closet_db.py:2214"
       ],
       "select_star": [
@@ -3464,7 +3287,6 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:361",
-        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1891",
         "services/storage/closet_db.py:1958"
@@ -3478,13 +3300,8 @@
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:346",
         "methods/retrieval.py:129",
-        "scripts/backfill_semantic_enrichment.py:173",
-        "scripts/backfill_semantic_enrichment.py:187",
         "scripts/cleanup_test_users.py:152",
-        "scripts/find_clothing_items.py:26",
-        "scripts/phase_a_taste_identity_test.py:312",
         "scripts/seed_test_data.py:721",
-        "scripts/update_mock_closet_aesthetics.py:335",
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
@@ -6540,14 +6357,12 @@
     },
     "waitlist_subscribers.created_at": {
       "table": "waitlist_subscribers",
-      "verdict": "sim_only",
+      "verdict": "dead",
       "written_by": [],
       "read_by": [],
       "star_only_in": [],
       "writers": [],
-      "readers": [
-        "scripts/export_waitlist_for_testflight.py:69"
-      ],
+      "readers": [],
       "select_star": []
     },
     "waitlist_subscribers.email": {
@@ -6561,9 +6376,7 @@
       "writers": [
         "api/routes/waitlist.py:70"
       ],
-      "readers": [
-        "scripts/export_waitlist_for_testflight.py:69"
-      ],
+      "readers": [],
       "select_star": []
     },
     "waitlist_subscribers.id": {
@@ -6597,10 +6410,7 @@
         "api/models.py:1225",
         "api/models.py:1256"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.color_preferences": {
       "table": "user_style_dna",
@@ -6646,10 +6456,7 @@
         "services/storage/closet_db.py:1765",
         "tests/test_onboarding_finalize.py:369"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.confidence": {
       "table": "user_style_dna",
@@ -6677,10 +6484,7 @@
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1747"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.created_at": {
       "table": "user_style_dna",
@@ -6696,10 +6500,7 @@
         "api/models.py:1210",
         "api/models.py:1225"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.dislikes_constraints": {
       "table": "user_style_dna",
@@ -6729,10 +6530,7 @@
         "services/storage/closet_db.py:1747",
         "services/storage/closet_db.py:1789"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.embedding": {
       "table": "user_style_dna",
@@ -6755,10 +6553,7 @@
         "api/models.py:1225",
         "api/models.py:1251"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.item_count": {
       "table": "user_style_dna",
@@ -6790,10 +6585,7 @@
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1747"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.last_synced_at": {
       "table": "user_style_dna",
@@ -6813,10 +6605,7 @@
         "api/models.py:1210",
         "api/models.py:1225"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.recent_outcomes_summary": {
       "table": "user_style_dna",
@@ -6835,10 +6624,7 @@
         "services/storage/closet_db.py:1747",
         "services/storage/closet_db.py:1799"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.source": {
       "table": "user_style_dna",
@@ -6870,10 +6656,7 @@
         "api/models.py:1254",
         "services/storage/closet_db.py:762"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.style_preferences": {
       "table": "user_style_dna",
@@ -6916,10 +6699,7 @@
         "services/storage/closet_db.py:1747",
         "services/storage/closet_db.py:1775"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.updated_at": {
       "table": "user_style_dna",
@@ -6947,10 +6727,7 @@
         "api/models.py:1210",
         "api/models.py:1225"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "user_style_dna.user_id": {
       "table": "user_style_dna",
@@ -6992,10 +6769,7 @@
         "services/storage/closet_db.py:1619",
         "services/storage/closet_db.py:1747"
       ],
-      "select_star": [
-        "scripts/run_003_migration.py",
-        "scripts/run_pinterest_migration.py"
-      ]
+      "select_star": []
     },
     "outfit_outcomes.created_at": {
       "table": "outfit_outcomes",
@@ -7167,7 +6941,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066"
+        "controller/eura_controller.py:4066"
       ],
       "readers": [],
       "select_star": [
@@ -7186,11 +6960,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
-        "probes/distillation/ordering.py:30",
         "services/memory/distillation_service.py:486"
       ],
       "select_star": [
@@ -7207,7 +6980,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -7240,12 +7013,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
         "api/routes/feedback.py:133",
-        "probes/distillation/ordering.py:30",
         "services/memory/distillation_service.py:486",
         "tests/test_onboarding_finalize.py:419"
       ],
@@ -7283,7 +7055,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7306,7 +7078,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7329,11 +7101,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:4066",
+        "controller/eura_controller.py:4066",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
-        "probes/distillation/ordering.py:30",
         "services/memory/distillation_service.py:486"
       ],
       "select_star": [
@@ -7672,22 +7443,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "scripts/retag_and_seed.py:76",
-        "scripts/retag_and_seed.py:108",
         "services/product_library/products.py:146"
       ],
       "readers": [
-        "scripts/retag_and_seed.py:69",
-        "scripts/retag_and_seed.py:84",
-        "scripts/retag_and_seed.py:96",
-        "scripts/retag_and_seed.py:118",
-        "scripts/retag_and_seed.py:373",
-        "scripts/retag_and_seed.py:383",
-        "scripts/test_persona_outfits.py:156",
         "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7702,13 +7463,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/retag_and_seed.py:84",
-        "scripts/retag_and_seed.py:96",
-        "scripts/test_persona_outfits.py:156",
         "services/product_library/products.py:122"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7724,36 +7481,27 @@
       ],
       "star_only_in": [],
       "writers": [
-        "scripts/retag_and_seed.py:149",
-        "scripts/test_inspo_routes.py:183",
         "services/mart_cache/pipeline.py:139"
       ],
       "readers": [
-        "scripts/retag_and_seed.py:373",
-        "scripts/retag_and_seed.py:383",
-        "scripts/test_persona_outfits.py:156",
         "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.brand": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7768,32 +7516,24 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/retag_and_seed.py:118",
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_persona_outfits.py:156",
-        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.color": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7808,33 +7548,24 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/retag_and_seed.py:96",
-        "scripts/retag_and_seed.py:118",
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_inspo_routes.py:121",
-        "scripts/test_persona_outfits.py:156",
         "services/product_library/products.py:206"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.currency": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7853,14 +7584,9 @@
         "services/mart_cache/pipeline.py:267"
       ],
       "readers": [
-        "scripts/retag_and_seed.py:373",
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_persona_outfits.py:156",
-        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7876,7 +7602,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7891,18 +7616,6 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/retag_and_seed.py:69",
-        "scripts/retag_and_seed.py:96",
-        "scripts/retag_and_seed.py:104",
-        "scripts/retag_and_seed.py:108",
-        "scripts/retag_and_seed.py:118",
-        "scripts/retag_and_seed.py:149",
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_inspo_routes.py:121",
-        "scripts/test_inspo_routes.py:183",
-        "scripts/test_inspo_routes.py:197",
-        "scripts/test_persona_outfits.py:156",
-        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/pipeline.py:139",
         "services/mart_cache/pipeline.py:267",
         "services/product_library/products.py:93",
@@ -7912,44 +7625,36 @@
         "services/product_library/products.py:146"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.image_embedding": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.image_url": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/retag_and_seed.py:118",
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7965,7 +7670,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -7985,7 +7689,6 @@
       ],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8001,7 +7704,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8016,11 +7718,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
         "services/product_library/products.py:122"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8035,35 +7735,24 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/retag_and_seed.py:69",
-        "scripts/retag_and_seed.py:76",
-        "scripts/retag_and_seed.py:118",
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_persona_outfits.py:156",
-        "scripts/test_persona_outfits.py:217",
-        "scripts/test_persona_outfits.py:227",
         "services/product_library/products.py:122"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.price": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8079,7 +7768,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8095,63 +7783,51 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.source_type": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_inspo_routes.py:121",
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.style": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
     },
     "product_library.subcategory": {
       "table": "product_library",
-      "verdict": "sim_only",
+      "verdict": "opaque",
       "written_by": [],
       "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
-      "readers": [
-        "scripts/test_persona_outfits.py:156"
-      ],
+      "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8167,7 +7843,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8183,7 +7858,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8202,11 +7876,9 @@
         "services/product_library/products.py:102"
       ],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
         "services/product_library/products.py:122"
       ],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -8222,7 +7894,6 @@
       "writers": [],
       "readers": [],
       "select_star": [
-        "scripts/retag_and_seed.py",
         "services/mart_cache/gap_mapper.py",
         "services/product_library/products.py"
       ]
@@ -10085,7 +9756,6 @@
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10110,7 +9780,6 @@
       ],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10125,13 +9794,11 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10146,13 +9813,11 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10172,7 +9837,6 @@
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10192,7 +9856,6 @@
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10212,7 +9875,6 @@
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10229,19 +9891,15 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [
-        "scripts/backfill_session_activity.py:78",
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127",
         "services/observability/session_activity.py:186",
         "tests/test_session_activity.py:59"
       ],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10256,13 +9914,11 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10282,7 +9938,6 @@
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10297,13 +9952,11 @@
         "api"
       ],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10318,7 +9971,6 @@
       ],
       "star_only_in": [],
       "writers": [
-        "scripts/backfill_session_activity.py:88",
         "services/observability/session_activity.py:127"
       ],
       "readers": [
@@ -10327,7 +9979,6 @@
       ],
       "select_star": [
         "api/routes/pmf.py",
-        "scripts/backfill_session_activity.py",
         "tests/test_session_activity.py"
       ]
     },
@@ -10337,15 +9988,11 @@
       "written_by": [],
       "read_by": [],
       "star_only_in": [],
-      "writers": [
-        "scripts/backfill_session_activity.py:127"
-      ],
+      "writers": [],
       "readers": [
         "tests/test_session_activity.py:251"
       ],
-      "select_star": [
-        "scripts/backfill_session_activity.py"
-      ]
+      "select_star": []
     },
     "user_milestones.milestone": {
       "table": "user_milestones",
@@ -10358,17 +10005,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "scripts/backfill_session_activity.py:127",
         "services/observability/session_activity.py:243"
       ],
       "readers": [
-        "scripts/backfill_session_activity.py:116",
         "services/observability/session_activity.py:243",
         "tests/test_session_activity.py:251"
       ],
-      "select_star": [
-        "scripts/backfill_session_activity.py"
-      ]
+      "select_star": []
     },
     "user_milestones.user_id": {
       "table": "user_milestones",
@@ -10381,17 +10024,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "scripts/backfill_session_activity.py:127",
         "services/observability/session_activity.py:243"
       ],
       "readers": [
-        "scripts/backfill_session_activity.py:116",
         "services/observability/session_activity.py:243",
         "tests/test_session_activity.py:251"
       ],
-      "select_star": [
-        "scripts/backfill_session_activity.py"
-      ]
+      "select_star": []
     },
     "pmf_survey.alternative_text": {
       "table": "pmf_survey",
@@ -11980,7 +11619,6 @@
     }
   },
   "fresh_db_tables": [
-    "and",
     "body",
     "brands",
     "closet_items",
@@ -12056,7 +11694,7 @@
       "context": "_sync_load_tier1",
       "subsystem": "memory"
     },
-    "ranked": {
+    "requested": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",
@@ -12064,7 +11702,7 @@
       "context": "batch_query_local_products",
       "subsystem": "other"
     },
-    "requested": {
+    "ranked": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",

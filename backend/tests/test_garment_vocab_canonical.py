@@ -1,4 +1,4 @@
-"""Unit tests for canonical_garment — the cross-brand garment dedup key (R2 Pass A).
+"""Unit tests for canonical_garment — the cross-brand garment dedup key.
 
 Pure function, no LLM/DB/network. Pins the head-final extraction, the deliberately-minimal
 family map, and — critically — that `first_garment_noun` is left untouched (the intent

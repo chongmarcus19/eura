@@ -438,7 +438,7 @@ class TestFamilyMerge:
 
 
 # ---------------------------------------------------------------------------
-# Board #14 — second live MCP pass, workwear persona, interview scenario.
+# Second live MCP pass, workwear persona, interview scenario.
 # ---------------------------------------------------------------------------
 
 
@@ -1367,7 +1367,7 @@ class TestNotOwnedOutranksRejected:
     that is fine underneath. `state_summary`'s own docstring says it is the projection
     THE PROMPT reads. She could not see it either.
 
-    Shape ratified by CD (board 18): not_owned wins. A rejection is session-scoped and
+    Shape ratified by CD: not_owned wins. A rejection is session-scoped and
     stops her suggesting a thing she could not have suggested anyway; not owning it is
     durable.
     """

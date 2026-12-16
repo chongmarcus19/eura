@@ -74,7 +74,7 @@ class ShopifyBrand:
 # Ordered; --only on the sync CLI filters by `key`.
 # canonical_brand MUST be the exact brand-graph full_name — the taste-lane gate
 # (query._lane_gate) and max_per_brand both key on it. store_url is the recon-confirmed
-# working /products.json base (board id 40/48). The sync's browser UA (_get_json) is global,
+# working /products.json base. The sync's browser UA (_get_json) is global,
 # so Corridor/Kith — which 503'd on a bot UA — are covered without any per-brand config.
 BRANDS: list[ShopifyBrand] = [
     ShopifyBrand("noah", "Noah", "https://noahny.com"),
@@ -85,7 +85,7 @@ BRANDS: list[ShopifyBrand] = [
     ShopifyBrand("alex_mill", "Alex Mill", "https://www.alexmill.com", distinguishes_gender=True),
     ShopifyBrand("taylor_stitch", "Taylor Stitch", "https://www.taylorstitch.com"),
     ShopifyBrand("sporty_and_rich", "Sporty & Rich", "https://sportyandrich.com", default_gender="unisex"),
-    # 12-brand expansion (board id 48/49) — all confirmed in brand_graph.jsonl before adding.
+    # 12-brand expansion — all confirmed in brand_graph.jsonl before adding.
     ShopifyBrand("fear_of_god", "Fear of God", "https://www.fearofgod.com", distinguishes_gender=True),
     ShopifyBrand("kith", "Kith", "https://kith.com", distinguishes_gender=True),
     ShopifyBrand("drakes", "Drake's", "https://www.drakes.com"),

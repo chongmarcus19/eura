@@ -1,4 +1,4 @@
-"""The TEXT door's photo attach goes through the same seam as voice, minus Camera Mode (board #483).
+"""The TEXT door's photo attach goes through the same seam as voice, minus Camera Mode.
 
 The bug this closes: text called a bare `set_frame`, so a verdict computed for a PREVIOUS photo
 stayed in session state. The fork narrator's staleness guard keys on the OCCASION, not the frame,
@@ -19,8 +19,8 @@ from controller.camera_transport import receive_invocation_frame
 
 def _controller(*, set_frame_raises=False):
     # NOTE the `**_` on set_frame below (and in the other four files that double this seam): the
-    # production signature has grown twice now — frame_hash on set_verdict (#484), provenance on
-    # set_frame (#497) — and each time every partial double broke at once, in tests about something
+    # production signature has grown twice now — frame_hash on set_verdict, provenance on
+    # set_frame — and each time every partial double broke at once, in tests about something
     # else entirely. These doubles care about WHICH frame lands, not how it was described, so they
     # absorb additions rather than re-breaking on each one.
     calls: dict = {"camera": [], "frame": [], "events": [], "verdict": [], "prewarm": 0}

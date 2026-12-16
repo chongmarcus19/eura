@@ -1,4 +1,4 @@
-"""Venue research trust gate (#201) — deterministic unit tests.
+"""Venue research trust gate — deterministic unit tests.
 
 The gate in `_handle_venue_dress_code` discards a research result that isn't
 grounded (`_grounded` falsey / absent) and falls back to an empty research block
@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import services.research.research_service as rs  # noqa: E402
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 
 TEST_UUID = "00000000-0000-4000-8000-000000000abc"
 
@@ -69,7 +69,7 @@ def _prompt_for(monkeypatch, research_dict, transcript="what's the vibe and how 
         return research_dict
 
     monkeypatch.setattr(rs, "get_venue_dress_code", _fake_get)
-    c = MiraController(user_id=TEST_UUID, modality="text")
+    c = EuraController(user_id=TEST_UUID, modality="text")
     fake = _FakePersona()
     c._persona_llm = fake  # property returns this when non-None
     asyncio.run(c._handle_venue_dress_code({"venue_name": research_dict["venue"]}, transcript, {}))
@@ -98,7 +98,7 @@ def test_absent_grounded_flag_treated_as_untrusted(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# #203 — unknown-signal gate: honor Gemini's own not-found/unknown signal and
+# Unknown-signal gate: honor Gemini's own not-found/unknown signal and
 # hedge deterministically (the hedge path returns before the LLM, so no mock
 # needed for narration). This is what reliably stops gibberish/fake venues that
 # the trust gate's discard-to-empty otherwise let the model improvise on.
@@ -111,7 +111,7 @@ def _response_for(monkeypatch, research_dict, transcript="what's the vibe and ho
         return research_dict
 
     monkeypatch.setattr(rs, "get_venue_dress_code", _fake_get)
-    c = MiraController(user_id=TEST_UUID, modality="text")
+    c = EuraController(user_id=TEST_UUID, modality="text")
     fake = _FakePersona()
     c._persona_llm = fake
     res = asyncio.run(c._handle_venue_dress_code({"venue_name": research_dict.get("venue", "X")}, transcript, {}))
@@ -153,7 +153,7 @@ def test_flag_off_skips_research_call_and_degrades_cleanly(monkeypatch):
         return {"venue": venue, "dress_code_level": "smart-casual", "_grounded": True}
 
     monkeypatch.setattr(rs, "get_venue_dress_code", _spy)
-    c = MiraController(user_id=TEST_UUID, modality="text")
+    c = EuraController(user_id=TEST_UUID, modality="text")
     fake = _FakePersona()
     c._persona_llm = fake
     res = asyncio.run(c._handle_venue_dress_code({"venue_name": "Carbone"}, "what's the vibe at Carbone", {}))
@@ -180,7 +180,7 @@ def test_flag_on_calls_research(monkeypatch):
         }
 
     monkeypatch.setattr(rs, "get_venue_dress_code", _spy)
-    c = MiraController(user_id=TEST_UUID, modality="text")
+    c = EuraController(user_id=TEST_UUID, modality="text")
     fake = _FakePersona()
     c._persona_llm = fake
     asyncio.run(c._handle_venue_dress_code({"venue_name": "Hestia"}, "what's the vibe at Hestia", {}))

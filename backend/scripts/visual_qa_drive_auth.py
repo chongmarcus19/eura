@@ -33,7 +33,7 @@ import json
 import os
 import sys
 
-# BOTH scopes, and the pairing is load-bearing (board #516):
+# BOTH scopes, and the pairing is load-bearing:
 #   drive.file     — CREATE and UPLOAD. The Visual-QA pipeline uploads outfit photos with THIS TOKEN
 #                    (visual_qa_service._drive_creds), so dropping it would silently kill those
 #                    uploads: the token would still authenticate and every write would 403.
@@ -143,7 +143,7 @@ def main() -> int:
     print("A browser will open — LOG IN AS THE MIRA ACCOUNT and approve.")
     print('(If Google warns the app is unverified: Advanced -> "Go to ... (unsafe)" -> Allow.)')
     flow = InstalledAppFlow.from_client_secrets_file(client_secret_path, SCOPES)
-    # prompt="consent" FORCES a new refresh token (board #516). Google issues one only on the FIRST
+    # prompt="consent" FORCES a new refresh token. Google issues one only on the FIRST
     # approval otherwise, so RE-MINTING to widen scopes returns none and sends you to revoke the app
     # at myaccount.google.com — which breaks the live pipeline until you finish. With this, a re-mint
     # is safe and repeatable: the old token keeps working until you swap it in.
@@ -157,7 +157,7 @@ def main() -> int:
         return 1
 
     drive = build("drive", "v3", credentials=creds, cache_discovery=False)
-    # REUSE the folder if it exists (board #516). This created one unconditionally, so re-running —
+    # REUSE the folder if it exists. This created one unconditionally, so re-running —
     # which widening scopes requires — left a DUPLICATE "Eura Visual QA (pipeline)" in Drive and
     # printed a new id. Pasting that id into VISUAL_QA_DRIVE_FOLDER_ID would point the pipeline at an
     # empty folder and orphan every photo already uploaded. Idempotent now.

@@ -131,7 +131,7 @@ def test_the_harness_no_longer_derives_its_user_from_the_persona_alone():
     """X2's harness half, asserted where the harness suite cannot reach.
 
     Two runs of the same persona must not resolve to the same user id, or the
-    ControllerPool hands both the same MiraController and the occasions bleed. This
+    ControllerPool hands both the same EuraController and the occasions bleed. This
     reads the source rather than running two drives because running two live drives
     costs real coaching calls and this is the whole of the claim.
     """

@@ -141,7 +141,7 @@ _WRONG_FOR_MEN_NOUNS: frozenset[str] = frozenset({"dress", "skirt"})
 # evidence for the ruling: "Todd Snyder Men's Miansai Cuban Chain Necklace" is a real product that
 # reached a real feed and the old list dropped it from Catalog.
 #
-# TWO KNOWN FALSE POSITIVES, ACCEPTED WITH THIS COMMENT rather than hand-carved (board 117/118):
+# TWO KNOWN FALSE POSITIVES, ACCEPTED WITH THIS COMMENT rather than hand-carved:
 # `gown` matches "Men's Dressing Gown" and `bikini` matches "Speedo Bikini Brief". Both are real
 # men's products; neither appears anywhere in the 274 reports, so the measured cost today is zero.
 # Carving exceptions for unattested cases is how hand-written exception tables start.
@@ -162,7 +162,7 @@ _WRONG_FOR_WOMEN = re.compile(r"\b(boxer|boxers|jockstrap)\b", re.I)
 def _hard_wrong(title: str, resolved: str, gender: str) -> str:
     """Evidence string if `title` is a silhouette of the wrong gender for this need, else "".
 
-    Unspecified gender ("") HARD-DROPS NOTHING. That is Marcus's ruling (board 116) and it is also
+    Unspecified gender ("") HARD-DROPS NOTHING. That is Marcus's ruling and it is also
     the only safe reading: the two lists are disjoint, so their intersection — the other option he
     named — is empty anyway.
     """

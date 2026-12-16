@@ -71,7 +71,7 @@ async def test_a_refusal_is_recognised_at_the_handler_boundary(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_refusal_reaches_the_not_clothing_repair_line(monkeypatch):
-    """End to end, and the copy is Marcus's (board #116). The point of the whole commit."""
+    """End to end, and the copy is Marcus's. The point of the whole commit."""
     monkeypatch.setattr(phases, "_verdict_via_openai", _raise(ReasonerRefusal("declined")))
     monkeypatch.setattr(phases, "_verdict_via_anthropic", _raise(ReasonerRefusal("declined")))
     with pytest.raises(ReasonerError) as caught:

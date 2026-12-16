@@ -209,12 +209,12 @@ def call_real_get_taste_context(user_id):
 
 
 def make_fresh_controller(user_id):
-    """Create a fresh MiraController mock (simulates new app session).
+    """Create a fresh EuraController mock (simulates new app session).
 
     The controller is ephemeral — taste cache is cold. The DB state persists
     because it lives in sim_db, not on the controller.
     """
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from controller.session_state import SessionState
 
     ctrl = MagicMock()
@@ -228,9 +228,9 @@ def make_fresh_controller(user_id):
     ctrl._taste_context_loaded_at = None
 
     # Bind real methods
-    ctrl._check_outcome_signal = MiraController._check_outcome_signal.__get__(ctrl)
-    ctrl._format_outcome_acknowledgement = MiraController._format_outcome_acknowledgement.__get__(ctrl)
-    ctrl._get_taste_context_block = MiraController._get_taste_context_block.__get__(ctrl)
+    ctrl._check_outcome_signal = EuraController._check_outcome_signal.__get__(ctrl)
+    ctrl._format_outcome_acknowledgement = EuraController._format_outcome_acknowledgement.__get__(ctrl)
+    ctrl._get_taste_context_block = EuraController._get_taste_context_block.__get__(ctrl)
 
     # Wire _get_taste_context_block to use our simulated DB
     ctrl.db.get_taste_context.side_effect = lambda uid: call_real_get_taste_context(uid)

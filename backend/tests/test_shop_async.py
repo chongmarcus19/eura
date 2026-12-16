@@ -1,7 +1,7 @@
-"""Unit tests for the async-decoupled shop path (board #20).
+"""Unit tests for the async-decoupled shop path.
 
 Fully offline (no SerpAPI, no LLM, no DB). Covers:
-  - MiraController._fire_shop_search / await_pending_shop (fire, consume, latest-wins)
+  - EuraController._fire_shop_search / await_pending_shop (fire, consume, latest-wins)
   - _narrate_pending_shop gating (in-flight, deferred intent, staleness, error, narrate)
   - _handle_shop_for_item Phase-1 async branch (canned bridge + fire, no inline search)
 
@@ -24,12 +24,12 @@ import services.mart.recommend as rec_mod
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
 from controller.intent_classifier import _try_regex_fast_path, classify_intents
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 
 
-def _bare_controller() -> MiraController:
-    """A MiraController with just the state the shop-async methods touch (no DB/FSM)."""
-    c = MiraController.__new__(MiraController)
+def _bare_controller() -> EuraController:
+    """A EuraController with just the state the shop-async methods touch (no DB/FSM)."""
+    c = EuraController.__new__(EuraController)
     c._pending_shop = None
     c.user_id = "u"
     c.modality = "voice"
@@ -213,7 +213,7 @@ async def test_count_rides_pending_slot_into_narration(monkeypatch):
 
 
 async def test_resolve_for_harness_awaits_and_narrates(monkeypatch):
-    # Immediate-mode (board #23): await the background search AND narrate, so the harness
+    # Immediate-mode: await the background search AND narrate, so the harness
     # response is the product narration, not the bridge.
     monkeypatch.setattr(
         rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Overshirt", "price": "$60"}])
@@ -247,7 +247,7 @@ async def test_resolve_for_harness_empty_returns_no_response(monkeypatch):
 
 
 async def test_prehook_gate_skips_handler_when_narration_ready(monkeypatch):
-    # Pins the process_user_request pre-hook contract (mira_controller.py L837-848):
+    # Pins the process_user_request pre-hook contract (eura_controller.py L837-848):
     #   _shop_narration = await self._narrate_pending_shop(...)
     #   if _shop_narration is not None: responses.append(_shop_narration)
     #   for intent_data in (intents[:1] if _shop_narration is None else []): <run handler>
@@ -343,7 +343,7 @@ def _async_self(peek_products=None, tier1=None):
     s.peek_pending_shop = _peek
     s._drop_pending_shop = lambda: None
 
-    # The reveal-side wiring the handler now calls. In production these are MiraController methods
+    # The reveal-side wiring the handler now calls. In production these are EuraController methods
     # and the handler is one of its mixins, so they are always present; the stub has to grow with
     # the class. Recorded rather than no-op'd so a test can assert WHICH path scheduled a push —
     # the peek-hit path must never schedule delivery (that was the double-strip bug).
@@ -523,7 +523,7 @@ async def test_build_coaching_context_emits_shop_search_empty():
     """The flag set on session state must actually reach the coaching context dict that
     feeds the narration prompt (board commerce P2/P3). Heavy deps (Tier-1 memory, profile,
     enrichment, FSM) are stubbed so this stays offline."""
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = None  # camera_active is a property derived from fsm -> False
     c._tier1_memory = {}
     c._tier2_recalls = []
@@ -553,7 +553,7 @@ async def test_build_coaching_context_emits_shop_search_pending():
     """Board commerce R2 P4 Fix A: an un-narrated in-flight search must surface as
     shop_search_pending=True in the coaching context so the guardrail section renders on
     the follow-up turn. A consumed/absent slot reads as False."""
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = None
     c._tier1_memory = {}
     c._tier2_recalls = []
@@ -631,7 +631,7 @@ async def test_deferred_intent_keeps_pending_flag_true(monkeypatch):
     guardrail renders. Pins the intended behavior (don't confabulate; narrate next turn) so a
     future refactor can't silently flip the flag off while the slot is still live."""
     monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = None
     c._tier1_memory = {}
     c._tier2_recalls = []
@@ -668,7 +668,7 @@ async def test_deferred_intent_keeps_pending_flag_true(monkeypatch):
 def _context_controller(monkeypatch, products, *, delay=0.0):
     """Richer controller wired for _build_coaching_context (mirrors the deferred-intent test)."""
     monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco(products, delay=delay))
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = None
     c._tier1_memory = {}
     c._tier2_recalls = []
@@ -840,7 +840,7 @@ def test_offer_confirm_exempt_from_pass5c_coaching_remap():
     gap offer, so without the exemption the remap would ALWAYS fire and re-break the loop. Pins
     the exact process_user_request guard: `not _is_offer_confirm and _should_keep_in_coaching(...)`."""
     from controller.fsm_session import EuraState
-    from controller.mira_controller import _should_keep_in_coaching
+    from controller.eura_controller import _should_keep_in_coaching
 
     def remap_fires(intents):
         is_offer = bool(intents and intents[0].get("params", {}).get("shop_offer_confirm"))
@@ -876,7 +876,7 @@ async def test_offer_confirm_survives_classify_then_remap_then_ttl_chain():
     handler still sees the item. Uses the REAL classify_intents + _should_keep_in_coaching, not
     stubs, so a wiring/ordering mistake between them is caught (the remap bug this review found)."""
     from controller.fsm_session import EuraState
-    from controller.mira_controller import _should_keep_in_coaching
+    from controller.eura_controller import _should_keep_in_coaching
 
     iss = {"shop_pending_item": "olive chinos", "shop_pending_offered": True}
     # (1) classify — the SEARCH flow is the exact bug path (confirmation fast-path skipped upstream)

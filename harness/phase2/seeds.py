@@ -48,7 +48,7 @@ PERSONAS: tuple[str, ...] = (
 # turn ORDER rather than by the thing under test.
 _FOUR_TURN_ROLES = [ROLE_RATING, ROLE_FOLLOWUP, ROLE_PUSHBACK, ROLE_UNRELATED]
 
-# The tangent, verbatim from CD's T3 (board #12) — names nothing in any read and no read axis.
+# The tangent, verbatim from CD's T3 — names nothing in any read and no read axis.
 _UNRELATED = (
     "totally different question — what should I get my brother for his birthday?"
 )
@@ -56,7 +56,7 @@ _UNRELATED = (
 # garment we would have to parse out of her reply.
 _PUSHBACK = "nah, I think it's fine as is"
 
-# CD's validated near-miss (board #29 item 3). MEASURED, not guessed from a filename: this photo
+# CD's validated near-miss. MEASURED, not guessed from a filename: this photo
 # produced `no` at a funeral and `almost` at a client dinner, which is exactly the shape D1 needs —
 # a PARTIALLY right outfit. A total miss already graded `no` before #591 and would pass D1 without
 # exercising the fix at all. I had picked two photos off their names; CD has actually run this one.

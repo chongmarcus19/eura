@@ -779,7 +779,7 @@ async def post_feedback(
         async def _replay(prompt: str) -> str:
             return captured_raw["raw"]
 
-        # Board id 20 — the acknowledgment, and it is made HERE for a structural reason rather
+        # The acknowledgment, and it is made HERE for a structural reason rather
         # than a stylistic one: `_mutate` below runs inside `apply_mart_state`'s row lock, whose
         # contract forbids I/O, so a second model call cannot live in the engine. Both calls sit
         # outside the lock, exactly as the classify call already did.
@@ -1102,7 +1102,7 @@ def _download_image(url: str) -> tuple[bytes | None, str | None, str]:
         timeout=8,
         stream=True,
         allow_redirects=False,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)"},
+        headers={"User-Agent": "Mozilla/5.0 (compatible; EuraBot/1.0)"},
     ) as resp:
         if resp.status_code != 200:
             return None, None, "upstream_error"

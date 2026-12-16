@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const orb = readFileSync(new URL("../src/components/MiraOrb.tsx", import.meta.url), "utf8");
+const orb = readFileSync(new URL("../src/components/EuraOrb.tsx", import.meta.url), "utf8");
 const live = readFileSync(new URL("../src/screens/LiveScreen.tsx", import.meta.url), "utf8");
 const status = readFileSync(
   new URL("../src/components/live/voiceStatus.ts", import.meta.url),

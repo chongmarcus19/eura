@@ -1,4 +1,4 @@
-"""R3 Pass B — rejection resolution (Problem 7), source tiering (Problem 10), link picking (17).
+"""R3 Pass B — rejection resolution, source tiering, link picking (17).
 
 The through-line of this file: every fix in Pass B exists because a mechanism was SILENTLY doing
 nothing. So most of these tests assert on the instrumentation as much as on the outcome — a
@@ -643,7 +643,7 @@ def test_single_store_response_is_unchanged():
 
 
 # --------------------------------------------------------------------------------------
-# CD board #9 — defects found by the behavioural slice
+# Defects found by the behavioural slice
 # --------------------------------------------------------------------------------------
 
 

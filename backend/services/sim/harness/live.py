@@ -1,6 +1,6 @@
 """Live wiring — build a real Episode against the actual stack (founder-run smoke ONLY).
 
-This is the ONE place that imports the heavy/live seams: the eura_mcp tools (real MiraController +
+This is the ONE place that imports the heavy/live seams: the eura_mcp tools (real EuraController +
 DB), the CV capture deps (`closet_ingest._build_ingest_deps` — LocalSegmenter + FashionCLIP +
 closet_db), `build_blended_feed`, and `DbProfileReader`. It is imported by the CLI + the live smoke,
 NEVER by the offline unit tests (importing it pulls torch + a DB connection).
@@ -26,7 +26,7 @@ SANDBOX_LOOKS_FIXTURE = Path(__file__).resolve().parents[2] / "mart" / "harness"
 def load_looks(*, set_id: str = "eura_mart_looks") -> list[Any]:
     """Load the looks registry (JSON array of Look specs) for the feed's look-coherence axis.
     Returns [] on any failure (empty file on main, missing data) -> standalone-only blend, which
-    build_blended_feed handles honestly (#292)."""
+    build_blended_feed handles honestly."""
     try:
         from services.mart.harness.looks import get_look_set
 

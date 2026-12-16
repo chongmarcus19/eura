@@ -221,7 +221,7 @@ def _summarise_cells(cells: dict[str, list[dict]]) -> dict[str, Any]:
             "wall_ms": summarise([r.get("wall_ms") for r in ok]),
             "reasoner_ms": summarise([r.get("reasoner_ms") for r in ok]),
             "coaching_ms": summarise([r.get("latency_ms") for r in ok]),
-            # THE LABELS WERE SWAPPED AND CD READ THEM (board #19). `compute_verdict_from_photo`
+            # THE LABELS WERE SWAPPED AND CD READ THEM. `compute_verdict_from_photo`
             # returns a_ms = ab.perception_run.latency_ms, which is THREAD B (OBSERVATION+ROOM
             # merged), and b_ms = ab.verdict_run.latency_ms, which is THE READ. My first
             # version called a_ms "read_ms". Named off the phase they actually time now.

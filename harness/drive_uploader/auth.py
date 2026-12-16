@@ -165,7 +165,7 @@ def ensure_harness_folder(svc, folder_id: str | None = None) -> str:
 
     The search before the create is not redundant: `visual_qa_drive_auth.py` created
     its folder unconditionally, and a second run left a DUPLICATE folder in Drive
-    whose id pointed at nothing (board #516). Losing this cache file must not orphan
+    whose id pointed at nothing. Losing this cache file must not orphan
     every transcript already uploaded.
     """
     fid = folder_id or os.getenv("EURA_HARNESS_DRIVE_FOLDER_ID", "").strip() or _cached_folder_id()

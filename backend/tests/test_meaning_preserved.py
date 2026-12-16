@@ -89,7 +89,7 @@ class TestItSitsBesideProtectTheAsk:
         here, and this asserts the two stayed in step."""
         from pathlib import Path
 
-        src = Path(__file__).resolve().parents[1] / "controller" / "mira_controller.py"
+        src = Path(__file__).resolve().parents[1] / "controller" / "eura_controller.py"
         body = src.read_text()
         # D2's sentence trim is guarded by `protect_the_ask` and DELIBERATELY NOT by
         # `preserve_meaning`. It removes meaning on purpose -- he asked for one sentence -- so

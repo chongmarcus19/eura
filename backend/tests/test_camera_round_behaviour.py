@@ -8,7 +8,7 @@ prompt. Both are early returns and argument passes, which is exactly the class o
 that unit-tests green and ships dead.
 
 The third thing here is the one that would be embarrassing in production: the repair lines
-carry a literal `[LOOK]`, and `mira_controller._take_camera_marker` says in its own
+carry a literal `[LOOK]`, and `eura_controller._take_camera_marker` says in its own
 docstring that "a missed strip has her literally saying 'bracket LOOK' out loud". A repair
 that reaches the user with the marker intact is a worse bug than the one W1 fixes.
 """

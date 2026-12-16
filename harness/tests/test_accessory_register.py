@@ -1,4 +1,4 @@
-"""V1 (item 5) — which of three things is the accessory sentence?
+"""V1 — which of three things is the accessory sentence?
 
 EVERY LINE HERE IS VERBATIM FROM A REAL RUN in `harness/runs`, and the register beside it is my
 hand read. That is the point of the file: the first build of this classifier scored 10 OF 20

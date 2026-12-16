@@ -150,7 +150,7 @@ def test_duplicate_mention_touches_existing_instead_of_inserting():
 
 
 # ---------------------------------------------------------------------------
-# #11 — heard dedup key is normalized so article/determiner variants don't duplicate.
+# Heard dedup key is normalized so article/determiner variants don't duplicate.
 # ---------------------------------------------------------------------------
 def test_normalize_heard_name_strips_articles_and_collapses_space():
     assert ces._normalize_heard_name("A Navy Blazer") == "navy blazer"
@@ -180,7 +180,7 @@ def test_article_variant_dedups_against_stored_canonical_key():
 
 
 # ---------------------------------------------------------------------------
-# Brand on the heard row (board #108 item 3). #423 added `brand` to the Tier-1 wardrobe
+# Brand on the heard row. #423 added `brand` to the Tier-1 wardrobe
 # SELECT and renders it in the coaching prompt, but neither live writer set the column —
 # so it was NULL for every real user and the bought/seen phrasing tier ("the Taylor Stitch
 # blazer") was structurally unreachable. These pin the WRITE, not the extractor.

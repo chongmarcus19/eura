@@ -13,7 +13,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { ConstellationBackdrop } from "../ui/ConstellationBackdrop";
-import { MiraOrb } from "../MiraOrb";
+import { EuraOrb } from "../EuraOrb";
 import { AppText as Text } from "../ui/AppText";
 import { useTheme } from "../../theme/ThemeContext";
 
@@ -280,7 +280,7 @@ export function EuraArrival({
           orbStyle,
         ]}
       >
-        <MiraOrb
+        <EuraOrb
           state={isIntroActive && isSpeaking ? "speaking" : "idle"}
           size="lg"
           audioLevel={isIntroActive ? audioLevel : 0}

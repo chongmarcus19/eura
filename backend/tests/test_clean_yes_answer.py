@@ -52,7 +52,7 @@ class _Handler(SelectionHandlersMixin):
 
 
 async def _answer(session_id="sess-default", said="how does this look?", **kw):
-    # `said` is a parameter now because W3 (board #25) made the send-off conditional on it.
+    # `said` is a parameter now because W3 made the send-off conditional on it.
     # It was hardcoded when the send-off was unconditional and every turn got a farewell.
     h = _Handler(session_id)
     out = await h._answer_a_clean_yes(said, _verdict(**kw), "RENDERED BLOCK")
@@ -63,9 +63,9 @@ async def _answer(session_id="sess-default", said="how does this look?", **kw):
 
 
 def test_the_two_intent_sets_agree_about_photo_turns():
-    """The whole of F-022. mira_controller._RATING_FLOW_INTENTS runs the rating flow for
+    """The whole of F-022. eura_controller._RATING_FLOW_INTENTS runs the rating flow for
     suggest_improvements; if this set excludes it, we pay for a read and throw it away."""
-    from controller.mira_controller import _RATING_FLOW_INTENTS
+    from controller.eura_controller import _RATING_FLOW_INTENTS
 
     photo_intents = _RATING_FLOW_INTENTS - {"coaching_read"}
     assert photo_intents <= _READ_DELIVERY_INTENTS, (
@@ -151,7 +151,7 @@ async def test_an_important_room_is_sent_off_with_what_he_owns():
 
 @pytest.mark.asyncio
 async def test_a_casual_CLOSING_turn_gets_the_practical_send_off():
-    """W3 (board #25) NARROWED THIS, and the narrowing is the point. The send-off used to be
+    """W3 NARROWED THIS, and the narrowing is the point. The send-off used to be
     unconditional on a casual clean-yes, so it fired on every turn — 15 of 15 rejections and
     9 of 9 change requests ended with a farewell in trial-crossed-33fa5855. It now needs a
     closure signal in his own words. This test kept its subject and gained the condition."""

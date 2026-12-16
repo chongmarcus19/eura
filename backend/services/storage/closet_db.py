@@ -1185,7 +1185,7 @@ class ClosetDatabase:
                 if pruned != merged_dislikes:
                     merged_dislikes = pruned
                     has_changes = True
-                # The colour store holds avoids too (board #79), and it was never pruned —
+                # The colour store holds avoids too, and it was never pruned —
                 # so "I've changed my mind on olive" cleared the dislikes lane while the
                 # colour avoid survived. Harmless while nothing rendered it; now that the
                 # coaching prompt reads colour avoids, an un-pruned one would keep blocking
@@ -1346,7 +1346,7 @@ class ClosetDatabase:
         changes — the dangerous failure mode). The flag grants the review path
         exactly that permission and nothing else.
 
-        TEMPORARY SCAFFOLDING (board #117/#118): this flag exists only because
+        TEMPORARY SCAFFOLDING: this flag exists only because
         FORMATION confidence is single-session today. When formation becomes
         accumulative (Marcus's fast-follow — session N receives the accumulated
         identity and refines it, so confidence reflects accumulated evidence),
@@ -1372,7 +1372,7 @@ class ClosetDatabase:
         without that they'd be silently dropped on every write (product-review
         v3 rebuilds `merged` from an explicit key list).
 
-        R3 Pass D (P-D1): `resolved_taste_tags` / `tag_confidence` join the
+        R3 Pass D: `resolved_taste_tags` / `tag_confidence` join the
         whitelist for exactly that reason and track the SCALAR branch. THE
         WHITELIST IS THE TRAP HERE — `merged` is rebuilt from an explicit key
         list, so a new key is not "left unchanged" when omitted, it is ERASED on
@@ -1445,7 +1445,7 @@ class ClosetDatabase:
                     "last_reviewed_at_session": incoming.get(
                         "last_reviewed_at_session", existing.get("last_reviewed_at_session")
                     ),
-                    # R3 Pass D (P-D1): the brand-graph taste tags the extraction resolved, and how
+                    # The brand-graph taste tags the extraction resolved, and how
                     # confident it was. They track the SCALAR branch because they are derived from
                     # the same synthesis that produced the anchor — a weak extraction must not
                     # overwrite a strong one's tags any more than it overwrites its anchor.

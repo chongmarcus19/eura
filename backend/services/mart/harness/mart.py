@@ -79,7 +79,7 @@ SIGNALS = ("positive", "negative", "interest", "undo")
 PROMOTE_THRESHOLD = 2
 # Implicit interest is the weakest signal — it only nudges once it's accumulated.
 #
-# R3 Pass E: RETIRED ON THE SCORE PATH, kept for the legacy prompt projection during the
+# RETIRED ON THE SCORE PATH, kept for the legacy prompt projection during the
 # parallel-write period. Under continuous accumulation two taps IS +1.0 with no gate; keeping
 # both mechanisms would make one tap simultaneously +0.5 and invisible.
 INTEREST_THRESHOLD = 2
@@ -254,7 +254,7 @@ class Feedback:
     # dollars please" put the literal STRING into the rejection ledger, no numeric enforcement
     # followed, and items over the stated ceiling kept serving.
     budget: list[dict[str, Any]] = field(default_factory=list)
-    # R3 Pass E — term -> SIGNED magnitude, parsed from the strength axis. Additive: the three lists
+    # Term -> SIGNED magnitude, parsed from the strength axis. Additive: the three lists
     # above keep their exact shape, so every existing consumer is untouched and the magnitude
     # channel is purely extra. Empty when the magnitude classifier is off, and `apply_feedback`
     # then falls back to the soft tier for every term.
@@ -271,7 +271,7 @@ class Feedback:
     # only logged: a silent repair is the same mistake as a table whose evidence lives in a log
     # line nobody reads, just pointing the other way.
     polarity_moved: list[str] = field(default_factory=list)
-    # Board id 11/16 — a price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
+    # A price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
     # which is strictly numeric ceilings; see `_as_price_direction`.
     price_direction: list[dict[str, str]] = field(default_factory=list)
     # Board id 5 / 18 — a dated EVENT the drop should serve ("a wedding in September"). Its own
@@ -279,7 +279,7 @@ class Feedback:
     # not a taste. CLAUDE.md is explicit that Taste Ledger extraction never infers preference from
     # an occasion request — a man buying a suit for one wedding has not become a suit person.
     occasions: list[dict[str, str]] = field(default_factory=list)
-    # Board id 23/26 — how the message FELT, when it named nothing. "not my style", "meh", "these
+    # How the message FELT, when it named nothing. "not my style", "meh", "these
     # just feel off" are all clearly negative and carry no term at all; before this the classifier
     # had no way to say so, because every other field needs something to point at.
     sentiment: str = ""
@@ -749,7 +749,7 @@ def _stepped_ceiling(cap: float, steps: int) -> float:
 # entry into `budget` would break that field's whole contract ("a ceiling must be a positive
 # number") for every consumer that reads it.
 #
-# MEASURED across the 15-message sweep (board id 10): "too expensive" returned a completely empty
+# MEASURED across the 15-message sweep: "too expensive" returned a completely empty
 # parse and wrote nothing, while "nothing over $80" worked perfectly. The prompt was explicitly
 # telling the model to discard it — "has no number, so it is not a budget — leave it out entirely".
 # Board id 11 pulled this forward ahead of occasion on the grounds that it is probably one of the
@@ -1563,7 +1563,7 @@ def _feedback_reply(
     # precedent, batched with the other pending items.
     for d in price_direction or []:
         what = d.get("category") or "things"
-        # "stepping things up a bit" was an AI quip (board id 23). Plain is better, and it also
+        # "stepping things up a bit" was an AI quip. Plain is better, and it also
         # says what will actually happen — the ceiling goes UP, which is a price statement, not a
         # vibe. The `cheaper` half was already plain and is unchanged.
         budget_bits.append(
@@ -1584,7 +1584,7 @@ def _feedback_reply(
         when = str(o.get("when") or "").strip()
         occasion_bits.append(f"the {name} {'' if not when else 'in ' + when}".strip())
 
-    # TOWARD LEADS (board id 23). Order inside this list is the order of the sentence, and the
+    # TOWARD LEADS. Order inside this list is the order of the sentence, and the
     # measured failure was a reading one: "more earthy tones, less preppy" produced "Got it —
     # dialing back the preppy. Earthy tones noted as a colour to lean on." The away led because the
     # colour was not in `bits` at all — it went to `tail`, which renders after the lead AND after
@@ -1823,7 +1823,7 @@ def _clean_term(term: Any) -> str:
 
 
 def _fold_key(term: str) -> str:
-    """The SPELLING-INSENSITIVE identity of a ledger term — R4 Pass A (Problem 13).
+    """The SPELLING-INSENSITIVE identity of a ledger term — R4 Pass A.
 
     Anonymousism logged as `anonymousism` at wk4/7/9 and as `anonymous ism` at wk5/10 (via redcast
     heritage co.), so one brand held two ledger buckets and each accumulated on its own. Neither
@@ -1881,7 +1881,7 @@ def _clean_bucket(raw: Any) -> dict[str, int]:
             n = int(v)
         except (TypeError, ValueError):
             n = 1
-        # R4 Pass A (Problem 13): the same merge `_bump` does, applied on the way back IN, so a
+        # The same merge `_bump` does, applied on the way back IN, so a
         # state persisted BEFORE the fix — already carrying both spellings as separate buckets —
         # collapses on first hydration instead of staying split forever.
         t = _merge_spelling(out, t)
@@ -1951,7 +1951,7 @@ def decay_score(entry: Any, *, now: Any = None, kind: str | None = None) -> floa
         return 0.0
     if not score:
         return 0.0
-    # R5 Pass E — the per-channel permanence split. Returns BEFORE the timestamp is consulted, so a
+    # The per-channel permanence split. Returns BEFORE the timestamp is consulted, so a
     # brand score is the value the ledger stores no matter how old its stamp is.
     #
     # THE EPSILON CUTOFF STILL APPLIES (Marcus, board id 66 ruling 2c): decay being off does not
@@ -2097,7 +2097,7 @@ def _score_targets(term: Any, *, brand_only: bool = False) -> list[tuple[str, st
     fires, but the ordering is the invariant, not the current data.
 
     `brand_only` REFUSES THE TAG FALLTHROUGH, and exists because that last sentence was wrong about
-    where the risk lives (CD board id 28). The overlap that bites is not a GRAPH brand containing a
+    where the risk lives. The overlap that bites is not a GRAPH brand containing a
     tag word — it is an OFF-GRAPH one, because `_parse_taste` matches by substring rather than by
     word boundary. `brand_slug("Magellan Outdoors")` is "", so the term fell through and
     `_parse_taste` matched `outdoor` inside "Outdoors": one card tap moved a whole lane, on the
@@ -2403,7 +2403,7 @@ class Mart:
         judge_fn: Any = None,
         link_resolver: Any = None,
         use_vision: bool = True,
-        # R3 Pass E Step 7: per-candidate diagnostics into `standalone_diag.per_need`. OFF by
+        # Per-candidate diagnostics into `standalone_diag.per_need`. OFF by
         # default and deliberately so — the blend is persisted to `users.mart_state`, and this is
         # the only UNBOUNDED part of the row. Opt-in for the validation harness, which needs the
         # candidate array to measure a liked brand's RANK rather than its bare appearance.
@@ -2447,7 +2447,7 @@ class Mart:
         self.away: dict[str, int] = {}  # soft de-emphasis (feedback away) -> promotes at threshold
         self.hard_rejections: list[str] = []  # explicit/typed-specific negatives -> immediate avoid
         self.interest: dict[str, int] = {}  # implicit taps -> nudges once accumulated
-        # R3 validation (CD board id 23 item 1b): away terms the user stated ABSOLUTELY ("no more X",
+        # R3 validation: away terms the user stated ABSOLUTELY ("no more X",
         # "stop showing me X" -> the classifier's `eliminate` band). Persisted, because it is a
         # record of something the user said, and it is what promotes a term to `rejected` now that
         # a repetition COUNT no longer does.
@@ -2479,23 +2479,23 @@ class Mart:
         # the item-scoped case ("nothing over a hundred on jackets"); the time-bounded case has no
         # mechanism, is deliberately out of scope, and is logged here rather than built.
         self.budget_ceilings: dict[str, float] = {}
-        # Board id 11/16 — accumulated PRICE DIRECTION per category ("" = global). Signed step
+        # Accumulated PRICE DIRECTION per category ("" = global). Signed step
         # count, positive meaning cheaper. Its own bucket rather than a mutation of
         # `budget_ceilings`, because a stated number and an unnumbered nudge are different kinds of
         # claim: the number is the user's word and must stay exactly what they said, while this is
         # a lever applied to whatever band the graph resolves.
         self.price_steps: dict[str, int] = {}
-        # Board id 5/18 — live EVENTS, each stamped with the drop it was mentioned at so it can
+        # Live EVENTS, each stamped with the drop it was mentioned at so it can
         # expire. `[{"occasion": str, "when": str, "drop": int}]`. See `_OCCASION_WINDOW_DROPS`.
         self.occasions: list[dict[str, Any]] = []
-        # Board id 23/26 — a verdict on the LAST drop, spent on the NEXT one. "" | positive |
+        # A verdict on the LAST drop, spent on the NEXT one. "" | positive |
         # negative.
         #
         # ONE-SHOT, CONSUMED BY `commit_drop`, which is what keeps it out of the expiry question
         # that occasions needed a ruling for: it is not a standing preference, it is a reaction to
         # one drop, and the drop it reacts to is over as soon as the next one is built.
         self.drop_sentiment: str = ""
-        # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
+        # The CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
         # written in parallel for one release so the ten files pinning the `mart_signals()` list
@@ -2634,7 +2634,7 @@ class Mart:
             for k, v in (state.get("price_steps") or {}).items()
             if isinstance(v, (int, float)) and not isinstance(v, bool)
         }
-        # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
+        # The continuous ledger. ABSENT on any blob written before this change, which
         # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
         # which is exactly what those counts meant) rather than shipping a migration script for a
         # column that does not exist. Same absent-key-tolerant pattern `disliked_keys` established.
@@ -2784,7 +2784,7 @@ class Mart:
         category: bool = False,
         _quiet: bool = False,
     ) -> list[tuple[str, str]]:
-        """The ONE way a continuous score is written (R3 Pass E). Returns the targets it landed on.
+        """The ONE way a continuous score is written. Returns the targets it landed on.
 
         `category` (R4 Pass D, D1) routes the term to the `cat` channel through
         `canonical_category` INSTEAD OF through `_score_targets`, and that bypass is the point
@@ -2843,7 +2843,7 @@ class Mart:
                 # Two different nothings, and the panel has to be able to say which. An unroutable
                 # TASTE term is the ordinary case the G2 guard was written for; a refused OFF-GRAPH
                 # BRAND is a gesture landing on a brand the graph cannot characterise, which is the
-                # accepted TestFlight gap (CD board id 28) and becomes the Tier 3 discovery path.
+                # accepted TestFlight gap and becomes the Tier 3 discovery path.
                 # Collapsing them would make the discovery worklist unreadable.
                 if brand_only:
                     logger.warning(
@@ -3019,7 +3019,7 @@ class Mart:
         # `toward` (+ accumulated interest) BOOST + prefer the graph. need_generator stamps
         # these onto each Need's user_context so the engine's graph_prefer stage can read them.
         prof["mart_signals"] = self.mart_signals()
-        # R3 Pass E — the continuous ledger, carried alongside the list-shaped signals. This is what
+        # The continuous ledger, carried alongside the list-shaped signals. This is what
         # the post-fetch rerank actually sorts on; `mart_signals` remains the prompt + look channel.
         prof["mart_scores"] = self.mart_scores(now=now)  # R5 Pass E (E1)
         return prof
@@ -3044,11 +3044,11 @@ class Mart:
 
         What a declared rejection then DOES — drop or demote — is decided at the point of use, not
         here: `_apply_taste_sourcing` drops a term that names a brand and demotes one that only
-        resolves to a taste posture (CD board #7). This method just reports the ledger honestly.
+        resolves to a taste posture. This method just reports the ledger honestly.
         `_clean_term` normalizes on the way in, the same choke point the counted buckets use
         (board #6 P1)."""
         declared = [t for r in (self.profile.get("rejections") or []) if (t := _clean_term(r))]
-        # R4 Pass D. TWO filters on the toward lane, and they are different rulings.
+        # TWO filters on the toward lane, and they are different rulings.
         #
         #   D2 — a term the score ledger has gone negative on is dropped (`_withdrawn`). This dict
         #   is the GATE's contract, so a withdrawn brand was still being handed to `select_brands`
@@ -3086,7 +3086,7 @@ class Mart:
         }
 
     def mart_scores(self, *, now: Any = None) -> dict[str, dict[str, float]]:
-        """The CONTINUOUS ledger as the rerank contract (R3 Pass E) — `{"brand": {...}, "tag": {...}}`.
+        """The CONTINUOUS ledger as the rerank contract — `{"brand": {...}, "tag": {...}}`.
 
         A SEPARATE channel from `mart_signals()` rather than two more keys on it, for a reason the
         existing guard test states: `set(mart_signals) <= SIGNAL_KEYS` exists so a new signal class
@@ -3190,7 +3190,7 @@ class Mart:
         An absent key would read as "no data" and send them looking for a number that does not
         exist.
 
-        R5 Pass A (Problem 14) — SCOPE, stated because it was read as wider than it is. This is a
+        R5 Pass A — SCOPE, stated because it was read as wider than it is. This is a
         TERM -> RESOLUTION map, not a view of demotion state. It is keyed by what the USER SAID,
         it iterates `self.away` and nothing else, and its zero-valued and `{}` entries (the
         majority) are its actual value: they say which declared terms enforce nothing. A card
@@ -3205,7 +3205,7 @@ class Mart:
     def demotions(self) -> dict[str, float]:
         """EVERY actively-demoted target, whatever channel wrote it — the complete demotion view.
 
-        R5 Pass A (Problem 14). `away_scores` reads the score ledger through `self.away`, so a
+        R5 Pass A. `away_scores` reads the score ledger through `self.away`, so a
         target demoted by a channel that does not write an away TERM is invisible in it. Measured:
         `mart_surface` returned `away_scores: {}` for a user carrying `brand:aime_leon_dore` at
         -4.0 from four card negatives. The accumulated demotion existed only in the report ledger,
@@ -3254,7 +3254,7 @@ class Mart:
         `away_magnitudes` for why it exists. It covers every away term, promoted or not, so a
         reviewer reads one block instead of cross-referencing the blend summary.
 
-        `demotions` (R5 Pass A, Problem 14) is the COMPLETE demotion view and the field to read
+        `demotions` is the COMPLETE demotion view and the field to read
         when the question is "is anything demoted": `away_scores` answers a different question —
         which declared TERMS resolve to what — and cannot see a demotion that no away term
         produced. Always present, possibly empty, matching `away_scores`' own contract: a missing
@@ -3306,7 +3306,7 @@ class Mart:
                 # is not history worth keeping — it is a standing instruction we have stopped
                 # following, and leaving it in the blob invites a future reader to honour it.
                 **({"occasions": [dict(o) for o in self._live_occasions()]} if self._live_occasions() else {}),
-                # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
+                # The continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
                 "brand_scores": {k: dict(v) for k, v in self.brand_scores.items()},
@@ -3356,7 +3356,7 @@ class Mart:
         that from its own memory — only the server knows. `app_feed` re-keys this onto the wire
         `product_id` and the client seeds its lock from it.
 
-        KEYED WITH `product_identity`, the one shared normalizer (R3 Pass C), because `app_feed`
+        KEYED WITH `product_identity`, the one shared normalizer, because `app_feed`
         computes the same key off the FEED ENTRY to join the two. `disliked_items` rows are already
         stored in that keyspace (`_std_id` is `product_identity`); saved payloads are raw feed
         entries, so they normalize the same way. Looks take `("look", look_id)` — a look reacts as
@@ -3585,7 +3585,7 @@ class Mart:
 
         No-repeat windowing (CD #229): the exclusion is computed from Mart STATE
         (`exclusion_set`) — the last N drops (neutral) plus terminal liked/disliked items — so
-        the surface and the sim share ONE window definition and it moves to prod cadence (#182)
+        the surface and the sim share ONE window definition and it moves to prod cadence
         with the object. L1 rotation (need persists, product rotates) happens down in
         `build_feed`, which skips excluded exact products and soft-demotes the prior drop's
         brands. `exclude=` is still accepted (merged in) for a caller that wants extra ids.
@@ -3867,7 +3867,7 @@ class Mart:
                 dirties=False,  # nothing changed, so nothing new to rebuild
             )
         fb = await classify_feedback(message, feed=self.feed, completer=self.feedback_completer)
-        # R3 Pass E: typed feedback carries MAGNITUDE, and the magnitude is what makes spoken
+        # Typed feedback carries MAGNITUDE, and the magnitude is what makes spoken
         # language outrank taps without a priority rule.
         #
         # `fb.weights` is the parsed strength; a term missing from it takes the SOFT tier, which is
@@ -3885,7 +3885,7 @@ class Mart:
             key = self._bump(self.away, t)
             w = fb.weights.get(t, -W_SOFT)
             resolution[t] = self._resolution(t, self._score(t, w, assign=w <= W_ELIMINATION), toward=False)
-            # R3 validation (CD board id 23 item 1b): record the BAND, not just the count. This is
+            # R3 validation: record the BAND, not just the count. This is
             # the only durable trace that the user said something absolute, and it is what lets an
             # UNROUTABLE term ("nothing flashy", "techwear") promote — 62.5% of measured away terms
             # resolve to no score target (Pass G §3.2), so a score-only predicate would leave the
@@ -3968,7 +3968,7 @@ class Mart:
         # in the rejection bucket enforcing nothing).
         for b in fb.budget:
             self.budget_ceilings[b["category"]] = b["ceiling"]
-        # Board id 11/16 — the unnumbered price nudge. Same standing as the ceilings above: a
+        # The unnumbered price nudge. Same standing as the ceilings above: a
         # constraint, not a taste, so it writes no score and moves no lane.
         #
         # ACCUMULATES AND IS CLAMPED AT WRITE TIME. Repeating yourself has to mean something — the
@@ -3987,7 +3987,7 @@ class Mart:
                 # Back to neutral — drop the key rather than storing 0, so an unnudged category and
                 # one nudged back to centre serialize the same way.
                 self.price_steps.pop(d["category"], None)
-        # Board id 5/18 — the events. Same standing as the ceilings and the price nudge: a
+        # The events. Same standing as the ceilings and the price nudge: a
         # constraint on what to propose, never a taste. CLAUDE.md is explicit that taste extraction
         # must not infer preference from an occasion request, and this is the channel that makes
         # obeying that possible — before it, "wedding" had nowhere to go but `toward`.
@@ -4000,7 +4000,7 @@ class Mart:
             self.occasions = [o for o in self.occasions if str(o.get("occasion", "")).lower() != key]
             current_drop = max(self.drop_count, len(self.drops_shown))
             self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": current_drop})
-        # Board id 23/26 — the sentiment, recorded ONLY when the message named nothing.
+        # The sentiment, recorded ONLY when the message named nothing.
         #
         # A message that DID name something is already being acted on through its own channel, and
         # "less preppy" carries an obvious negative feeling that must not ALSO trigger a
@@ -4027,7 +4027,7 @@ class Mart:
             # can never promise a shake-up the state did not record.
             sentiment=fb.sentiment if feedback_is_unactionable(fb) else "",
         )
-        # Board id 20 — the minimal acknowledgment, SUBSTITUTED not appended.
+        # The minimal acknowledgment, SUBSTITUTED not appended.
         #
         # `ack` is pre-computed by the caller because in prod this method runs inside the row lock,
         # where I/O is forbidden; the route makes both model calls outside it. Empty on every
@@ -4056,7 +4056,7 @@ class Mart:
         if signal_type not in SIGNALS:
             raise ValueError(f"signal_type must be one of {SIGNALS}, got {signal_type!r}")
         await self.ensure_feed()
-        self._last_feedback = None  # an intervening gesture closes the duplicate window (item 3)
+        self._last_feedback = None  # an intervening gesture closes the duplicate window
         self.turn += 1
         _kind, terms, payload = self._resolve_card(ref)
         ref_label = _join(terms) or str(ref)
@@ -4089,7 +4089,7 @@ class Mart:
                     # panel next to the existing utility replies, never on the voice path. The
                     # board's acceptance criterion requires it to be distinguishable from a real
                     # suppression, so it says what happened rather than papering over it.
-                    # R4 Pass A (Problem 12): interest used to be the ONE signal silenced here,
+                    # Interest used to be the ONE signal silenced here,
                     # so a tap that resolved to nothing was indistinguishable from a tap that
                     # worked. Positive and negative always said which; now all three do.
                     "reply": miss,
@@ -4137,7 +4137,7 @@ class Mart:
                 # Gentle per tap (W_GESTURE), meaningful at 3, and it COMPOUNDS, which is the point:
                 # three likes on one brand is a soft preference expressed through action.
                 #
-                # `brand_only` on the ITEM arm only (CD board id 28): an item's term IS its brand, so
+                # `brand_only` on the ITEM arm only: an item's term IS its brand, so
                 # an off-graph one must no-op rather than substring-match a lane. A LOOK arrives here
                 # too, and its terms are `taste_lane` + `palette` — a lane is MEANT to resolve to
                 # graph tags (CD #200), so it keeps the fallthrough.
@@ -4203,7 +4203,7 @@ class Mart:
                 )
             if was_saved:
                 # The exact inverse of the positive arm, in reverse order. APPROXIMATE UNDER
-                # CLAMPING and that is CD's ruling (board id 11): `_score` floors negative
+                # CLAMPING and that is CD's ruling: `_score` floors negative
                 # accumulation monotonically, so a score that was clamped on the way down does not
                 # return to precisely where it started. Users cannot perceive the difference at the
                 # floor, and the exact version means rebuilding scores from an event log — a
@@ -4223,7 +4223,7 @@ class Mart:
                     "turn": self.turn,
                     "kind": "undo",
                     "ref": ref_label,
-                    # NO REPLY, deliberately (board id 23). An undo is a UI TOGGLE — tap the thumb,
+                    # NO REPLY, deliberately. An undo is a UI TOGGLE — tap the thumb,
                     # tap it again to clear it — and a toggle that answers back is Eura narrating a
                     # button press. The ledger reversal is silent; the control flips and that is the
                     # whole feedback. Empty rather than absent so `_signal_response` keeps its shape.
@@ -4344,7 +4344,7 @@ class Mart:
             interest_terms = [str(payload["category"])] if used_category else []
         for t in interest_terms:
             self._bump(self.interest, t)
-            # R3 Pass E: W_INTEREST (+0.5), so two taps ≈ one like — the equivalence CD asked for,
+            # W_INTEREST (+0.5), so two taps ≈ one like — the equivalence CD asked for,
             # reached by accumulation rather than by a threshold gate.
             #
             # R4 Pass D (D3) FIXES THIS WRITE IN BOTH DIRECTIONS. It was miswired twice, and each
@@ -4366,7 +4366,7 @@ class Mart:
             # A LOOK still routes through `_score_targets`: its terms are `taste_lane` + `palette`,
             # a lane is MEANT to resolve to graph tags (CD #200), and that half was never broken.
             self._score(t, W_INTEREST, category=_kind == "item")
-        # R4 Pass A (Problem 12). This was a literal empty string, so an interest tap rendered in a
+        # This was a literal empty string, so an interest tap rendered in a
         # client as a tap that did nothing — the say-which-zero-it-is class the design log has
         # ratified four times, on the one signal where the user gets no other feedback (interest
         # accumulates and deliberately does NOT regen, so there is no visible feed change either).
@@ -4397,7 +4397,7 @@ class Mart:
         replaces the per-tap regen. A no-op-cheap fast path when nothing is dirty (the feed
         is already current) still returns an honest empty delta against itself."""
         await self.ensure_feed()  # make sure there's a v0 to diff against
-        self._last_feedback = None  # the user has seen a new drop — repeating themselves is meant (item 3)
+        self._last_feedback = None  # the user has seen a new drop — repeating themselves is meant
         self.turn += 1
         v0 = self.feed
         # THE POSITIVE LEVER (board id 26, ruling (iii)). A weekly drop normally re-plans its
@@ -4473,7 +4473,7 @@ class Mart:
 
         def _hit(s: dict[str, Any]) -> bool:
             # substring-forgiving, consistent with _resolve_card (a partial ref matches) — and
-            # entity-normalized on both sides for the same reason (board #12): removing a saved
+            # entity-normalized on both sides for the same reason: removing a saved
             # item by an encoded ref failed identically to resolving a card by one.
             fields = [_match_key(s.get("title")), _match_key(s.get("name")), _match_key(s.get("brand"))]
             return bool(kl) and any(f and (kl in f or f in kl) for f in fields)
@@ -4557,7 +4557,7 @@ class Mart:
     async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool, dirties: bool = True) -> dict[str, Any]:
         """Shared tail for the regen-triggering signals (feedback/positive/negative):
         record what changed, mark dirty, and (harness) regen immediately with a delta.
-        regen_now=False mirrors prod cadence (#182) — the feed dirties; the next drop
+        regen_now=False mirrors prod cadence — the feed dirties; the next drop
         rebuilds it.
 
         `dirties=False` records the turn WITHOUT arming the next rebuild — for a gesture that

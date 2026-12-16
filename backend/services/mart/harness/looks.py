@@ -46,7 +46,7 @@ _LOOKS_DIR = Path(__file__).parent / "data"
 
 # set_id -> filename. Mirrors specs._SPEC_SETS (a fixed registry, not a glob), so a
 # named set is an explicit, reviewable thing rather than whatever happens to be on disk.
-# DEFAULT_SET is the one official file Eura accumulates looks into (board #149); it
+# DEFAULT_SET is the one official file Eura accumulates looks into; it
 # stays committed as an empty array on main — its looks only ever live on the open,
 # UNMERGED review PR until founder + Marcus merge it.
 DEFAULT_SET = "eura_mart_looks"
@@ -122,7 +122,7 @@ class Look:
     taste_lane: str  # e.g. "rugged-casual fall" — the adaptable template key
     palette: str  # shared palette band (earthy / muted / warm) — the co-constraint param
     roles: list[Role] = field(default_factory=list)
-    # R3 Pass F (item 6) — THE LANE, IN THE BRAND GRAPH'S VOCABULARY.
+    # THE LANE, IN THE BRAND GRAPH'S VOCABULARY.
     #
     # `taste_lane` above is free text and always has been, while the brand side speaks a locked
     # 10-tag vocabulary. Measured in Pass F: those two vocabularies crossed in exactly TWO places
@@ -205,7 +205,7 @@ def validate_look(record: dict[str, Any]) -> dict[str, list[str]]:
     if status not in _VALID_STATUS:
         errors.append(f"status {status!r} not in {_VALID_STATUS}")
 
-    # R3 Pass F (item 6): mirror the dataclass gate in the linter, the same way slot and
+    # Mirror the dataclass gate in the linter, the same way slot and
     # canonical_category are checked in both places — so the intake layer can grade a candidate
     # without constructing the dataclass and still see the same error.
     tags = record.get("taste_tags")
@@ -310,7 +310,7 @@ def load_looks_file(path: str | Path) -> list[Look]:
     for i, rec in enumerate(data):
         try:
             lk = Look.from_dict(rec)
-            # R3 Pass F (item 6): the AUTHORING gate. `Look.__post_init__` rejects an unresolvable
+            # The AUTHORING gate. `Look.__post_init__` rejects an unresolvable
             # tag; this additionally requires the field to be present at all — but only for looks
             # loaded from an official set file, which is where authoring happens. Ad-hoc `Look(...)`
             # construction (fixtures, MCP callers building a one-off) stays legal without tags, and

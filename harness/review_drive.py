@@ -7,7 +7,7 @@ Deliberately shaped like `coach_drive.py` — same dry-run escape hatch, same ar
 "print what happened" ending. A second runner that invented its own conventions would make two
 runs impossible to compare, and comparing runs is the point.
 
-WHAT IT PRINTS AT THE END, and why CD asked for it (#771): the token total, from the SAME numbers
+WHAT IT PRINTS AT THE END, and why CD asked for it: the token total, from the SAME numbers
 the pipeline audit reads. A run that costs more than expected should say so at the end of that run
 rather than being discovered a week later on a bill.
 """

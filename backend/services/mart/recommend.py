@@ -310,7 +310,7 @@ def _dedup(products: list[Any]) -> list[Any]:
     return result
 
 
-# --- Fix C (board #25): category inference to re-enable the brand gate ----------
+# --- Fix C: category inference to re-enable the brand gate ----------
 # The voice path never sets `category`, so the gate (which maps category -> graph
 # brands) is bypassed -> open-web, off-taste, off-budget. We infer the cell from the
 # query and ADOPT it only when the gate has enough coverage to steer.
@@ -500,7 +500,7 @@ def _steerable_cells() -> set[str]:
     return cells
 
 
-# --- Fix D (board #25): drop products that hit a user's stated dislikes ----------
+# --- Fix D: drop products that hit a user's stated dislikes ----------
 def _cfg_c3() -> Any:
     """Read the C3 flag at CALL TIME, not at import.
 
@@ -557,7 +557,7 @@ def _matches_dislike(title: str, dislikes: list[str]) -> bool:
     return False
 
 
-# --- Fix A (board #25): hard budget cap, no backfill -----------------------------
+# --- Fix A: hard budget cap, no backfill -----------------------------
 def _within_budget(p: Any, budget_max: float) -> bool:
     """Drop over-budget items with NO backfill (unlike the engine's min-3 floor). An
     unparseable price (price_amount is None) is KEPT — we don't fail a pick on a missing
@@ -575,7 +575,7 @@ _AGE_RE = AGE_RE
 _drop_age = drop_age_items
 
 
-# --- Fix B (board #25): demote brands not in the curated graph --------------------
+# --- Fix B: demote brands not in the curated graph --------------------
 def _in_brand_graph(p: Any) -> bool:
     """True if the title matches a curated graph brand (same detection _resolve_brand
     uses). Backs the membership partition — not a filter."""
@@ -1397,7 +1397,7 @@ async def recommend_products(
         constraints["budget_max"] = budget_max
         constraints["currency"] = currency
 
-    # Fix C (board #25): re-enable the brand gate, which is bypassed when category is
+    # Fix C: re-enable the brand gate, which is bypassed when category is
     # unset (the voice path never set it). Infer the cell from the query and adopt it
     # ONLY when the gate can steer (>= MIN_STEER_BRANDS graph brands); thin cells
     # (boots, suits) stay open-web rather than trade 5 off-taste picks for a 1-brand
@@ -1427,7 +1427,7 @@ async def recommend_products(
     import utils.config as _cfg
     from utils.config import EURA_SHOP_REQUERY_ENABLED
 
-    # CD board id 52: mix local_products into the CONVERSATIONAL shop pool, gated by the SEPARATE
+    # Mix local_products into the CONVERSATIONAL shop pool, gated by the SEPARATE
     # SHOPIFY_SHOP_LOCAL_ENABLED flag (feed flips first, voice path second). SERP_LEADS is explicit —
     # local competes on merit with no positional advantage (consistent with the looks verdict), never
     # relying on the "conversational" spec_id having no trailing index. Local flows through the SAME
@@ -1543,7 +1543,7 @@ async def recommend_products(
     if dislikes:
         products = [p for p in products if not _matches_dislike(getattr(p, "title", "") or "", dislikes)]
     _stages["dislikes"] = len(products)
-    # C3 (board #171/#172): drop products whose own TITLE argues against the silhouette he asked
+    # C3: drop products whose own TITLE argues against the silhouette he asked
     # for. `find_me_pieces` reproduced 3 of 3 with "slim profile, leather sole, NOTHING CHUNKY
     # about it", and two runs failed the output gate on `contradicted_rationale` for exactly it.
     # The predicate was built, tested and never wired; this is the wire.
@@ -1577,7 +1577,7 @@ async def recommend_products(
 
         products = _apply_source_quality(products, allow_backfill=False)
     _stages["source_quality"] = len(products)
-    # Problem 7: taste-order the surviving products, not just graph-first. The brand gate
+    # Taste-order the surviving products, not just graph-first. The brand gate
     # only ranks WHICH brands to search; an off-taste in-budget product from an on-graph
     # brand (a dressy Bonobos trouser for a streetwear "pants" ask) can still lead. Port the
     # feed's _apply_taste_sourcing with toward=[taste_identity] (the same free-text identity

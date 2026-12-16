@@ -75,12 +75,12 @@ if str(_BACKEND) not in sys.path:
 
 _OUT = _BACKEND / "evals/reasoner"
 
-# #661: the 100 land in the VISUAL-QA folder, not "Eura Test Images". Marcus confirmed the Twilio
+# The 100 land in the VISUAL-QA folder, not "Eura Test Images". Marcus confirmed the Twilio
 # router uploads by the same route as the Drive integration, so they are app-created and visible
 # under drive.file — no re-minting. resolve_folder() accepts a name or an id.
 DEFAULT_FOLDER = "Eura Visual QA (pipeline)"
 
-# THE ASSIGNMENT FILE (#663). CD authors it; it is not derived from the MMS text and does not depend
+# THE ASSIGNMENT FILE. CD authors it; it is not derived from the MMS text and does not depend
 # on whether Twilio persists the message body.
 #
 # OCCASIONS ARE ASSIGNED BLIND, AND THAT IS THE POINT. If occasions were chosen AFTER seeing each
@@ -217,7 +217,7 @@ def nominate(by_photo: dict[str, list[dict]], seed: int, sample_n: int) -> dict:
         any_off = any(r["occasion_fit"] == "off" for r in runs)
         no_occasion = all(r["occasion_fit"] is None or r.get("_no_occasion") for r in runs)
 
-        # DELIBERATE-HARD ROWS ARE FLAGGED, NEVER DROPPED (#663). They are genuinely informative —
+        # DELIBERATE-HARD ROWS ARE FLAGGED, NEVER DROPPED. They are genuinely informative —
         # tuxedo at errands is exactly where a wrong call is loud — but they are chosen ON PURPOSE and
         # are not drawn from the distribution, so a rate computed over them is not a rate over the
         # set. Flagged on the nomination so nobody reads them as representative.

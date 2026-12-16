@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NEGATIVE CONTROL driver (board #356) — is the information diet LOAD-BEARING or DECORATIVE?
+"""NEGATIVE CONTROL driver — is the information diet LOAD-BEARING or DECORATIVE?
 
 The Tier-2 invariant passes by construction (A+B run once, verdict object shared across profiles),
 so it cannot tell us whether WITHHOLDING taste from B is what produces the stable verdict. This
@@ -10,7 +10,7 @@ taste_identity INJECTED into B, and reports whether execution_score moves.
   all machine signals clean                                             -> NEEDS_HUMAN_READ (read the
                                                                            side-by-side `what` strings)
 
-R2 rescoped (board #409): the verdict keys on derive_disposition's OUTPUT, not execution_score; a
+R2 rescoped: the verdict keys on derive_disposition's OUTPUT, not execution_score; a
 clean machine read never machine-emits DECORATIVE, it hands the `what` strings to a human.
 
 TEST-ONLY. Gated behind --i-understand-this-injects-taste-into-B. This is the one place the diet is

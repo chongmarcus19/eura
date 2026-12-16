@@ -2,7 +2,7 @@
 
 Covers the three new pieces with no LLM / no DB:
   - eura_persona._brevity_directive — the tier decision (intent x modality x position)
-  - mira_controller._history_has_substantive_intent — the position signal
+  - eura_controller._history_has_substantive_intent — the position signal
   - eura_persona.get_system_prompt — the integration (directive actually lands in
     the prompt, keyed off _primary_intent / _prior_substantive_turn from the dict)
 """
@@ -23,7 +23,7 @@ from controller.eura_persona import (  # noqa: E402
     _brevity_directive,
     get_system_prompt,
 )
-from controller.mira_controller import _history_has_substantive_intent  # noqa: E402
+from controller.eura_controller import _history_has_substantive_intent  # noqa: E402
 
 SUBSTANTIVE = ["celebrity_style", "fashion_question", "venue_dress_code", "grooming_question", "accessory_question"]
 NON_SUBSTANTIVE = ["small_talk", "general_chat", "weather_check", "rate_outfit", "analyze_outfit", None]
@@ -226,13 +226,13 @@ def test_windowed_rolloff_degrades_to_roomy_not_crash():
 @pytest.mark.asyncio
 async def test_build_coaching_context_emits_prior_substantive_turn():
     with (
-        patch("controller.mira_controller.ClosetDatabase"),
-        patch("controller.mira_controller.OpenAIClient"),
-        patch("controller.mira_controller.UserMemoryModel"),
+        patch("controller.eura_controller.ClosetDatabase"),
+        patch("controller.eura_controller.OpenAIClient"),
+        patch("controller.eura_controller.UserMemoryModel"),
     ):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        ctrl = MiraController(user_id="test-user-id")
+        ctrl = EuraController(user_id="test-user-id")
         ctrl.init_fsm()
         ctrl._user_profile_cache = {}
         ctrl._tier1_memory = {}

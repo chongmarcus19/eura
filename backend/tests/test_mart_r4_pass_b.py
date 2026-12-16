@@ -5,7 +5,7 @@ The pass closes one asymmetry and one dead channel. `away` was read at the candi
 `resolved_taste_tags` was written by the extraction pipeline, stored, and never projected into a
 mart profile, so the entire cold-start look term multiplied an empty set for every real user.
 
-Every test here pins a MEASURED behaviour from the Step 0 investigation (board id 39/41), not a
+Every test here pins a MEASURED behaviour from the Step 0 investigation, not a
 guessed one. Where a number appears in a docstring it was produced by running the real path against
 the real brand graph.
 """
@@ -71,7 +71,7 @@ def test_the_two_terms_marcus_actually_said_now_resolve():
     # BOARD 73: `tailored` is a token of its own now and JOINS the classic it always resolved to —
     # additive, so the lane Marcus's pivot reached is unchanged and one word more precise.
     assert _parse_taste("tailored") == {"classic", "tailored"}
-    # `refined` carries minimalist too (CD board id 44): a restraint word, not a construction one.
+    # `refined` carries minimalist too: a restraint word, not a construction one.
     assert _parse_taste("refined") == {"classic", "minimalist"}
 
 
@@ -138,7 +138,7 @@ def test_marcus_wk8_stops_refilling_the_gap_with_whatever_is_tag_dense():
     }
     selected, debug = select_brands(_spec("outerwear", MARCUS, **wk8), graph, substitute=True)
     assert "nike" not in selected, "a sportswear house filling a tailoring request is the defect"
-    # Criterion 2 is a TIER judgement (CD board id 44): score against brands carrying NO matching
+    # Criterion 2 is a TIER judgement: score against brands carrying NO matching
     # tag. Uniqlo is the live case — it reached this slot under the max-weight bug on a single
     # `minimalist` tag, and summing the direction's coverage drops it behind the brands that match
     # both halves of what he asked for.

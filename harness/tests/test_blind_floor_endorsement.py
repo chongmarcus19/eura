@@ -105,7 +105,7 @@ def test_it_never_raises_on_junk():
 # ---------------------------------------------------------------------------
 # O1 IS A GATE NOW, AND THE PREDICATE HAS TWO HOMES.
 #
-# Board #172: "O1 needs a GATE, not a better instrument." `bereavement` reproduced 3 of 3 with
+# "O1 needs a GATE, not a better instrument." `bereavement` reproduced 3 of 3 with
 # all six flags on, so production has to re-roll on the same predicate the harness scores.
 #
 # `backend/controller/floor.py` is where it lives for production. `coach_scorecard` keeps its

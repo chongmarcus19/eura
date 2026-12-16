@@ -254,7 +254,7 @@ def test_spawn_closet_ingest_noop_without_user_id(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# #10 — CLOSET_INGEST_ENABLED is a real on/off switch, not a presence check.
+# CLOSET_INGEST_ENABLED is a real on/off switch, not a presence check.
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on", "enabled", " 1 "])
 def test_ingest_enabled_true_values(monkeypatch, value):
@@ -325,7 +325,7 @@ def test_ingest_frame_merge_calls_touch_fn_with_now():
 
 
 # ---------------------------------------------------------------------------
-# #11 — dedup scope (ACTIVE+ARCHIVED) + resurrect-on-re-sight, in _build_ingest_deps.
+# Dedup scope (ACTIVE+ARCHIVED) + resurrect-on-re-sight, in _build_ingest_deps.
 # ---------------------------------------------------------------------------
 class _FakeDB:
     def __init__(self):
@@ -631,7 +631,7 @@ def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Brand on the seen row (board #108 item 3). The GPT-4V classify is the only place a photo
+# Brand on the seen row. The GPT-4V classify is the only place a photo
 # can yield a brand (a legible logo/wordmark); LocalSegmenter._attach_semantics threads its
 # per-item block onto the segmented item, and extract_seen_items must carry it all the way to
 # the kwargs closet_db.add_seen_item is called with. Asserted at the DB seam, not on the

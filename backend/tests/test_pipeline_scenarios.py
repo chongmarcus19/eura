@@ -240,13 +240,13 @@ class TestMultiOutfitDetection:
 
     @pytest.fixture(autouse=True)
     def _setup_controller(self):
-        """Create a minimal MiraController with mocked deps for method testing."""
-        with patch("controller.mira_controller.ClosetDatabase"), patch("controller.mira_controller.OpenAIClient"):
-            from controller.mira_controller import MiraController
+        """Create a minimal EuraController with mocked deps for method testing."""
+        with patch("controller.eura_controller.ClosetDatabase"), patch("controller.eura_controller.OpenAIClient"):
+            from controller.eura_controller import EuraController
 
-            self.ctrl = MiraController.__new__(MiraController)
+            self.ctrl = EuraController.__new__(EuraController)
             # Only need the detection method, no real init
-            self.detect = MiraController._detect_multi_outfit_count.__get__(self.ctrl)
+            self.detect = EuraController._detect_multi_outfit_count.__get__(self.ctrl)
 
     @pytest.mark.parametrize(
         "text,expected",
@@ -283,11 +283,11 @@ class TestNaturalDateParsing:
 
     @pytest.fixture(autouse=True)
     def _setup(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch("controller.mira_controller.OpenAIClient"):
-            from controller.mira_controller import MiraController
+        with patch("controller.eura_controller.ClosetDatabase"), patch("controller.eura_controller.OpenAIClient"):
+            from controller.eura_controller import EuraController
 
-            self.ctrl = MiraController.__new__(MiraController)
-            self.parse = MiraController._parse_natural_date.__get__(self.ctrl)
+            self.ctrl = EuraController.__new__(EuraController)
+            self.parse = EuraController._parse_natural_date.__get__(self.ctrl)
 
     def test_today(self):
         assert self.parse("today") == date.today()
@@ -572,11 +572,11 @@ class TestInferRejectedCategory:
 
     @pytest.fixture(autouse=True)
     def _setup(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch("controller.mira_controller.OpenAIClient"):
-            from controller.mira_controller import MiraController
+        with patch("controller.eura_controller.ClosetDatabase"), patch("controller.eura_controller.OpenAIClient"):
+            from controller.eura_controller import EuraController
 
-            self.ctrl = MiraController.__new__(MiraController)
-            self.infer = MiraController._infer_rejected_category.__get__(self.ctrl)
+            self.ctrl = EuraController.__new__(EuraController)
+            self.infer = EuraController._infer_rejected_category.__get__(self.ctrl)
 
     @pytest.mark.parametrize(
         "text,expected_cat",
@@ -926,9 +926,9 @@ class TestClosetRemovalUserScoping:
         """Verify _handle_closet_removal scopes UPDATEs by user_id."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        source = inspect.getsource(MiraController._handle_closet_removal)
+        source = inspect.getsource(EuraController._handle_closet_removal)
         # Both the OFFBOARDING and REMOVED updates must include user_id
         assert source.count("AND user_id = %s") >= 2, "Both lifecycle UPDATE statements must include AND user_id = %s"
 
@@ -942,17 +942,17 @@ class TestItemInfoHandler:
     """Tests that _handle_item_info_request exists and handles missing items."""
 
     def test_handler_exists(self):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert hasattr(MiraController, "_handle_item_info_request")
+        assert hasattr(EuraController, "_handle_item_info_request")
 
     def test_handler_checks_seed_item(self):
         """Handler should handle missing seed_item gracefully."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        source = inspect.getsource(MiraController._handle_item_info_request)
+        source = inspect.getsource(EuraController._handle_item_info_request)
         assert "seed_item" in source, "Handler should check for seed_item param"
 
 

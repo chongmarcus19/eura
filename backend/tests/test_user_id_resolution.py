@@ -1,4 +1,4 @@
-"""A readable slug and its UUID must name the same user everywhere (board #698).
+"""A readable slug and its UUID must name the same user everywhere.
 
 The bug: the seeding tools speak slugs (set_profile takes `test_audit_jordan` and returns
 `resolved_uuid`), but the read-only inspect tools queried `users` by UUID directly, so the natural

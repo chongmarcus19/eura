@@ -3,7 +3,7 @@
 WHY THE COACHING DOOR AND NOT THE INSPECT STAGES. `pipeline_audit` drives the six
 `inspect_*` tools, which run the perception pipeline directly and return each stage's
 output. That is the right instrument for "what did OBSERVATION say", and it is the wrong one
-for both of these trials: the inspect tools do not go through `MiraController`, so they
+for both of these trials: the inspect tools do not go through `EuraController`, so they
 produce no `latency_ms`, no `prewarm_ordering`, no rewriter capture and no spoken line. A3
 measures what the user waits through and A4 needs the raw-vs-rewritten pair, and both of
 those exist only on the real coaching turn.
@@ -229,7 +229,7 @@ class TrialSession:
 def resolve_identity(persona_id: str) -> dict[str, Any]:
     """Who a trial WOULD seed, resolved without touching anything.
 
-    THE DRY RUN HAS TO PROVE THE FIX, NOT MERELY NOT CONTRADICT IT (board #17). Before this
+    THE DRY RUN HAS TO PROVE THE FIX, NOT MERELY NOT CONTRADICT IT. Before this
     the dry run reported `persona` and nothing else, so a dry run that would seed correctly
     and one that would not looked identical — which is the failure the seed abort had just
     fixed one level down, reappearing one level up. CD could not tell a fixed server from a

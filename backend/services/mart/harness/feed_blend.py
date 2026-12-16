@@ -65,7 +65,7 @@ _RESERVE_PER_NEED = 2
 # through a different door. The ceiling is the thing that keeps the trade small.
 WIDEN_MAX_K = 2
 
-# Board 90. Categories a MEN'S drop must never be widened into. Deliberately a small explicit set
+# Categories a MEN'S drop must never be widened into. Deliberately a small explicit set
 # rather than anything derived: `dresses` and `skirts` are the only two garments in the vocabulary
 # that are women's by construction, and a derived rule would be a fourth mapping of a question three
 # vocabularies already answer badly. If a men's dress ever becomes a product decision, this is the
@@ -191,7 +191,7 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
         "look_id": resolved.get("look_id"),
         "name": resolved.get("name"),
         "taste_lane": resolved.get("taste_lane"),
-        "taste_tags": resolved.get("taste_tags") or [],  # R3 Pass F: what the taste sort reads
+        "taste_tags": resolved.get("taste_tags") or [],  # What the taste sort reads
         "palette": resolved.get("palette"),
         "silhouette": resolved.get("silhouette"),
         "eura_pov": resolved.get("eura_pov"),
@@ -283,7 +283,7 @@ def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
 def _look_coherence(le: dict[str, Any]) -> float:
     """The look's QUALITY term, in [0, 1] — grader coherence, else mean role score, else 0.0.
 
-    R3 Pass F (item 5) replaced `_look_rank`, which returned `(is_none, -score)` so an ungraded look
+    R3 Pass F replaced `_look_rank`, which returned `(is_none, -score)` so an ungraded look
     sorted last regardless of anything else. Under a SUMMED key that leading bool would rank
     grade-presence above taste, which is backwards, so an absent score reads as 0.0 instead.
     Reachable only in theory: both quantities are per-look and uniformly present or absent
@@ -316,7 +316,7 @@ def _norm(s: Any) -> str:
     return _PUNCT.sub("", str(s or "").lower())
 
 
-# R3 Pass F (item 5) — how much a taste signal is worth against a look's QUALITY.
+# How much a taste signal is worth against a look's QUALITY.
 #
 # `set_coherence` is in [0, 1], so the largest quality advantage one look can hold over another is
 # 1.0. At weight 2.0 a score of -5 (a spoken hard direction, "less rugged workwear") contributes
@@ -376,13 +376,13 @@ def _look_taste_score(le: dict[str, Any], tag_scores: dict[str, float], cold_tag
     return min(taste, LOOK_POSITIVE_CAP)
 
 
-# R3 Pass F (item 5b). The magnitude at which a look's lane counts as ELIMINATED — the -10
+# The magnitude at which a look's lane counts as ELIMINATED — the -10
 # elimination weight run through `LOOK_TASTE_WEIGHT`, minus a hair for float comparison.
 _LOOK_ELIMINATED_AT = -(LOOK_TASTE_WEIGHT * 0.999)
 
 
 def _serve_nothing(ranked: list[tuple[dict[str, Any], float]], *, has_lane: bool = False) -> bool:
-    """Should this drop lead with NO look at all? R3 Pass F (item 5b), flag-gated, default OFF.
+    """Should this drop lead with NO look at all? R3 Pass F, flag-gated, default OFF.
 
     G9 is ratified — tags demote, they never drop — and `[:looks_count]` is a ceiling, so the sort
     alone always ships SOMETHING. For a user with one candidate that is a real failure: say "stop
@@ -618,7 +618,7 @@ def _backfill(
             return _refuse("category_cap")
         gkey = it.get("garment")
         if gkey and max_per_garment and per_garment.get(gkey, 0) >= max_per_garment:
-            # The original door (board 57). Its key name is unchanged — `reserve_garment_cap` /
+            # The original door. Its key name is unchanged — `reserve_garment_cap` /
             # `widened_garment_cap` — so the counter CD has already read on two drops keeps meaning
             # exactly what it meant.
             return _refuse("garment_cap")
@@ -626,7 +626,7 @@ def _backfill(
             return _refuse("bottom_slot_taken")
         brand = (it.get("brand") or "").strip().lower()
         if enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
-            # THE LEADING SUSPECT for Richard's chino (board 60): four brands sat at the cap when
+            # THE LEADING SUSPECT for Richard's chino: four brands sat at the cap when
             # it was judged, and this door counted nothing. Now it does, so the next drop settles
             # that by reading rather than by tracing.
             return _refuse("brand_cap")
@@ -677,7 +677,7 @@ def _backfill(
 def _garment_key(entry: dict[str, Any]) -> str:
     """The garment-family key for ANY feed entry — a standalone item or a look's role dict.
 
-    THE ONE READER, and it exists because having two was the bug (board 51). `_item_entry` STAMPS
+    THE ONE READER, and it exists because having two was the bug. `_item_entry` STAMPS
     `garment` on the standalone side; look items are role dicts and never carry it. The cap already
     knew that and derived the key from the title for look items, under a comment warning against
     "two [keys] that agree by coincidence" — and then `_saturated_garments` was written reading the
@@ -707,7 +707,7 @@ def _saturated_garments(blend: dict[str, Any], max_per_garment: int) -> set[str]
     for entry in blend.get("feed") or []:
         items = entry.get("items", []) if entry.get("type") == LOOK_ENTRY else [entry]
         for it in items:
-            # Through `_garment_key`, NOT `it.get("garment")` (board 51). The raw field is stamped
+            # Through `_garment_key`, NOT `it.get("garment")`. The raw field is stamped
             # on the standalone side only, so reading it here walked every look item and extracted
             # nothing from them — the loop was right and the key was wrong. Measured consequence:
             # Richard's saturated set read [belt, cat:sneakers, cat:tees, jeans, pant, tee], all
@@ -763,7 +763,7 @@ def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[s
     # `accessories` is unmapped by design and watches/jewelry have no Catalog taxonomy — a widened
     # need in any of them cannot reach tier 1 or 2, so it is the least likely to fill the slot.
     unservable = {"accessories", "watches", "jewelry"}
-    # Board 90 — THE HAZARD THE `dresses` CATEGORY INTRODUCES, guarded at the point that introduces
+    # THE HAZARD THE `dresses` CATEGORY INTRODUCES, guarded at the point that introduces
     # it. This chooser is mechanical: it walks `_CATEGORY_TERMS` and takes the first free category
     # with no idea who the feed is for. Before `dresses` and `skirts` existed every category was
     # gender-neutral, so that was safe. It is not safe now — a men's drop short by one could widen
@@ -813,7 +813,7 @@ def assemble_blend(
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
 
-    R3 Pass F (item 5): looks ROTATE on taste, and taste is now a MAGNITUDE. `tag_scores` is the
+    R3 Pass F: looks ROTATE on taste, and taste is now a MAGNITUDE. `tag_scores` is the
     continuous ledger (`Mart.mart_scores()["tag"]`, decayed at read time) and `cold_tags` is the
     user's `resolved_taste_tags` — the cold-start channel, which matters because on a first drop
     the ledger is empty by construction. Both are matched against the look's OWN `taste_tags`, in
@@ -875,7 +875,7 @@ def assemble_blend(
         role_composition = True
     exclude = exclude or set()
     exclude_variants = exclude_variants or set()
-    # R3 Pass F (item 5): the taste term was computed inside the sort key and DISCARDED, so the one
+    # The taste term was computed inside the sort key and DISCARDED, so the one
     # quantity that decides which look leads was unreadable off the report. Compute it once, keep
     # it, sort on it.
     scores = {str(k).strip().lower(): float(v) for k, v in (tag_scores or {}).items()}
@@ -1006,7 +1006,7 @@ def assemble_blend(
             continue
         gkey = it.get("garment")
         if gkey and max_per_garment and per_garment.get(gkey, 0) >= max_per_garment:
-            # R2 Pass A: this garment family already filled its slot. DROP, don't defer —
+            # This garment family already filled its slot. DROP, don't defer —
             # `deferred` means "brand-capped, tier-3 relaxable", and the garment cap is never
             # relaxed. An empty `gkey` (no garment noun in the title) is never capped.
             skip_garment += 1
@@ -1159,7 +1159,7 @@ def assemble_blend(
         ),
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
-        # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
+        # The taste bucket per CANDIDATE look (not just the chosen ones) — the
         # losers are the half of the decision the report never showed.
         "look_buckets": buckets,
         "feed": feed,
@@ -1192,7 +1192,7 @@ async def build_blended_feed(
     grade_looks: bool = False,
     with_taste: bool = True,
     dedup: bool = True,
-    # Board 42. Same opt-in shape as assemble_blend's `backfill`: production widens, and a
+    # Same opt-in shape as assemble_blend's `backfill`: production widens, and a
     # direct caller keeps the ship-short semantics its tests pin.
     widen: bool = True,
     resolve_links: bool = True,
@@ -1277,7 +1277,7 @@ async def build_blended_feed(
         # this user's. Ava is unchanged — the gender filter empties her pool and the `if not looks`
         # guard in `select_looks_for_taste` returns [] either way.
         looks = filter_looks_by_gender(looks, gender)
-        # R3 Pass F (item 1): this is now the SINGLE narrowing point — `build_mart` hands over the
+        # This is now the SINGLE narrowing point — `build_mart` hands over the
         # whole set — so `look_trace` describes the real pool rather than an already-narrowed one.
         # Allocated per build, never on the Mart: a Mart lives across a whole arc, so a trace it
         # owned would render week 0's numbers on week 7's report.
@@ -1379,7 +1379,7 @@ async def build_blended_feed(
 
     # --- origin 2: gap/affinity/enhancement standalone pieces -----------------
     knowledge_rules = resolve_config(config).knowledge_rules
-    # R3 Pass G: how each `toward` term resolved. Allocated PER BUILD for the same reason `look_trace`
+    # How each `toward` term resolved. Allocated PER BUILD for the same reason `look_trace`
     # is (F9) — a Mart lives across a whole arc, so a trace it owned would render week 0's resolution
     # on week 7's report.
     needgen_trace: dict[str, Any] = {}
@@ -1444,7 +1444,7 @@ async def build_blended_feed(
     garment_key_empty = sum(1 for e in item_entries if not e["garment"])
     garment_key_from_category = sum(1 for e in item_entries if str(e["garment"]).startswith("cat:"))
 
-    # R3 Pass F (item 5): looks rotate on the CONTINUOUS ledger (`mart_scores`, set by
+    # Looks rotate on the CONTINUOUS ledger (`mart_scores`, set by
     # Mart.effective_profile) plus the cold-start tag overlap. Absent for a plain profile -> both
     # terms are 0.0 and ordering is pure quality, so a direct build_blended_feed call is unchanged.
     scores = profile.get("mart_scores") or {}
@@ -1475,7 +1475,7 @@ async def build_blended_feed(
         cold_tags=cold_tags,
         reserves=reserve_entries,
         backfill=True,  # CD Pass C: the brand cap displaces an item, it never deletes a slot
-        # R2 Pass A: one item per garment family in the standalone mix. Production opts in here;
+        # One item per garment family in the standalone mix. Production opts in here;
         # direct assemble_blend callers keep the uncapped behavior their tests pin.
         max_per_garment=1,
     )
@@ -1583,7 +1583,7 @@ async def build_blended_feed(
             # candidates away. POPPED out of `short_reasons` rather than copied, so a number
             # appears exactly once and on the line that explains it.
             #
-            # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
+            # SUPERSEDES `garment_cap_refused`, which named one door because only one
             # was instrumented. A fixed name for a variable answer would have to be read as
             # "refused by the garment cap, or by something unnamed" — which is the reading that
             # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
@@ -1615,16 +1615,16 @@ async def build_blended_feed(
                 await resolve_retailer_links(promoted, resolver=resolver)
     for it in blend["items"]:
         it.pop("immersive_token", None)
-        it.pop("_widened", None)  # board 57: internal marker, never part of a shipped item's shape
+        it.pop("_widened", None)  # Internal marker, never part of a shipped item's shape
 
     # Provenance + cost metadata (mirrors build_feed's reporting shape).
     blend["profile"] = profile
     blend["looks_requested"] = looks_count
     blend["looks_available"] = len(look_entries)
-    # R3 Pass F (item 1). `looks_available` counts what SURVIVED selection; it says nothing about
+    # `looks_available` counts what SURVIVED selection; it says nothing about
     # what the selector saw or why it cut. This is the missing half.
     blend["look_selection"] = look_trace
-    # R3 Pass G. PRESENT-ONLY, following `shopify_local` and `coverage`: `_record_taste_resolution`
+    # PRESENT-ONLY, following `shopify_local` and `coverage`: `_record_taste_resolution`
     # writes nothing when the profile carries no `toward` terms, so a cold / persona / eval feed keeps
     # a byte-identical dict — which matters here more than usual, because this dict IS `Mart.feed` and
     # `ledger["feed"]` is what prod persists to `users.mart_state`.
@@ -1633,7 +1633,7 @@ async def build_blended_feed(
     # R5 Pass F (F5) — same present-only treatment, same reason.
     if needgen_trace.get("adjacency_resolution"):
         blend["adjacency_resolution"] = needgen_trace["adjacency_resolution"]
-    # Board id 14 — the one line the user reads above the drop, written by need-gen in the SAME
+    # The one line the user reads above the drop, written by need-gen in the SAME
     # call that planned the needs (no extra model call). Present-only for the same reason as the
     # two above, and it matters most here: this dict is persisted whole into `users.mart_state`,
     # and a stored drop from before this change simply has no summary rather than a null one.
@@ -1663,7 +1663,7 @@ async def build_blended_feed(
         # CD Pass C: stage attribution for a short mix, from BOTH assembly layers, plus what
         # the backfill recovered. build_feed's own losses (zero-result need, junk resale, dedup,
         # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.
-        # R5 Pass A (Problem 15): `unnamed_dropped` is its OWN key, not folded into `pool_empty`.
+        # `unnamed_dropped` is its OWN key, not folded into `pool_empty`.
         # Stage attribution stays sparse (a reason that did not happen is not a reason), so it only
         # appears when something was actually dropped. This is the number that says an underfill
         # came from the name rule rather than from the pool — the Problem 7 surface Pass C owns, and
@@ -1674,7 +1674,7 @@ async def build_blended_feed(
             **({"unnamed_dropped": unnamed_dropped} if unnamed_dropped else {}),
         },
         "backfilled": blend.get("backfilled") or {},
-        # Board 42. Sparse like `short_reasons` — absent when there was no shortfall at all, so
+        # Sparse like `short_reasons` — absent when there was no shortfall at all, so
         # its PRESENCE means "the feed came up short, and here is what we did about it".
         #
         # `need_widening`, NOT `widening`. standalone_meta["catalog"]["widening"] already exists
@@ -1692,7 +1692,7 @@ async def build_blended_feed(
             "garment_key_empty": garment_key_empty,
             "garment_key_from_category": garment_key_from_category,
         },
-        # R3 Pass D (P-D2) — carried up UNCHANGED from build_feed, and conditionally, so the
+        # Carried up UNCHANGED from build_feed, and conditionally, so the
         # key's PRESENCE keeps meaning "the local index ran for this drop". Merging it into
         # `coverage` was the alternative and is wrong: `coverage` is always-present by contract,
         # and folding a sometimes-present block inside it would force either a fabricated zero
@@ -1705,7 +1705,7 @@ async def build_blended_feed(
         # have read as "the fallback never fired" when the truth was "the counter never arrived".
         # That is the render-nowhere class reproducing itself inside the fix for it.
         **({"signal_effect": standalone["signal_effect"]} if standalone.get("signal_effect") else {}),
-        # R5 Pass A (Problem 13) — carried up UNCHANGED, same conditional contract as the two
+        # Carried up UNCHANGED, same conditional contract as the two
         # blocks above. This dict is an EXPLICIT KEY LIST, which is precisely how `signal_effect`
         # was silently dropped at this layer for a whole round while build_feed emitted it
         # correctly. Not making that mistake a second time in the same function.

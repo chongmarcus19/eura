@@ -1,6 +1,6 @@
 """The Phase 2 mechanical checker, tested against the failures it exists to catch.
 
-Every positive case here is shaped from CD's smoke transcript (board #12/#20) — a run that already
+Every positive case here is shaped from CD's smoke transcript — a run that already
 happened and already passed — and every negative is the defect that run was checking for.
 """
 
@@ -118,7 +118,7 @@ def test_c2_catches_the_over_fire():
 
 
 def test_c1_catches_the_under_fire():
-    """The failure mode we CHOSE (board #17). A real follow-up getting no read is the cost of the
+    """The failure mode we CHOSE. A real follow-up getting no read is the cost of the
     narrowing, and this is where it becomes visible instead of staying a theory."""
     s = _photo_session()
     s["turns"][1]["reasoned"]["user_msg_has_followup_rule"] = False
@@ -328,7 +328,7 @@ def test_both_bands_carry_the_same_validated_photo():
     One outfit in two rooms makes D1/D2 a controlled comparison where the only variable is whether
     the room has an enforced code. Two different photos would leave "maybe that outfit was simply
     fine" standing as an explanation for a D2 pass, which is the false green this matrix exists to
-    avoid. The photo is CD's MEASURED near-miss (board #29), not one picked off a filename."""
+    avoid. The photo is CD's MEASURED near-miss, not one picked off a filename."""
     from harness.phase2.seeds import SCENARIOS, VALIDATED_NEAR_MISS
 
     assert VALIDATED_NEAR_MISS.endswith(".jpg")

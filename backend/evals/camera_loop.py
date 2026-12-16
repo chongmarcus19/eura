@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.camera_transport import apply_camera_feedback, settle_camera_invoke
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from eura_mcp import camera_sim
 from eura_mcp.profiles import require_test_slug, slug_to_uuid
 
@@ -43,7 +43,7 @@ class Phone:
 
     def __init__(self, slug: str):
         require_test_slug(slug)
-        self.c = MiraController(user_id=slug_to_uuid(slug), session_id=f"loop-{slug}", modality="voice")
+        self.c = EuraController(user_id=slug_to_uuid(slug), session_id=f"loop-{slug}", modality="voice")
         self.c.init_fsm()
 
     async def say(self, text: str) -> tuple[str, bool]:

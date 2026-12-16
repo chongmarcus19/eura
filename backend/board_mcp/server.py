@@ -130,7 +130,7 @@ _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 @mcp.tool()
 def list_test_images(folder: str | None = None) -> list[str]:
-    """List the outfit TEST IMAGE filenames available to view (board #464). Cheap name-only
+    """List the outfit TEST IMAGE filenames available to view. Cheap name-only
     listing so you can then view_test_images(names=...) a subset. folder is relative to
     backend/ (default: data/clothing_images — the taste-calibration set)."""
     base = _BACKEND / (folder or "data/clothing_images")
@@ -141,7 +141,7 @@ def list_test_images(folder: str | None = None) -> list[str]:
 
 @mcp.tool()
 def view_test_images(names: str | None = None, folder: str | None = None, format: str = "inline") -> list:
-    """See the outfit TEST IMAGES inline (board #464) — each photo baked in as base64 so you
+    """See the outfit TEST IMAGES inline — each photo baked in as base64 so you
     can do visual taste reads directly, no human paste step.
 
     names:  comma-separated filenames to show (extension optional), e.g. "green_linen, blue_jacket".
@@ -190,7 +190,7 @@ def view_test_images(names: str | None = None, folder: str | None = None, format
 
 @mcp.tool()
 def list_drive_images(folder: str | None = None) -> list[dict[str, str]]:
-    """List outfit photos in a GOOGLE DRIVE folder (board #516) — the SHARED library.
+    """List outfit photos in a GOOGLE DRIVE folder — the SHARED library.
 
     The point of Drive over the local set: any machine can seed it. Marcus or CD drops photos into
     the folder in a browser and they are immediately available here, without a commit, a repo, or a
@@ -200,7 +200,7 @@ def list_drive_images(folder: str | None = None) -> list[dict[str, str]]:
             else "Eura Test Images". Call with no argument first to see what is there.
 
     Returns one dict per photo: {name, modified, id, link}. `link` is Drive's own view URL, so a
-    report can make each filename a link to THAT photo (board #719) — landing a reviewer in a folder
+    report can make each filename a link to THAT photo — landing a reviewer in a folder
     view to hunt 83 filenames is a worse experience than not linking at all.
     """
     try:
@@ -219,7 +219,7 @@ def list_drive_images(folder: str | None = None) -> list[dict[str, str]]:
 
 @mcp.tool()
 def list_drive_folders() -> list[str]:
-    """List the Drive folders this credential can SEE (board #516).
+    """List the Drive folders this credential can SEE.
 
     Exists as a DIAGNOSTIC, not a convenience: under the drive.file scope only app-created folders
     are visible, so a folder you can see in the browser but not here means the SCOPE is too narrow,
@@ -237,30 +237,30 @@ def list_drive_folders() -> list[str]:
 @mcp.tool()
 def save_to_drive(filename: str, content: str, folder: str) -> dict[str, Any]:
     """WRITE a text file — an HTML report, a JSON state manifest — into a GOOGLE DRIVE folder
-    (board #696). The counterpart to the read tools above.
+    . The counterpart to the read tools above.
 
-    Exists because the coaching-audit skill runs from two different machines: state ("which photos
-    have been tested, how often, under which scenario") and the reports themselves have to live
-    somewhere both of us reach, and a local file is by definition not that.
+     Exists because the coaching-audit skill runs from two different machines: state ("which photos
+     have been tested, how often, under which scenario") and the reports themselves have to live
+     somewhere both of us reach, and a local file is by definition not that.
 
-    filename: a bare filename, no path — e.g. "audit_2026-08-12.html" or "audit_state.json". The
-              extension picks the MIME type (html/json/csv/md/txt; anything else is text/plain), and
-              MIME is what decides whether Drive previews the report or offers to download it.
-    content:  the whole file body as a string. Written UTF-8.
-    folder:   Drive folder NAME ("Eura Coaching Audit") or id, same convention as list_drive_images.
-              CREATED IF MISSING, and a folder created here is made link-readable — the files are
-              owned by the mira account, so otherwise a founder signed in as themselves cannot open
-              the report. Sharing on a folder that already exists is left alone.
+     filename: a bare filename, no path — e.g. "audit_2026-08-12.html" or "audit_state.json". The
+               extension picks the MIME type (html/json/csv/md/txt; anything else is text/plain), and
+               MIME is what decides whether Drive previews the report or offers to download it.
+     content:  the whole file body as a string. Written UTF-8.
+     folder:   Drive folder NAME ("Eura Coaching Audit") or id, same convention as list_drive_images.
+               CREATED IF MISSING, and a folder created here is made link-readable — the files are
+               owned by the mira account, so otherwise a founder signed in as themselves cannot open
+               the report. Sharing on a folder that already exists is left alone.
 
-    OVERWRITES BY NAME within that folder — same name in, same file id back out, so a link to a
-    report stays valid across a re-run and the state manifest cannot fork into ten copies. Give
-    reports a dated name if you want them to accumulate.
+     OVERWRITES BY NAME within that folder — same name in, same file id back out, so a link to a
+     report stays valid across a re-run and the state manifest cannot fork into ten copies. Give
+     reports a dated name if you want them to accumulate.
 
-    SCOPE CAVEAT, the one that produces the confusing outcome: under drive.file this credential
-    cannot see folders made BY HAND in the browser, so passing the name of a hand-made folder does
-    not write into it — it creates a second folder with the same name that only the app can see.
-    `folder_created: true` in the result when you expected false is that situation. Pass the folder
-    id, or let this tool own the folder from the start.
+     SCOPE CAVEAT, the one that produces the confusing outcome: under drive.file this credential
+     cannot see folders made BY HAND in the browser, so passing the name of a hand-made folder does
+     not write into it — it creates a second folder with the same name that only the app can see.
+     `folder_created: true` in the result when you expected false is that situation. Pass the folder
+     id, or let this tool own the folder from the start.
     """
     try:
         from board_mcp.drive_images import save_file
@@ -273,7 +273,7 @@ def save_to_drive(filename: str, content: str, folder: str) -> dict[str, Any]:
 @mcp.tool()
 def save_local_file_to_drive(path: str, folder: str, filename: str | None = None) -> dict[str, Any]:
     """Push a file that ALREADY EXISTS ON DISK to Drive, WITHOUT its bytes passing through this
-    conversation (board #698). Use this for generated reports; use save_to_drive only for content
+    conversation. Use this for generated reports; use save_to_drive only for content
     you are composing inline, like the JSON state manifest.
 
     WHY IT EXISTS: a one-photo audit report cost ~5k tokens to relay through save_to_drive, and a
@@ -299,7 +299,7 @@ def save_local_file_to_drive(path: str, folder: str, filename: str | None = None
 
 @mcp.tool()
 def read_from_drive(filename: str, folder: str) -> dict[str, Any]:
-    """READ a text file back out of a GOOGLE DRIVE folder (board #696) — the state manifest the
+    """READ a text file back out of a GOOGLE DRIVE folder — the state manifest the
     audit skill wrote on its last run, or an earlier report. For PHOTOS use view_drive_images.
 
     filename: the bare filename, e.g. "audit_state.json".
@@ -320,7 +320,7 @@ def read_from_drive(filename: str, folder: str) -> dict[str, Any]:
 
 @mcp.tool()
 def view_drive_images(names: str | None = None, folder: str | None = None, format: str = "inline") -> list:
-    """See outfit photos from GOOGLE DRIVE inline (board #516) — the shared, seedable library.
+    """See outfit photos from GOOGLE DRIVE inline — the shared, seedable library.
 
     Same visual-read purpose as view_test_images, but sourced from Drive so the image set is not
     tied to one machine's disk. Use list_drive_images() first, then narrow with names=.
@@ -332,7 +332,7 @@ def view_drive_images(names: str | None = None, folder: str | None = None, forma
             webViewLink, so it opens straight from chat. Use it whenever the
             images are going to be viewed in a browser anyway; inline exists for
             looking at something together turn-by-turn.
-    model: OPTIONAL override for THE READ's model (board #545) — e.g. "gpt-5.6-terra",
+    model: OPTIONAL override for THE READ's model — e.g. "gpt-5.6-terra",
            "claude-opus-4-6", "claude-haiku-4-5". Omit for the shipping default (Sonnet). The
            provider follows from the model name. It is part of the cache key, so two models on
            the same photo are two separate runs and never served from each other.
@@ -376,7 +376,7 @@ def view_drive_images(names: str | None = None, folder: str | None = None, forma
 
 
 # ---------------------------------------------------------------------------
-# Pipeline inspection (board #517) — the reasoner, stage by stage.
+# Pipeline inspection — the reasoner, stage by stage.
 #
 # Each tool returns the FULL structured artifact for one layer, not a summary, because the point is
 # to see what the layer ACTUALLY emitted. The five run off ONE cached pipeline run per
@@ -414,7 +414,7 @@ async def inspect_observation(
 
     image:  filename from list_drive_images() (extension optional).
     folder: Drive folder name or id; defaults to the Eura Test Images set.
-    model: OPTIONAL override for THE READ's model (board #545) — e.g. "gpt-5.6-terra",
+    model: OPTIONAL override for THE READ's model — e.g. "gpt-5.6-terra",
            "claude-opus-4-6", "claude-haiku-4-5". Omit for the shipping default (Sonnet). The
            provider follows from the model name. It is part of the cache key, so two models on
            the same photo are two separate runs and never served from each other.
@@ -443,7 +443,7 @@ async def inspect_read(
     Taste-blind: this is craft judgement, not preference. Returns the full block — what's carrying
     it, the direction and aesthetic read, all four mechanics, and any breaks.
 
-    Read it whole, not by break count (#517). Zero breaks is not zero opinion — a stylist saying
+    Read it whole, not by break count. Zero breaks is not zero opinion — a stylist saying
     "the proportions are doing the work here, palette is cohesive" has given a rich read with nothing
     to fix. Judge it on whether the read is USEFUL and TRUE of the photo.
 
@@ -509,7 +509,7 @@ async def inspect_taste(
     layer should differ. If it doesn't, taste is not reaching the output.
 
     user_id: EITHER the readable slug you seeded with ("test_audit_jordan") OR its UUID — they
-             resolve to the same user and share one cached run (board #698).
+             resolve to the same user and share one cached run.
 
     Requires DB access and costs a full upstream run (~35s) the first time per photo+context.
     """
@@ -541,7 +541,7 @@ async def inspect_call(
 
     Also returns per-stage timings from the real run — the honest latency breakdown.
 
-    user_id: readable slug or UUID, as for inspect_taste (board #698).
+    user_id: readable slug or UUID, as for inspect_taste.
     """
     try:
         from board_mcp.pipeline_inspect import _run_full, load_image, render_call
@@ -564,7 +564,7 @@ async def inspect_coaching(
     model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
-    """COACHING — the sentence the user actually hears (board #700). The sixth stage.
+    """COACHING — the sentence the user actually hears. The sixth stage.
 
     Read off the SAME cached run as the other five, so the line and the CALL displayed above it came
     from one pipeline run rather than two that were asked the same question.

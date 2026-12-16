@@ -1,6 +1,6 @@
 """POST /feedback — the endpoint's contract, and the one property that makes it useful.
 
-THE ACCEPTANCE CRITERION (board #223) is not that the endpoint returns 200. It is
+THE ACCEPTANCE CRITERION is not that the endpoint returns 200. It is
 that the stored row's attached session_ids are THAT USER'S recent sessions. A
 resolver that attaches someone else's sessions returns 200 and passes any shape
 check, and we would be reading a stranger's transcript against this tester's

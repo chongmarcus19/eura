@@ -380,9 +380,9 @@ class _FakeTask:
 async def test_resolution_already_finished_is_not_waited_on():
     """The common case: the coaching LLM's ~4.5s covers the ~1.2s resolve, so by reveal time the
     task is done and the await costs nothing."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    assert await MiraController.await_shop_resolution({"resolve_task": _FakeTask(done=True)}, 3.0) is True
+    assert await EuraController.await_shop_resolution({"resolve_task": _FakeTask(done=True)}, 3.0) is True
 
 
 @pytest.mark.asyncio
@@ -392,11 +392,11 @@ async def test_a_slow_resolver_never_holds_the_turn():
     moment is not."""
     import asyncio
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     slow = asyncio.create_task(asyncio.sleep(5))
     try:
-        assert await MiraController.await_shop_resolution({"resolve_task": slow}, 0.05) is False
+        assert await EuraController.await_shop_resolution({"resolve_task": slow}, 0.05) is False
         assert not slow.cancelled(), "non-cancelling: the patch still needs it to finish"
     finally:
         slow.cancel()
@@ -405,10 +405,10 @@ async def test_a_slow_resolver_never_holds_the_turn():
 @pytest.mark.asyncio
 async def test_no_resolve_task_is_not_an_error():
     """Catalog rows carry no immersive token, so nothing was scheduled — reveal immediately."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    assert await MiraController.await_shop_resolution({}, 3.0) is False
-    assert await MiraController.await_shop_resolution(None, 3.0) is False
+    assert await EuraController.await_shop_resolution({}, 3.0) is False
+    assert await EuraController.await_shop_resolution(None, 3.0) is False
 
 
 # --------------------------------------------------------------------------------------
@@ -447,9 +447,9 @@ async def test_a_failed_narration_still_says_something():
 async def test_narrating_on_delivery_stops_the_next_turn_repeating_it(monkeypatch):
     """She spoke these products through sendAssistantInput when the cards landed. If the slot
     survives, `_narrate_pending_shop` says the same thing again on the user's next utterance."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c._pending_shop = {"query": "zara shirts", "products": [{"title": "x"}], "narrated": True, "fired_at": 0.0}
 
     assert await c._narrate_pending_shop("anything", "general_chat") is None

@@ -5,7 +5,7 @@ them together, so every latency conversation started from one sampled turn:
 
   frontend/src/hooks/useHumeEVI.ts   [LATENCY] stage=turn      the silence the USER sits in
   services/llm/persona_client.py     [PIPELINE] stage=coaching_llm   the model call
-  controller/mira_controller.py      [PIPELINE] stage=summary        the whole turn
+  controller/eura_controller.py      [PIPELINE] stage=summary        the whole turn
   controller/intent_classifier.py    [PIPELINE] stage=intent_classify   which path it took
 
 The frontend line is the load-bearing one and the only one that can answer "is optimising

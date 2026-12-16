@@ -342,7 +342,7 @@ set_profile(
 The value is deliberate and it is not "a bit low." It sits **below the threshold the product itself draws**, and the two stages of the audit disagree about what that means:
 
 - **THE TASTE still sees her.** The reasoner renders whatever identity it is given with no confidence floor (`render_taste_identity`, `backend/services/reasoner/prompts.py:916`). So the taste-differentiation flag is computed off a real, if thin, identity.
-- **COACHING does not.** The coaching system prompt gates the TASTE IDENTITY block on `confidence >= 0.5` **and** a non-empty `synthesized_anchor` (`backend/prompts/eura_coaching_system.py:1163-1167`; migration `032_taste_identity.sql` documents the same threshold, with the comment that below it the identity "exists as data but Eura doesn't" use it). `inspect_coaching` runs the real prod path through a `MiraController` (`backend/board_mcp/pipeline_inspect.py:175`), so it inherits that gate.
+- **COACHING does not.** The coaching system prompt gates the TASTE IDENTITY block on `confidence >= 0.5` **and** a non-empty `synthesized_anchor` (`backend/prompts/eura_coaching_system.py:1163-1167`; migration `032_taste_identity.sql` documents the same threshold, with the comment that below it the identity "exists as data but Eura doesn't" use it). `inspect_coaching` runs the real prod path through a `EuraController` (`backend/board_mcp/pipeline_inspect.py:175`), so it inherits that gate.
 
 **Therefore: a thin, taste-blind coaching line on Sam is correct behavior, not a finding.** She models the middle-of-onboarding user — the system has some signal but not enough to trust for coaching — and she is the only persona in the roster that exercises that threshold at all.
 

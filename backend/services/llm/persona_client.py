@@ -29,7 +29,7 @@ Prompt caching for Anthropic:
   cost reduction across a 10-turn session.
 
   That stable prefix carries a SECOND breakpoint at the core/conditional
-  boundary (docs/analysis/PROMPT_CACHE_THRASH.md, Option A). It is not one
+  boundary (docs/design/PROMPT_CACHE_THRASH.md, Option A). It is not one
   block that is either warm or cold: `build_coaching_prompt()` appends all of
   `_CORE_SECTIONS` before any conditional section, so the prefix is already
   shaped [stable core][volatile tail] — 72% / 28% by tokens. With one
@@ -59,7 +59,6 @@ Prompt caching for Anthropic:
   system message against 0.0% on the production shape, with 21,000-28,000 tokens
   of shared prefix already in place. Prefix length had been observed buying
   nothing, so the mechanism had to be identity.
-  See docs/plans/EURA_PROMPT_TAIL_STABILISATION_PLAN.md.
 """
 
 from __future__ import annotations
@@ -104,7 +103,7 @@ _EXPECTED_TRUNCATION_MAX_TOKENS = WARMUP_MAX_TOKENS
 _REQUEST_TIMEOUT = 30.0
 
 # ---------------------------------------------------------------------------
-# A1 (Phase F) — LEAKED REASONING. THE GATE RE-ROLLS; IT NEVER EDITS.
+# A1 — LEAKED REASONING. THE GATE RE-ROLLS; IT NEVER EDITS.
 #
 # Four Phase E turns shipped the model's own working to the user, and the worse half was not the
 # scratchpad: `photo_reversed_comparison` T5 shipped "He asked two questions. Answer both." She
@@ -408,7 +407,7 @@ LEAK_GATE_STATS: dict[str, int] = {
     "second_pass_caught": 0,
     "second_pass_survived": 0,
     "second_pass_regenerated_clean": 0,
-    # A1 (Phase G, wave 1) -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
+    # A1 -- THE FALSE SENSORY ARM. Counted apart from `leaked` because it is a
     # different defect with a different fix: a leak is a turn addressed to the wrong person, and
     # this is a turn that asserts an evidence state the artifact contradicts.
     "false_sensory": 0,
@@ -474,7 +473,7 @@ except Exception:  # noqa: BLE001 — the gate is a safety net and must never be
     logger.warning("[LEAK_GATE] utterance_address unavailable — A1 gate is OFF")
 
 # ---------------------------------------------------------------------------
-# A2 (Phase F) — SHE ASKED HIM TO IDENTIFY WHAT SHE HAD ALREADY READ.
+# A2 — SHE ASKED HIM TO IDENTIFY WHAT SHE HAD ALREADY READ.
 #
 # `photo_long_session` T7 is the governing case and it is the Phase D defect verbatim, in the
 # wave that declared it fixed: the photo arrives, vision succeeds at 10188ms naming a t-shirt,
@@ -496,7 +495,7 @@ except Exception:  # noqa: BLE001 — same contract as above
     logger.warning("[LEAK_GATE] observation_use unavailable — A2 gate is OFF")
 
 # ---------------------------------------------------------------------------
-# G2 (Phase I) — SHE NAMED A GARMENT THAT EXISTS NOWHERE.
+# G2 — SHE NAMED A GARMENT THAT EXISTS NOWHERE.
 #
 # The SAME predicate the harness scores G1 with, imported rather than reimplemented.
 # `controller/invention.py` takes stdlib only precisely so both sides can call it: writing it
@@ -804,7 +803,7 @@ def set_turn_observation(verdict: Any = None, said: str = "", probes: int = 0, o
             "verdict": verdict,
             "said": said or "",
             "probes": int(probes or 0),
-            # B1 ENFORCEMENT (CD board #119 item 2). The card gate suppresses the CARD when she
+            # B1 ENFORCEMENT. The card gate suppresses the CARD when she
             # claims the whole outfit is his; nothing checked the SENTENCE, so the false claim
             # shipped and condition 5 reported zero off the card measure.
             "owns": list(owns or []),
@@ -1062,14 +1061,14 @@ class PersonaClient:
     """
 
     def __init__(self, task: str, model: str | None = None, provider: str | None = None):
-        """task picks the route; `model` OVERRIDES it for an A/B probe (board #549).
+        """task picks the route; `model` OVERRIDES it for an A/B probe.
 
         The route stays the source of truth for production — an override is something a caller asks
         for explicitly, per call, and never a default. When `model` is given and `provider` is not,
         the provider is inferred from the model name, so a caller says `model="gpt-5.6-terra"` and
         does not also have to know which SDK speaks to it.
 
-        Symmetrical with call_verdict_llm's override on THE READ (#547), so both taste-bearing and
+        Symmetrical with call_verdict_llm's override on THE READ, so both taste-bearing and
         taste-blind layers are probed the same way rather than through two different mechanisms.
         """
         self.task = task
@@ -1080,7 +1079,7 @@ class PersonaClient:
             self.model = model
             self.provider = provider or _provider_for_model(model)
         # 2026-05-26: [PIPELINE] last coaching-call latency (ms), read by
-        # MiraController for the per-turn summary line. None until first call.
+        # EuraController for the per-turn summary line. None until first call.
         self.last_call_ms: float | None = None
 
         provider_cfg = PROVIDERS[self.provider]
@@ -1362,7 +1361,7 @@ class PersonaClient:
         and (Anthropic only) cache usage telemetry under `_cache`.
         """
         # 2026-05-26: [PIPELINE] Stage 7 — time the coaching LLM call. last_call_ms
-        # is read back by MiraController for the per-turn summary line; the
+        # is read back by EuraController for the per-turn summary line; the
         # stage=coaching_llm log line gives the per-call number + provider/model
         # directly (no session/user in scope here — correlate via the summary line).
         _t0 = time.monotonic()
@@ -1409,7 +1408,7 @@ class PersonaClient:
         # to PERSONA_RESPONSE_MAX_TOKENS via min() so a caller that
         # intentionally requests fewer tokens still wins.
         #
-        # R4 Pass 3 (Problem 9): bypass_response_ceiling lets commerce product
+        # R4 Pass 3: bypass_response_ceiling lets commerce product
         # narration opt out. That path already sizes its budget per requested
         # item count (180 / 320) and enforces its own density via prompt rules
         # ("keep each pick to one tight line"), so the 150 coaching ceiling was
@@ -1426,14 +1425,14 @@ class PersonaClient:
             )
             max_tokens = self.PERSONA_RESPONSE_MAX_TOKENS
 
-        # Per-turn record (board #127): capture the coaching prompt HERE, at the
+        # Per-turn record: capture the coaching prompt HERE, at the
         # last point before it goes on the wire, so the stored hash describes what
         # the model actually saw rather than what an assembler intended.
         # Provider-agnostic (outside the anthropic branch) so it survives a route
         # change. No-op when no turn is open: a pure dict write, no I/O.
         #
         # NOT scoped to task="persona_response". Every PersonaClient in the system
-        # is a coaching call — `MiraController._build_persona_client` is the only
+        # is a coaching call — `EuraController._build_persona_client` is the only
         # constructor and it is called for exactly two tasks, persona_response and
         # coaching_read. Extraction, distillation and clarification do not route
         # here at all. So a task filter buys no noise reduction and costs a blind
@@ -1554,7 +1553,7 @@ class PersonaClient:
                 if isinstance(LAST_CALL_CAPTURE, dict):
                     LAST_CALL_CAPTURE["resp_chars"] = len(content)
                     LAST_CALL_CAPTURE["finish_reason"] = finish_reason
-                    # A3 (board #19). The cache pair went ONLY to `turn_record.record_llm_call`
+                    # A3. The cache pair went ONLY to `turn_record.record_llm_call`
                     # below, and the harness reads LAST_CALL_CAPTURE — so `rewrite_snapshot`
                     # forwarded a key nothing ever wrote and A3 came back n=0 on all 80 reps.
                     # That reads as a fact about caching and is a fact about plumbing.
@@ -1652,7 +1651,7 @@ class PersonaClient:
             kwargs["extra_body"] = extra
 
         try:
-            # ADAPTIVE (#549): a model override can point this at a family that rejects
+            # ADAPTIVE: a model override can point this at a family that rejects
             # max_tokens / temperature / response_format. Shared with THE READ's path so both
             # answer the same complaints the same way.
             response = await call_openai_adaptive(self._client.chat.completions.create, **kwargs)
@@ -1743,7 +1742,7 @@ class PersonaClient:
                 "input": int(getattr(usage, "prompt_tokens", 0) or 0),
                 "output": int(getattr(usage, "completion_tokens", 0) or 0),
                 # A reasoning model spends part of its completion thinking. On THE TASTE that share
-                # is invisible without this, exactly as it was on THE READ (#621).
+                # is invisible without this, exactly as it was on THE READ.
                 "reasoning": reasoning_tokens_from(usage),
                 # OpenAI's automatic prompt cache, and ONLY when the provider actually reports it.
                 #
@@ -2505,7 +2504,7 @@ class PersonaClient:
                     content[:160],
                 )
             elif _claims_all_owned is not None and (_unowned := self._claims_unowned_impl(content)):
-                # B1's SPOKEN half (CD board #119 item 2). Ordered above the shape arms and below
+                # B1's SPOKEN half. Ordered above the shape arms and below
                 # the sensory ones: this is a false claim, like the four above it, but it is about
                 # his CLOSET rather than about the frame -- and a turn that is wrong about the
                 # frame is wrong about what she is looking at right now, which is the more urgent

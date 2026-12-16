@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class ClarificationMixin:
-    """Mixin providing clarification and proactive hint methods for MiraController."""
+    """Mixin providing clarification and proactive hint methods for EuraController."""
 
     # Fields that can be clarified with their questions (multiple variants for variety)
     CLARIFIABLE_FIELDS = {
@@ -36,7 +36,7 @@ class ClarificationMixin:
             "priority": 0,
         },
         "rating_venue": {
-            # c1 (board #467c): populated at runtime by the venue-clarification gate — the question is
+            # c1: populated at runtime by the venue-clarification gate — the question is
             # the situation stage's own clarifying_question ("casual bar or somewhere with a dress
             # code?"). Defaults here are the fallback if that question is missing.
             "questions": [
@@ -259,7 +259,7 @@ class ClarificationMixin:
                 self.fsm.occasion = occasion
             logger.info(f"Rating occasion captured: {occasion}")
         elif field == "rating_venue":
-            # c1 (board #467c): the reasoner asked a venue-formality question because the read was
+            # c1: the reasoner asked a venue-formality question because the read was
             # CONDITIONAL for the stated occasion. REFINE the original occasion with the answer
             # (e.g. "a night out" + "a cocktail bar") so the re-warm gate re-runs situation + C for
             # the specific setting — the read stops being conditional and C gives the tailored fix.

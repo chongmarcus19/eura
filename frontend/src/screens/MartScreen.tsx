@@ -62,7 +62,7 @@ import { FeatureFlags } from "../config/featureFlags";
 import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 import { MartProductCard } from "../components/mart/MartProductCard";
 import { ProductImageCarousel } from "../components/mart/ProductImageCarousel";
-import { EuraOrbMark } from "../components/MiraOrb";
+import { EuraOrbMark } from "../components/EuraOrb";
 import { errorHaptic, lightImpactHaptic, selectionHaptic } from "../utils/haptics";
 import { BUILD_POLL_MS, nextBuildPollAction, shouldPollAfterError } from "../utils/martBuildPoll";
 

@@ -296,7 +296,7 @@ def _catalog_snapshot() -> dict[str, int] | None:
     """The Catalog retriever's CUMULATIVE counters right now, or None when Catalog is not the
     engine. Paired with `_catalog_delta` to turn a process-lifetime counter into a per-drop read.
 
-    R5 Pass A (Problem 13). `factory` memoises the retriever per engine value, process-wide and
+    R5 Pass A. `factory` memoises the retriever per engine value, process-wide and
     deliberately — a per-need retriever made `stats_summary` per-need and therefore useless as the
     measurement the tier decision depends on. The consequence nobody had to face until now is that
     the counters are cumulative across every drop in the process, so rendering them straight into a
@@ -373,7 +373,7 @@ def _catalog_delta(before: dict[str, int] | None) -> dict[str, Any] | None:
             if d.get("widening_calls", 0)
             else {}
         ),
-        # R5 Pass A (CD board id 7) — WHY A ZERO HAPPENED, not just that it did. CD's slice read
+        # WHY A ZERO HAPPENED, not just that it did. CD's slice read
         # `tier2 calls 0` on every drop and the block could not say which of four things caused it:
         # the taxonomy gate, a tier-2 transport failure, a tier-1 transport failure (which returns
         # to SerpAPI WITHOUT offering the need to tier 2), or no Catalog-routable brand at all.
@@ -397,7 +397,7 @@ def _catalog_delta(before: dict[str, int] | None) -> dict[str, Any] | None:
 
 
 def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """R3 Pass D (P-D2): the feed-level local-index read, summed from the per-need traces.
+    """R3 Pass D: the feed-level local-index read, summed from the per-need traces.
 
     `lane_unresolved` is the number the whole instrument exists for: needs whose taste resolved
     to no lane at all. Before P-D1 that meant the gate returned NOTHING even though the index
@@ -417,7 +417,7 @@ def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
     # `not_run` is NOT a fourth resolver tier — it is a need whose query names no garment noun, so
     # `query_local_products` returned before the gate was ever reached and no tier was set. It is
     # already counted as `no_garment_key`; naming it `unknown` invited it to be read as a
-    # resolution state nobody could account for (CD board id 14).
+    # resolution state nobody could account for.
     for t in (str(r.get("tier") or "not_run") for r in rows):
         tiers[t] = tiers.get(t, 0) + 1
     # The resolved tags themselves, unioned across needs. Constant within a drop today (one
@@ -510,7 +510,7 @@ def _signal_effect_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]
             if slug not in excluded:
                 excluded.append(slug)
     reranked = [r for r in per_need_rows if r.get("graph_prefer")]
-    # R3 Pass E — what the ELIMINATION actually did. Brand-level and per-need, because a brand can
+    # What the ELIMINATION actually did. Brand-level and per-need, because a brand can
     # be eliminated on one need's pool and simply absent from another's. Same presence-is-the-signal
     # contract as everything else here: absent when nothing was eliminated, never a fabricated zero.
     elim_brands: list[str] = []
@@ -527,7 +527,7 @@ def _signal_effect_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]
     for r in per_need_rows:
         for k, v in (r.get("mart_scores") or {}).items():
             active.setdefault(k, v)
-    # R5 Pass E (board id 72) — THE BRAND-LEDGER ROLLUP. Unioned across needs and kept SEPARATE
+    # THE BRAND-LEDGER ROLLUP. Unioned across needs and kept SEPARATE
     # from `pool_excluded` (the lane's), because "the user dialled down a direction this brand sits
     # in" and "the user rejected this brand three times" are different facts and the accumulation
     # curve is only readable if they can be told apart on the page.
@@ -559,7 +559,7 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         # Product.to_dict carries it (engine.py:90) — it was silently dropped here. Carry
         # it (+ currency/rating/reviews) through so the REST serializer has a real id;
         # additive, so every existing by-key consumer + the frozen A/B measurement is
-        # untouched. See docs/plans/EURA_MART_SLICE1_RESPONSE_CONTRACT.md.
+        # untouched. See docs/design/EURA_MART_SLICE1_RESPONSE_CONTRACT.md.
         "product_id": p.get("product_id"),
         "title": p.get("title"),
         "brand": p.get("brand"),
@@ -571,7 +571,7 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
         "image_urls": p.get("image_urls") or [],
-        # Present only when the retailer link was resolved (board #133) — lets the
+        # Present only when the retailer link was resolved — lets the
         # report show resolved-vs-fallback. None when enrichment was off or fell back.
         "retailer_url": p.get("retailer_url"),
         # Retrieval provenance. This is the THIRD fixed-field boundary the fields have to
@@ -695,10 +695,10 @@ async def build_feed(
                 with_taste=with_taste,
                 judge_fn=judge_fn,
                 resolve_brands=True,
-                local_policy="alternate",  # standalone feed: C1 per-need alternation (CD board id 37)
+                local_policy="alternate",  # standalone feed: C1 per-need alternation
             )
 
-    # R5 Pass A (Problem 13): bracket the whole retrieval phase, so the block below is THIS DROP's
+    # Bracket the whole retrieval phase, so the block below is THIS DROP's
     # numbers and not the process's. Taken here rather than at function entry because everything
     # above is pure assembly setup and cannot touch the retriever.
     catalog_before = _catalog_snapshot()
@@ -783,7 +783,7 @@ async def build_feed(
         serp_calls += counters.get("search_calls", 0)
         for q in fired:
             all_queries.append({"need": need.spec_id, "category": need.category, **q})
-        # Diagnostics (board #107): the budget ceiling + selected/eliminated brands the
+        # Diagnostics: the budget ceiling + selected/eliminated brands the
         # gate computed, and how many items each post-fetch floor dropped — so the report
         # can show WHY a Need's brands were chosen, not just the resulting items.
         gate = counters.get("brand_gate") or {}
@@ -875,7 +875,7 @@ async def build_feed(
                 "selected_brands": gate.get("ranked") or [{"brand": b} for b in (gate.get("selected") or [])],
                 "eliminated_by_ceiling": gate.get("eliminated_by_ceiling") or [],
                 "eliminated_by_zero_fit": gate.get("eliminated_by_zero_fit") or [],
-                # Board 67. The gender cut was computed, persisted in the gate debug, and rendered
+                # The gender cut was computed, persisted in the gate debug, and rendered
                 # NOWHERE — so the supporting check in our own gender verification plan ("confirm
                 # eliminated_by_gender is empty on a men's drop") could not be read off the
                 # artifact. Third instance of the render-nowhere class in this thread, and the
@@ -885,7 +885,7 @@ async def build_feed(
                 # per-need row, which matters because this row is persisted into `users.mart_state`.
                 **({"gender_filter": gate["gender_filter"]} if gate.get("gender_filter") else {}),
                 **({"eliminated_by_gender": gate["eliminated_by_gender"]} if gate.get("eliminated_by_gender") else {}),
-                # Board 76. The RESOLVED LANE — `_parse_taste(taste_identity)`, the thing the gate
+                # The RESOLVED LANE — `_parse_taste(taste_identity)`, the thing the gate
                 # ranks on and, since board 73, the thing that drives signal counting and feed
                 # narrowing too. `select_brands` has emitted it as `debug["taste_tags"]` since R4
                 # Pass B and NOTHING has ever read it: computed, persisted, printed nowhere, across
@@ -896,7 +896,7 @@ async def build_feed(
                 # Present-only, like the two above and for the same reason: this row persists into
                 # `users.mart_state`, so a spec with no lane keeps a byte-identical row.
                 **({"taste_tags": gate["taste_tags"]} if gate.get("taste_tags") else {}),
-                # Board 106. The FIT FLOOR's own trace, and the fourth field this hand-maintained
+                # The FIT FLOOR's own trace, and the fourth field this hand-maintained
                 # copy would have swallowed. CD read a drop where the floor had visibly rewritten
                 # the feed and could not find a single number saying where it fired — the behaviour
                 # was unmistakably live and the instrument rendered nowhere. Ninth instance.
@@ -927,7 +927,7 @@ async def build_feed(
                 # Present-only, following the `shopify_local` convention directly below: a config
                 # with graph_prefer=False and no requery keeps a BYTE-IDENTICAL per-need row, so
                 # the persisted mart_state ledger is unchanged wherever these did not run.
-                # R3 Pass E Step 6 — the SCORES this need actually sorted on. Bounded (a handful of
+                # The SCORES this need actually sorted on. Bounded (a handful of
                 # targets) and only the non-zero ones, so this is safe in the persisted per_need row
                 # alongside `rejection_resolution`, and unlike the `diagnostics`-gated per-candidate
                 # arrays it is always on. Without it the score model is uncertifiable: `reordered`
@@ -942,7 +942,7 @@ async def build_feed(
                     if gate.get("eliminated_by_rejection")
                     else {}
                 ),
-                # R3 Pass G — the away lane's new majority outcome. Present-only, same contract as
+                # The away lane's new majority outcome. Present-only, same contract as
                 # the line above. Without it the ruling would be invisible in the artifact: after
                 # the change `eliminated_by_rejection` is usually EMPTY, which reads identically to
                 # "the rejection did nothing" — the exact ambiguity this pass keeps closing.
@@ -952,7 +952,7 @@ async def build_feed(
                     if gate.get("demoted_by_rejection")
                     else {}
                 ),
-                # R5 Pass E (board id 72) — THE BRAND LEDGER'S OWN TWO OUTCOMES. E-c computed these
+                # THE BRAND LEDGER'S OWN TWO OUTCOMES. E-c computed these
                 # keys specifically so the accumulation curve would be readable, and then did not
                 # carry them out of the gate debug onto the row the report rolls up — so CD's curve
                 # arc could observe a brand leaving the feed and could not say whether the channel
@@ -970,7 +970,7 @@ async def build_feed(
                 "rules_applied": rules.get("applied") or [],
                 "fit_suppressed_by_taste": rules.get("fit_suppressed_by_taste") or [],
                 **heavy,
-                # Shopify Local Index (board #1): the per-need injected/survived counts, so the
+                # Shopify Local Index: the per-need injected/survived counts, so the
                 # report can separate gate-filtered from lost-on-merit. Present ONLY when the
                 # feature ran (run_spec sets counters["shopify_local"] under the flag), so the
                 # flag-OFF per_need row — which prod persists to Mart.state ledger — is byte-identical.
@@ -1044,7 +1044,7 @@ async def build_feed(
         per_cat[c["category"]] = per_cat.get(c["category"], 0) + 1
         feed.append(c)
 
-    # Board #133: resolve real retailer links (+ footwear thumbnails) on ONLY the
+    # Resolve real retailer links (+ footwear thumbnails) on ONLY the
     # final assembled items. Post-select decoration — selection/scoring already done
     # above, so this never touches the gate measurement. Token-gated + graceful.
     # R3 Pass B (Step 17). `link_calls` used to be assigned INSIDE `if resolver:`, so 0 conflated
@@ -1166,7 +1166,7 @@ async def build_feed(
     scores = [c["score"] for c in feed if c["score"] is not None]
     return {
         "size": len(feed),
-        # RENAMED from `thin` (board 42). Two different questions wore one name: this one asks
+        # RENAMED from `thin`. Two different questions wore one name: this one asks
         # "is this drop so small it signals a COVERAGE gap" against a fixed FEED_MIN, while
         # assemble_blend's `thin` asks "did we deliver what the user was promised" against the
         # requested target. Marcus's 5-item drop was thin by one and not the other, which is not
@@ -1220,7 +1220,7 @@ async def build_feed(
             "rejections_declared": len(_resolved_any),
             "rejections_unresolved": rejections_unresolved,
         },
-        # R3 Pass D (P-D2) — the local-index read, aggregated from the per-need rows. Same
+        # The local-index read, aggregated from the per-need rows. Same
         # presence-is-the-signal contract as `coverage` above: the key exists ONLY when the
         # feature actually ran (the flag is off -> no per-need row carries it -> absent here ->
         # the renderer stays silent rather than printing a fabricated zero).
@@ -1232,7 +1232,7 @@ async def build_feed(
         # were previously one silent zero: no garment key in the need, nothing in the index, or
         # the lane gate discarding rows that existed (`lane_zeroed`).
         **({"shopify_local": _local_rollup(per_need_rows)} if any("shopify_local" in r for r in per_need_rows) else {}),
-        # R5 Pass A (Problem 13) — the tier-split read, same presence-is-the-signal contract as
+        # The tier-split read, same presence-is-the-signal contract as
         # `shopify_local` directly above. The Shopify Catalog hybrid is the PRIMARY retrieval
         # engine and shipped without its observability: `stats_summary` has emitted all eight of
         # these since the day it was written, and its only caller anywhere in the tree is
@@ -1268,7 +1268,7 @@ async def build_feed(
         # For the actual engine split read `standalone_meta["catalog"]`
         # (served_by_catalog_tier1 / tier2 / fallback_rate_pct).
         "serp_calls": serp_calls,  # total search calls this feed cost (track over time)
-        "link_calls": link_calls,  # board #133: extra Immersive API calls (retailer-link enrichment)
+        "link_calls": link_calls,  # Extra Immersive API calls (retailer-link enrichment)
         # R3 Pass B (Step 17): what `link_calls=0` actually MEANS. `links_enabled` is the caller's
         # flag (the harness tool defaults it OFF for cost; prod passes True), `link_resolver` is
         # whether a resolver existed at all (no SerpAPI key -> None), and `tokened_items` is how

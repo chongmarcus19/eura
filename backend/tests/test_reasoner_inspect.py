@@ -1,4 +1,4 @@
-"""Unit tests for the local-folder inspection surface's pure helpers (board #356 item 1).
+"""Unit tests for the local-folder inspection surface's pure helpers.
 
 The pipeline itself is covered by test_reasoner_pipeline_smoke; here we only exercise the
 image-resolution, media-typing, and HTML-render helpers (no network, no DB).
@@ -49,7 +49,7 @@ def test_render_html_embeds_photo_and_artifact():
     assert "grey_fit.jpg" in html
     assert "yes" in html  # the header now shows the disposition (execution_score deleted, board R3)
     assert "test_rm_rugged" in html
-    assert "UNLABELED" in html  # the impressions-not-measurements banner (#356)
+    assert "UNLABELED" in html  # the impressions-not-measurements banner
 
 
 def test_render_html_no_profile_labels_no_taste():

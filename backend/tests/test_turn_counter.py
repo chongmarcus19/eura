@@ -1,4 +1,4 @@
-"""The five turn stamps in `mira_controller` must count turns, not measure a truncated list.
+"""The five turn stamps in `eura_controller` must count turns, not measure a truncated list.
 
 THE DEFECT. `SessionState.add_to_history` trims `conversation_history` to the last 5, so
 `len(conversation_history) + 1` returns 1, 2, 3, 4, 5, 6, 6, 6 ... -- the trim runs AFTER the
@@ -21,7 +21,7 @@ during turn N it reads N-1 at every stamp site. All four early-return paths in
 `process_user_request` return before reaching any stamp, so no stamp site ever runs after
 `add_to_history` has fired for its own turn.
 
-These tests exercise `SessionState` directly rather than driving `MiraController`, which needs
+These tests exercise `SessionState` directly rather than driving `EuraController`, which needs
 a database. What they pin is the arithmetic the five sites now rely on -- that `turns_elapsed`
 does not saturate where `len(conversation_history)` does, and that the two agree until it does.
 """
@@ -124,7 +124,7 @@ def test_a_state_without_the_counter_does_not_silently_disable_observation():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+    src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
     # Comments stripped first, the way `test_ask_invariant` counts stages -- this file's own
     # explanation of the defect names the expression and would otherwise count as an instance.
     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))

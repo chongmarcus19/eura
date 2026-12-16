@@ -264,7 +264,7 @@ def test_extract_empty_frame_returns_no_items():
 
 
 # ---------------------------------------------------------------------------
-# Brand precedence + sanitation (board #108 item 3). `_clean_brand` is the only thing
+# Brand precedence + sanitation. `_clean_brand` is the only thing
 # standing between a vision placeholder and a brand Eura speaks aloud as something the
 # user owns, and the vision_fn arm is the seam a future founder-wire lands on.
 # ---------------------------------------------------------------------------

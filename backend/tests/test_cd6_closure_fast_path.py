@@ -8,7 +8,7 @@ THE DEFECT, from the canary on today's code (cd_interrupts_smoke_jordan_off_r1):
 
 THE MECHANISM. Two closing regexes existed and disagreed. The fast path carried its own, which
 needs "I'm/we're + good/set/done" or a bare "that works". W6 widened `_CLOSURE_RE` for the
-acknowledgment+endorsement shape and `mira_controller` has set `closed_at_turn` off it since —
+acknowledgment+endorsement shape and `eura_controller` has set `closed_at_turn` off it since —
 but the ROUTING decision never read it, so the turn still fell to the LLM, which reads "that
 works" as an outfit reference and routes `analyze_outfit`.
 
@@ -196,7 +196,7 @@ def test_a_routed_closure_is_exempt_from_the_coaching_remap():
 
     `_is_clean_close` was supposed to spare it and cannot: it is a thanks/goodbye vocabulary.
     """
-    from controller.mira_controller import _is_clean_close
+    from controller.eura_controller import _is_clean_close
 
     # the two endorsement shapes W6 widened _CLOSURE_RE for, which _is_clean_close cannot see
     assert _is_clean_close("ok good. that works") is False

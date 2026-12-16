@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 class ImageProcessingMixin:
-    """Mixin providing image/CV processing methods for MiraController."""
+    """Mixin providing image/CV processing methods for EuraController."""
 
     async def process_frame(self, frame: np.ndarray):
         """
@@ -335,7 +335,7 @@ class ImageProcessingMixin:
             return None
 
         # hasattr, not a direct call: `_frame_hash` lives on RatingHandlersMixin and this is
-        # ImageProcessingMixin — resolved only by MiraController composing both. Tests build fake
+        # ImageProcessingMixin — resolved only by EuraController composing both. Tests build fake
         # controllers from a single mixin, and the local convention for this cross-mixin reach is
         # to degrade rather than AttributeError (selection_handlers.py:189, chat_handlers.py:1634).
         frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
@@ -804,7 +804,7 @@ Respond in JSON format:
             # Save cutout images (backend PNG + display JPG)
             from utils.image_utils import create_display_image
 
-            output_dir = Path("/tmp/mira_segmented_items")
+            output_dir = Path("/tmp/eura_segmented_items")
             output_dir.mkdir(exist_ok=True)
 
             # Backend: RGBA PNG with transparency
@@ -991,7 +991,7 @@ Respond in JSON format:
             # UUID filenames prevent collisions under concurrent requests
             from utils.image_utils import create_display_image
 
-            output_dir = Path("/tmp/mira_segmented_items")
+            output_dir = Path("/tmp/eura_segmented_items")
             output_dir.mkdir(exist_ok=True)
             item_uid = uuid4().hex[:12]
 
@@ -1079,7 +1079,7 @@ Respond in JSON format:
             processed_items = []
             self._ensure_cv_models_loaded()
 
-            temp_output_dir = "/tmp/mira_segmented_items"
+            temp_output_dir = "/tmp/eura_segmented_items"
             Path(temp_output_dir).mkdir(exist_ok=True)
 
             for idx, item in enumerate(items):

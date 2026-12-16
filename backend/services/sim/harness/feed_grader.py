@@ -2,10 +2,10 @@
 
 The looks + feed grading already exist (`looks_grader.grade_look_set` runs INSIDE
 `build_blended_feed`; each look entry carries its `grade`). This module adds the thin, deterministic
-WHOLE-FEED checks v1 owns, and BRANCHES on `looks_included` (#292) so no persona ever yields an
+WHOLE-FEED checks v1 owns, and BRANCHES on `looks_included` so no persona ever yields an
 ungraded feed:
 
-  - composition (#165)   — looks_included <= requested, standalone present, NEVER all-looks.
+  - composition   — looks_included <= requested, standalone present, NEVER all-looks.
   - rejection_avoidance  — no feed item matches a persona rejection term.
   - closet_awareness     — no GAP-origin need duplicates an ACTIVE closet row, matched on STRUCTURED
                            category/subcategory (never name tokens — CV descriptions won't literal-
@@ -14,7 +14,7 @@ ungraded feed:
                            N/A (standalone-only, the honest degenerate path).
 
 Taste-alignment axes are deliberately NOT here (that's `feed_judge`, run inside the blend). On a
-BLANK persona taste-fit is N/A anyway (#289); composition + closet-awareness carry the grade.
+BLANK persona taste-fit is N/A anyway; composition + closet-awareness carry the grade.
 """
 
 from __future__ import annotations

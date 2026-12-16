@@ -1,4 +1,4 @@
-"""(d) REASONER-AS-ADVISOR — the advisor block rendered for the coaching call (board #476/#477/#478).
+"""(d) REASONER-AS-ADVISOR — the advisor block rendered for the coaching call.
 
 Pure, no LLM/DB. These tests prove the BLOCK: what reaches coaching, what is curated out, and that a
 malformed artifact degrades to silence rather than to leaked structure. Whether the SPOKEN LINE is

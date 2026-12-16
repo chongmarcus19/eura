@@ -254,7 +254,7 @@ class TestTasteMovementLine:
 
 
 class TestFirstSessionBlock:
-    """The block Eura gets on a user's first ever session (#788).
+    """The block Eura gets on a user's first ever session.
 
     It replaced a one-turn consultation opener. The behaviour that block had —
     natural questions, never a quiz — is still required of it; what changed is that
@@ -423,7 +423,7 @@ class TestUpsertMixedPolicy:
         assert got["set_at_session"] == 1
 
     # ------------------------------------------------------------------
-    # Taste identity evolution v1 — the monotonic guard PIN (board #110).
+    # Taste identity evolution v1 — the monotonic guard PIN.
     # A drift review resets confidence to 0.7; against an existing 0.85 the
     # confidence-monotonic guard would SILENTLY DISCARD that write. The
     # allow_confidence_downgrade flag is the review path's opt-out. These two
@@ -779,7 +779,7 @@ class TestExtractTasteIdentity:
         # The old test asserted 4 and 99 ALSO short-circuit here — that premise
         # is invalidated: past session 3 the controller routes to the REVIEW
         # path, not this method, and the upper-bound guard is dropped
-        # belt-and-braces (see the dispatch test in test_mira_controller for the
+        # belt-and-braces (see the dispatch test in test_eura_controller for the
         # 4/99 → review assertion). What survives as a real guarantee: a count
         # below 1 is nonsense (no distilled sessions yet) and still short-circuits.
         host = self._make_mixin_host()
@@ -1084,13 +1084,13 @@ class TestFirstSessionResolution:
 
     def _make_controller(self, taste_identity=None, tier1_loaded=True):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id-deadbeef")
+            ctrl = EuraController(user_id="test-user-id-deadbeef")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {"taste_identity": taste_identity} if tier1_loaded else {}
@@ -1180,13 +1180,13 @@ class TestFirstSessionSurvivesTheTurn:
 
     def _controller(self, *, with_fsm=True, count=0):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="first-session-turns", modality="voice")
+            ctrl = EuraController(user_id="first-session-turns", modality="voice")
         if with_fsm:
             ctrl.init_fsm()
         ctrl._user_profile_cache = {}
@@ -1206,12 +1206,12 @@ class TestFirstSessionSurvivesTheTurn:
 
         monkeypatch.setattr(ctrl, "_retrieve_tier2_if_triggered", _empty)
         monkeypatch.setattr(ctrl, "_extract_signals_and_memories", _noop)
-        monkeypatch.setattr("controller.mira_controller.fire_web_enrichment", _noop)
+        monkeypatch.setattr("controller.eura_controller.fire_web_enrichment", _noop)
 
         async def _classify(**kwargs):
             return [{"intent": "fashion_question", "params": {}}]
 
-        monkeypatch.setattr("controller.mira_controller.classify_intents", _classify)
+        monkeypatch.setattr("controller.eura_controller.classify_intents", _classify)
 
         seen = []
 
@@ -1268,7 +1268,7 @@ class TestFirstSessionSurvivesTheTurn:
 
 
 class TestConsultationGateAndCapture:
-    """Exercises MiraController._maybe_offer_consultation and
+    """Exercises EuraController._maybe_offer_consultation and
     _capture_consultation_response_if_pending. Uses the same ClosetDatabase/
     OpenAIClient/UserMemoryModel patching pattern as test_coaching_overhaul."""
 
@@ -1281,13 +1281,13 @@ class TestConsultationGateAndCapture:
           falls through to DB. taste_identity is returned from db.get_taste_identity.
         """
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id-deadbeef")
+            ctrl = EuraController(user_id="test-user-id-deadbeef")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {"taste_identity": taste_identity} if tier1_loaded else {}
@@ -1403,13 +1403,13 @@ class TestConsultationGateAndCapture:
     def test_capture_no_op_without_fsm(self):
         # Guards the early-return when init_fsm hasn't been called.
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id")
+            ctrl = EuraController(user_id="test-user-id")
             # deliberately no init_fsm
             ctrl._capture_consultation_response_if_pending("hello")
             # No crash, no state change (there's no state to change)
@@ -1429,13 +1429,13 @@ class TestDistillationChainExtraction:
 
     def _make_controller(self, taste_identity=None):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id-chain")
+            ctrl = EuraController(user_id="test-user-id-chain")
             ctrl.init_fsm()
             ctrl._tier1_memory = {"taste_identity": taste_identity}
             ctrl._user_profile_cache = {}
@@ -1473,7 +1473,7 @@ class TestDistillationChainExtraction:
         """REWRITTEN for taste identity evolution v1 (board #110 triage) — this is
         the single most important rewrite in the batch. The OLD test asserted a
         settled 0.85 identity short-circuits "done forever" and never runs again.
-        That premise IS THE FREEZE the arc confirmed (#107) and the whole point of
+        That premise IS THE FREEZE the arc confirmed and the whole point of
         this build to delete. Inverted: a settled 0.85 identity AT a cadence
         boundary (session 10) DOES get reviewed. This is the test that would have
         caught the freeze.
@@ -1564,13 +1564,13 @@ class TestSessionEndPathsDispatchIdentity:
 
     def _make_controller(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-id-sessionend")
+            ctrl = EuraController(user_id="test-user-id-sessionend")
             ctrl.init_fsm()
             ctrl._tier1_memory = {"taste_identity": None}
             ctrl._user_profile_cache = {}
@@ -1912,13 +1912,13 @@ class TestDuplicateTurnVsConsultation:
 
     def _make_controller(self):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-dup")
+            ctrl = EuraController(user_id="test-user-dup")
             ctrl.init_fsm()
             ctrl._user_profile_cache = {}
             ctrl._tier1_memory = {"taste_identity": None}
@@ -1967,7 +1967,7 @@ class TestDuplicateTurnVsConsultation:
         """
         from pathlib import Path
 
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text(encoding="utf-8")
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text(encoding="utf-8")
         # Find the positions of the two markers. Both must exist; dup-check
         # index must come before capture-call index.
         dup_idx = src.find("is_duplicate_request(user_input, window_seconds=5)")
@@ -2091,13 +2091,13 @@ class TestMalformedConfidenceInDistillation:
 
     def _make_controller(self, confidence_value):
         with (
-            patch("controller.mira_controller.ClosetDatabase"),
-            patch("controller.mira_controller.OpenAIClient"),
-            patch("controller.mira_controller.UserMemoryModel"),
+            patch("controller.eura_controller.ClosetDatabase"),
+            patch("controller.eura_controller.OpenAIClient"),
+            patch("controller.eura_controller.UserMemoryModel"),
         ):
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            ctrl = MiraController(user_id="test-user-malformed")
+            ctrl = EuraController(user_id="test-user-malformed")
             ctrl.init_fsm()
             ctrl._tier1_memory = {
                 "taste_identity": {
@@ -2112,7 +2112,7 @@ class TestMalformedConfidenceInDistillation:
             return ctrl
 
     def test_safe_confidence_returns_zero_on_string(self):
-        from controller.mira_controller import _safe_confidence
+        from controller.eura_controller import _safe_confidence
 
         assert _safe_confidence({"confidence": "not-a-number"}) == 0.0
         assert _safe_confidence({"confidence": None}) == 0.0
@@ -2121,7 +2121,7 @@ class TestMalformedConfidenceInDistillation:
         assert _safe_confidence(None) == 0.0
 
     def test_safe_confidence_passes_through_valid_float(self):
-        from controller.mira_controller import _safe_confidence
+        from controller.eura_controller import _safe_confidence
 
         assert _safe_confidence({"confidence": 0.85}) == 0.85
         assert _safe_confidence({"confidence": 1}) == 1.0
@@ -2514,7 +2514,7 @@ class TestReviewTasteIdentity:
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D (P-D10) — formation was not reading taste_signals.
+# Formation was not reading taste_signals.
 # ---------------------------------------------------------------------------
 
 
@@ -2599,7 +2599,7 @@ def test_malformed_taste_signals_never_raise():
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D (P-D1) — the resolved-tag round trip. `upsert_taste_identity` rebuilds
+# The resolved-tag round trip. `upsert_taste_identity` rebuilds
 # `merged` from an explicit key list, so a key missing from either branch is ERASED on
 # the next write, silently. That is the trap these pin.
 # ---------------------------------------------------------------------------
@@ -2715,7 +2715,7 @@ class TestTasteVocabulary:
 
 
 class TestReviewResolvesTagsEachCycle:
-    """R3 Pass D (P-D1). Tags re-resolve on every review rather than freezing at session 3, and
+    """R3 Pass D. Tags re-resolve on every review rather than freezing at session 3, and
     how they combine mirrors what each branch does to the ANCHOR — a facet added keeps what was
     there, a direction replaced does not."""
 

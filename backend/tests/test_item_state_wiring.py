@@ -25,21 +25,21 @@ from controller.occasion_state import LOCKED, UNRESOLVED, summary as occasion_su
 class _Ctrl:
     """The two controller methods under test, on a real FSMSession.
 
-    Deliberately NOT a full MiraController: constructing one reaches the DB pool, and
+    Deliberately NOT a full EuraController: constructing one reaches the DB pool, and
     the methods here touch nothing but `self.fsm`, `self.state.conversation_history`
     and `self.state.session_id`.
     """
 
     def __init__(self, occasion=None):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         self.fsm = FSMSession(user_id="u1")
         self.fsm.occasion = occasion
         self.state = type("S", (), {"conversation_history": [], "session_id": "s1"})()
-        self._item_states = MiraController._item_states.__get__(self)
-        self._observe_user_item_state = MiraController._observe_user_item_state.__get__(self)
-        self._observe_eura_item_state = MiraController._observe_eura_item_state.__get__(self)
-        self._active_occasion_locked = MiraController._active_occasion_locked.__get__(self)
+        self._item_states = EuraController._item_states.__get__(self)
+        self._observe_user_item_state = EuraController._observe_user_item_state.__get__(self)
+        self._observe_eura_item_state = EuraController._observe_eura_item_state.__get__(self)
+        self._active_occasion_locked = EuraController._active_occasion_locked.__get__(self)
 
     def turn(self, user, eura="", classified_occasion=None):
         self._observe_user_item_state(user, classified_occasion=classified_occasion)
@@ -222,9 +222,9 @@ class TestRecapFloor:
         live model call."""
         import inspect
 
-        from controller import mira_controller
+        from controller import eura_controller
 
-        src = inspect.getsource(mira_controller.MiraController.process_user_request)
+        src = inspect.getsource(eura_controller.EuraController.process_user_request)
         assert 'if not (final_response or "").strip():' in src
         assert "_items.render_recap(" in src
 

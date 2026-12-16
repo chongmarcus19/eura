@@ -1,4 +1,4 @@
-"""Fire-at-frame-arrival (board #470): the reasoner prewarm starts when the PHOTO lands
+"""Fire-at-frame-arrival: the reasoner prewarm starts when the PHOTO lands
 (camera_transport.receive_invocation_frame -> controller.prewarm_reasoner_from_frame), not on the
 first rating beat — a pure scheduling head-start. Fork-gated + fire-and-forget; fires with the
 best-known occasion (fsm.occasion) and is a strict no-op when the fork is off or there is no loop.
@@ -60,7 +60,7 @@ def test_prewarm_passes_none_when_occasion_unstated(monkeypatch):
 
 
 def test_prewarm_skips_without_a_frame():
-    """The flag half of this gate went with the flag (board #711). The frame half is the one that was
+    """The flag half of this gate went with the flag. The frame half is the one that was
     always load-bearing: there is nothing to pre-read without a photo."""
     called = {"n": 0}
 

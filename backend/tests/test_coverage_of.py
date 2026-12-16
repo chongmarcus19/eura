@@ -217,7 +217,7 @@ class TestTheRealPhaseCFixtures:
 
 
 class TestTheUserSuppliedRuling:
-    """RULED 2026-08-28 (board #49). His word grounds a claim; it does not lend her the camera's
+    """RULED 2026-08-28. His word grounds a claim; it does not lend her the camera's
     authority.
 
     F1's prohibition exists because closet state SUBSTITUTED for pixels. A garment the user names

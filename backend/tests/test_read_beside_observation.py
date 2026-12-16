@@ -56,7 +56,7 @@ def _patch(monkeypatch, *, on_verdict=None, on_room=None):
         return VERDICT_D, PhaseRun("verdict", "m", "v", 10, 1, 1)
 
     async def fake_observation_room(image, subject, model=None, floor=None):
-        """Thread B, merged (board #571). The room half is asked for ONLY when an occasion was
+        """Thread B, merged. The room half is asked for ONLY when an occasion was
         stated — which is how the skip branch survives a merge that removed the separate call it
         used to skip."""
         if not subject.occasion:
@@ -101,8 +101,8 @@ def test_no_occasion_still_skips_the_room(monkeypatch):
     """No occasion -> nothing for the outfit to be wrong FOR, so THE ROOM is skipped entirely.
 
     The branch has now survived two restructures — it moved inside the parallel arm when the serial
-    path was deleted (#508), and it became "do not ask for the room half" when OBSERVATION and THE
-    ROOM merged into one call (#571). Both times it could have been dropped silently, which would
+    path was deleted, and it became "do not ask for the room half" when OBSERVATION and THE
+    ROOM merged into one call. Both times it could have been dropped silently, which would
     add a veto-capable judgement to every unconstrained turn. Hence its own test."""
     calls = {"room": 0}
     _patch(monkeypatch, on_room=lambda: calls.__setitem__("room", calls["room"] + 1))
@@ -159,7 +159,7 @@ def test_diet_audit_does_not_claim_perception():
     assert "perception" not in pipeline.VERDICT_INPUTS_V1
     assert pipeline.VERDICT_INPUTS_V1 == ["subject", "image", "mechanics_knowledge"]
     # OBSERVATION still gets the image and still runs — this is one input moving, not a layer dying.
-    # Its list WIDENED at merge 1 (#571) because it now shares a call with THE ROOM, so the same
+    # Its list WIDENED at merge 1 because it now shares a call with THE ROOM, so the same
     # request carries the occasion, weather, setting facts and recent turns. The audit records what
     # was actually in the envelope; a narrower list would be the structure lying about itself.
     assert pipeline.PERCEPTION_INPUTS_V1 == [
@@ -184,7 +184,7 @@ def test_the_merge_did_not_widen_thread_b_to_taste():
 
 
 def test_taste_never_enters_the_read():
-    """The diet's whole point (#350). Widening THE READ's room must never be a side effect of a
+    """The diet's whole point. Widening THE READ's room must never be a side effect of a
     latency change — so this is asserted on the post-change list, not just remembered from before."""
     assert not any("taste" in i for i in pipeline.VERDICT_INPUTS_V1)
 

@@ -14,7 +14,7 @@ survive contact with two facts:
      TTLCache(ttl=900) and eviction discards them silently.
 
 So the row is written from the TURN path (`upsert_turn`, called once per turn from
-`MiraController._log_raw_session_turn`), and `mark_ended` is a refinement layered on
+`EuraController._log_raw_session_turn`), and `mark_ended` is a refinement layered on
 top. A lost end write costs precision on session duration. It never costs the
 existence of the session, which is all a retention cohort needs.
 

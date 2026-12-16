@@ -1202,7 +1202,7 @@ class TestPerTurnMetricsReadTheirOwnTurn:
 
 
 # ---------------------------------------------------------------------------
-# W0.4 (Phase F) — THE OWNERSHIP ROWS NAMED THE TURN AND COULD NOT NAME THE GARMENT.
+# W0.4 — THE OWNERSHIP ROWS NAMED THE TURN AND COULD NOT NAME THE GARMENT.
 #
 # `phantom_ownership` fired 14 rows across 8 of 36 box runs for the whole of Phase E and the
 # round report carried none of them. It was not a missing detector -- both reviews assumed one --

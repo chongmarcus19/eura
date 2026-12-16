@@ -100,7 +100,7 @@ def test_the_controller_clears_the_flag_after_one_turn():
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
-    src = Path(sys.path[0] + "/controller/mira_controller.py").read_text()
+    src = Path(sys.path[0] + "/controller/eura_controller.py").read_text()
     i = src.find('if getattr(self, "_inject_timeout", False):')
     assert i > 0, "the injection point is gone"
     block = src[i : i + 400]

@@ -155,7 +155,7 @@ def test_role_to_spec_folds_color_into_query_not_constraints():
     spec = role_to_spec(lk, lk.roles[0], taste_identity="rugged-casual", tier="accessible", color="brown")
     assert spec.intent == "vouched"
     assert spec.category == "outerwear"
-    assert spec.query == "brown flannel overshirt"  # color biases the query (#163)
+    assert spec.query == "brown flannel overshirt"  # color biases the query
     assert "color" not in spec.constraints  # NOT a hard constraint anymore — post-hoc re-rank handles it
     # R5 Pass D (31d): `budget_max` IS now stamped, per category. This assertion used to read
     # `not in` and that absence was the whole defect — `_apply_constraint_filter` returns the pool
@@ -530,7 +530,7 @@ def test_resolve_look_optional_role_uncovered_still_complete():
     assert res["set"]["complete"] is True  # all REQUIRED roles still filled
 
 
-# === vision color deep-check (board #166) =======================================
+# === vision color deep-check =======================================
 
 
 def _raw_img(title, image_url="https://img/p.jpg", extensions=None):
@@ -698,10 +698,10 @@ def test_resolve_look_vision_and_links_compose_on_same_role(monkeypatch):
         )
     )
     role = res["roles"][0]
-    # vision (#166) survives:
+    # vision survives:
     assert role["on_color"] is True and role["color_confirmed_by"] == "vision"
     assert role["vision"]["vision_color"] == "cognac"
-    # retailer link (#167) survives on the SAME role's product:
+    # retailer link survives on the SAME role's product:
     assert role["product"]["retailer_url"] == "https://realstore.com/pdp"
     assert role["product"]["url"] == "https://realstore.com/pdp"
 
@@ -768,7 +768,7 @@ def test_resolve_by_id_loads_and_resolves(tmp_path, monkeypatch):
     assert res["look_id"] == "test_look" and res["set"]["role_total"] == 4
 
 
-# === retailer-link enrichment (board #167) ======================================
+# === retailer-link enrichment ======================================
 
 
 def _raw_tok(title, token, source="huckberry.com"):
@@ -1182,7 +1182,7 @@ def test_role_specs_carry_both_taste_channels():
 
 
 def test_the_look_carries_its_taste_tags_through_resolution():
-    """R3 Pass F (item 6): `assemble_blend` orders on the look's graph tags, so they have to
+    """R3 Pass F: `assemble_blend` orders on the look's graph tags, so they have to
     survive resolution. Without this the blend would fall back to matching the free-text lane —
     the N2 defect the tags exist to remove."""
     lk = _look(roles=_BOOT_ROLE)

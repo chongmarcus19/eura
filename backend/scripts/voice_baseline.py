@@ -1,4 +1,4 @@
-"""WHAT SHE ACTUALLY SAYS — the first voice baseline this project has had (board #599/#600).
+"""WHAT SHE ACTUALLY SAYS — the first voice baseline this project has had.
 
 WHY IT EXISTS. Merge 2 puts the taste block and the spoken line in ONE call. Every time today that a
 model was made to write something out before judging, the judgement moved — merge 1's vividness
@@ -7,7 +7,7 @@ VOICE: emitting a structured taste block before the spoken line will change the 
 the other three there is no occasion_fit to diff. The only detector is a founder reading transcripts.
 
 AND TWO THINGS ARE DELIBERATELY BEING GIVEN UP, so this has to be able to see them:
-  - the 140-token cap goes (#600). Density enforcement drops from PROMPT PLUS HARD CAP to PROMPT
+  - the 140-token cap goes. Density enforcement drops from PROMPT PLUS HARD CAP to PROMPT
     ONLY, and there is no word-count post-processor anywhere — response_rewriter does phrase
     suppression and SWAP patterns, not length. Word count is the instrument, and CD asked for
     MEDIAN AND MAX because a cap that was compelling a ceiling shows up in the TAIL first.
@@ -98,7 +98,7 @@ def _load(name: str) -> bytes:
     raise FileNotFoundError(name)
 
 
-# SPECIFICITY — does the line name an ACTUAL GARMENT (board #602 item 4). This replaces
+# SPECIFICITY — does the line name an ACTUAL GARMENT. This replaces
 # ends-with-a-question, which sat at 15/16 and could therefore only move down: no headroom, no
 # signal. Specificity moves in BOTH directions, it is countable, and it is much closer to what makes
 # her sound like a stylist rather than a chatbot.
@@ -114,7 +114,7 @@ _GARMENTS = re.compile(
     re.IGNORECASE,
 )
 
-# UNREQUESTED FIX ON A `yes` TURN (#602). The kango gallery line volunteers a hem fix nobody asked
+# UNREQUESTED FIX ON A `yes` TURN. The kango gallery line volunteers a hem fix nobody asked
 # for on a turn where nothing is wrong — that is the one-idea-per-turn rule, not verbosity, and its
 # 36 words may be the SYMPTOM rather than the defect. Tracked separately so a change in this rate
 # shows up as its own thing instead of as noise inside a word count.
@@ -221,7 +221,7 @@ def _fork_msg_fields(verdict: dict, said: str, occasion: str) -> dict:
 
 
 async def _one(photo: str, occasion: str, said: str, user_id: str) -> dict:
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from services.reasoner import artifact_to_dict, run_ab, run_c
     from services.reasoner.schema import RawRef, SubjectBlock
 
@@ -238,7 +238,7 @@ async def _one(photo: str, occasion: str, said: str, user_id: str) -> dict:
     art = await run_c(ab, session_id="voice-baseline", turn_index=0, base_subject=subject, user_id=user_id)
     verdict = artifact_to_dict(art)
 
-    controller = MiraController(user_id=user_id, modality="voice")
+    controller = EuraController(user_id=user_id, modality="voice")
     controller.state.set_verdict(verdict)
     line = await controller._narrate_rating_coaching(
         base_response="(template)",
@@ -257,17 +257,17 @@ async def _one(photo: str, occasion: str, said: str, user_id: str) -> dict:
         "disposition": art.derived.disposition,
         "occasion_fit": art.situation_block.occasion_fit if art.situation_block else None,
         "line": line,
-        # ROUND 1 (#636 item 1): WHAT COACHING ACTUALLY RECEIVED, not what we assume it received.
+        # ROUND 1: WHAT COACHING ACTUALLY RECEIVED, not what we assume it received.
         # Same args the narrator passes above, so this is the same string — and used_fork says
         # whether the narrator actually took it or fell back to prod, because a recorded message
         # that did not produce the line is worse than no message at all.
         "used_fork": bool(getattr(controller, "_last_narration_used_fork", False)),
         **_fork_msg_fields(verdict, said, occasion),
-        # ROUND 1 (#636 item 2): THE TASTE ARTIFACT. Already computed on every turn and thrown
+        # ROUND 1: THE TASTE ARTIFACT. Already computed on every turn and thrown
         # away — no taste block, fix ranking, register or recognition value survives into any
         # dataset the project has. It is not missing from the system, it was missing from the record.
         "fit_block": verdict.get("fit_block"),
-        # ROUND 2 (#640): THE FULL MECHANICS BLOCK AND THE RAW BREAKS, not what the advisor block
+        # ROUND 2: THE FULL MECHANICS BLOCK AND THE RAW BREAKS, not what the advisor block
         # renders. Two reasons, and the first one is why "read it out of fork_msg_head" is not good
         # enough: the renderer NAMES a working mechanic and drops its assessment, so a capture taken
         # through the block cannot see a working -> non-working flip at all, and that flip is the
@@ -282,13 +282,13 @@ async def _one(photo: str, occasion: str, said: str, user_id: str) -> dict:
 
 
 async def measure(label: str, runs: int) -> None:
-    # The reasoned path IS production (#575). Both names, because the old one is what Railway has.
+    # The reasoned path IS production. Both names, because the old one is what Railway has.
     os.environ["EURA_REASONED_COACHING"] = "1"
     os.environ["EURA_COACHING_FORK_ENABLED"] = "1"
 
     rows: list[dict] = []
     for photo, occasion, said in CASES:
-        for profile_name, uid in PROFILES:  # #636 item 3: CROSSED, so the taste A/B is within-photo
+        for profile_name, uid in PROFILES:  # CROSSED, so the taste A/B is within-photo
             for i in range(runs):
                 try:
                     r = await _one(photo, occasion, said, uid)

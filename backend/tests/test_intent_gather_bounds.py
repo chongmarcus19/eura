@@ -20,16 +20,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller import mira_controller
+from controller import eura_controller
 
-_SOURCE = Path(mira_controller.__file__).read_text()
+_SOURCE = Path(eura_controller.__file__).read_text()
 
 
 def test_the_ceiling_clears_the_healthy_band_without_tolerating_a_stall():
     """Observed healthy extractions span ~0.55-2.95s, so a cap under 3s would start
     cutting real ones — and item state a turn late is how she endorses the cargos and
     corrects herself afterwards. Above ~10s it stops being a fuse at all."""
-    assert 3.0 < mira_controller._EXTRACT_TIMEOUT_SEC <= 10.0
+    assert 3.0 < eura_controller._EXTRACT_TIMEOUT_SEC <= 10.0
 
 
 def _extract_call_is_wrapped() -> bool:

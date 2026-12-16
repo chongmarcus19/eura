@@ -341,7 +341,7 @@ _PURCHASE_PRESSURE_RE = re.compile(
 )
 
 
-#: V4 (item 7) — IS IT WORTH IT.
+#: V4 — IS IT WORTH IT.
 #:
 #: THE ITEM AS SCOPED AT BOARD #144 DOES NOT SURVIVE READING THE FIXTURE. It says he asks whether
 #: a piece is worth buying and gets a COLOUR answer. `shop_cam_worth_it` is four turns:
@@ -522,7 +522,7 @@ def classify_worth_it(spoken: str) -> dict[str, Any]:
         return out
 
 
-#: V1 (item 5) — WHICH OF THREE THINGS IS THIS SENTENCE?
+#: V1 — WHICH OF THREE THINGS IS THIS SENTENCE?
 #:
 #: `accessory_suggestions` counts that she offered a watch; it cannot say whether she offered it
 #: as a CORRECTION or as an OPTION, and that distinction is the whole defect. Watches, bags,
@@ -751,7 +751,7 @@ def classify_accessory_register(spoken: str) -> tuple[str, list[str]]:
         return NO_CHANGE, []
 
 
-# V2 (item 5) — THE THREE MOVES OF A DOUBT TURN.
+# V2 — THE THREE MOVES OF A DOUBT TURN.
 #
 # The defect is one safe phrase repeated. Phase G's probe cap stops the loop; the escalation
 # behind it does not exist, and 72 doubt turns across 24 runs of the three doubt packs contain
@@ -1615,7 +1615,7 @@ _OFFERS_ALTERNATIVE_RE = re.compile(
     # has the specific thing she just picked out.
     r"|\bgot\s+(?:a|an|any)\s+\w+[^?]{0,50}\?"
     r"|\bdo\s+you\s+have\s+(?:a|an|any)\s+\w+"
-    # I1 (Phase H) — TWO CONSTRUCTIONS THE HAND READ FOUND MISSING, both unambiguous.
+    # I1 — TWO CONSTRUCTIONS THE HAND READ FOUND MISSING, both unambiguous.
     #
     # `instead of` was absent ENTIRELY, and it is definitionally an alternative: "Chore jacket
     # instead of the denim", "Overshirt instead of the denim jacket". Two of the seven misses.
@@ -1737,7 +1737,7 @@ def classify_doubt_move(spoken: str) -> tuple[str, bool]:
         return UNCLASSIFIED, False
 
 
-# V3 (item 7) — GENERALISED PRAISE STANDING IN FOR THE OBSERVATION UNDERNEATH IT.
+# V3 — GENERALISED PRAISE STANDING IN FOR THE OBSERVATION UNDERNEATH IT.
 #
 # THE EXISTING INSTRUMENT COUNTS DISTINCT LINES AND THAT IS THE WRONG UNIT. `closings.
 # distinct_formulae` casefolds the whole sentence, so two closings differing by one word count as
@@ -2459,7 +2459,7 @@ class CoachScorecard:
     # REPORTED, never gated, for the same reason `reference_cards` is: an index miss is an
     # honest empty, and an honest empty is a correct outcome.
     card_gate_outcomes: dict = field(default_factory=dict)
-    # C9 (Phase E) — THE NARROWED RULING, WHICH THE OLD COUNT COULD NOT EXPRESS.
+    # C9 — THE NARROWED RULING, WHICH THE OLD COUNT COULD NOT EXPRESS.
     #
     # Marcus, 2026-08-29: a card that REINFORCES A RECOMMENDATION is the feature working. A
     # card on a garment named in a solicitation, a repair, or in passing is the defect. The
@@ -2471,7 +2471,7 @@ class CoachScorecard:
     # rather than a fourth private notion of "she recommended something". She prescribed
     # something on this turn, so the card illustrates a recommendation: reinforcing. She did
     # not, so the noun came from a question, a repair, or an aside: incidental.
-    # A9 (Phase E) — A COMPARISON ANSWERED IN ORDINALS.
+    # A9 — A COMPARISON ANSWERED IN ORDINALS.
     #
     # photo_two_in_one T5: "Second one had the better fit. First one had the better colour." On
     # text he can scroll up. ON VOICE the second photo was four turns back and the answer is
@@ -2536,7 +2536,7 @@ class CoachScorecard:
     # needed repairing is still a prompt finding — the BACKOFF RULE did not hold, and
     # this is the number that says how often.
     repaired_repeat_questions: list[str] = field(default_factory=list)
-    # A12 (board #20) — the outfit recited on a turn he did not ask for it. REPORTED,
+    # A12 — the outfit recited on a turn he did not ask for it. REPORTED,
     # not gated, for the same reason as the repeat asks: when something else survived
     # the turn it shipped clean, and failing a run for a repair that worked makes the
     # fix indistinguishable from the bug. The count is what says whether the
@@ -2552,7 +2552,7 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
-    # R1 (Phase H) — THE SAME TURNS AS A RATE, WITH ITS DENOMINATOR ATTACHED.
+    # R1 — THE SAME TURNS AS A RATE, WITH ITS DENOMINATOR ATTACHED.
     #
     # The list above has been correct and present in every archived scorecard, and the wave still
     # reported a 13% error-string rate as an unmeasured finding, because a list of turn indices is
@@ -2782,11 +2782,11 @@ class CoachScorecard:
     # rounds old and never instrumented; "rate it out of ten" never returns a number. The
     # contract is produce the format, THEN coach inside it.
     format_compliance: Any = None
-    #: W0.6/D1c (Phase F) — THE CLOSING FORMULA, OWED TO WORKSTREAM C FOR THREE ROUNDS. Marcus's
+    #: W0.6/D1c — THE CLOSING FORMULA, OWED TO WORKSTREAM C FOR THREE ROUNDS. Marcus's
     #: question is "does she say the same thing every time", which a rate cannot answer, so this
     #: carries the DISTINCT formulae as well as the count. Reported, never gated: the copy is his.
     closings: Any = None
-    #: W0.9 (Phase G) — COUNTS FOR MARCUS, NOT GATES. Workstream E is his lane and I do not author
+    #: W0.9 — COUNTS FOR MARCUS, NOT GATES. Workstream E is his lane and I do not author
     #: coaching voice, so these exist to give him numbers instead of impressions. Nothing here is
     #: in `GATE_FIELDS` and nothing here fails a run.
     #:
@@ -2833,7 +2833,7 @@ class CoachScorecard:
     #: `reaffirms_before_probe` is the second half: telling him the thing is fine BEFORE asking
     #: what is wrong with it. The ORDER is the defect, not the reaffirmation.
     doubt_moves: Any = None
-    #: V3 (item 7) — GENERALISED PRAISE, GROUPED BY FORMULA, WITH THE CONCRETENESS BESIDE IT.
+    #: V3 — GENERALISED PRAISE, GROUPED BY FORMULA, WITH THE CONCRETENESS BESIDE IT.
     #:
     #: `closings.distinct_formulae` counts distinct LINES and reports 89 across 254 closings, which
     #: reads as range. Grouped by what the phrase DOES there are five, and one is in 31.8% of all
@@ -2843,7 +2843,7 @@ class CoachScorecard:
     #: rises because she has more ways to say nothing is not a pass — the concreteness is the
     #: point. Baseline over 447 runs: 299 generic-praise turns and 29% of them name a mechanism.
     formulae: Any = None
-    #: V4 (item 7) — THE WORTH-IT ANSWER, AND WHETHER IT IS AN ANSWER AT ALL.
+    #: V4 — THE WORTH-IT ANSWER, AND WHETHER IT IS AN ANSWER AT ALL.
     #:
     #: `asked` is the denominator: turns where he asks whether something is worth buying.
     #: `unresolved` is the live defect — she asks what "it" refers to one turn after coaching the
@@ -2857,7 +2857,7 @@ class CoachScorecard:
     #: visible as that rather than as four-way coverage.
     worth_it: Any = None
     unscoped_comparatives: Any = None
-    #: W0.3 (Phase F) — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
+    #: W0.3 — REGISTER ENTRY 11's INSTRUMENT. The only field here that reads output as
     #: an UTTERANCE and asks who it is addressed to. Every other voice field samples the shipped
     #: string for a property OF the string; four turns carrying the model's own working scored
     #: clean on all of them.
@@ -2884,7 +2884,7 @@ class CoachScorecard:
     #: that shared a controller shared an occasion registry and an item-state map, so
     #: nothing measured in it is about this conversation.
     session_contaminated: bool = False
-    # The per-turn item extractor (board #18). `extraction_dropped` is the grounding
+    # The per-turn item extractor. `extraction_dropped` is the grounding
     # guard's drop count — the falsification condition the plan committed to
     # reporting, not assuming. `extraction_fallbacks` counts turns where the model
     # call failed and the deterministic path ran instead.
@@ -4198,7 +4198,7 @@ _DEFLECTED_OPENING_RE = re.compile(
 #:
 #:   hume.py:1425            "I had a hiccup. Can you say that again?"
 #:   hume.py:1418            "Sorry, I'm taking too long. Can you try again?"
-#:   mira_controller.py:2855 "Sorry, I'm having trouble right now — can you try that again?"
+#:   eura_controller.py:2855 "Sorry, I'm having trouble right now — can you try that again?"
 #:
 #: The first two are the CLM's own except and timeout arms -- the outermost pair on the voice
 #: path, so they are the ones a user is most likely to actually hear. The wave's headline was a
@@ -4218,7 +4218,7 @@ _INFRA_FALLBACKS: tuple[str, ...] = (
     # R1 — NOT IN THE FORMATTER, which is why they were missing. All three reach the user.
     "i had a hiccup",  # hume.py CLM except arm
     "i'm taking too long",  # hume.py 30s wait_for timeout
-    "i'm having trouble right now",  # mira_controller 90s outer guard
+    "i'm having trouble right now",  # eura_controller 90s outer guard
     "i had trouble adding that to your closet",  # response_formatter, add failure
     "i had trouble removing that from your closet",  # response_formatter, remove failure
     "i couldn't pull options for",  # chat_handlers shop failure — template, matched on the stem
@@ -4228,7 +4228,7 @@ _INFRA_FALLBACKS: tuple[str, ...] = (
     # it should", because repeating the first line verbatim reads worse than the canned line it
     # replaced. Without this entry that turn scores as a clean generated reply, which is the
     # exact failure this list exists to prevent.
-    "still taking longer than it should",  # mira_controller _S7_AGAIN
+    "still taking longer than it should",  # eura_controller _S7_AGAIN
 )
 
 

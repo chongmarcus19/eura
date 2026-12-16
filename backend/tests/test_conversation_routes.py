@@ -70,7 +70,7 @@ def _make_conv_model():
 
 
 def _make_controller():
-    """Build a mock MiraController whose process_user_request is async."""
+    """Build a mock EuraController whose process_user_request is async."""
     ctrl = MagicMock()
     ctrl.process_user_request = AsyncMock(
         return_value={

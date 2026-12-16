@@ -59,7 +59,7 @@ def test_image_proxy_does_not_follow_redirects(monkeypatch):
         timeout=8,
         stream=True,
         allow_redirects=False,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; MiraBot/1.0)"},
+        headers={"User-Agent": "Mozilla/5.0 (compatible; EuraBot/1.0)"},
     ) as resp:
         assert resp.status_code == 302
 

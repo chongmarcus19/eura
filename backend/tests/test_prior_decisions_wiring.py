@@ -1,7 +1,7 @@
 """Wiring test — distilled_sessions.decisions_made reaches the assembled coaching prompt.
 
 Board #100/#101 flagged `items_worn` AND `decisions_made` as discarded. Driving it first
-(board #104) showed that was half true:
+ showed that was half true:
 
   items_worn      -> ALREADY rendered ("Items: ..." at the recent-sessions block).
                      Its write_only verdict is the collector's documented blind spot —

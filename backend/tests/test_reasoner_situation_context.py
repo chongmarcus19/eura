@@ -120,7 +120,7 @@ def test_system_prompt_states_both_halves_of_the_rule():
 
 
 def test_situational_context_never_reaches_phase_b():
-    """THE DIET LINE. B is taste-blind AND occasion-blind (#467a); it must not receive the
+    """THE DIET LINE. B is taste-blind AND occasion-blind; it must not receive the
     conversation either — B's prompt is built from subject + perception + mechanics knowledge only."""
     subject = SubjectBlock(
         subject_type="worn_outfit",

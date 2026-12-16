@@ -4,7 +4,7 @@ OBSERVED, and quoted in `_feedback_reply`'s own bucket-five comment before any o
 "I've got a wedding in September, show me things for that" produced an empty toward, no channel
 could carry it, the feed was unchanged in register, and the drop that followed contained a
 flannel plaid shirt, a wax bucket hat and two blank crewnecks. Confirmed still true in the
-15-message sweep (board id 10), where it was one of six bucket-five dead ends.
+15-message sweep, where it was one of six bucket-five dead ends.
 
 THE EXPIRY RULING these pin: an occasion lives for `_OCCASION_WINDOW_DROPS` DROPS, not days.
 A date would make feed output a function of the wall clock, which is what `_decay_disabled`

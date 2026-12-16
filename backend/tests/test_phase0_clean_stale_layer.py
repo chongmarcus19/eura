@@ -7,7 +7,7 @@ Covers:
 - weather_check regex fast-path coverage
 - clarification_response severance (no longer reaches _handle_outfit_generation)
 
-These tests do NOT instantiate the full MiraController — handler-mixin methods
+These tests do NOT instantiate the full EuraController — handler-mixin methods
 are bound to a minimal stub with the attributes each method needs.
 """
 
@@ -29,7 +29,7 @@ from controller.handlers.chat_handlers import ChatHandlersMixin
 
 class _Stub(ChatHandlersMixin):
     """Concrete subclass so we can call the mixin's methods without the full
-    MiraController init chain (DB, OpenAI, FSM, etc.)."""
+    EuraController init chain (DB, OpenAI, FSM, etc.)."""
 
     def __init__(self, *, tier1=None, persona_response="response from llm"):
         self.modality = "voice"
@@ -49,7 +49,7 @@ class _Stub(ChatHandlersMixin):
 
 
 # ---------------------------------------------------------------------------
-# #12 — _resolve_weather_location chain
+# _resolve_weather_location chain
 # ---------------------------------------------------------------------------
 
 
@@ -116,7 +116,7 @@ class TestResolveWeatherLocation:
 
 
 # ---------------------------------------------------------------------------
-# #11 — _handle_weather_check
+# _handle_weather_check
 # ---------------------------------------------------------------------------
 
 
@@ -178,7 +178,7 @@ class TestHandleWeatherCheck:
 
 
 # ---------------------------------------------------------------------------
-# #13 — _handle_unclear_request fashion redirects
+# _handle_unclear_request fashion redirects
 # ---------------------------------------------------------------------------
 
 
@@ -312,7 +312,7 @@ class TestUnclearRedirects:
 
 
 # ---------------------------------------------------------------------------
-# #14 — weather_check regex fast-path
+# Weather_check regex fast-path
 # ---------------------------------------------------------------------------
 
 
@@ -436,21 +436,21 @@ class TestParamsCoercion:
 
 
 # ---------------------------------------------------------------------------
-# #15 — clarification_response severance
+# Clarification_response severance
 # ---------------------------------------------------------------------------
 
 
 class TestClarificationSeverance:
     """Verify the clarification_response branch falls through to unclear and
     does NOT call _handle_outfit_generation. Without instantiating the full
-    MiraController we can at least verify the source-level invariant: the
+    EuraController we can at least verify the source-level invariant: the
     branch in process_user_request no longer references _handle_outfit_generation.
     """
 
     def test_clarification_branch_does_not_call_outfit_generation(self):
         from pathlib import Path
 
-        controller_src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        controller_src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
 
         # Find the clarification_response block and assert it doesn't invoke
         # outfit generation. We slice ~30 lines after the branch header to
@@ -471,7 +471,7 @@ class TestClarificationSeverance:
         # ["clarification_response"], so analytics see the redirect correctly.
         from pathlib import Path
 
-        controller_src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        controller_src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         marker = 'intents[0]["intent"] == "clarification_response"'
         idx = controller_src.find(marker)
         block = controller_src[idx : idx + 1500]

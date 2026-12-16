@@ -1,7 +1,7 @@
 # Eura Profile Injection MCP
 
 A local stdio MCP server that seeds synthetic `test_`-prefixed user profiles into
-Eura's real database, drives them through the real `MiraController`, and returns
+Eura's real database, drives them through the real `EuraController`, and returns
 the coaching response plus diagnostics. Lets you test coaching across identity
 (Axis 1) and chaos/resilience (Axis 2) — and their cross-product — from an MCP
 client like Claude Desktop.

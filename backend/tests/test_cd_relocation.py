@@ -9,7 +9,7 @@ Both paragraphs are now conditional sections gated on NOT the CD flag.
 
 THE FAILURE THIS FILE EXISTS FOR. The first implementation read the flag through
 `from controller.cd_flags import cd_on`, which is a circular import -- `controller/__init__`
-imports `MiraController`, which imports the prompt module -- so it took the `except` and
+imports `EuraController`, which imports the prompt module -- so it took the `except` and
 installed a stub returning False. The clause then rendered on BOTH arms and the flag looked
 like a change with no effect rather than a flag that was never read. `test_on_arm_drops_*` is
 the assertion that catches it; a test that only checked "the section exists" would have passed.

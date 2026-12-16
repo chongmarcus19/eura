@@ -98,9 +98,9 @@ class TestTheBridgeIsReachedWithoutCameraActive:
         classifier picked, so the guard belongs where every turn passes."""
         import inspect
 
-        from controller import mira_controller
+        from controller import eura_controller
 
-        src = inspect.getsource(mira_controller)
+        src = inspect.getsource(eura_controller)
         # PINNED ON THE PROPERTY, NOT THE SYNTAX -- AND THIS IS THE THIRD TEST THIS ROUND TO NEED
         # THAT CORRECTION. It used to index on the literal "_evidence_is_pending()\n                )"
         # and went red the moment a fourth condition joined the predicate. What it protects is that
@@ -116,7 +116,7 @@ class TestTheBridgeIsReachedWithoutCameraActive:
     def test_check_compatibility_is_read_dependent(self):
         """The intent that broke the first attempt. It is NOT in `_RATING_FLOW_INTENTS`, which
         is precisely why scoping the route to that set missed its own target turn."""
-        from controller.mira_controller import (
+        from controller.eura_controller import (
             _RATING_FLOW_INTENTS,
             _READ_DEPENDENT_INTENTS,
         )
@@ -127,7 +127,7 @@ class TestTheBridgeIsReachedWithoutCameraActive:
 
     def test_a_shop_turn_is_not_bridged(self):
         """A holding line in front of a turn that was already answerable is a regression."""
-        from controller.mira_controller import _READ_DEPENDENT_INTENTS
+        from controller.eura_controller import _READ_DEPENDENT_INTENTS
 
         for intent in ("shop_for_item", "fashion_question", "general_chat"):
             assert intent not in _READ_DEPENDENT_INTENTS
@@ -141,9 +141,9 @@ class TestExplicitPhotoHandoffIsSingleTurn:
         to the holding-line predicate and accidentally remain a two-beat interaction."""
         import inspect
 
-        from controller import mira_controller
+        from controller import eura_controller
 
-        src = inspect.getsource(mira_controller)
+        src = inspect.getsource(eura_controller)
         wait_at = src.index("_photo_read_ready = await self._await_text_verdict(")
         bridge_at = src.index("_pending_read = (", wait_at)
         assert wait_at < bridge_at

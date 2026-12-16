@@ -77,7 +77,7 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     # `polos` splits off `shirts` for the same taxonomy reason and shares the graph's shirts shelf.
     "polos": "shirts",
     "accessories": "accessories",
-    # Board 90. Without this a `dresses` need resolves to no graph category, `select_brands`
+    # Without this a `dresses` need resolves to no graph category, `select_brands`
     # returns "no graph-category mapping" and bypasses the gate entirely — the shelf would exist
     # in the schema and be unreachable in practice, which is the state the whole pass exists to end.
     "dresses": "dresses",
@@ -217,7 +217,7 @@ def price_band_for(category: str | None) -> float | None:
 _TASTE_ALIASES: dict[str, set[str]] = {
     "old-money": {"prep", "classic"},
     "old money": {"prep", "classic"},
-    # Board 73: gains its own token. Additive — the classic/workwear resolution it has
+    # Gains its own token. Additive — the classic/workwear resolution it has
     # carried since the beginning is kept, so nobody loses a lane they had yesterday.
     "heritage": {"classic", "workwear", "heritage"},
     "rugged": {"workwear", "outdoor"},
@@ -229,7 +229,7 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     "classic": {"classic"},
     "prep": {"prep"},
     "creative": {"creative"},
-    # Board 73. This was the clearest case for promotion: a real user word that resolved
+    # This was the clearest case for promotion: a real user word that resolved
     # ONLY to `casual-default`, the least discriminating tag in the vocabulary. Keeps it.
     "coastal": {"casual-default", "coastal"},
     "relaxed": {"casual-default"},
@@ -262,7 +262,7 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     # it: under {classic} alone Richard's candidate list is Old-Money Weekend ONLY, so the ranker
     # has nowhere to move and he has to pay a card tap to reach Minimalist Smart-Casual — the look
     # his own ledger converged to at wk1 on a single positive.
-    "tailored": {"classic", "tailored"},  # board 73: gains the token, keeps `classic`
+    "tailored": {"classic", "tailored"},  # Gains the token, keeps `classic`
     "refined": {"classic", "minimalist"},
     # R4 Pass C (C3, CD board id 18). Not a rejection term — the same vocabulary hole seen from the
     # other end. `techwear` resolved to the empty set, which is why Kai's taste string resolved to
@@ -336,7 +336,7 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     "nordic": {"scandi"},
     "romantic": {"romantic"},
     "prairie": {"romantic"},
-    # Board 70/73: an ALIAS, deliberately not a token. It collapses onto the same rows `romantic`
+    # An ALIAS, deliberately not a token. It collapses onto the same rows `romantic`
     # and `scandi` will claim, so it earns a token only once brands exist that are french-girl and
     # nothing else.
     "french girl": {"romantic", "minimalist", "classic"},
@@ -728,7 +728,7 @@ def resolve_budget_ceiling_with_source(
     """Same resolution as `resolve_budget_ceiling`, but also returns WHICH rung of the
     order produced the ceiling ('explicit' | 'learned_spend' | 'owned_brands' |
     'cold_start_band' | 'none') — diagnostics only, so the report can show a human WHY a
-    given Need was capped where it was (board #107)."""
+    given Need was capped where it was."""
     explicit = (spec.constraints or {}).get("budget_max")
     if explicit is not None:
         try:
@@ -746,7 +746,7 @@ def resolve_budget_ceiling_with_source(
 
 
 def _aspiration_inverse(graph: Any) -> dict[str, set[str]]:
-    """Invert the graph's `aspiration_alternatives` edges (board #113/#114). The stored
+    """Invert the graph's `aspiration_alternatives` edges. The stored
     edges point value->premium (a value brand lists the pricier brands it aspires to:
     uniqlo -> [cos, arket, asket]). Inverting gives, for a PREMIUM brand, the set of
     cheaper precursors that aspire to it (cos -> {uniqlo, everlane, zara}) — the value
@@ -787,7 +787,7 @@ def _tie_key(scored_row: tuple[float, float, dict[str, Any]]) -> tuple[int, str]
 
 
 def _rank_key(scored_row: tuple[float, float, dict[str, Any]], *, lane_purity: bool) -> tuple[float, float, int, str]:
-    """The whole brand ordering, in one place (board 82). Ascending.
+    """The whole brand ordering, in one place. Ascending.
 
     THREE BEHAVIOURS, and they fall out of one rule rather than being special-cased:
 
@@ -846,7 +846,7 @@ def select_brands(
     taste fit and filtered to the budget ceiling. Returns (brand_slugs, debug).
     Empty list => no graph coverage for this category (caller should requery).
 
-    When `substitute` is set (board #114), an ON-TASTE brand knocked out by the ceiling
+    When `substitute` is set, an ON-TASTE brand knocked out by the ceiling
     routes DOWN to its value counterpart (inverse aspiration_alternatives) instead of
     just dropping — 'cut-or-substitute'. Ceiling-only, no floor (Marcus #109): we never
     push UP. Ranking stays taste-only; the substitute enters the pool on its OWN fit.
@@ -924,7 +924,7 @@ def select_brands(
     # is kept separate from it).
     _toward_terms = _signals.get("toward") or []
     toward_tags = _parse_taste(" ".join(str(t) for t in _toward_terms)) if _toward_terms else set()
-    # R3 Pass G — the gate reads the SCORE LEDGER for the first time. Until now it read only
+    # The gate reads the SCORE LEDGER for the first time. Until now it read only
     # `mart_signals`, which is why the prune was byte-identical at every magnitude and the band
     # structure could not reach retrieval. Absent (a plain profile, a frozen arm, any non-Mart
     # caller) -> empty dict -> `_away_verdict` falls back to the default penalty and nothing else
@@ -1003,7 +1003,7 @@ def select_brands(
         # Category-fit brands knocked out by the ceiling — the line that makes a too-low
         # cold-start band obvious (e.g. taylor_stitch $50 > $45 tee ceiling). Diagnostics.
         "eliminated_by_ceiling": [],
-        # Over-budget on-taste brand -> value counterpart routed in (board #114).
+        # Over-budget on-taste brand -> value counterpart routed in.
         "substitutions": [],
         # CD Pass D (D2), [] unless lane_purity is on.
         "lane_purity": lane_purity,
@@ -1016,7 +1016,7 @@ def select_brands(
         # nothing are different facts.
         "gender_filter": want_gender,  # what the pool was filtered to; None = not filtered at all
         "eliminated_by_gender": [],  # {brand, genders} — sells to the other side only
-        # R3 Pass G — these two used to be ONE key, and splitting them is what keeps the instrument
+        # These two used to be ONE key, and splitting them is what keeps the instrument
         # honest. `eliminated_by_rejection` now means REMOVED, and after the ruling only two things
         # remove: a lexicon hit (a named brand) or the `eliminate` band crossing the drop threshold.
         # `demoted_by_rejection` is the new, and now far more common, outcome. Merged they would say
@@ -1030,7 +1030,7 @@ def select_brands(
         # house". Merging them would make the accumulation curve unreadable off the report, which
         # is the measurement the fresh 36d validation depends on.
         "eliminated_by_brand_score": [],  # {brand, score} — accumulation reached BRAND_GATE_AT
-        # The THIRD STATE (board id 74): a negative brand score the gate deliberately ignored. Not
+        # The THIRD STATE: a negative brand score the gate deliberately ignored. Not
         # "demoted" — the gate does nothing to it at all — and naming it so would be a lie the
         # report would then repeat. The ranking effect is real and happens post-fetch.
         "below_brand_gate": [],  # {brand, score} — seen, under the threshold, untouched here
@@ -1063,7 +1063,7 @@ def select_brands(
                 "tags": sorted(tags),
                 "lexicon_brands": _term_slugs[term],
                 "brands_excluded": [],
-                # R3 Pass G: a term that DEMOTES is still a term that acted. Without this row an
+                # A term that DEMOTES is still a term that acted. Without this row an
                 # away term would read `brands_excluded: []` and be indistinguishable from one that
                 # resolved to nothing — reproducing Problem 7's failure through the new mechanism.
                 "brands_demoted": [],
@@ -1073,7 +1073,7 @@ def select_brands(
         },
     }
     # Only an `away` term can prune ON ITS TAGS — a declared posture rejection demotes downstream
-    # instead (CD board #7). Without this the attribution below lies in a specific way: `shein` is
+    # instead. Without this the attribution below lies in a specific way: `shein` is
     # cut by the LEXICON via "fast fashion", but its taste_directions also overlap "trendy"'s tag,
     # so the trace credited "trendy" with an exclusion it no longer performs.
     _away_set = {str(a).strip() for a in _away_terms if str(a).strip()}
@@ -1151,7 +1151,7 @@ def select_brands(
             for _term, _res in debug["rejection_resolution"].items():
                 if _term in _away_set and (dirs & _term_tags[_term]):
                     _res["brands_demoted"].append(_slug)
-        # R5 Pass E (board id 74) — A BRAND BELOW THE GATE THRESHOLD IS RECORDED AND NOT TOUCHED.
+        # A BRAND BELOW THE GATE THRESHOLD IS RECORDED AND NOT TOUCHED.
         # This is the THIRD STATE and the one Marcus's 1-2 band is made of: the user has reacted to
         # this brand, the gate can see it, and the gate deliberately does nothing. It reaches `fit`
         # nowhere; the ranking effect happens post-fetch at `_candidate_score`.
@@ -1238,7 +1238,7 @@ def select_brands(
     # most WANTED first (e.g. flint_and_tinder before a random over-budget label).
     debug["eliminated_by_ceiling"].sort(key=lambda e: e.get("fit", 0.0), reverse=True)
 
-    # Cut-or-substitute (board #114): an ON-TASTE brand dropped by the ceiling routes
+    # Cut-or-substitute: an ON-TASTE brand dropped by the ceiling routes
     # DOWN to its value counterpart (inverse aspiration_alternatives). The pool already
     # holds every in-budget category brand (taste only RANKS), so the affordable cousin
     # is usually present but ranks low on its own thin taste tags. The fix is about RANK:
@@ -1266,7 +1266,7 @@ def select_brands(
                     continue  # the value cousin is itself over budget -> not a substitute
                 dirs = _lower_set(rec.get("taste_directions"))
                 if (away_tags and (dirs & away_tags)) or val_slug in _rejected_slugs:
-                    continue  # never substitute in a rejected brand (board #31 item 3a)
+                    continue  # never substitute in a rejected brand
                 own_distinct = sum(idf.get(t, 0.0) for t in dirs)
                 if val_slug in pool_idx:  # already a candidate -> PROMOTE to the casualty's fit
                     i = pool_idx[val_slug]

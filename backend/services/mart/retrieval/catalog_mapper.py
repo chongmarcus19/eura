@@ -53,7 +53,7 @@ def _price_string(price: dict[str, Any] | None) -> tuple[str, str]:
         major = int(amount) / 100.0
     except (TypeError, ValueError):
         return "", currency
-    # R5 Pass C — the DISPLAY half of the currency defect. A non-USD row used to render as a bare
+    # The DISPLAY half of the currency defect. A non-USD row used to render as a bare
     # number, so "Italian Crafted Suede Ludhovic Chelsea Boots" showed 52798.40 on the card with
     # nothing to say those were rupees. Cosmetic on its own, and named as cosmetic: the BUDGET half
     # of that defect lives in `engine.price_uncomparable`, keys on `price_currency` rather than on
@@ -178,7 +178,7 @@ def to_feed_dict(
             "retailer_url": variant_url or checkout_url or product_url,
             "seller_domain": _public_host(seller_url) or _public_host(product_url),
             "need_category": need_category,
-            # R5 Pass E (board id 74) — see `blank_product`. The gated/ungated discriminator
+            # See `blank_product`. The gated/ungated discriminator
             # `resolve_brand` reads, stamped where the row is built rather than guessed later.
             "catalog_tier": tier,
         }

@@ -4,7 +4,7 @@ No external fetches — inline CSS and JS, data embedded as JSON. It has to open
 from a file:// path on anyone's laptop with no server and no network, or it will
 not get looked at, and a reference nobody opens is worse than no reference.
 
-The visual language is fixed by the reviewed prototype (board #80) and is not
+The visual language is fixed by the reviewed prototype and is not
 re-litigated here: card topology, liveness as a coloured LEFT border, one line
 per card, everything else behind a click.
 """

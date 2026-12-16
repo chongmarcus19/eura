@@ -272,9 +272,9 @@ async def deliver_shop_result(
         try:
             import utils.config as _cfg
 
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
 
-            resolved = await MiraController.await_shop_resolution(
+            resolved = await EuraController.await_shop_resolution(
                 pending, getattr(_cfg, "EURA_SHOP_RESOLVE_DEADLINE_SEC", 3.0)
             )
         except Exception:  # noqa: BLE001 — an unresolved link is a worse card, not a lost one

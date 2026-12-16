@@ -1,5 +1,5 @@
 """
-Tests for per-handler execution timeouts in MiraController._execute_handler.
+Tests for per-handler execution timeouts in EuraController._execute_handler.
 Verifies timeout fallback and non-timeout success path.
 """
 
@@ -13,8 +13,8 @@ import pytest
 
 # We test _execute_handler indirectly by importing the timeout map and
 # simulating the pattern used in _execute_handler without instantiating
-# the full MiraController (which requires DB, OpenAI, etc.).
-from controller.mira_controller import _HANDLER_TIMEOUTS
+# the full EuraController (which requires DB, OpenAI, etc.).
+from controller.eura_controller import _HANDLER_TIMEOUTS
 
 
 class TestHandlerTimeouts:

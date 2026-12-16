@@ -1,6 +1,6 @@
 """A3 and A4 — the grids, and the guarantees that make their numbers mean anything.
 
-Neither trial was triggerable before (board #11): the photo packs existed but nothing ran
+Neither trial was triggerable before: the photo packs existed but nothing ran
 80+ or 75+ cells as a single invocation the way `run_pipeline_audit` runs a 486-call sweep.
 
 WHAT IS TESTED HERE IS THE DESIGN, not the measurement. The measurement needs the box. What

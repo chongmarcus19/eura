@@ -170,7 +170,7 @@ def test_the_controller_shifts_the_history_by_one():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+    src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
     assert re.search(r"_unanswered_topics\(\s*eura,\s*user\[1:\]\s*\+\s*\[\"\"\]\s*\)", code), (
         "the one-turn shift that pairs her question with his NEXT reply is gone or changed"

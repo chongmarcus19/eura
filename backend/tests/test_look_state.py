@@ -280,7 +280,7 @@ class TestTheNarratorGate:
 class TestTheIngestHonoursTheWritePolicy:
     """Reuses `test_closet_ingest`'s own fakes rather than building a second set — two
     doubles for one seam is how a fake drifts from the real client, which is exactly the
-    defect that let three mart failures pass their tests (board #767)."""
+    defect that let three mart failures pass their tests."""
 
     @staticmethod
     def _ingest(**kw):
@@ -377,7 +377,7 @@ class TestTheRuledRepairCopy:
         assert repair_line(LookState.LOW_QUALITY_IMAGE) == self.RULED
 
     def test_an_analysis_failure_no_longer_borrows_that_line(self):
-        """A4 (Phase E) — THE CONFLATION THE RULING DID NOT AUTHORISE.
+        """A4 — THE CONFLATION THE RULING DID NOT AUTHORISE.
 
         Both states shipped one string. Ruling 2 was about the low-quality line's copy defect
         ("turn the camera on me"), not about the two states sharing an answer. Marcus's Phase E

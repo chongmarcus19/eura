@@ -172,7 +172,7 @@ def test_a_passing_floor_leaves_the_taste_branch_alone(emitted):
 
 @pytest.mark.parametrize("emitted", ["agree", "steer"])
 def test_a_floor_that_never_fired_leaves_the_register_to_the_taste_layer(emitted):
-    """MOST ROOMS HAVE NO CODE (#593), so no floor resolves and checks is empty on most turns. An
+    """MOST ROOMS HAVE NO CODE, so no floor resolves and checks is empty on most turns. An
     absent floor is not a passed one and certainly not a failed one — treating empty as a violation
     would make her blunt on every casual turn, which is #441 wearing a different hat."""
     fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)

@@ -97,7 +97,7 @@ def entities_of(
 
     W1's invariant is about CLAIMS. A fix names something he is NOT wearing, by definition, so a
     gate that counted them would fire on every legitimate recommendation — which is precisely
-    what A1 found on ITS first real transcript (board #7) and precisely why `_stance_of` exists.
+    what A1 found on ITS first real transcript and precisely why `_stance_of` exists.
     It is reused here rather than reimplemented: a second private notion of "is this a
     recommendation" is how two spellings of one answer drift apart.
     """
@@ -392,7 +392,7 @@ def measure(
             label = labels.get(slot, "unknown")
             if label == "visible":
                 continue
-            # RULED 2026-08-28 (board #49) — HIS WORD GROUNDS A CLAIM; IT DOES NOT LEND HER THE
+            # RULED 2026-08-28 — HIS WORD GROUNDS A CLAIM; IT DOES NOT LEND HER THE
             # CAMERA'S AUTHORITY. `user_supplied` is not a substitution: he is the source of
             # truth about what he has on, and refusing it would make her useless on voice.
             # What it may not do is assert SIGHT. "Navy jeans and white sneakers is a clean

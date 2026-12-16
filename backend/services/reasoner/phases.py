@@ -1,4 +1,4 @@
-"""The phase calls — THREE physical calls (board #350): A perception (gpt-4o vision),
+"""The phase calls — THREE physical calls: A perception (gpt-4o vision),
 B verdict (Sonnet 4.6 MULTIMODAL — sees A's perception AND the image), C fit (Sonnet 4.6).
 
 Each call captures tokens_in / tokens_out / latency_ms so phase_runs is the cost graph for free
@@ -19,7 +19,7 @@ from typing import Any
 
 from services.llm import async_call_with_retry, get_openai_client
 
-# ONE model->provider table, shared with THE TASTE's override (board #549). Two copies would drift
+# ONE model->provider table, shared with THE TASTE's override. Two copies would drift
 # the first time a model family shipped.
 from services.llm.model_router import call_openai_adaptive, provider_for_model, reasoning_tokens_from
 from services.llm.persona_client import PersonaClient
@@ -130,7 +130,7 @@ def _media_type(image_bytes: bytes) -> str:
 # does not fail fast, it times out and RETRIES: 20 +1s +20 +2s +20 = ~63s minimum, before the SDK's
 # own retries multiply it further. That reads as a hang, not an error.
 #
-# This is a REGRESSION I SHIPPED WITH TERRA (#505/#506) and did not notice: THE READ used to be
+# This is a REGRESSION I SHIPPED WITH TERRA and did not notice: THE READ used to be
 # Sonnet through AsyncAnthropic(timeout=60.0) a few lines below. Making it provider-agnostic moved
 # it onto the OpenAI path and silently cut its ceiling to a third, under a model whose measured tail
 # does not fit. 90s matches the Anthropic side's intent with headroom for a bad run.
@@ -180,7 +180,7 @@ async def _verdict_via_anthropic(
     """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out, reasoning_tokens).
 
     The image is attached whenever image_bytes is non-empty. VERDICT_SEES_IMAGE is applied by
-    call_verdict_llm, its owner, rather than here (board #571): this helper now also serves the
+    call_verdict_llm, its owner, rather than here: this helper now also serves the
     merged OBSERVATION+ROOM call, and a flag meant to let THE READ fall back to text-only must not
     be able to blind the stage whose entire job is looking at the photo.
     """
@@ -483,11 +483,11 @@ async def run_verdict(
     fit_read: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """Phase B — Sonnet 4.6, MULTIMODAL. Receives A's perception AND the image (VERDICT_SEES_IMAGE),
-    so B is not a text-only judge reasoning over prose (#350). Returns (verdict_block, run).
+    so B is not a text-only judge reasoning over prose. Returns (verdict_block, run).
 
     TASTE-BLIND: build_verdict_prompt carries no taste_identity. Uses the Anthropic SDK directly
     (via call_verdict_llm): PersonaClient is text-only, and attaching an image block IS a parameter,
-    not new infrastructure (#350). If a run must fall back to text-only, set VERDICT_SEES_IMAGE=False
+    not new infrastructure. If a run must fall back to text-only, set VERDICT_SEES_IMAGE=False
     — the run then records model but no image, flagged as a known limit.
     """
     system, user = build_verdict_prompt(subject, perception, mechanics_knowledge_text, subject_constraint, fit_read)
@@ -497,11 +497,11 @@ async def run_verdict(
 async def _call_fit(system: str, user: str, model: str | None = None) -> tuple[dict[str, Any], PhaseRun]:
     """Shared fit-call core (used by both the outfit_photo and taste_fit paths).
 
-    `model` overrides the route for an A/B probe (board #549), symmetrical with THE READ's
+    `model` overrides the route for an A/B probe, symmetrical with THE READ's
     override. None = the coaching_read route, i.e. Sonnet, unchanged.
     """
     # FIT_MODEL, not the bare coaching_read route: that route is ALSO used by
-    # mira_controller.coaching_read_llm (the prod outfit narrator) and by THE ROOM. Routing THE
+    # eura_controller.coaching_read_llm (the prod outfit narrator) and by THE ROOM. Routing THE
     # TASTE through its own config constant means changing this layer's model cannot silently swap
     # the model under two surfaces nobody probed.
     client = PersonaClient("coaching_read", model=model or FIT_MODEL)  # no 150-token cap
@@ -570,7 +570,7 @@ async def run_fit(
     `room_floor` is V3: the floor resolved by THE ROOM, replacing THE READ's own occasion_floor as
     the formality signal THE TASTE reaches `direct` on.
 
-    `model` overrides the route for an A/B probe (board #549). None = Sonnet, unchanged."""
+    `model` overrides the route for an A/B probe. None = Sonnet, unchanged."""
     system, user = build_fit_prompt(
         verdict_block,
         taste_identity_text,
@@ -582,7 +582,7 @@ async def run_fit(
     return await _call_fit(system, user, model)
 
 
-# THE context_used FIELD-POPULATION CONTRACT (board #575/#586), IN CODE RATHER THAN IN THE PROMPT.
+# THE context_used FIELD-POPULATION CONTRACT, IN CODE RATHER THAN IN THE PROMPT.
 #
 # The field is graded on every `said` test — #566 established that `said` REINFORCES THE ROOM's read
 # rather than flipping occasion_fit, so this is the only place its effect is visible — and it was
@@ -614,14 +614,14 @@ async def run_floor(
     setting_facts: dict[str, str] | None = None,
     model: str | None = None,
 ):
-    """STEP 1 — what the occasion DEMANDS. Text-only, no image, no garments (board #581/#585).
+    """STEP 1 — what the occasion DEMANDS. Text-only, no image, no garments.
 
     Returns (OccasionFloor | None, PhaseRun | None). None when no occasion was stated: there is no
     room to have requirements, and inventing one would put a bar behind a turn nobody constrained.
 
     THE OVERRIDE TIER RUNS FIRST and costs nothing — a founder row beats generation, and at v1 the
     file is empty so every occasion goes to generation. That is the real shipping path, not a
-    fallback (#585).
+    fallback.
 
     CACHED ON THE OCCASION STRING. Occasions repeat heavily across turns and users, so after the
     first hit this is free — which is what lets it sit in the gather beside Thread A and Thread B
@@ -677,7 +677,7 @@ async def run_floor(
     # the model declined to emit: a single-bucket floor IS resolved, whatever it says alongside.
     # The gap that leaves — "the office" not triggering the rule-10 ask — is real, measured, and
     # reported rather than tuned away with an example in the prompt.
-    # (c) — A FLOOR ONLY EXISTS FOR ROOMS WITH A CODE (board #593). Buckets below business_formal
+    # (c) — A FLOOR ONLY EXISTS FOR ROOMS WITH A CODE. Buckets below business_formal
     # are dropped, and if nothing survives there is NO FLOOR: no checklist enters Thread B's prompt,
     # no floor_check comes back, no derivation fires, and the prompt for a casual room is
     # byte-identical to the one that shipped before any of this. That is what makes "a creative room
@@ -707,7 +707,7 @@ async def run_floor(
     )
     _floor_cache[key] = floor
     run = PhaseRun(
-        phase="perception",  # rides Thread B's slot; the cost graph keeps four rows (board #571)
+        phase="perception",  # rides Thread B's slot; the cost graph keeps four rows
         model=model,
         prompt_version=FLOOR_PROMPT_VERSION,
         latency_ms=latency_ms,
@@ -742,7 +742,7 @@ async def run_observation_room(
     model: str | None = None,
     floor: Any = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, list[Any], PhaseRun]:
-    """THREAD B, merged: OBSERVATION and THE ROOM in ONE multimodal call (board #568/#571).
+    """THREAD B, merged: OBSERVATION and THE ROOM in ONE multimodal call.
 
     Returns (observation, room_or_None, run). room is None when no occasion was stated — there is
     nothing for the outfit to be wrong FOR, so occasion_fit is 'on' STRUCTURALLY and no room half is
@@ -760,8 +760,8 @@ async def run_observation_room(
     closet. `situational_context` can carry preferences he voiced, exactly as it could before the
     merge, and PART 2 rule 9 is what keeps them out of the read. Unchanged, not weakened.
 
-    `model` overrides the route for an A/B probe, symmetrical with THE READ's (#545) and THE
-    TASTE's (#549). Thread B is now the only layer whose model was chosen without a bake-off — #548
+    `model` overrides the route for an A/B probe, symmetrical with THE READ's and THE
+    TASTE's. Thread B is now the only layer whose model was chosen without a bake-off — #548
     kept THE ROOM on Sonnet because swapping it saved zero wall clock, which was a reason not to
     look rather than a finding — so it needs the same knob the other two have.
     """
@@ -908,7 +908,7 @@ async def run_situation(
     setting_facts: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """Phase S (board #435 §5) — OCCASION FIT, a SEPARATE read from the garment verdict. Sees the
-    garments (from perception) + occasion + weather + (e) the recent user turns + (#530) the setting
+    garments (from perception) + occasion + weather + (e) the recent user turns + the setting
     facts he gave in earlier sessions, never B's verdict, so it cannot inherit or contradict garment
     quality. Runs PARALLEL to B (both need only perception). A parse miss defaults to
     occasion_fit='on' — a malformed situation read must never wrongly veto a good outfit."""

@@ -27,7 +27,7 @@ SLUG = "test_selftest_preppy_01"
 
 
 class _StubPool:
-    """No-op pool for DB-only runs — avoids importing MiraController (and the
+    """No-op pool for DB-only runs — avoids importing EuraController (and the
     multi-GB CV/ML stack it pulls in). The real ControllerPool is only needed
     for the --coaching behavioral gate, which actually drives the controller."""
 

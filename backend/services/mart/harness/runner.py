@@ -110,7 +110,7 @@ async def run_spec(
     fn = search_fn or _engine_search_fn()
     counters: dict[str, Any] = {}
 
-    # Shopify Local Product Index (board #1): when enabled, wrap the search_fn so each
+    # Shopify Local Product Index: when enabled, wrap the search_fn so each
     # per-need search also returns matching brand-direct local_products rows, merged into
     # the engine's raw pool. Local rows then flow through the ENTIRE untouched per-need
     # pipeline + blend, exactly like a SerpAPI row. Flag-gated OFF by default, so the frozen
@@ -120,7 +120,7 @@ async def run_spec(
 
     _local_on = _local_index_enabled()
     if _local_on:
-        # local_policy is the surface's EXPLICIT merge policy (CD board id 37): build_feed passes
+        # local_policy is the surface's EXPLICIT merge policy: build_feed passes
         # "alternate" (standalone C1), looks_resolver passes the looks policy. Never inferred here.
         fn = augment_search_fn(fn, spec, counters=counters, policy=local_policy)
 
@@ -130,7 +130,7 @@ async def run_spec(
     if _local_on:
         # Instrumentation (spec §11): how many injected local candidates survived the
         # per-need pipeline (gender/constraint/fit/source-quality/grader) into this result.
-        # R3 Pass D (P-D5): via the shared `is_local_product` rather than a second hand-written
+        # Via the shared `is_local_product` rather than a second hand-written
         # prefix test — see that function for why the duplicate was the risk.
         from services.shopify.feed_hook import is_local_product
 

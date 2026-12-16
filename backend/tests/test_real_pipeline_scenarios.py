@@ -132,13 +132,13 @@ def _get_item_by_id_fake(item_id, include_image=False, include_embedding=False):
 
 
 # ---------------------------------------------------------------------------
-# Helper to build a MiraController with mocked externals
+# Helper to build a EuraController with mocked externals
 # ---------------------------------------------------------------------------
 
 
 def _build_controller():
-    """Create a MiraController with DB and LLM mocked out."""
-    from controller.mira_controller import MiraController
+    """Create a EuraController with DB and LLM mocked out."""
+    from controller.eura_controller import EuraController
 
     mock_db = MagicMock()
     mock_db.get_connection.return_value.__enter__ = MagicMock(return_value=MagicMock())
@@ -149,12 +149,12 @@ def _build_controller():
     mock_db.get_user_items.side_effect = lambda user_id, **kw: _get_closet_items_fake(user_id, **kw)
 
     with (
-        patch("controller.mira_controller.ClosetDatabase", return_value=mock_db),
-        patch("controller.mira_controller.OpenAIClient") as mock_llm_cls,
+        patch("controller.eura_controller.ClosetDatabase", return_value=mock_db),
+        patch("controller.eura_controller.OpenAIClient") as mock_llm_cls,
     ):
         mock_llm = MagicMock()
         mock_llm_cls.return_value = mock_llm
-        controller = MiraController(user_id=_USER_ID)
+        controller = EuraController(user_id=_USER_ID)
         controller.db = mock_db
         controller.llm_client = mock_llm
     return controller

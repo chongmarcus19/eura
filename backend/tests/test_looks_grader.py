@@ -147,7 +147,7 @@ def test_palette_matches_via_extensions_when_title_lacks_color():
 
 
 def test_palette_uses_vision_on_color_over_text_recompute():
-    # board #166: the role is on_color=True (vision-confirmed) but its TEXT color_match
+    # The role is on_color=True (vision-confirmed) but its TEXT color_match
     # would FAIL (target brown, bare title "leather boots", no extensions). The grader must
     # trust the resolver's on_color, NOT recompute from text -> counted ON-palette.
     r = _role("feet", category="boots", color="brown", title="leather boots")
@@ -261,10 +261,10 @@ def test_grade_look_set_without_judge():
     g = asyncio.run(grade_look_set(res, with_judge=False))
     assert g["judge"] is None
     assert g["set_coherence"] is not None
-    assert g["divergence"] is None  # #168: no judge -> no divergence
+    assert g["divergence"] is None  # No judge -> no divergence
 
 
-# === deterministic-vs-judge divergence (board #168) =============================
+# === deterministic-vs-judge divergence =============================
 
 
 def test_divergence_flagged_when_palette_high_but_judge_low():

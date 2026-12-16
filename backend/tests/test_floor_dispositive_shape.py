@@ -4,7 +4,7 @@ Photo 8 of the 2026-08-12 audit: a jacket and cargo trousers, at a funeral. What
 
     "This is almost there — tuck the shirt into the trousers before the jacket goes back on."
 
-Round 3 (#654) made the garment move and the occasion move PEERS on one list, which is right when
+Round 3 made the garment move and the occasion move PEERS on one list, which is right when
 both are plausible answers to what he asked. ON A `no` THEY ARE NOT PEERS. A micro-fix offered
 beside "this is wrong for where you're going" tells him the outfit is nearly there, which is the
 opposite of the message — and CHOOSE_RULE will reasonably pick the concrete, actionable tuck over

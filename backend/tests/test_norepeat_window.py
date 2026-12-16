@@ -1,6 +1,6 @@
 """No-repeat windowing + L1 product rotation + terminal excludes (CD #229).
 
-The 8-week durable-rig run (board #227) showed today's exclude-FOREVER no-repeat STARVES the
+The 8-week durable-rig run showed today's exclude-FOREVER no-repeat STARVES the
 feed (tail change_rate 1.0->0.0, zero new items). These tests cover the fix:
   - L2: an exact product shown in the last N drops is excluded, then RESURFACES (no catalog burn).
   - L1: a need SLOT persists while its PRODUCT rotates (fresh product, not an empty slot).

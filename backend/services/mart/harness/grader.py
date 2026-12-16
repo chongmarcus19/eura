@@ -363,7 +363,7 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
 # (authenticated: Grailed/The RealReal) is checked AFTER the graph — a graph brand there
 # keeps 1.0, a non-graph brand scores 0.55 (a real, recommendable source). Source class is
 # resolved by `classify_source` (domain AND merchant-name), so SerpAPI display-name sources
-# are caught, not just literal domains (#237). scam (0.00) vs value (0.40) is the other key
+# are caught, not just literal domains. scam (0.00) vs value (0.40) is the other key
 # split: a scam ships garbage; value ships the real (cheap) item, recommendable w/ caveat.
 # ---------------------------------------------------------------------------
 
@@ -394,7 +394,7 @@ def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
     if is_known_dropship(p.source, p.brand, host, p.title):
         return _LEGIT_DROPSHIP, "known scam storefront (authored blocklist)"
     # Source class from DOMAIN and merchant-NAME (CD #240) — catches SerpAPI display-name
-    # sources ("eBay - discount-gifts") that a domain-only check misses (#237).
+    # sources ("eBay - discount-gifts") that a domain-only check misses.
     verdict = classify_source(p.source, p.product_url, p.brand, p.title)
     # 2. Junk marketplace (aliexpress/temu) — scam-seller risk.
     if verdict == "junk":
@@ -616,7 +616,7 @@ async def grade_taste(
         data = json.loads(content)
         score = max(0.0, min(1.0, float(data.get("score"))))
         per_item = data.get("per_item", []) or []
-        # SCORE MULTIPLIER, NOT A FILTER (CD board #11). This has been called a "hard gate" since
+        # SCORE MULTIPLIER, NOT A FILTER. This has been called a "hard gate" since
         # it landed, and the name is wrong in the way that matters: nothing is removed here. A
         # wrong-garment / wrong-audience item still SHIPS — `aggregate()` just multiplies the
         # overall by garment_correct_rate, so the need scores badly while the item survives.
@@ -691,7 +691,7 @@ def aggregate(axes: list[AxisResult], intent: str) -> dict[str, Any]:
             denom += w
             used[axis_name] = a.score
     overall = (num / denom) if denom else None
-    # SCORE MULTIPLIER, NOT A FILTER (CD board #11). A wrong-garment / wrong-audience result set
+    # SCORE MULTIPLIER, NOT A FILTER. A wrong-garment / wrong-audience result set
     # scores 0 — and still ships every one of its items. This multiplies the overall by the share
     # of garment-correct items (a missing rate => 1.0, no effect); it is not a weighted axis and it
     # is not a gate. Removal of wrong-gender items happens only in `engine._apply_gender_filter`.

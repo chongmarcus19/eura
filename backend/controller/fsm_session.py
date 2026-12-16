@@ -52,7 +52,7 @@ class FSMSession:
     """
     Session-level state machine for Eura coaching.
 
-    Instantiated per session on MiraController via init_fsm().
+    Instantiated per session on EuraController via init_fsm().
     camera_active is the SINGLE SOURCE OF TRUTH for Voice Mode vs Camera Mode.
     """
 
@@ -65,7 +65,7 @@ class FSMSession:
 
     # Voice Mode is default (camera_active=False).
     # THIS IS THE SINGLE SOURCE OF TRUTH for camera state.
-    # MiraController exposes it via @property. SessionState does NOT store a copy.
+    # EuraController exposes it via @property. SessionState does NOT store a copy.
     camera_active: bool = False
 
     # Escalation tracking — set-based, not sequence-based.

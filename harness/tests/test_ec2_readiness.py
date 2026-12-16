@@ -435,7 +435,7 @@ def test_await_vllm_gives_up_and_returns_last_status(monkeypatch):
 
 
 class TestThePreFlightAgreesWithTheResolverThatRuns:
-    """W0.5 (Phase G) — REGISTER ENTRY 19.
+    """W0.5 — REGISTER ENTRY 19.
 
     `nonfashion_black_frame` and `nonfashion_text_screenshot` were reported in the Phase F round as
     having died on turn 1 naming a missing image, and the finding was booked against A10: two of

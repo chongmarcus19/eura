@@ -8,7 +8,7 @@ OpenAI client + per-task model router. GPT-4o / GPT-4o-mini / Vision API calls f
 llm/
 ├── openai_client.py   (990 lines)  — 🔴 OpenAIClient: sync + async wrapper, vision, batched analysis
 ├── model_router.py    (219 lines)  — Per-task model routing (replaces the cut MCP server idea); MODEL_ROUTES dict, OpenAI + Anthropic
-├── persona_client.py  (337 lines)  — PersonaClient: task-routed Anthropic/OpenAI-compatible client used by mira_controller.py
+├── persona_client.py  (337 lines)  — PersonaClient: task-routed Anthropic/OpenAI-compatible client used by eura_controller.py
 ├── task_completer.py   (63 lines)  — complete(); used by brand_edge_intake.py, brand_graph_research.py, knowledge_intake.py, mart/sim harnesses
 ├── prompts/
 │   └── analyze_clothing_with_taxonomy.txt   — Semantic extraction template
@@ -59,7 +59,7 @@ Storage layer expects the 13 semantic fields — removing any breaks the CV→DB
 ## Pitfalls
 - The "13 semantic fields" contract is enforced by the database schema (`semantic_data` JSONB) and several downstream readers (`generation/`, `closet_analysis.py`). Adding fields is safe; removing/renaming is not.
 - `model_router.py` is the in-process replacement for the originally-planned MCP server. Don't reintroduce a separate process for routing — it's just a config dict + function call.
-- Hume EVI uses BYOLLM via the CLM endpoint — that endpoint calls back into `MiraController` which calls back into this client. Don't introduce circular imports.
+- Hume EVI uses BYOLLM via the CLM endpoint — that endpoint calls back into `EuraController` which calls back into this client. Don't introduce circular imports.
 
 ## Routes worth knowing (check `model_router.py`, don't trust this list to stay current)
 - `persona_response` and `coaching_read` -> **claude-sonnet-4-6**. `persona_client.py` is the

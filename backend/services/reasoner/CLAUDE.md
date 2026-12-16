@@ -34,7 +34,7 @@ offline instrument; 057-059 added `user_id`/`frame_hash` and renamed `adopted` t
 
 ## Conventions
 - **A channel that cannot be read off the report is not finished.** This package is where that
-  standing rule was learned — see the 2026-08-10 entries in the root `DESIGN_LOG.md`. A counter
+  standing rule was learned — see the 2026-08-10 entries in `docs/DESIGN_LOG.md`. A counter
   computed and never surfaced is the same defect as one never computed. Absent data must render
   as absent, never as zero.
 - Several modules (`floors`, `knowledge`, `persistence`, `retriever`, `taste`, `diet`) currently

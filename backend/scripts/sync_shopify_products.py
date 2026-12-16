@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-# backend/ on the import path (mirrors scripts/seed_test_data.py, run_003_migration.py).
+# backend/ on the import path (mirrors scripts/seed_test_data.py).
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import psycopg2
@@ -56,7 +56,7 @@ _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 _MAX_FETCH_RETRIES = 4
 _MAX_BACKOFF_SEC = 30.0
 
-# Fail-loudly threshold (CD board id 10): a run red-Xes only on SYSTEMIC failure — 3+ brands
+# Fail-loudly threshold: a run red-Xes only on SYSTEMIC failure — 3+ brands
 # errored, or nothing synced at all (DB unreachable). One or two transient brand 503s are
 # logged and tolerated (exit 0) so a single flaky store doesn't cry wolf; 3 of 8 is no longer
 # transient, and a silent multi-brand outage is exactly what GitHub Actions visibility is for.
@@ -300,7 +300,7 @@ def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> dict:
 
 
 def _exit_code(errors: int, synced: int) -> int:
-    """Systemic-failure gate (CD board id 10): red-X only when 3+ brands errored, or nothing
+    """Systemic-failure gate: red-X only when 3+ brands errored, or nothing
     synced at all. 1-2 transient brand failures are tolerated (exit 0)."""
     return 1 if (errors >= _FAIL_BRAND_THRESHOLD or synced == 0) else 0
 

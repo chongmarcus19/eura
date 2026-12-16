@@ -14,7 +14,7 @@ Everything here is pure. No image, no garment list, no model call — resolution
 string and returns a floor. If a change to this file cannot be tested with no image in hand, it has
 not implemented the spec.
 
-WHY GENERATED AND NOT AUTHORED (#585). Eura already knows a black tie wedding needs a tuxedo — the
+WHY GENERATED AND NOT AUTHORED. Eura already knows a black tie wedding needs a tuxedo — the
 kango diagnostic showed THE READ naming the outfit's true habitat ("nightlife, luxury retail,
 editorial settings") and passing it for a corporate office in the same response. She knows; she was
 just computing the floor while looking at the clothes. The fix is ISOLATION, not AUTHORSHIP. A

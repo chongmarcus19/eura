@@ -123,7 +123,7 @@ def test_keyword_retrieval(transcript, expected_rules, description, known_rule_n
 
 
 # ---------------------------------------------------------------------------
-# 1.1b Canonical-in-production-top-3 lock-in (Round 12)
+# 1.1b Canonical-in-production-top-3 lock-in
 # ---------------------------------------------------------------------------
 
 
@@ -308,7 +308,7 @@ def test_state_casing_is_normalized_for_prod_lowercase():
         _derive_coaching_moment,
     )
 
-    # Lowercase (what mira_controller passes via self.fsm.state.value) must match,
+    # Lowercase (what eura_controller passes via self.fsm.state.value) must match,
     # identically to the uppercase form the scenario fixtures use.
     assert _allowed_coaching_surfaces("coaching_clothing") == {"clothing", "footwear"}
     assert _allowed_coaching_surfaces("COACHING_CLOTHING") == {"clothing", "footwear"}
@@ -592,7 +592,7 @@ def test_event_gate_never_raises_on_malformed_occasions():
 
 
 # ---------------------------------------------------------------------------
-# Pass 3B — "any" wildcard guardrail. A literal "any" alongside specific occasion
+# "any" wildcard guardrail. A literal "any" alongside specific occasion
 # tokens (e.g. ["office", "work", "any"]) used to blanket-skip the occasion hard
 # gate and leak the entry onto every occasion (Pass 3A: casual_office /
 # hot_weather). The guardrail strips "any" when it's not the sole token; a sole
@@ -616,7 +616,7 @@ def test_sole_any_remains_unconstrained():
 
 
 def test_no_directive_mixes_any_with_specific_occasions(entries):
-    """Corpus lint (Pass 3B): "any" in conditions.occasion ALONGSIDE specific tokens
+    """Corpus lint: "any" in conditions.occasion ALONGSIDE specific tokens
     silently defeats the occasion hard-gate. Use a sole ['any'] for unconstrained,
     or list the specific occasions — never both. Guards against re-introduction."""
     offenders = []

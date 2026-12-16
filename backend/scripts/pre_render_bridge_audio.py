@@ -77,7 +77,7 @@ MAX_CONCURRENCY = 4
 # Octave takes acting instructions alongside a voice id: the timbre stays Eura and
 # only the performance moves. Round one shipped without this field entirely, so every
 # clip was read cold — the note back was "flat and unenthusiastic", which is what an
-# undirected read sounds like (board #797).
+# undirected read sounds like.
 #
 # Both halves earn their place. "Warm / lift / glad to be here" is the fix; "never
 # performed, salesy, or overly enthusiastic" is the guardrail, because the failure
@@ -127,7 +127,7 @@ SESSION_OPENER_DIRECTION = (
 # (relative_dir, filename_without_ext): text
 LINES: dict[tuple[str, str], str] = {
     # Beat 2 — the first impression, and now the only place capabilities are ever
-    # named (board #799). She introduces herself and what she does in one breath,
+    # named. She introduces herself and what she does in one breath,
     # which is why the Beat 6 opener below is just a question.
     #
     # This costs about five and a half seconds and puts Beat 2 back near the ~8s

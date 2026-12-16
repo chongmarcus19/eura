@@ -3,7 +3,7 @@
 `DbProfileReader.read_preferences` used to return `[]` (unwired). It now reads
 `distilled_sessions.preference_facts` + POSITIVE `taste_signals` into the feed's positive
 preferences lane, and routes NEGATIVE `taste_signals` into `read_rejections`. Pipe only —
-routing is by `taste_signals`' explicit `direction` field, no scoring/weighting (#327).
+routing is by `taste_signals`' explicit `direction` field, no scoring/weighting.
 
 Offline/fake-based: a fake DB serves both the distilled_sessions read (get_connection) and the
 user_style_dna read (get_user_style_preferences).

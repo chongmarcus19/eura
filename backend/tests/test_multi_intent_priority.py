@@ -20,7 +20,7 @@ import pytest
 # backend/ on sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import _FASHION_PRIORITY_INTENTS
+from controller.eura_controller import _FASHION_PRIORITY_INTENTS
 
 # ---------------------------------------------------------------------------
 # Priority constant — every taxonomy intent that owns a fashion turn must be
@@ -61,7 +61,7 @@ def test_fashion_priority_set_excludes_conversational_intents(intent):
 
 # ---------------------------------------------------------------------------
 # Reorder logic — extracted as a pure-function replica matching the inline
-# block in mira_controller.process_user_request. Pinning the algorithm here
+# block in eura_controller.process_user_request. Pinning the algorithm here
 # means a refactor of the inline block has a test that breaks if the semantics
 # drift.
 # ---------------------------------------------------------------------------
@@ -70,7 +70,7 @@ def test_fashion_priority_set_excludes_conversational_intents(intent):
 def _reorder(intents, *, frame_stale=False):
     """The REAL resolver (Round 2 extracted it from the inline block, so there is no replica to
     drift). `frame_stale=False` — a frame held — is the pre-Round-2 behaviour these tests pin."""
-    from controller.mira_controller import _resolve_primary_intent
+    from controller.eura_controller import _resolve_primary_intent
 
     return _resolve_primary_intent(intents, frame_stale=frame_stale)[0]
 
@@ -96,7 +96,7 @@ def test_with_a_frame_held_fashion_priority_still_wins():
 
 
 def test_the_controller_uses_the_resolver():
-    src = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+    src = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
     assert "_resolve_primary_intent(intents, frame_stale=self.state.is_frame_stale())" in src
 
 

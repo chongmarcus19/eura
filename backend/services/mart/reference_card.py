@@ -491,7 +491,7 @@ class Outcome:
     SHOP_OWNS_SURFACE = "shop_owns_surface"
     LOOK_FORBIDS_CLAIMS = "look_forbids_claims"
     USER_PHOTO_PRIMARY = "user_photo_primary"
-    #: B1 (Phase G, wave 1) -- THE SENTENCE SAID HE ALREADY OWNS ALL OF IT.
+    #: B1 -- THE SENTENCE SAID HE ALREADY OWNS ALL OF IT.
     #:
     #: Distinct from ALREADY_OWNED, which is PER GARMENT and resolved against his closet. This is
     #: a claim about the WHOLE outfit, made in the sentence itself, and it is the one the closet
@@ -2227,7 +2227,7 @@ async def resolve_reference_cards(
     # Gate first — every check here is pure text and costs nothing, so a reply that survives none
     # of them never touches the database.
     survivors: list[str] = []
-    # B1 (Phase G, wave 1) — SHE SAID HE ALREADY OWNS ALL OF IT. NO CARD MAY SHIP.
+    # B1 — SHE SAID HE ALREADY OWNS ALL OF IT. NO CARD MAY SHIP.
     #
     # Checked ONCE for the whole turn rather than per garment, because the claim is about the whole
     # outfit and the per-garment checks below are structurally unable to see it: "nothing different

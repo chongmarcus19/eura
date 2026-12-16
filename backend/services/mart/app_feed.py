@@ -8,7 +8,7 @@ rendering the raw blend. Keeping it pure + isolated is what lets the shape-contr
 
 The mapping (which harness field → which ``MartProduct``/``MartFeedResponse`` field, and how
 the retired closet-gap fields stay present under ``api/CLAUDE.md``'s never-remove-response-
-fields rule) is documented in ``docs/plans/EURA_MART_SLICE1_RESPONSE_CONTRACT.md`` (§4.1c).
+fields rule) is documented in ``docs/design/EURA_MART_SLICE1_RESPONSE_CONTRACT.md`` (§4.1c).
 
 Design invariants the contract test enforces:
   - Every REQUIRED ``MartProduct`` / ``MartFeedResponse`` field is present (never-remove).
@@ -79,7 +79,7 @@ def _buy_url(entry: dict[str, Any]) -> Any:
     """The URL the card's buy button opens: `retailer_url or url`, with cart URLs demoted.
 
     The ordinary answer is unchanged — the resolved retailer link wins over the Google Shopping
-    link (board #133), which is what every existing caller and test expects.
+    link, which is what every existing caller and test expects.
 
     THE BACKSTOP NEVER DROPS THE ITEM, deliberately. A card pointing at a cart still beats no
     card at all, and the blend's short-reason instrumentation attributes every missing slot to a
@@ -158,7 +158,7 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "currency": entry.get("price_currency") or "USD",
         "image_url": entry.get("image_url"),
         "image_urls": entry.get("image_urls") or ([entry.get("image_url")] if entry.get("image_url") else []),
-        # resolved retailer link (board #133) wins over the Google Shopping link, with the
+        # resolved retailer link wins over the Google Shopping link, with the
         # cart-URL backstop applied — see `_buy_url`.
         "product_url": _buy_url(entry),
         "source": entry.get("source"),
@@ -366,7 +366,7 @@ def build_app_feed_response(
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
         "looks": looks,
-        # ONE LINE, IN EURA'S VOICE, ABOUT THIS DROP (board id 14). Written by need-gen in the
+        # ONE LINE, IN EURA'S VOICE, ABOUT THIS DROP. Written by need-gen in the
         # same call that planned the needs, so it costs nothing extra, and it is what makes the
         # feedback box usable: the user cannot correct a drop they cannot see the reasoning for.
         #

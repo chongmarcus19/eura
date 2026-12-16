@@ -51,7 +51,7 @@ class TestTheThreeTiers:
 
     @pytest.mark.parametrize("confidence", ["high", "medium"])
     def test_high_and_medium_are_both_clear(self, confidence):
-        """`medium` sits in CLEAR by ruling (#141): a preface on an ordinary dim photo is worse
+        """`medium` sits in CLEAR by ruling: a preface on an ordinary dim photo is worse
         than a slightly uncertain read, and the model already gets cautious on its own."""
         assert read_tier(_artifact(_TEE, confidence)) == READ_CLEAR
 

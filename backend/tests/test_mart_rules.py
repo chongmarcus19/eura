@@ -68,7 +68,7 @@ def test_rules_match_need_generator_vocab():
 
 
 def test_strips_contradicting_cut_before_appending():
-    # board #101: a generator-supplied 'slim-fit' must be removed, not left next to the
+    # A generator-supplied 'slim-fit' must be removed, not left next to the
     # appended 'straight fit' (the self-contradictory query we saw in the Marcus run).
     sq = mart_rules.shape_query("mens slim-fit olive green chinos", "denim", "men")
     assert "slim" not in sq.query.lower()

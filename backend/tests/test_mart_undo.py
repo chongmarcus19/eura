@@ -5,7 +5,7 @@ true of everything a user could SAY and of nothing they could TAP: a like or a d
 item on a terminal shelf that `_terminal_excludes` reads to bar it from every future drop, so a
 mis-tap removed a product from the feed permanently.
 
-APPROXIMATE UNDER CLAMPING, by CD's ruling (board id 11): `_score` floors negative accumulation
+APPROXIMATE UNDER CLAMPING, by CD's ruling: `_score` floors negative accumulation
 monotonically, so a score clamped on the way down does not return to exactly where it started.
 The exact version means rebuilding from an event log, which is a different project.
 """

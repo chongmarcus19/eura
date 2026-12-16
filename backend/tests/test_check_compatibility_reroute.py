@@ -24,11 +24,11 @@ sys.path.insert(0, str(backend_path))
 
 
 def _make_controller():
-    """Return a MiraController whose __init__ is bypassed."""
-    with patch("controller.mira_controller.MiraController.__init__", return_value=None):
-        from controller.mira_controller import MiraController
+    """Return a EuraController whose __init__ is bypassed."""
+    with patch("controller.eura_controller.EuraController.__init__", return_value=None):
+        from controller.eura_controller import EuraController
 
-        ctrl = MiraController()  # __init__ is a no-op
+        ctrl = EuraController()  # __init__ is a no-op
     return ctrl
 
 

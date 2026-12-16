@@ -1,4 +1,4 @@
-"""W2 routing (board #25) — the speech act on the path the failing acts actually take.
+"""W2 routing — the speech act on the path the failing acts actually take.
 
 WHAT THE CROSSED REPLAY FOUND. `compute_lead` was wired into the fork rating narrator and
 the chat follow-up, and never into `selection_handlers`. So on trial-crossed-33fa5855:

@@ -176,7 +176,7 @@ def test_pass_a_source_classification():
 
 
 def test_r2_pass_a_resale_platforms_drop():
-    # R2 Pass A: three platforms shipped into R1 validation feeds as "ok". All -> junk_resale
+    # Three platforms shipped into R1 validation feeds as "ok". All -> junk_resale
     # (hard-dropped), not curated_resale (demoted-but-kept), so they actually leave the feed.
     from services.mart.harness.domains import classify_source
 
@@ -814,7 +814,7 @@ def test_floor_applies_legitimacy_filter_on_plain_brand_gate(monkeypatch):
 
 
 def test_brand_gate_filtered_registered():
-    # SHIP config (board #103): gate + constraint filter + knowledge_rules folded in.
+    # SHIP config: gate + constraint filter + knowledge_rules folded in.
     assert "brand_gate_filtered" in ENGINE_CONFIGS
     cfg = resolve_config("brand_gate_filtered")
     assert cfg.brand_gate is True and cfg.constraint_filter is True
@@ -1407,7 +1407,7 @@ def test_sourcing_title_keyword_fallback_for_non_graph_brand():
 
 
 def test_sourcing_drop_ships_short_rather_than_readmitting():
-    # CONTRACT REVERSED by Marcus M1 (R3 Pass B). This asserted "would-be-empty -> keep the
+    # CONTRACT REVERSED by Marcus M1. This asserted "would-be-empty -> keep the
     # original (a thin slot beats nothing)", which meant a rejection was honoured right up until it
     # was the only thing between the user and an empty slot — and then discarded. The need now
     # ships SHORT: no pick beats a junk pick, matching allow_backfill=False on look roles. The
@@ -1505,7 +1505,7 @@ def test_source_quality_drops_junk_resale_when_cleaner_exists():
 
 def test_source_quality_keeps_curated_resale_but_demotes_it():
     # CD #240: Grailed / The RealReal are authenticated — KEPT (never dropped), just ranked
-    # below a clean authorized retailer of the same item. The taste!=budget case (#18).
+    # below a clean authorized retailer of the same item. The taste!=budget case.
     from services.mart.harness.engine import _apply_source_quality
 
     products = [

@@ -39,7 +39,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _SOURCES = (
     "backend/controller/response_formatter.py",
     "backend/api/routes/hume.py",
-    "backend/controller/mira_controller.py",
+    "backend/controller/eura_controller.py",
     "backend/controller/handlers/chat_handlers.py",
 )
 
@@ -47,7 +47,7 @@ _SOURCES = (
 #: string in the four modules matches this and no coaching line does -- Eura does not ask a user
 #: to repeat himself when she has an answer.
 #: NEWLINES EXCLUDED DELIBERATELY. Without that the scan matches COMMENT PROSE -- two comments in
-#: `mira_controller` quote "I'm having a temporary hiccup" while explaining where it comes from,
+#: `eura_controller` quote "I'm having a temporary hiccup" while explaining where it comes from,
 #: wrapped across lines, and both were reported as uncounted literals on the first run. A canned
 #: response is always one line; a paragraph about one is not the thing being tested.
 _CANNED_RE = re.compile(

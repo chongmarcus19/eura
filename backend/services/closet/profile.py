@@ -198,7 +198,7 @@ def _select_lanes(raw: Any, lanes: tuple[str, ...]) -> Any:
 
 def collect_style_preferences(raw: Any) -> list[str]:
     """`user_style_dna.style_preferences` -> ordered, deduped STYLE terms for the preference lane
-    (finding #5). Style and color are orthogonal axes (#173/#223): this is the STYLE lane only —
+    (finding #5). Style and color are orthogonal axes: this is the STYLE lane only —
     color terms are routed separately by `collect_color_preferences`. Only the term-like sub-lanes
     in `STYLE_TERM_LANES` are read (prose + ranges excluded). Handles dict/list/None."""
     return _dedup_ci(_iter_str_leaves(_select_lanes(raw, STYLE_TERM_LANES)))
@@ -341,7 +341,7 @@ def update_profile_from_images(
     # dislikes. getattr-guarded like read_color_palette so readers predating it degrade to a
     # byte-identical prompt. RAW JSONB is returned; parsing lives in the pure helpers above.
     # STYLE terms append to the preference lane; COLOR terms merge into best_colors — deliberately
-    # orthogonal axes (#173/#223), so color never dilutes the style lane.
+    # orthogonal axes, so color never dilutes the style lane.
     read_dna = getattr(reader, "read_style_dna", None)
     dna = (read_dna(user_id) if callable(read_dna) else None) or {}
     # Conversation-sourced preferences first, style_dna STYLE terms after, bounded by
@@ -494,7 +494,7 @@ class DbProfileReader:
         # NEVER touches `conversational_entries` (that ownership-contracted table was dropped in
         # PR A / migration 049 — it was superseded by `closet_items source='heard'`, PR #308).
         # Style-DNA STYLE terms are folded in separately by the caller
-        # (`read_style_dna` + `collect_style_preferences`). PIPE ONLY — no weighting/decay (#327).
+        # (`read_style_dna` + `collect_style_preferences`). PIPE ONLY — no weighting/decay.
         facts, positive, _ = self._read_recent_distilled_signals(user_id)
         return _dedup_ci(facts + positive)
 
@@ -505,7 +505,7 @@ class DbProfileReader:
         return palette if isinstance(palette, dict) else None
 
     def read_rejections(self, user_id: str) -> list[str]:
-        # Rejections come from TWO orthogonal axes (#173/#223): the STYLE/item
+        # Rejections come from TWO orthogonal axes: the STYLE/item
         # dislikes in `dislikes_constraints` AND the COLOR rejections in
         # `color_preferences.avoids`. `avoids` is a NEGATIVE color signal that
         # must NEVER reach `best_colors` (COLOR_TERM_LANES excludes it by

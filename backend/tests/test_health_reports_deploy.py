@@ -23,7 +23,7 @@ from services.reasoner.config import (
 def test_reports_all_four_layers():
     """The whole point: curl the deploy and see which models it will actually use.
 
-    STILL FOUR KEYS after merge 1 (board #571) even though OBSERVATION and THE ROOM are now one
+    STILL FOUR KEYS after merge 1 even though OBSERVATION and THE ROOM are now one
     physical call. The endpoint answers "which model serves this layer?", and that question is
     still asked per layer — collapsing the keys would change /health's shape under a deploy for a
     reason nobody curling it cares about. Both now report the merged model, which is the honest

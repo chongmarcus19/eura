@@ -1,7 +1,7 @@
 """`.env` must not clobber the real environment.
 
 `methods.rating._load_env` hand-rolls a dotenv parser and runs at import. `methods.rating` is
-pulled in by `controller.mira_controller` -> `handlers.rating_handlers`, so whatever it does
+pulled in by `controller.eura_controller` -> `handlers.rating_handlers`, so whatever it does
 happens to every process that touches the controller.
 
 It used to assign `os.environ[key] = value` unconditionally, which meant no variable could be

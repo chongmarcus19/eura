@@ -929,7 +929,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
         text = transcript.strip()
         lower = text.lower()
 
-        # Round 9 — early curated-trend bypass. If a TREND_KEYWORDS term is
+        # Early curated-trend bypass. If a TREND_KEYWORDS term is
         # present AND the corpus already covers it with an entity-specific
         # entry, return None upfront. This prevents downstream brand patterns
         # (LC_DEFINITION etc.) from re-routing the same curated trend as a
@@ -963,7 +963,7 @@ def detect_enrichment_trigger(transcript: str) -> tuple[QueryType, str] | None:
 
         # 2. Trend — known keyword anywhere, or a lifecycle phrasing capture.
         # (TREND_KEYWORDS is curated; no fashion-word filter needed there.)
-        # Round 9: trends WITH an entity-specific corpus entry are already
+        # Trends WITH an entity-specific corpus entry are already
         # short-circuited by the early-return above; this loop only reaches
         # keywords that lack curated coverage (which legitimately need Tavily).
         for kw in TREND_KEYWORDS:
@@ -1469,7 +1469,7 @@ def has_entity_specific_entry(
             return _looks_like_known_brand(sc.entity)
 
         if sc.query_type == "trend":
-            # Round 9 — phrase match (not loose token OR) so "quiet luxury"
+            # Phrase match (not loose token OR) so "quiet luxury"
             # doesn't get marked curated just because some entry mentions
             # "luxury". Two scopes:
             #   (a) any selected entry for this turn (injection-time signal,

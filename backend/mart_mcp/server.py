@@ -331,7 +331,7 @@ def _fmt_money(v: Any) -> str:
 def _diag_need_line(pn: dict[str, Any]) -> str:
     """One human-readable 'why these brands' line for a Need: the resolved budget
     ceiling + its source, the brand OR-bias, the brands knocked out by the ceiling, and
-    how many items each post-fetch floor dropped (board #107). Pure diagnostics."""
+    how many items each post-fetch floor dropped. Pure diagnostics."""
     parts = [str(pn.get("category") or "?")]
     if pn.get("ceiling") is not None:
         src = pn.get("ceiling_source")
@@ -339,7 +339,7 @@ def _diag_need_line(pn: dict[str, Any]) -> str:
     sel = [str(b.get("brand")) for b in (pn.get("selected_brands") or []) if b.get("brand")]
     if sel:
         parts.append("bias: " + ", ".join(sel))
-    # Board 67. Present-only, so a men's-only run prints nothing extra — but when the filter DOES
+    # Present-only, so a men's-only run prints nothing extra — but when the filter DOES
     # act, the count and a sample of who it cut land on the same line as the bias it produced.
     # `gender_filter` prints even when nothing was cut, because "filtered to men, cut 0" and "not
     # filtered at all" are the two states the gender verification check has to tell apart, and the
@@ -536,7 +536,7 @@ _card_img_src = shop_report.card_img_src
 def _embed_images(items: list[dict[str, Any]], *, max_px: int | None = None, quality: int = 55) -> None:
     """Base64 the (hotlink-protected) Google thumbnails into data URLs so downstream
     consumers — calibration reports, artifacts, app product cards — can render them
-    without a 403 from Google's CDN (board #69). Mutates each item, adding `image_b64`.
+    without a 403 from Google's CDN. Mutates each item, adding `image_b64`.
     The MCP server already downloads these for the visual board; this just encodes them
     for the structured response. (Prod will still need a real image proxy in the
     sidecar — this is the cheapest version of the same fix.)
@@ -582,9 +582,9 @@ async def _run_feed(
     from services.mart.harness.need_generator import generate_needs
 
     # Tie generation rule-awareness to the engine config so the whole knowledge-rules
-    # pipeline (generation + search) is one switch — keeps the A/B clean (board #101).
+    # pipeline (generation + search) is one switch — keeps the A/B clean.
     knowledge_rules = resolve_config(config).knowledge_rules
-    # R3 Pass G: the SECOND `generate_needs` door. Threaded here too rather than only in
+    # The SECOND `generate_needs` door. Threaded here too rather than only in
     # `feed_blend`, because the design log's paired-implementation rule is that a call site must fail
     # a test rather than silently opt out — a fix that reaches one of two doors is the exact shape
     # P-D9 already cost us a round on.
@@ -606,7 +606,7 @@ async def _run_feed(
 
 def _feed_report_html(results: list[dict[str, Any]]) -> str:
     """Render feed result(s) into ONE self-contained HTML doc with the b64 images baked
-    in — a downloadable calibration report (board #71). gstatic is unreachable from the
+    in — a downloadable calibration report. gstatic is unreachable from the
     artifact iframe / container, so the images must be inlined as data URLs here."""
     import html as _html
 
@@ -768,7 +768,7 @@ _LOOKS_EMPTY_NOTE = (
 
 
 # The blended-report FORMAT lives in a template (templates/blend_report.html), NOT in code —
-# same pattern as shop_report.html (board #129). Generating the report is server-side Python
+# same pattern as shop_report.html. Generating the report is server-side Python
 # (writes a FILE) so this costs ~zero MODEL tokens regardless; the template is for SEPARATION
 # of data vs presentation + APP-UX EXTENSIBILITY: the structured blend dict (look containers +
 # item entries) is the contract the app would consume too, and a card/folder restyle is an HTML
@@ -1068,7 +1068,7 @@ def _short_line(r: dict[str, Any]) -> str:
         shown = [f"{label} {int(coverage.get(key) or 0)}" for key, label in labels if key in coverage]
         if shown:
             bits.append("coverage {" + ", ".join(shown) + "}")
-    # R3 Pass D (P-D2) — the local-index read. Same contract as `coverage`: rendered whenever the
+    # The local-index read. Same contract as `coverage`: rendered whenever the
     # block is PRESENT (the feature ran), zeros included. `injected 0` is not an absence of news,
     # it is the entire Pass D finding, and it reached the persisted ledger for a full round while
     # rendering nowhere. `lane-zeroed` is the number that separates "the index had nothing" from
@@ -1133,13 +1133,13 @@ def _short_line(r: dict[str, Any]) -> str:
         # much. Printed as a ratio so 0/7 reads as "ran, moved nothing" not "did not run".
         shown.append(f"reordered {int(sig.get('reordered') or 0)} of {int(sig.get('reranked') or 0)} reranked")
         if sig.get("scores"):
-            # R3 Pass E Step 6 — the scores the sort actually ran on, strongest first. This is the
+            # The scores the sort actually ran on, strongest first. This is the
             # WHY behind `reordered`, which is a bool and can only ever say THAT something moved.
             # Truncated at six because the line is a summary; the full set is on the per-need rows.
             top, more = _capped_scores(sig["scores"])
             body = ", ".join(f"{k} {v:+g}" for k, v in top) + (f", +{more} more" if more > 0 else "")
             shown.append("scores {" + body + "}")
-        # R5 Pass E (board id 72) — WHAT THE BRAND LEDGER DID AT THE GATE, which is the line CD's
+        # WHAT THE BRAND LEDGER DID AT THE GATE, which is the line CD's
         # accumulation arc needed and could not get. `scores {...}` above says what the ledger HELD;
         # these two say what it DID, and the gap between them is the finding. A brand carrying -5.4
         # and appearing in neither line is a brand the gate deliberately left alone — which is a
@@ -1154,7 +1154,7 @@ def _short_line(r: dict[str, Any]) -> str:
                 _body = ", ".join(f"{k} {v:+g}" for k, v in _top) + (f", +{_more} more" if _more > 0 else "")
                 shown.append(f"{_label} {{" + _body + "}")
         if sig.get("eliminated"):
-            # R3 Pass E. The one signal outcome a reviewer cannot infer from anything else on the
+            # The one signal outcome a reviewer cannot infer from anything else on the
             # page: a brand that scored past the drop threshold and was removed post-fetch. Named,
             # because "which brand stopped shipping" is the reviewable fact — and paired with the
             # candidate count so an elimination that matched nothing is distinguishable from one
@@ -1168,7 +1168,7 @@ def _short_line(r: dict[str, Any]) -> str:
             # because which brand left the pool is the reviewable fact.
             shown.append("pool -" + str(len(sig["pool_excluded"])) + " {" + ", ".join(sig["pool_excluded"]) + "}")
         bits.append("signals {" + ", ".join(_html.escape(s) for s in shown) + "}")
-    # R5 Pass A (Problem 13) — the tier-split read for the PRIMARY retrieval engine. Same contract
+    # The tier-split read for the PRIMARY retrieval engine. Same contract
     # as `coverage` / `local` / `signals`: rendered whenever the block is present, zeros included.
     # `tier2_calls 0` is a result — it says the waterfall never reached tier 2 — and suppressing it
     # would be indistinguishable from the state this whole block exists to correct, which is that
@@ -1196,7 +1196,7 @@ def _short_line(r: dict[str, Any]) -> str:
         # never triggered — the same rule the `why` block below is built on.
         if cat.get("widening"):
             shown.append("widening {" + ", ".join(f"{k} {v}" for k, v in sorted(cat["widening"].items())) + "}")
-        # R5 Pass A (CD board id 7). WHY the numbers above are what they are. Sparse by
+        # WHY the numbers above are what they are. Sparse by
         # construction — see `_catalog_delta`. Rendered last so the always-on counters keep their
         # fixed reading order and this reads as the footnote it is.
         if cat.get("why"):
@@ -1208,7 +1208,7 @@ def _short_line(r: dict[str, Any]) -> str:
         bits.append("short {" + _kv(reasons) + "}")
     if backfilled:
         bits.append("backfilled {" + _kv(backfilled) + "}")
-    # Board 47. Sparse like the two above: present only when the feed came up short, so it reads as
+    # Sparse like the two above: present only when the feed came up short, so it reads as
     # the answer to the `short {...}` beside it — did we widen, or did the k ceiling refuse to.
     #
     # The WHOLE dict is rendered rather than a named list of keys. That is deliberate and it is the
@@ -1264,7 +1264,7 @@ def _blend_stat_line(r: dict[str, Any]) -> str:
 
 
 def _look_selection_line(r: dict[str, Any]) -> str:
-    """R3 Pass F (item 1): how look SELECTION resolved, in the persona summary.
+    """R3 Pass F: how look SELECTION resolved, in the persona summary.
 
     Before this the report showed the winners and nothing else — "Rugged-Casual Fall ·
     set-coherence 0.83" — so a lane read and a fallback rendered identically, and every look
@@ -1298,7 +1298,7 @@ def _look_selection_line(r: dict[str, Any]) -> str:
     bits = [f"pool {t.get('pool_size', '?')}", f"via {how}"]
     if t.get("tier1_matched"):
         bits.append(f"tag-matched {', '.join(t['tier1_matched'])}")
-    # Board 76: name the TOKENS, not just the looks they matched. `tier15_tags` and `tokens` have
+    # Name the TOKENS, not just the looks they matched. `tier15_tags` and `tokens` have
     # been in this trace since R4 Pass B and R5 Pass D respectively and neither was ever printed, so
     # the line said a look matched without saying what it matched ON — unreadable the moment two
     # looks match on different tokens, which is the state the board-73 expansion makes common.
@@ -1542,7 +1542,7 @@ def _catalog_tier_line(r: dict[str, Any]) -> str:
         bits.append(label)
     if not bits:
         return ""
-    # Board 76: labelled STANDALONE. `served_tier` is `_tier_label(picks[0])` on the build_feed
+    # Labelled STANDALONE. `served_tier` is `_tier_label(picks[0])` on the build_feed
     # path, and `looks_resolver` contributes no per-need row — so no look-role item can appear here.
     # CD read `belts t1` beside a SerpAPI belt and reasonably asked whether the stamp lied; it did
     # not, the belt was a LOOK ACCENT on a different path and the standalone belt was eaten by the
@@ -1553,7 +1553,7 @@ def _catalog_tier_line(r: dict[str, Any]) -> str:
 def _lane_line(r: dict[str, Any]) -> str:
     """The RESOLVED LANE, once per drop, plus the size of the vocabulary it resolved against.
 
-    TWO JOBS, and they are not the same job (board 76).
+    TWO JOBS, and they are not the same job.
 
     1. THE LANE IS THE THING THAT BRANCHES. It is what `select_brands` ranks on, and since the
        board-73 expansion it also drives signal counting, feed narrowing and the FEED FOCUS prompt.
@@ -1595,7 +1595,7 @@ def _lane_line(r: dict[str, Any]) -> str:
 
 
 def _fit_floor_line(r: dict[str, Any]) -> str:
-    """WHERE THE FIT FLOOR FIRED, per need (board 106).
+    """WHERE THE FIT FLOOR FIRED, per need.
 
     It landed at 58db40aa and rendered NOWHERE. CD read a drop the floor had visibly rewritten — the
     Cotopaxi scarf gone, six of seven needs routed ungated — and could not find a single number
@@ -1683,7 +1683,7 @@ def _toward_resolution_line(r: dict[str, Any]) -> str:
 _NARROW_AT_FOR_REPORT = 2
 
 
-# R4 Pass A (Problem 11) / R6 C4. The title rules MOVED to `services/mart/display_title.py` so the
+# R4 Pass A / R6 C4. The title rules MOVED to `services/mart/display_title.py` so the
 # app response and this report render the same string — `app_feed` passed the raw title straight
 # through, which made every rule here report-only. See that module for the reasoning and the guard.
 #
@@ -1728,7 +1728,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             img=img_tag,
             origin=_html.escape(origin),
             url=_html.escape(str(it.get("url") or "#")),
-            # R4 Pass A (Problem 11) — DISPLAY only. `it["title"]` is untouched, and stays the
+            # DISPLAY only. `it["title"]` is untouched, and stays the
             # identity key every exclusion, dedup and change_rate computation reads.
             title=_html.escape(_display_title(it.get("title"))),
             meta=meta,
@@ -1747,7 +1747,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 _card(it, "look", label=f"{le.get('name') or ''} · {it.get('slot') or ''}")
                 for it in (le.get("items", []) or [])
             )
-            # R3 Pass F (item 1): the taste bucket rides here, in the EXISTING $sub slot. It is the
+            # The taste bucket rides here, in the EXISTING $sub slot. It is the
             # first element of the sort key — the thing that decided this look led — and until now
             # it was computed inside a lambda and thrown away.
             bkt = (r.get("look_buckets") or {}).get(str(le.get("look_id") or ""))
@@ -1859,7 +1859,7 @@ def _signal_card_html(card: dict[str, Any] | None) -> str:
 
     if not card:
         return ""
-    # R5 Pass A (Problem 15). This read the raw title, which is how the whitespace corruption the
+    # This read the raw title, which is how the whitespace corruption the
     # founder reported reached the artifact: `_display_title` has collapsed whitespace runs since
     # R4 Pass A, and NOT ONE product card carries a multi-space run — every observed instance
     # ("ALD / New     Balance       475", 5 of them) is here, in a path that bypassed it. The
@@ -1904,7 +1904,7 @@ def _activity_panel_html(history: list[dict[str, Any]], *, produced_week: int | 
 
     `produced_week` names the week this regen PRODUCED, and the caller computes it AT DROP TIME.
     It was derived from the run's week count during a later render, so every drop named whatever
-    week the run had reached by then and two drops both read `-> wk2` (CD board id 5). A label
+    week the run had reached by then and two drops both read `-> wk2`. A label
     computed from live state, inside the fix for live state leaking across weeks.
 
     THE LABEL GOES ON THE LAST DELTA-BEARING TURN ONLY. A week's slice can hold two of them —
@@ -2042,7 +2042,7 @@ def _state_digest(state: dict[str, Any] | None) -> str:
     if not state:
         return "no ledger recorded"
     bits = []
-    # R5 Pass A (Problem 14): `demotions` joins the list. A seam banner reporting "ledger empty"
+    # `demotions` joins the list. A seam banner reporting "ledger empty"
     # on a side carrying four card negatives is the same wrong read the state block produced —
     # every other bucket here is term- or item-keyed, so an accumulated brand demotion counted
     # toward none of them.
@@ -2104,7 +2104,7 @@ def write_run_report(
         who["tier"] = f"week {w.get('week', i)}" + (f" · change_rate {cr}" if cr is not None else "")
         w["who"] = who
         if i in by_index:
-            # R5 Pass A: into `seam_html`, not `chat_html`. The chat panel now renders below the
+            # Into `seam_html`, not `chat_html`. The chat panel now renders below the
             # grids (Problem 12b) and this banner must stay at the top of the week.
             w["seam_html"] = "".join(_seam_banner_html(s) for s in by_index[i]) + (w.get("seam_html") or "")
         stamped.append(w)
@@ -2139,35 +2139,35 @@ async def feed(
     retrieval_preset: str = "",
 ) -> Any:
     """Build a curated, scored FEED for a simulated user — the proactive mart surface.
-    The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
-    from the user model, each Need runs through the shipping engine, picks are deduped /
-    capped per category / cut to `top_n`, then the holistic judge rates the set.
+     The need-generator derives a mixed-origin set of Needs (gap/affinity/enhancement)
+     from the user model, each Need runs through the shipping engine, picks are deduped /
+     capped per category / cut to `top_n`, then the holistic judge rates the set.
 
-    Set the user EITHER by `profile` (an inline struct — the REAL coaching model:
-    {gender, taste_identity, preferences[], rejections[], owns[]}) OR by `persona_id`
-    (a build-loop roster persona: marcus, dev, theo, cole) with `tier` 'cold' (2-3 owns,
-    the week-1 test) or 'warm' (full closet). Call with neither to LIST personas.
+     Set the user EITHER by `profile` (an inline struct — the REAL coaching model:
+     {gender, taste_identity, preferences[], rejections[], owns[]}) OR by `persona_id`
+     (a build-loop roster persona: marcus, dev, theo, cole) with `tier` 'cold' (2-3 owns,
+     the week-1 test) or 'warm' (full closet). Call with neither to LIST personas.
 
-    Budget is NOT supplied — it's inferred per-category (owned-brand -> cold-start band).
-    Rejections are avoided. visual=True returns a picture board (header w/ judge score +
-    captions + images) for human evaluation; visual=False returns the structured dict —
-    each feed item carries `url` (the full Google Shopping product link) and, when
-    embed_images=True, `image_b64` (a data URL) so reports/artifacts/app cards render the
-    thumbnail without a 403 from Google's hotlink-protected CDN (board #69).
-    report=True writes a self-contained downloadable HTML report (images baked in) to
-    evals/ and returns its path — for visual evaluation OUTSIDE inline chat, where the
-    artifact iframe / container can't reach Google's CDN (board #71). report_all=True
-    runs all four roster personas at `tier` into ONE combined report (the calibration
-    workflow: one command -> a scrollable report). show=True is the paired-review mode
-    (board #85): build the feed, write a full-quality report, OPEN it in Wahab's browser
-    (the card grid) AND return the inline Image board for CD — both see the same feed at
-    once, in one call, no separate open_report step. Every run appends to the calibration
-    log (board #66) for the Wahab+CD judge-calibration loop.
+     Budget is NOT supplied — it's inferred per-category (owned-brand -> cold-start band).
+     Rejections are avoided. visual=True returns a picture board (header w/ judge score +
+     captions + images) for human evaluation; visual=False returns the structured dict —
+     each feed item carries `url` (the full Google Shopping product link) and, when
+     embed_images=True, `image_b64` (a data URL) so reports/artifacts/app cards render the
+     thumbnail without a 403 from Google's hotlink-protected CDN.
+     report=True writes a self-contained downloadable HTML report (images baked in) to
+     evals/ and returns its path — for visual evaluation OUTSIDE inline chat, where the
+     artifact iframe / container can't reach Google's CDN. report_all=True
+     runs all four roster personas at `tier` into ONE combined report (the calibration
+     workflow: one command -> a scrollable report). show=True is the paired-review mode
+    : build the feed, write a full-quality report, OPEN it in Wahab's browser
+     (the card grid) AND return the inline Image board for CD — both see the same feed at
+     once, in one call, no separate open_report step. Every run appends to the calibration
+     log for the Wahab+CD judge-calibration loop.
 
-    `retrieval_preset` toggles the brand-diversity flags for THIS CALL only, without touching
-    Railway or restarting the box — `production` (what Railway actually has set) or `diversity`
-    (all four diversity flags on). Empty (the default) is a no-op: the ambient environment wins
-    and the call is byte-identical to before the parameter existed. See RETRIEVAL_PRESETS.
+     `retrieval_preset` toggles the brand-diversity flags for THIS CALL only, without touching
+     Railway or restarting the box — `production` (what Railway actually has set) or `diversity`
+     (all four diversity flags on). Empty (the default) is a no-op: the ambient environment wins
+     and the call is byte-identical to before the parameter existed. See RETRIEVAL_PRESETS.
     """
     with contextlib.redirect_stdout(sys.stderr), _retrieval_preset(retrieval_preset):
         from services.mart.harness.personas import get_persona, list_personas
@@ -2176,7 +2176,7 @@ async def feed(
 
         if report_all:
             # Run the 4 personas CONCURRENTLY (gather) instead of sequentially — 4x
-            # SerpAPI/LLM/searches in series blew past the MCP's ~4-min window (board #72).
+            # SerpAPI/LLM/searches in series blew past the MCP's ~4-min window.
             # Image downloads are blocking, so offload them to threads too.
             async def _one(pid: str) -> dict[str, Any]:
                 p = get_persona(pid)
@@ -2223,7 +2223,7 @@ async def feed(
             }
         if show:
             # ONE call -> Wahab sees the full-quality card grid in a browser tab AND CD sees
-            # the same items inline as Image objects (board #85): build + open + return-board,
+            # the same items inline as Image objects: build + open + return-board,
             # so every calibration run pairs the two views with no manual open_report step.
             import webbrowser
 
@@ -2533,7 +2533,7 @@ def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
         "signal": (turn or {}).get("kind"),
         "regenerated": (turn or {}).get("regenerated", False),
         "state": mart.state_view(),
-        # R5 Pass A (CD board id 5) — THE FOURTH BYPASS. Both of these lists read the raw title, so
+        # THE FOURTH BYPASS. Both of these lists read the raw title, so
         # `ALD / New     Balance       475` came back with its space runs intact on every turn. This
         # is the surface CD reads on every call of an arc — more often than the report — and it was
         # the one title path still going around the normaliser after F1 fixed the other two.
@@ -2621,7 +2621,7 @@ async def mart_surface(
     matching entirely. The session is STATEFUL across calls (keyed by persona/profile + set_id) so
     signals compound — call repeatedly to simulate a user shaping their feed. Build params
     apply only at session CREATION; `reset=True` rebuilds. `regen_now` controls the FEEDBACK
-    path cadence (#182): True = immediate harness regen; False = only mark dirty (prod
+    path cadence: True = immediate harness regen; False = only mark dirty (prod
     next-cycle). Set
     the user by `profile` or `persona_id` (+ closet `tier`). With NO feedback/signal,
     builds/returns the current feed + state. `report=True` writes the MART SURFACE report
@@ -2720,7 +2720,7 @@ async def mart_surface(
         view = _turn_view(mart, turn)
         view["who"] = who
         view["session"] = key
-        # Board 106: the SECOND site. The fix at `blended_feed` did not reach here, so a women's
+        # The SECOND site. The fix at `blended_feed` did not reach here, so a women's
         # drop through this path still read "merge PR #270" — the same wrong-cause message, from the
         # other of two call sites. Fixing one of two is how this round's defects keep surviving.
         view["looks_note"] = (
@@ -2762,7 +2762,7 @@ async def mart_surface(
                     if run.get("boot_id") != _BOOT_ID:
                         run.setdefault("seams", []).append(_seam_for_restart(run, mart.state_view()))
                         run["boot_id"] = _BOOT_ID
-                        # R5 Pass A: the watermark indexes THIS process's `mart.history`, and the
+                        # The watermark indexes THIS process's `mart.history`, and the
                         # new Mart's is empty. Carrying the old index forward would slice past the
                         # end and render the resumed week's panel blank — a silent second loss on
                         # top of the ledger the seam banner already reports.
@@ -2867,7 +2867,7 @@ async def mart_surface(
                 # Refresh the CURRENT week's panel in place — but CARRY THE DROP'S change_rate.
                 # A gesture turn has no delta, so overwriting blindly set change_rate back to
                 # None and erased it from the document. That matters more than it looks: the
-                # ratified protocol (board #12) gates signal-persistence fixes on this report
+                # ratified protocol gates signal-persistence fixes on this report
                 # PLUS coherence and change_rate, and drop-then-gesture is the ordinary usage
                 # pattern — so the acceptance instrument was silently losing one of its two
                 # gating metrics in normal use.
@@ -3021,7 +3021,7 @@ async def mart_sim(
     script_id: str = "",
     average_last: int = 0,
 ) -> Any:
-    """Run the MART DELTA SIMULATOR — feed evolution over weeks (board #151). Drives ONE
+    """Run the MART DELTA SIMULATOR — feed evolution over weeks. Drives ONE
     Mart through a scripted week-by-week interaction sequence (default a taste-pivot script)
     -> per-week deltas + convergence metrics + a JSONL log. The mart's build-loop: does the
     feed CONVERGE on the user's taste as they shape it, or THRASH?
@@ -3254,7 +3254,7 @@ def open_report(name: str) -> dict[str, Any]:
     ZERO token cost (no HTML re-emission, no compression, no artifact). The companion to
     view_report: call BOTH in the same turn so Wahab sees the full report in a browser tab
     while CD sees the same items inline as Image objects — both looking at the same feed at
-    once, without the artifact/regurgitation cost (board #85). FREE: opens a local file,
+    once, without the artifact/regurgitation cost. FREE: opens a local file,
     no SerpAPI / no LLM. `name` = a filename from list_reports or a persona slug (newest
     matching report). Runs on the local machine (the MCP server is local), so it opens on
     Wahab's desktop."""
@@ -3309,10 +3309,10 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
             )
         serp_m = re.search(r"Queries Eura fired — (\d+) SerpAPI", head)
         # Scope each <li> harvest to its own <details> block so the queries list and the
-        # 'why these brands' diag list (board #107) don't bleed into each other.
+        # 'why these brands' diag list don't bleed into each other.
         q_block = re.search(r"<details class='queries'>(.*?)</details>", head, re.DOTALL)
         d_block = re.search(r"<details class='diag'>(.*?)</details>", head, re.DOTALL)
-        # R3 Pass B: the rejection panel is its OWN class, not 'diag' — the comment above warns
+        # The rejection panel is its OWN class, not 'diag' — the comment above warns
         # that co-scoped <details> harvests bleed into each other, and the acceptance counters
         # must not end up mixed into the 'why these brands' list.
         rej_block = re.search(r"<details class='rej'>(.*?)</details>", head, re.DOTALL)
@@ -3380,7 +3380,7 @@ def view_report(name: str) -> list:
             head += "\nWhy these brands (ceiling · bias · over-ceiling · floors):\n" + "\n".join(
                 f"  - {d}" for d in per["diag"]
             )
-        # R3 Pass B — the Problem 7 PRIMARY acceptance criterion. Rendered here because the
+        # The Problem 7 PRIMARY acceptance criterion. Rendered here because the
         # criterion is certified by a reviewer reading a report, and until now none of the four
         # counters that certify it appeared in one.
         if per.get("rejections"):
@@ -3398,7 +3398,7 @@ def view_report(name: str) -> list:
 # Shop results — render the eura-profile-injection MCP's shop_for_item stashes
 # (written to evals/shop/ with images baked in at capture). Mirrors the feed
 # report tools (list_/view_/get_/open_report) so a shop turn's cards render with
-# images that survive the transient Google URLs + the artifact sandbox (board #126).
+# images that survive the transient Google URLs + the artifact sandbox.
 # ---------------------------------------------------------------------------
 
 _SHOP_DIR = _BACKEND.parent / "evals" / "shop"
@@ -3550,7 +3550,7 @@ def list_specs(set_id: str | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Looks — the SET-level layer (board #149). Piece 1: author + dispose looks the
+# Looks — the SET-level layer. Piece 1: author + dispose looks the
 # same propose/dispose way as the brand graph. Eura drafts via look_authoring_prompt,
 # review_looks grades the batch, accept_looks lands the NEW ones in eura_mart_looks.json,
 # open_look_pr gates them behind a human-merged PR. (resolve_look = piece 4, later.)

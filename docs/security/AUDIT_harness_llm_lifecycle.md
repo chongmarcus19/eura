@@ -84,7 +84,7 @@ comments; and by the enumeration above, which is exhaustive over the router file
 
 | # | Boundary | Crossing point | What crosses | Neutralized? |
 |---|---|---|---|---|
-| T1 | user speech → LLM | Hume → [chat_completions:1618](../../backend/api/routes/hume.py#L1618) → `MiraController` | raw transcript | n/a (it's the product) |
+| T1 | user speech → LLM | Hume → [chat_completions:1618](../../backend/api/routes/hume.py#L1618) → `EuraController` | raw transcript | n/a (it's the product) |
 | T2 | **third-party web → coaching system prompt** | [web_enrichment.py:1095](../../backend/services/fashion/web_enrichment.py#L1095) → [fashion_reasoning.py:329](../../backend/prompts/fashion_reasoning.py#L329) | up to 8000 chars of raw article body | **No** — see H1 |
 | T3 | SerpAPI → card contract | [search_service.py:151](../../backend/services/mart/search_service.py#L151) → [card_contract.py:26](../../backend/services/mart/card_contract.py#L26) | product titles, image/product URLs | field whitelist; URLs never model-authored |
 | T4 | user photo → model vendor | phases.py:169, [reasoner/phases.py:230](../../backend/services/reasoner/phases.py#L230) | **full frame**, base64 data URL | n/a — see H4 |
@@ -173,7 +173,7 @@ to trade away the diversity the allowlist was measured to cost.
 1. Attacker obtains `CLM_API_KEY`. It is a single static value with no rotation schedule in the repo, it is stored in the Hume dashboard's *Identifier* field (a shared vendor console, not a secret store), and — as [hume.py:98-102](../../backend/api/routes/hume.py#L98) states in its own docstring — it **travels in a request body**, so it is captured by any body-logging layer, unlike a header the redaction filter covers ([log_redaction.py:28](../../backend/api/log_redaction.py#L28) matches `token=`, `api_key=`, `Authorization:` — not `"model":`).
 2. `POST https://api.eura.style/chat/completions` with `{"model": "<key>", "messages": [...]}`. No JWT needed — `token` is optional at [:1653](../../backend/api/routes/hume.py#L1653).
 3. Identity resolves to `test-user`, so the rate limit is 30/min for that bucket.
-4. Each turn runs the full `MiraController`: a Claude Sonnet 4.6 coaching call over a ~69k-token prompt, plus intent classification, plus a Tavily advanced search (2 credits) whenever the transcript names an entity.
+4. Each turn runs the full `EuraController`: a Claude Sonnet 4.6 coaching call over a ~69k-token prompt, plus intent classification, plus a Tavily advanced search (2 credits) whenever the transcript names an entity.
 
 **Blast radius.** 30 × 60 × 24 = **43,200 coaching turns per day** at roughly 69k input
 tokens each ≈ 3 billion input tokens/day against the Anthropic account, plus up to 86,400
@@ -392,7 +392,7 @@ One line each, not chased.
 
 This is the section to read before trusting any of the above.
 
-**Files I did not open at all.** `backend/controller/mira_controller.py` (1,874 lines) and
+**Files I did not open at all.** `backend/controller/eura_controller.py` (1,874 lines) and
 `backend/prompts/` beyond `fashion_reasoning.py` — both excluded by the brief, and both are
 where the coaching prompt is actually assembled. **This means H1's blast radius is bounded by
 inference, not by reading.** I know the untrusted block is inserted; I do not know what else is
@@ -402,7 +402,7 @@ handler mixins in `backend/controller/handlers/` (~4,917 lines) got one targeted
 verdict persistence and nothing else. `backend/services/mart/harness/` (the engine, tens of
 thousands of lines) was not read — I traced only its route-facing edges.
 
-**Paths I could not trace.** Everything downstream of `MiraController.process_user_request`.
+**Paths I could not trace.** Everything downstream of `EuraController.process_user_request`.
 The `services/mart/` engine internals, including how SerpAPI titles are used inside candidate
 scoring — I confirmed titles do not become URLs, not that they are inert everywhere. The
 Pinterest OAuth flow (8 routes) was inventoried and not analysed. The EC2 proxy middleware was

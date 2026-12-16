@@ -1,6 +1,6 @@
 """R6 C4 — an unreadable card is not a product listing, and a model number is not a SKU.
 
-TWO DEFECTS, TWO MECHANISMS, deliberately kept apart (CD board id 1):
+TWO DEFECTS, TWO MECHANISMS, deliberately kept apart:
   * a NON-LATIN title is unreadable and no stripping fixes it -> DROP, at the blend layer
   * a Latin title with SKU/size residue is readable but ugly  -> STRIP, at the display layer
 

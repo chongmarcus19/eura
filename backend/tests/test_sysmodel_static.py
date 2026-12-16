@@ -61,7 +61,7 @@ def test_catalog_marks_db_filled_columns_as_db_managed():
 
 
 # ---------------------------------------------------------------------------
-# The acceptance test (board #81 / #83)
+# The acceptance test
 # ---------------------------------------------------------------------------
 
 
@@ -100,7 +100,7 @@ def test_taste_signals_column_is_written_by_distillation(model):
 def test_taste_signals_is_never_read_by_the_live_coaching_prompt(model):
     """The LIVE coaching-prompt path still never reads this column directly.
 
-    Updated for taste identity evolution v1 (board #119): the column is no
+    Updated for taste identity evolution v1: the column is no
     longer dead to the conversation loop — the cadence-review reader in the
     MEMORY layer now consumes it to re-extract taste_identity (see
     `test_taste_signals_now_read_by_mart_and_the_identity_review`). But that is

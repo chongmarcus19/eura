@@ -213,7 +213,7 @@ _COMPLEX_QUALIFIER = _re.compile(r"\b(but|however|except|although|and)\b", _re.I
 
 
 # --- 2.12: Target inference cache ---
-# Module-level LRU cache instead of session-level cache on MiraController.
+# Module-level LRU cache instead of session-level cache on EuraController.
 # Achieves same goal (multi-outfit reuse) with lower blast radius.
 class _LRUCacheTTL:
     """Simple thread-safe LRU cache with TTL expiration for target inference results."""

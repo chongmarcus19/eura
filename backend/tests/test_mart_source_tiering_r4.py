@@ -1,4 +1,4 @@
-"""R4 Pass A, Problem 7 — Marcus's 38 merchant rulings (board id 33) and the config-conditional
+"""R4 Pass A, Problem 7 — Marcus's 38 merchant rulings and the config-conditional
 low_credibility drop (7a).
 
 The whole point of the ruling was that "blocked" is a POLICY question, not a worklist entry: shein
@@ -177,7 +177,7 @@ def test_junk_resale_floor_still_backfills_underneath_the_new_drop():
 
 
 def test_the_fallthrough_class_says_unrecognised_rather_than_fine():
-    """The rename is load-bearing, not cosmetic (board 97/98).
+    """The rename is load-bearing, not cosmetic.
 
     `ok` was the FALLTHROUGH — "nothing recognised this merchant" — and it read as approval. Measured
     on the women's ungated counterfactual: 30 of 30 results classified `ok`, including VICI,

@@ -288,40 +288,40 @@ async def lifespan(app: FastAPI):
                 # Taste identity evolution v1 (#108 step 6): the cadence-review
                 # clock. Additive one-column ALTER (IF NOT EXISTS), idempotent.
                 "052_add_users_last_identity_review_at.sql",
-                # Per-turn record carrier (board #127). Two additive
+                # Per-turn record carrier. Two additive
                 # CREATE TABLE IF NOT EXISTS + their indexes; idempotent,
                 # no data movement, no dependency on an earlier migration.
                 "053_add_turn_records.sql",
-                # Shopify Local Product Index (board #1): new local_products catalog the
+                # Shopify Local Product Index: new local_products catalog the
                 # feed mixes into the per-need candidate pool. Additive, gated off in prod
                 # by SHOPIFY_LOCAL_INDEX_ENABLED until validated. Renumbered 052->054 on
                 # rebase (main landed 052/053 first).
                 "054_add_local_products.sql",
-                # Reasoning Multiplexer v1 (board #348): persistence for the VerdictArtifact.
+                # Reasoning Multiplexer v1: persistence for the VerdictArtifact.
                 # DDL only — offline instrument, no live route reads/writes this on the
-                # coaching path. "The persistence is the instrument" (#346).
+                # coaching path. "The persistence is the instrument".
                 "055_add_verdict_artifacts.sql",
                 # Board #435 §3: execution_score is deleted from the reasoner (R1 took it off
                 # the disposition, R3 deleted the field) — drop the now-dead lifted column.
                 # Historical rows keep the value inside the `artifact` JSONB.
                 "056_drop_verdict_execution_score.sql",
-                # Board #584/#586: production has never written a verdict artifact — store_artifact
+                # Production has never written a verdict artifact — store_artifact
                 # had two callers, both offline. These are the columns the rows need before we
                 # start keeping them: user_id (the fit_block is per-user, and the FK cascade IS
                 # the account-deletion purge Marcus made the retention ruling conditional on) and
                 # frame_hash (which photo, without storing the photo).
                 "057_verdict_artifacts_user_and_frame.sql",
-                # Board #588: adopted must be NULLABLE and written NULL until merge 2 sets it.
+                # Adopted must be NULLABLE and written NULL until merge 2 sets it.
                 # Nothing has ever written True, so NOT NULL DEFAULT FALSE made every row assert
                 # "this read was never voiced" — false on most of them, since the fork is primary.
                 # A wrong default is worse than a missing value because it will be believed.
                 "058_verdict_artifacts_adopted_nullable.sql",
-                # Board #616/#618: adopted -> read_narrated, and it finally gets a wirer.
+                # Adopted -> read_narrated, and it finally gets a wirer.
                 # Merge 2's seam was going to set it; #610 ruled that seam out, so 058 left a
                 # column whose comment pointed at a seam that will not exist. TRUE = spoken as
                 # the rating, FALSE = a turn tried and it did not land, NULL = nobody asked.
                 "059_verdict_artifacts_read_narrated.sql",
-                # Voice-first onboarding accumulator (board #137/#138). Two additive
+                # Voice-first onboarding accumulator. Two additive
                 # CREATE TABLE IF NOT EXISTS + indexes; idempotent, touches no existing
                 # table. Renumbered 054->060 on rebase — main landed its own 054 while
                 # this branch sat, and a number collision is exactly what let an
@@ -346,7 +346,7 @@ async def lifespan(app: FastAPI):
                 # time. See migration file for the retention rationale. Renumbered 068->069
                 # on rebase — main landed 068_voice_tickets first.
                 "069_add_users_hume_chat_ids.sql",
-                # Tester feedback capture (board #221/#223). One table, Settings is the
+                # Tester feedback capture. One table, Settings is the
                 # only writer today; session attachment is resolved server-side.
                 "070_add_user_feedback.sql",
                 # The durable record that a session EXISTED, so W4 retention becomes
@@ -695,7 +695,7 @@ async def health_check(current_user: dict | None = Depends(get_current_user_opti
     except Exception:
         pass
 
-    # WHAT IS ACTUALLY DEPLOYED (board #553). After shipping Terra we could not answer "is Railway
+    # WHAT IS ACTUALLY DEPLOYED. After shipping Terra we could not answer "is Railway
     # running it?" from outside: this endpoint reported a hardcoded "1.0.0" and nothing else, and the
     # failure mode is SILENT — if the deployed key cannot reach the model the reasoner raises, the
     # voice path swallows it, and coaching keeps working on the OLD scorer with nobody the wiser.

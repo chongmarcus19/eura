@@ -1,4 +1,4 @@
-"""Folder lookup in the board MCP's Drive layer (board #520).
+"""Folder lookup in the board MCP's Drive layer.
 
 The bug these cover: a name lookup asked Drive for ONE page of 100 folders and matched inside it.
 The mira account holds hundreds of app-created `coach-*` run folders, so "Eura Test Images" was

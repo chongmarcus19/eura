@@ -1,4 +1,4 @@
-"""The per-turn item extractor and its three guards (board #18).
+"""The per-turn item extractor and its three guards.
 
 NO NETWORK. `extract_items` is exercised through `validate` and `merge` plus a
 stubbed client — the model's own accuracy was measured separately

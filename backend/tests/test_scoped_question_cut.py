@@ -1,4 +1,4 @@
-"""Ruling A (board #133) — a scoped one-look answer may not end by asking for the other look
+"""Ruling A — a scoped one-look answer may not end by asking for the other look
 or for the occasion he already gave.
 
 EVERY STRING HERE IS VERBATIM FROM THE PASS-THREE FIRE, ten runs of `photo_two_question_compare`

@@ -56,7 +56,7 @@ def _asserts_no_number(msg: str):
 def test_almost_voices_level_in_words_and_handed_fix():
     """AUTHORITY SWAP + LEVEL-NOT-NUMBER: 'almost' -> the level as a JUDGEMENT + the handed fix, no score.
 
-    The level used to be the literal word "CLOSE", and this test asserted it. 0e3f775f (#566) removed
+    The level used to be the literal word "CLOSE", and this test asserted it. 0e3f775f removed
     it deliberately and measured why: "Almost there" opened 7 of 32 spoken lines on the voice matrix,
     the most common opener in the run and a direct violation of voice spec 1C.1. A short stock phrase
     at the front of the instruction is the easiest thing in the block to copy, so the level is now

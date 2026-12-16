@@ -67,7 +67,7 @@ def _render_for_prompt(entries: list[dict[str, Any]]) -> str:
 def _scope_for_entry(phase: str, entry: dict[str, Any]) -> str:
     if phase == "verdict":
         return "mechanics"
-    # Phase C: brand_positioning is the brand-graph scope; everything else is taste-relative.
+    # Brand_positioning is the brand-graph scope; everything else is taste-relative.
     return "brand" if entry.get("domain") == "brand_positioning" else "taste"
 
 

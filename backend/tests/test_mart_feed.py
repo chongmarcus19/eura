@@ -193,7 +193,7 @@ def test_feed_captures_fired_queries_and_serp_count():
 
 
 def test_embed_images_adds_data_urls(monkeypatch):
-    """Hotlink-protected thumbnails are base64'd into data URLs (board #69). Uses a
+    """Hotlink-protected thumbnails are base64'd into data URLs. Uses a
     data-URI image so fetch_image_bytes decodes it offline (no network)."""
     import base64
 
@@ -303,7 +303,7 @@ def test_compact_html_images_shrinks_report_and_is_defensive():
 
 def test_open_report_invokes_browser_and_errors_on_missing(monkeypatch):
     """open_report resolves a saved report (slug or filename) and hands its file:// URI to
-    the local browser — full quality, zero tokens (board #85); a missing name returns an
+    the local browser — full quality, zero tokens; a missing name returns an
     error without touching the browser."""
     import webbrowser
 
@@ -328,7 +328,7 @@ def test_open_report_invokes_browser_and_errors_on_missing(monkeypatch):
 
 
 def test_feed_show_mode_opens_browser_and_returns_board(monkeypatch):
-    """feed(show=True) is the paired-review mode (board #85): it opens the report in the
+    """feed(show=True) is the paired-review mode: it opens the report in the
     browser AND returns the inline Image board in one call. Heavy deps are stubbed so this
     stays offline — we assert the wiring (browser opened + board returned), not the search."""
     import webbrowser
@@ -370,7 +370,7 @@ def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     # the canonical build-loop roster is 4 mens personas; CD Pass C (C2) added `ava` (womens)
     # so the gender-filtered look path (all authored looks are mens -> zero looks for her) is
     # validatable end-to-end.
-    # R3 Pass D (P-D1) added `jules` — the forward pin for tag resolution, and the only roster
+    # R3 Pass D added `jules` — the forward pin for tag resolution, and the only roster
     # taste string NOT authored by us (it is live extraction output, founder-authored per CD
     # board id 12). He exists because every other persona's taste was written in the brand
     # graph's own vocabulary, so the lane gate opened for them by construction and the harness
@@ -392,7 +392,7 @@ def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
 
 
 def test_build_feed_records_per_need_diagnostics():
-    """build_feed surfaces the gate's budget trace per Need (board #107): the resolved
+    """build_feed surfaces the gate's budget trace per Need: the resolved
     ceiling + source, the brand OR-bias, the brands knocked out by the ceiling (ranked
     by taste fit), and the floors. A vouched tee on the revised $70 cold-start band
     (CD #118): the $50 rugged brands (flint_and_tinder/buck_mason) now CLEAR the
@@ -456,7 +456,7 @@ def test_report_diag_round_trips_through_view_report_parse():
 def test_aspiration_inverse_reverses_value_to_premium_edges():
     """The stored edges point value->premium (uniqlo->cos); the inverse index gives, for
     a premium brand, its cheaper precursors (cos <- uniqlo) — the down-traversal the
-    substitution uses (board #114)."""
+    substitution uses."""
     from services.fashion.brand_graph import get_brand_graph
     from services.mart.harness.brand_gate import _aspiration_inverse
 
@@ -508,7 +508,7 @@ def _sub_test_graph():
 def test_budget_substitution_promotes_affordable_cousin_only_when_over_budget():
     """Over a tight ceiling, an on-taste aspirational brand's affordable cousin is PROMOTED
     into selection (it inherits the casualty's taste fit). With an ample budget nothing is
-    eliminated, so substitution is a strict no-op (board #114)."""
+    eliminated, so substitution is a strict no-op."""
     from services.mart.harness.brand_gate import select_brands
 
     g = _sub_test_graph()
@@ -559,7 +559,7 @@ def test_diag_line_renders_substitutions():
 
 def test_substitution_only_fires_for_on_taste_casualties():
     """Contract: only an ON-TASTE over-budget brand (fit > 0) routes to a value cousin —
-    a cheap-but-off-taste casualty must NOT trigger a promotion (board #114)."""
+    a cheap-but-off-taste casualty must NOT trigger a promotion."""
     from services.fashion.brand_graph import get_brand_graph
     from services.mart.harness.brand_gate import select_brands
 
@@ -580,7 +580,7 @@ def test_substitution_only_fires_for_on_taste_casualties():
 
 def test_resolve_ceiling_with_source_reports_each_rung():
     """resolve_budget_ceiling_with_source labels which rung set the ceiling — the new
-    diagnostics field (board #107/#114). Covers explicit / learned / band / none."""
+    diagnostics field. Covers explicit / learned / band / none."""
     from services.mart.harness.brand_gate import resolve_budget_ceiling_with_source
 
     def s(cat, **constraints):

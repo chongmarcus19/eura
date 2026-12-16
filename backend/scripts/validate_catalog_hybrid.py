@@ -1,4 +1,4 @@
-"""Validation run for the hybrid Catalog engine (CD board id 16). Runs existing code only.
+"""Validation run for the hybrid Catalog engine. Runs existing code only.
 
 Two parts:
   PART 1  static feeds for two personas with different taste directions

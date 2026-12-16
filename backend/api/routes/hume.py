@@ -35,7 +35,7 @@ from controller.ambient_context import AMBIENT_BUDGET_SEC, parse_location, refre
 # them. See controller/camera_transport.py.
 from controller.camera_transport import apply_camera_feedback, settle_camera_invoke  # isort: skip
 
-# Per-turn record (board #127). This file is the emission point because it is the
+# Per-turn record. This file is the emission point because it is the
 # only place that sees a whole turn: it owns the latency clock, it holds the
 # controller, and it knows when [DONE] is on the wire — which is the only moment a
 # record can be written without costing the user a millisecond.
@@ -49,7 +49,7 @@ router = APIRouter(tags=["Hume EVI"])
 CLM_API_KEY = os.getenv("CLM_API_KEY", "")
 
 # CLM_MODE controls which generator serves /chat/completions.
-#   "live" (default)  → full Eura coaching loop via MiraController.
+#   "live" (default)  → full Eura coaching loop via EuraController.
 #   "echo"            → echo-bot. Zero LLM calls. For frontend/UI dev.
 # Toggle via env var on Railway or in backend/.env.
 CLM_MODE = os.getenv("CLM_MODE", "live").lower()
@@ -271,7 +271,7 @@ BINARY_ADD_TO_CLOSET = 0x02
 BINARY_ADD_TO_CONTEXT = 0x03
 
 # ---------------------------------------------------------------------------
-# Frame bounds — cost/abuse surface audit finding #1 (board #219).
+# Frame bounds — cost/abuse surface audit finding #1.
 #
 # handle_binary had NO limiter: a connected client could flood frames as fast
 # as the socket allowed, each one spawning fire-and-forget CV + reasoner work
@@ -644,14 +644,14 @@ async def generate_stream_probe_response(delay_seconds: float = 3.0):
 
 
 # ---------------------------------------------------------------------------
-# Live coaching generator — routes through MiraController
+# Live coaching generator — routes through EuraController
 # ---------------------------------------------------------------------------
 
-# MiraController is imported lazily on first request because the import chain
+# EuraController is imported lazily on first request because the import chain
 # (FashionCLIP model download, coaching modules) is too heavy for Railway's
 # container startup timeout. A background warm-up task runs after server start
 # to pre-load it so the first user request doesn't pay the cold-start cost.
-_MiraController = None  # populated by lazy import or background warm-up
+_EuraController = None  # populated by lazy import or background warm-up
 _controllers: dict = {}
 
 # 2026-05-26: strong refs to in-flight session-end tasks. asyncio only holds a
@@ -1020,20 +1020,20 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
             _cancelled_utterances.discard(key)
 
 
-def _get_mira_controller_class():
-    """Lazy import of MiraController. Cached after first call."""
-    global _MiraController
-    if _MiraController is None:
-        from controller.mira_controller import MiraController
+def _get_eura_controller_class():
+    """Lazy import of EuraController. Cached after first call."""
+    global _EuraController
+    if _EuraController is None:
+        from controller.eura_controller import EuraController
 
-        _MiraController = MiraController
-    return _MiraController
+        _EuraController = EuraController
+    return _EuraController
 
 
 def _new_controller(user_id: str, session_id: str | None = None):
     """Construct the production voice controller without publishing it live."""
-    MiraController = _get_mira_controller_class()
-    controller = MiraController(
+    EuraController = _get_eura_controller_class()
+    controller = EuraController(
         user_id=user_id,
         session_id=session_id or str(uuid.uuid4()),
         modality="voice",
@@ -1058,7 +1058,7 @@ def _new_controller(user_id: str, session_id: str | None = None):
     controller._ack_deliver = _deliver_ack
 
     # The reference-card strip, for the turns that resolve it BEHIND the response instead of in
-    # front of it (`MiraController._schedule_reference_cards`). Same `live_for_user` posture and
+    # front of it (`EuraController._schedule_reference_cards`). Same `live_for_user` posture and
     # the same reason as the two senders above — the CLM's own Session carries no websocket — and
     # it goes through `push_reference_cards` so the deferred strip is whitelisted, capped and
     # shaped by exactly the code the inline push below uses. One wire format, one filter.
@@ -1291,7 +1291,7 @@ def _log_turn_latency(
                         exists to prove or kill that.
       total_ms        — everything Hume waited on us for.
 
-    `record` (board #127): the per-turn record takes the SAME four numbers from
+    `record`: the per-turn record takes the SAME four numbers from
     the SAME computation, rather than measuring them again. Extending this
     function instead of adding a second timing site is deliberate — two clocks on
     one path is how a log and a table start disagreeing about the same turn.
@@ -1394,7 +1394,7 @@ async def generate_live_response(
     client_owns_opener: bool = False,
     clm_session_id_source: str = "unknown",
 ):
-    """Route through MiraController — real Eura coaching.
+    """Route through EuraController — real Eura coaching.
 
     Hume's CLM protocol: the entire SSE stream becomes ONE TTS utterance.
     No progress/filler messages — they'd concatenate with the real response
@@ -1712,7 +1712,7 @@ async def generate_live_response(
 
     # Proactive ambient context (board #319 item 6 / audit Cluster A). Resolves
     # weather + calendar_season into state.context so the coaching rules that READ
-    # them (mira_controller.py outfit scoring + coaching prompt) stop seeing the
+    # them (eura_controller.py outfit scoring + coaching prompt) stop seeing the
     # static "mild"/"current" defaults. Resolves on the first turn and re-resolves
     # after 30 min; a no-op within the window. Silent + non-fatal.
     #
@@ -1771,7 +1771,7 @@ async def generate_live_response(
         # SERIALIZED PER USER, under the same flag as supersession above.
         #
         # There was no lock anywhere on this path: `_controllers` hands two concurrent POSTs the
-        # same `MiraController`, and they interleave at every `await` inside — FSM transitions,
+        # same `EuraController`, and they interleave at every `await` inside — FSM transitions,
         # history appends, `_pending_shop`. A revised transcript arriving while the utterance it
         # revises is still being answered is exactly that race, so the fix has to hold both ends.
         #
@@ -1857,7 +1857,7 @@ async def generate_live_response(
     # `_pipeline_metrics` is a dict the controller resets at the top of every turn
     # and its callees write into (knowledge counts, enrichment flags); reading it
     # here is what lets this record carry the controller's view WITHOUT editing
-    # mira_controller.py, which is on the do-not-modify list and owned by another
+    # eura_controller.py, which is on the do-not-modify list and owned by another
     # session right now. getattr-with-default so a controller that never got there
     # (timeout, error) reads as absent rather than raising.
     _metrics = getattr(controller, "_pipeline_metrics", None)
@@ -2023,7 +2023,7 @@ async def generate_live_response(
 async def chat_completions(request: Request):
     """Hume CLM endpoint — receives conversation, returns SSE stream.
 
-    Routes through MiraController (live coaching) or echo-bot based on
+    Routes through EuraController (live coaching) or echo-bot based on
     the CLM_MODE env var. Default is "live".
     """
     # Parsed BEFORE auth because one candidate credential (Hume's Identifier, which
@@ -2039,7 +2039,7 @@ async def chat_completions(request: Request):
     messages = body.get("messages", [])
 
     # custom_session_id arrives in the BODY, not the query string. Hume owns this field —
-    # the app sends it up on chat_metadata (#625) and Hume forwards it into the CLM payload.
+    # the app sends it up on chat_metadata and Hume forwards it into the CLM payload.
     # Reading only the query param meant it was ALWAYS None on a real Hume turn: the measured
     # request carried `query_keys=[]`, so _resolve_turn_user_id never got the one key the
     # sidecar registers under, fell through to the guarded borrow, and every voice turn ran as
@@ -2062,7 +2062,7 @@ async def chat_completions(request: Request):
     # weather is dead on voice, this is the first place to look.
     location = parse_location(request.query_params)
     # The user's own JWT, appended to the CLM URL by the phone the same way lat/lon
-    # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
+    # are. Authoritative identity for the turn (SEC-1); absent on the shipping
     # app today, so every downstream consumer must tolerate None. Never logged.
     token = request.query_params.get("token")
     voice_ticket = request.query_params.get("voice_ticket")

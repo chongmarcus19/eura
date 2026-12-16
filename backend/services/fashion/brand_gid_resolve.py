@@ -8,7 +8,7 @@ expansion measured the hard way — 30 founder-approved brands landed, every one
 GID-less, and two verification drops came back byte-identical. The rows were present and
 unreachable at the same time, and nothing in the system said so.
 
-The ~29 GIDs already in the graph came from a one-off sweep (#540) whose output file,
+The ~29 GIDs already in the graph came from a one-off sweep whose output file,
 `probes/shopify_catalog/brand_shop_gids.json`, is not in the repo and never was. So there was
 no way to add a GID, and no way to check whether an existing one had gone stale. This module is
 both: a resolver, and an audit of the rows we already trust.

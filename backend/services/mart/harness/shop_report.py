@@ -47,7 +47,7 @@ _run_template_cache: tuple[string.Template, string.Template, string.Template] | 
 
 
 def host_of(url: Any) -> str:
-    """Bare hostname for the retailer-link badge (board #133), e.g. 'nordstromrack.com'."""
+    """Bare hostname for the retailer-link badge, e.g. 'nordstromrack.com'."""
     from urllib.parse import urlparse
 
     try:
@@ -111,7 +111,7 @@ def card_img_src(it: dict[str, Any]) -> str:
     THE FALLBACK IS SCOPED TO ROWS THAT HAVE NO BASE64, WHICH IS THE POINT. It is not a universal
     "use the URL if you have one": the SerpAPI thumbnails are Google-CDN hotlink-protected and
     render as a 403 broken image when linked directly — that 403 is the entire reason
-    `_embed_images` exists (board #69). So base64 wins wherever it exists, and the raw URL is used
+    `_embed_images` exists. So base64 wins wherever it exists, and the raw URL is used
     only where the base64 was deliberately withheld.
 
     A REFERENCE CARD IS THE THIRD CASE. It carries no `engine` and no base64 unless something baked

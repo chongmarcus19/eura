@@ -1,11 +1,11 @@
 """Shared fit / silhouette vocabulary — the single source of truth for cut and
 sizing terms across the fashion layer.
 
-Locked here once (board #93/#94) so the three consumers can't drift into three
+Locked here once so the three consumers can't drift into three
 different vocabularies:
   - knowledge-layer mart rules: `fit_default` + the cut named in a `query_hint`
     (e.g. men's jeans default -> "straight"); see entries.jsonl mart_rule blocks.
-  - brand-graph `fit_profiles` (#92): a brand's actual cut per category per gender.
+  - brand-graph `fit_profiles`: a brand's actual cut per category per gender.
   - the mart query-shaping that reads both when constructing a SerpAPI query.
 
 `CUTS` is the silhouette axis (#90's men's-default lives here as a value, not as a

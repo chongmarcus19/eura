@@ -2,7 +2,7 @@
 produce EVERY field the frozen frontend type (`frontend/src/services/api/mart.types.ts`)
 requires, plus a stable `product_id`, plus the Look container.
 
-This is the §4.1c guardrail (docs/plans/EURA_MART_SLICE1_RESPONSE_CONTRACT.md). It locks the
+This is the §4.1c guardrail (docs/design/EURA_MART_SLICE1_RESPONSE_CONTRACT.md). It locks the
 mapping so the Slice-1 fork-merge can't silently drop a field the iOS app reads — the drift
 CLASS that killed `cv_gate` (backend serving a shape the client no longer matched). It does
 NOT boot a route or a DB; it drives the pure serializer over a hand-built blended feed.

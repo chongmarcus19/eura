@@ -19,7 +19,7 @@ from controller.handlers.chat_handlers import (
     _is_explicit_deictic_shop_request,
     _maybe_adjust_prior_query,
 )
-from controller.mira_controller import (
+from controller.eura_controller import (
     _SHOP_PROMOTE_ELIGIBLE,
     _is_shop_adjustment,
     _should_promote_photo_shop,

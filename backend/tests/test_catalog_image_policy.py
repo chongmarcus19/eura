@@ -40,7 +40,7 @@ def test_catalog_rows_are_never_fetched(monkeypatch):
 
 
 def test_serpapi_rows_still_bake(monkeypatch):
-    """SerpAPI thumbnails are hotlink-protected and 403 without baking (board #69). The
+    """SerpAPI thumbnails are hotlink-protected and 403 without baking. The
     constraint is Shopify's, so it must not degrade the SerpAPI path."""
     from mart_mcp.server import _embed_images
 

@@ -46,7 +46,7 @@ RUNS = Path(__file__).resolve().parents[1] / "phase2" / "runs"
 # for running against a tree other than this one.
 REPO_BACKEND = Path(__file__).resolve().parents[2] / "backend"
 
-# The four scripted turns, by role. Templates rather than reactions on purpose (#34): "why not?" is a
+# The four scripted turns, by role. Templates rather than reactions on purpose: "why not?" is a
 # follow-up whatever she just said, and "nah, I think it's fine as is" is a pushback whatever she
 # suggested swapping. Nothing here has to know her reply, which is what makes the run reproducible.
 #

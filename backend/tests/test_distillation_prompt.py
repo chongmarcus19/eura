@@ -234,7 +234,7 @@ def test_ground_identity_name_tolerates_a_missing_transcript():
 
 
 # --------------------------------------------------------------------------- #
-# Speaker attribution (board #108 item 5). Observed in the 10-session arc, two   #
+# Speaker attribution. Observed in the 10-session arc, two   #
 # sessions apart: in S2 the user reported only WHAT he wore and EURA said "navy  #
 # and charcoal is clean ... keeps it from going too stiff"; in S4 Eura said "YOU #
 # SAID the navy and charcoal combo felt clean, and the sneakers kept it from     #

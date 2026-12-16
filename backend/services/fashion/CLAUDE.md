@@ -56,10 +56,9 @@ Every row carries a `provenance` block (`brand_provenance.py`): `source`
 `brand_graph_merge` stamps new rows automatically, so nothing can land unlabelled.
 
 But of 156 rows today: **105 `unvetted`, 51 `cc_generated`, 0 vetted.** The hand re-vet has not
-started, and both PRs that were the original human gate (#215, #246) are closed. Product docs
+started, and the original human review gate no longer exists. Product docs
 describe founder-authored Tier 1 brands as the primary commerce moat; right now that tier is
-empty. `python -m services.fashion.brand_provenance --list` is the worklist. Tracked in
-`docs/EURA_OPEN_FINDINGS.md`.
+empty. `python -m services.fashion.brand_provenance --list` is the worklist.
 
 ## Pitfalls
 - `knowledge_selector` is **current-turn-only** in both the harness and production — it does not

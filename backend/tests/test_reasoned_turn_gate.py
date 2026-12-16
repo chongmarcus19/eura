@@ -5,7 +5,7 @@ and mutation-prohibition tests went with it — they guarded a second builder th
 
 What survives is the property those tests were protecting, restated against the section gate, plus
 the one thing the fork's tests never asserted and could not have: THE GATE IS PER-TURN. That
-omission is the C1/C2 defect Phase 0 (board #2) found. `verdict_present` reads SESSION state — the
+omission is the C1/C2 defect Phase 0 found. `verdict_present` reads SESSION state — the
 verdict does not age, and frames stopped ageing when is_frame_stale lost its 30s window — so one
 photo put every remaining turn in the session, general chat included, onto the reasoned prompt and
 kept Pass 22 suppressed for all of them. test_chat_turn_holding_the_same_verdict_is_not_reasoned is
@@ -102,7 +102,7 @@ def test_both_read_delivery_intents_are_reachable():
 #: and requires the remainder to be byte-identical to a plain turn, so a section added to the
 #: reasoned fork without being reasoned about still fails here.
 #:
-#: `accessory_earns_its_place` joined on the V1 commit (item 5). Its gate used to require three
+#: `accessory_earns_its_place` joined on the V1 commit. Its gate used to require three
 #: ACCEPTED rows, and all five no-change contradictions in the 1,941-turn archive landed on turns
 #: with `accepted=0` -- a photo verdict, nothing proposed and nothing agreed to -- so the copy
 #: that forbids the shape was absent from every turn that produced it. A read of a whole look is
@@ -281,9 +281,9 @@ def test_verdict_supersede_and_clear():
 def test_build_coaching_context_wires_the_verdict_and_both_frame_hashes():
     """Source-level; end-to-end needs a full controller. current_frame_hash is what gives the gate
     something to compare the verdict's frame against — without it the photo-identity guard is dead."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    src = inspect.getsource(MiraController._build_coaching_context)
+    src = inspect.getsource(EuraController._build_coaching_context)
     assert '"verdict":' in src and "get_verdict" in src, "verdict wiring dropped"
     assert '"verdict_frame_hash":' in src, "verdict_frame_hash wiring dropped"
     assert '"current_frame_hash":' in src, "current_frame_hash wiring dropped — the gate cannot compare"
@@ -320,7 +320,7 @@ def test_send_message_forwards_every_prompt_snapshot_key():
     )
 
 
-# --- Pass 22 is observable, not just present (board #29 item 2) -----------------------------
+# --- Pass 22 is observable, not just present -----------------------------
 
 
 def test_the_opinion_hold_is_reported_on_the_turn_it_fires():

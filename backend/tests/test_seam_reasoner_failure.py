@@ -169,7 +169,7 @@ class TestTheStampIsCalledTheWayItIsDefined:
 
 
 class TestTheDeviceDirectedAskIsRecognised:
-    """CD's fourth check. `asked_to_look_without_marker` IS wired (mira_controller:838) — not
+    """CD's fourth check. `asked_to_look_without_marker` IS wired (eura_controller:838) — not
     built-but-not-routed — and it stayed silent on the cleanest missing marker of the round:
     "want to flip the camera on". `turn the camera` was already in the pattern, so the CLASS was
     right and it carried one verb."""

@@ -14,7 +14,7 @@ import { AppText as Text } from "../ui/AppText";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import type { SharedValue } from "react-native-reanimated";
-import { MiraOrb } from "../MiraOrb";
+import { EuraOrb } from "../EuraOrb";
 import { StyleStep } from "./StyleStep";
 import { LocationStep } from "./LocationStep";
 import { PinterestStep } from "./PinterestStep";
@@ -125,7 +125,7 @@ export function OnboardingBeats({
         {((beat === 3 && !laneConfirmed) || beat === 3.5 || beat === 4) && (
           <>
             <View className="items-center pt-2 pb-1">
-              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
+              <EuraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
             </View>
             <CaptionRail subtitle={subtitle} />
           </>
@@ -148,7 +148,7 @@ export function OnboardingBeats({
             entering={FadeIn.duration(220)}
             className="absolute inset-0 items-center justify-center px-8"
           >
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            <EuraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
             <View className="h-3" />
             <CaptionRail subtitle={subtitle} />
           </Animated.View>

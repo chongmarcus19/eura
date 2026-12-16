@@ -18,7 +18,7 @@ import asyncio
 import pytest
 
 import services.memory.distillation_service as _dsvc
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from controller.session_state import SessionState
 
 
@@ -98,7 +98,7 @@ class TestTheTurnNumberIsACounter:
 
         for i in range(8):
             state.add_to_history(f"user {i}", f"eura {i}", [])
-            asyncio.run(MiraController._log_raw_session_turn(stub, f"user {i}", f"eura {i}"))
+            asyncio.run(EuraController._log_raw_session_turn(stub, f"user {i}", f"eura {i}"))
 
         assert written == [1, 2, 3, 4, 5, 6, 7, 8]
 

@@ -18,7 +18,7 @@ does not belong to fails with both names in the message.
 
 TWO FLAGS ARE NOT IN THE MATRIX AND THE REASON IS STRUCTURAL, not an omission.
 `EURA_CD5_OCCASION_SCOPED_STATE` and `EURA_CD8_CLOSED_TURN_CLOSES` are read at a CALL SITE
-(`mira_controller._build_coaching_context` decides whether to pass an occasion;
+(`eura_controller._build_coaching_context` decides whether to pass an occasion;
 `chat_handlers._handle_general_chat` picks a prompt branch), not inside the function under test,
 so there is no pure call whose value they change. `test_cd5_occasion_scoped.py` and
 `test_cd8_closed_turn_closes.py` cover them at their own seams. Named here so the gap is a

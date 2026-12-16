@@ -20,9 +20,8 @@
   looks*, not learned. Similarity clusters → the user's taste picks a neighborhood. Retrieve **whole**
   looks; never recombine pieces.
 - **CURRENT STATUS (2026-06-04): mining is PAUSED.** We are first refining **coaching + prompting** to
-  test whether Eura even *needs* a mine — many "gaps" may be promptable on the base model. See the
-  **build-loop spec** (`EURA_BUILD_LOOP_mechanic_and_harness_spec_v0.md`) and the harness work on the
-  `eura-build-loop` branch. The exemplar/embedding design below is **the plan IF coaching proves it
+  test whether Eura even *needs* a mine — many "gaps" may be promptable on the base model. The
+  exemplar/embedding design below is **the plan IF coaching proves it
   needs grounding** — not a green-lit build.
 - **Discipline:** we have over-claimed "validated" on proxy metrics 3× and been re-scoped each time.
   Validate on the **real, human-judged outcome** (more concrete / less bland), never a token-surfacing
@@ -142,24 +141,17 @@ the mine: capture fidelity passes **AND** retrieval relevant + taste-gated **AND
 - **Shelved:** conditional rules, per-slot marginals, frequency tables, season/formality cell explosion,
   Wilson hedging, soft-membership clusters — all the statistics machinery.
 
-## History — how the direction moved (and where the old docs are)
+## History — how the direction moved
 1. **v2 — "consensus / what-layer" buildspec** (mine-everything, per-slot marginals). Validation showed
-   marginals are a flat list the model knows → **shelved.** → `archive/EURA_CONSENSUS_WHAT_LAYER_v2_buildspec.md`
+   marginals are a flat list the model knows → **shelved.**
 2. **v0 — "compositional what-works"** (drifted into *conditional rules*: cream→tonal, etc.). Rules are
    lossy/bland; founder rejected. Its **result appendices are real evidence** (P0 move-injection 31→81%
-   but re-scoped as surfacing-not-outcome; leather-jacket over-generalization cream→dark 6/6). →
-   `archive/EURA_COMPOSITIONAL_WHATWORKS_design_v0.md` (keep for the results).
+   but re-scoped as surfacing-not-outcome; leather-jacket over-generalization cream→dark 6/6).
 3. **v0.2 — exemplar/embedding** (this doc consolidates it). Pulled back to **remembered whole looks** +
    the delta loop + vetted sourcing + camera.
 4. **2026-06-04 — pause mining, coaching-first.** Test if the base model + prompt already clears the bar
    before investing in the mine.
 
 ## Pointers
-- **Start here / compiled experiments:** `HANDOFF_marcus.md` (this folder) — what we built, every extraction
-  approach tried and where each landed, plus Kimi setup.
-- **Active build spec (coaching harness):** `EURA_BUILD_LOOP_mechanic_and_harness_spec_v0.md` — on the
-  **`eura-build-loop`** branch (`Mira/docs/`), **not here** (unbuilt coaching work, kept off this mining branch).
-- **Raw records (archived, preserved):** `archive/` holds the per-experiment findings (divergence map,
-  consensus verdict, contrast/cluster/extraction runs), the observation schema, and the full narrative history.
 - **Infra:** coaching prompt `backend/prompts/eura_coaching_system.py` (Haiku 4.5); mining pipeline
   `pinterest_mining/stage_a/`; MCP A/B rig on `knowledge-mining-pipeline`; keys in `backend/.env`.

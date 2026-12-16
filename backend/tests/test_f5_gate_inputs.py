@@ -1,6 +1,6 @@
 """F5 — the card gates read pre-rewrite text; the user hears the post-rewrite line.
 
-CONFIRMED INDEPENDENTLY OF D1. Handlers run at `mira_controller:1533`; `begin_rewrite_capture`
+CONFIRMED INDEPENDENTLY OF D1. Handlers run at `eura_controller:1533`; `begin_rewrite_capture`
 and the whole chain run at `:1573+`. `resolve_reference_cards` is called from inside the
 handlers, so `_is_interrogative`, `_is_recap`, `_is_generic_rule` and `_is_novel` all evaluate
 text the user may never hear — while `trim_incomplete_tail` and `reduce_em_dash_density` can
@@ -62,7 +62,7 @@ class TestACardSurvivesOnlyIfItsGarmentDid:
 
 
 class TestTheFloorAsksRatherThanApproves:
-    """F2 — `mira_controller`'s empty-after-rewrite floor defaulted to "You're good.", an
+    """F2 — `eura_controller`'s empty-after-rewrite floor defaulted to "You're good.", an
     unconditional endorsement produced by the one code path that exists because everything else
     already went wrong. On a turn whose look failed that is the governing defect wearing the
     error boundary's clothes."""
@@ -72,7 +72,7 @@ class TestTheFloorAsksRatherThanApproves:
         """The floor block with COMMENTS STRIPPED. My first version scanned raw text and
         tripped on the comment explaining the change — a test that fails on its own
         documentation teaches people to delete the documentation."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         block = src.split("stage=empty_after_rewrite")[0][-2200:]
         return "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
 

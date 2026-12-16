@@ -2,7 +2,7 @@
 of brand_graph_merge.
 
 The mart's fit rules live in entries.jsonl, the SAME curated file the coaching layer
-reads (board #103). knowledge_staging.jsonl is a TRANSIENT intake buffer, not a live
+reads. knowledge_staging.jsonl is a TRANSIENT intake buffer, not a live
 source: Eura's rule sourcer (step B) proposes into it, this step lands the valid ones
 into entries.jsonl, and they leave staging. This is the exact shape brand intake uses
 (propose -> staging buffer -> merge_staging appends to brand_graph.jsonl -> open PR);

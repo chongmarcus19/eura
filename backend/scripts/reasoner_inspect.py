@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LOCAL-FOLDER A/B/C inspection surface (board #356 item 1) — feed a local image, get the artifact
+"""LOCAL-FOLDER A/B/C inspection surface — feed a local image, get the artifact
 back next to the photo. NO Drive, NO Google, NO sheet: local files only (CD approved the local path
 precisely because Drive resolution was the expensive part, not the surface).
 
@@ -9,7 +9,7 @@ self-contained page (photo embedded as a data URI + the pretty artifact) so Marc
 eyeball how she reasons without any external dependency.
 
 This is an inspection surface over UNLABELED images: it produces IMPRESSIONS, not measurements
-(#356). Nothing decided here is carried into a promotion argument — the labeled batch decides.
+. Nothing decided here is carried into a promotion argument — the labeled batch decides.
 
 Usage (from backend/):
   python -m scripts.reasoner_inspect \

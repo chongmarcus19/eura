@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from eura_mcp.profiles import require_test_slug, slug_to_uuid
 
 # (slug, user turn, should_look, why)
@@ -89,7 +89,7 @@ SCENARIOS = [
 
 async def run_one(slug: str, text: str) -> tuple[str, bool]:
     require_test_slug(slug)
-    c = MiraController(user_id=slug_to_uuid(slug), session_id=f"eval-{slug}", modality="voice")
+    c = EuraController(user_id=slug_to_uuid(slug), session_id=f"eval-{slug}", modality="voice")
     c.init_fsm()
     resp = await c.process_user_request(text)
     if isinstance(resp, dict):
@@ -112,7 +112,7 @@ async def main() -> int:
     # file used to keep its own copy, and the two disagreed in both directions — so the incoherence
     # number below was computed by a different detector than the one prod logs [CAMERA_MISS] with.
     # A grader with its own private notion of "she asked to see" is the two-fork bug that already
-    # bit us in build_loop's camera-invite regex (#387). One question, one answer, one home.
+    # bit us in build_loop's camera-invite regex. One question, one answer, one home.
     from controller.coaching_keywords import asked_to_look_in_words
 
     print("\n" + "=" * 100)

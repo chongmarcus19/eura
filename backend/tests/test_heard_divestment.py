@@ -6,7 +6,7 @@ sold the olive vest on grailed" produced a NEW OWNED ROW named olive vest — a 
 created by the sentence saying he no longer owns it. The divestment archive then had
 to clean up after it, twice, each time one duplicate shape behind the next.
 
-Marcus opened `services/memory/` for this fix (board #21).
+Marcus opened `services/memory/` for this fix.
 """
 
 import sys

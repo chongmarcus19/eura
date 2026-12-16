@@ -33,7 +33,7 @@ def _cold_start_fallback_line(occasion: str | None) -> str:
 
 
 class GenerationHandlersMixin:
-    """Mixin providing outfit generation handler methods for MiraController."""
+    """Mixin providing outfit generation handler methods for EuraController."""
 
     def _voice_mode_vibe_already_asked(self) -> bool:
         if self.fsm is None:

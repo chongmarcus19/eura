@@ -342,7 +342,7 @@ class SessionState:
     #: a hash NEWER than this one, or the language asserting a new capture is the only thing
     #: that changed.
     last_claimed_frame_hash: str | None = None
-    #: A2 (Phase G, wave 1) — WHICH FRAME, IN ORDER, THE LAST CLAIM WAS ABOUT.
+    #: A2 — WHICH FRAME, IN ORDER, THE LAST CLAIM WAS ABOUT.
     #:
     #: THE HASH CANNOT ANSWER THIS AND THAT IS WHY THIS FIELD EXISTS. `last_claimed_frame_hash`
     #: gives IDENTITY, not SEQUENCE: md5 has no ordering, so "is the current frame NEWER than the
@@ -356,7 +356,7 @@ class SessionState:
     #:
     #: None means she has never voiced a verdict-derived claim, which is NOT the same as zero.
     last_claimed_frame_seq: int | None = None
-    #: A1 (Phase G, wave 1) — THE LAST CAMERA-STATE LINE SPOKEN, AND THE FRAME COUNT WHEN IT WAS.
+    #: A1 — THE LAST CAMERA-STATE LINE SPOKEN, AND THE FRAME COUNT WHEN IT WAS.
     #:
     #: A deterministic repair with no repeat guard becomes a loop, and one fire measured it. With
     #: the routing fixed, `photo_two_question_compare` said "I've got one look, not two" on turn 1
@@ -878,7 +878,7 @@ class SessionState:
         self.cv_context_timestamp = datetime.now()
 
     def set_verdict(self, verdict: dict | None, frame_hash: str | None = None):
-        """Store (or clear) the reasoner verdict artifact for the outfit in play (board #381).
+        """Store (or clear) the reasoner verdict artifact for the outfit in play.
 
         Mirrors set_cv_context, but the verdict is SESSION-LIVED — get_verdict does NOT age it. A
         new camera read supersedes it by calling this with the fresh verdict (or None if none was
@@ -1139,7 +1139,7 @@ class SessionState:
         self.frame_subject = None
         self.frame_subject_hash = None
         # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it
-        # described is no longer in play (board #381).
+        # described is no longer in play.
         self.latest_verdict = None
         self.verdict_timestamp = None
         self.latest_verdict_frame_hash = None
@@ -1158,7 +1158,7 @@ class SessionState:
         self.awaiting_outcome = False
         self.awaiting_outcome_turns = 0
         self.awaiting_outcome_outfit_id = None
-        # Clear session-scoped shopping budget (board #4) so an expired session starts fresh
+        # Clear session-scoped shopping budget so an expired session starts fresh
         self.shop_budget_max = None
         # Clear the empty-search flag (board commerce P2/P3) so a fresh session starts clean
         self.shop_search_empty = False

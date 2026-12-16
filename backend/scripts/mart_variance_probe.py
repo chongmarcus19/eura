@@ -64,7 +64,7 @@ from services.mart.harness.mart_sim import (
 _ROOT = Path(__file__).resolve().parents[2]
 _OUT = _ROOT / "evals" / "p9_variance"
 
-# Dev's VERBATIM wk4 typed feedback (board #8) — the only visibly-working signal in Phase 1, and
+# Dev's VERBATIM wk4 typed feedback — the only visibly-working signal in Phase 1, and
 # therefore the only honest comparator. Kept here, not in the arm builder, so lo/hi differ by
 # EXACTLY this.
 #

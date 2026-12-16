@@ -1,11 +1,11 @@
-"""SYNCHRONOUS TEXT FORK — the text turn waits for the real answer (board #488/#492).
+"""SYNCHRONOUS TEXT FORK — the text turn waits for the real answer.
 
 Text is one-message-in-one-reply-out: no second beat to voice a considered read on, and no
 head-start to hide the wait behind. So the turn runs the fork itself. No bound, no fallback — the
 fork is the product, and a failed read is a failed TURN that says so.
 
 Pure: the reasoner core and the prod scorer are stubbed. Whether the wait is tolerable is a product
-call already made (#485); whether the reply is good is graded live.
+call already made; whether the reply is good is graded live.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class _State:
         self.verdict = v
         self.verdict_frame_hash = frame_hash
 
-    # R2 (board #497): the join path asks what actually landed before deciding whether its own run
+    # R2: the join path asks what actually landed before deciding whether its own run
     # is still needed, so the double has to answer those two questions rather than only record.
     def get_verdict(self):
         return None if self.verdict == "UNSET" else self.verdict
@@ -52,11 +52,11 @@ def _me(*, inflight=None):
     # exercised rather than mocked away (board #488 — voice swallows failures here, text does not).
     me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
     me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
-    # Real, not stubbed (board #494): the run compresses the frame it CAPTURED. Leaving this off the
+    # Real, not stubbed: the run compresses the frame it CAPTURED. Leaving this off the
     # double raised AttributeError inside the run — which the voice path swallows, so tests here went
     # red and the sibling F1 test went quietly VACUOUS while still reporting green.
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
-    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # Bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
     # except-Exception path runs and returns {} — which is the resilience being asserted: a
     # memory failure must never take down a reasoner run, it just means THE ROOM asks.
     me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
@@ -81,7 +81,7 @@ def _stub_reasoner(monkeypatch, *, raises=None):
 
 def test_await_text_verdict_stores_and_reports_ready(monkeypatch):
     """The happy path: the turn waits, the verdict lands, and it is STORED — so a follow-up message
-    about the same photo is instant instead of paying ~42s twice (board #488)."""
+    about the same photo is instant instead of paying ~42s twice."""
     _stub_reasoner(monkeypatch)
     me = _me()
     ok = asyncio.run(RatingHandlersMixin._await_text_verdict(me, "date night", "how's this"))
@@ -117,7 +117,7 @@ def test_voice_wrapper_still_swallows(monkeypatch):
 
 
 def test_an_impatient_second_message_joins_the_run_instead_of_failing(monkeypatch):
-    """R2 (board #497). A ~42s wait is exactly when a user sends again. This used to hit a boolean
+    """R2. A ~42s wait is exactly when a user sends again. This used to hit a boolean
     guard, return False, and render as "that didn't come through — send it again?" — and the retry it
     asked for hit the same guard. Now the second turn waits for the run already going.
 
@@ -141,7 +141,7 @@ def test_text_branch_is_gated_on_modality():
     """WIRING ASSERTION (not behaviour - board #497 flagged these greps as claiming more than they
     check). The synchronous wait is TEXT-ONLY. Voice keeps its two-beat flow - it has a head-start and
     a next beat, and making it wait would undo the whole latency campaign. The flag half of the gate
-    went with the flag (board #711)."""
+    went with the flag."""
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
     assert '_text_fork = self.modality == "text"' in src
     assert "coaching_fork_enabled" not in src
@@ -162,7 +162,7 @@ def test_failure_turn_is_not_a_quiet_prod_fallback():
     exists anywhere. Fable found two real ones this grep was blind to (Y3's numeric-score fallback in
     the narrator, fixed on the #488 branch). Behaviour lives in test_fork_no_prod_leakage.py.
 
-    NO FALLBACK (#488). Narrating the prod read on fork failure would hide a broken brain behind a
+    NO FALLBACK. Narrating the prod read on fork failure would hide a broken brain behind a
     plausible answer, and would build the UX on a scorer that is being deleted."""
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
     assert "FORK_READ_FAILED_LINE" in src
@@ -254,7 +254,7 @@ def test_every_no_verdict_cause_logs_its_own_reason():
 
 
 def test_the_venue_question_is_asked_after_the_text_fork_not_before(monkeypatch):
-    """Y1 (board #497). The gate ahead of the fork is right on VOICE, where the verdict was pre-warmed
+    """Y1. The gate ahead of the fork is right on VOICE, where the verdict was pre-warmed
     a beat earlier. On TEXT the verdict is computed by this turn, so at gate time there was nothing to
     be conditional about — the gate no-op'd and the turn committed a read for an occasion the
     situation layer had just said it could not resolve. c1 inverted: she guesses exactly where she was

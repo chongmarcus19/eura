@@ -111,7 +111,7 @@ def test_look_to_feed_entry_omits_uncovered_but_counts_them():
 # --- assemble: the pure blend ---------------------------------------------------
 
 
-# R3 Pass F (item 6): the look's lane in brand-graph vocabulary — what the taste sort reads.
+# The look's lane in brand-graph vocabulary — what the taste sort reads.
 _LOOK_TAGS = {
     "rugged_casual_fall": ["outdoor", "workwear"],
     "old_money_weekend": ["classic", "prep"],
@@ -284,7 +284,7 @@ def _query_search(query, brands, max_results, start, max_price=None):
     engine prepends 'mens ' to every query, which would otherwise make every brand 'mens').
 
     The distinct brand has to come from a distinct SOURCE, not from the `brand` key. build_feed
-    runs with resolve_brands=True (R2 Pass D2), so `resolve_brand` overwrites whatever `brand`
+    runs with resolve_brands=True, so `resolve_brand` overwrites whatever `brand`
     says: the title carries no graph brand, so it falls through to the source, and a shared
     source domain collapsed all three products onto one brand and tripped max_per_brand. The
     fixture was expressing its intent in the one field the pipeline is designed to replace."""
@@ -648,7 +648,7 @@ def test_blend_report_round_trips_through_the_view_parser():
 
 
 def test_the_selection_trace_reaches_the_rendered_html():
-    """R3 Pass F (item 1) + F4.3: ASSERT ON THE RENDERED HTML, NOT THE RETURNED DICT.
+    """R3 Pass F + F4.3: ASSERT ON THE RENDERED HTML, NOT THE RETURNED DICT.
 
     A counter that reaches the result dict and dies at the render is indistinguishable from a
     mechanism that never fired, and this project has now shipped that five times — most recently
@@ -731,7 +731,7 @@ def _branded_item(title, score, brand):
 
 
 def test_assemble_blend_rotates_looks_toward_signal():
-    # R3 Pass F (item 5): a POSITIVE lane score boosts a look over a higher-coherence one.
+    # A POSITIVE lane score boosts a look over a higher-coherence one.
     looks = [_look_entry("rugged_casual_fall", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
     base = assemble_blend(looks, [], looks_count=1, standalone_count=0)
     assert base["looks"][0]["look_id"] == "rugged_casual_fall"  # neutral -> coherence wins
@@ -740,14 +740,14 @@ def test_assemble_blend_rotates_looks_toward_signal():
 
 
 def test_assemble_blend_sinks_away_looks():
-    # R3 Pass F (item 5): a NEGATIVE lane score sinks a look even at higher coherence.
+    # A NEGATIVE lane score sinks a look even at higher coherence.
     looks = [_look_entry("streetwear_everyday", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
     out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"streetwear": -5.0})
     assert out["looks"][0]["look_id"] == "old_money_weekend"
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass F — the look taste key. Magnitude, colour, the quality floor, and G9.
+# The look taste key. Magnitude, colour, the quality floor, and G9.
 # ---------------------------------------------------------------------------
 
 
@@ -771,7 +771,7 @@ def test_a_colour_term_cannot_sink_a_look():
     """R3 Pass F (item 8, defect N2). The old bucket matched free text INCLUDING the look's
     `palette`, so `away=['navy']` sank Old-Money Weekend and Minimalist Smart-Casual — a colour
     word deciding a taste question, on a path where the prompt side deliberately keeps the two
-    axes separate (#173).
+    axes separate.
 
     Both halves in one test, per CD: colour moves nothing, taste still moves everything."""
     looks = [
@@ -803,7 +803,7 @@ def test_lane_contribution_is_max_magnitude_never_a_sum():
 def test_an_incomplete_look_is_withheld_rather_than_sunk():
     """AMENDED — the floor this pinned got STRONGER, not weaker.
 
-    R3 Pass F (item 5) made an incomplete look un-liftable: `_look_taste_score` clamps
+    R3 Pass F made an incomplete look un-liftable: `_look_taste_score` clamps
     `complete is False` to `min(taste, 0.0)`, so a lane match could not raise it above a whole
     look. That is a SINK, and a sink only works when there is somewhere to sink to. Production used
     to resolve a spare candidate, so the broken look had a runner-up to lose its slot to; selection
@@ -859,7 +859,7 @@ def test_an_eliminated_lane_still_ships_when_it_is_the_only_candidate(monkeypatc
 
 
 def test_serve_nothing_honours_an_elimination_when_the_flag_is_on(monkeypatch):
-    """R3 Pass F (item 5b), the other side of the test above. Under G9 the sort alone can never
+    """R3 Pass F, the other side of the test above. Under G9 the sort alone can never
     honour "stop showing me workwear" for a user whose only candidate IS workwear. Flag-gated and
     default OFF because a look-less drop is a product call, not an engineering one."""
     import utils.config as _config
@@ -982,7 +982,7 @@ def test_quality_falls_back_to_set_score_when_the_grader_did_not_run():
 
 
 def test_an_ungraded_look_sorts_by_taste_not_behind_every_graded_look():
-    """R3 Pass F (item 5): the old key led with `set_coherence is None`, so grade-PRESENCE
+    """R3 Pass F: the old key led with `set_coherence is None`, so grade-PRESENCE
     outranked taste entirely. Under a summed key an absent score reads as 0.0. Mixed-None does not
     occur in production (grade_looks is on or off for a whole build, and set_score is always
     emitted) — pinned rather than argued."""
@@ -1491,7 +1491,7 @@ def test_backfill_never_promotes_a_reserve_already_in_the_feed():
     out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[dup_of_chosen], backfill=True)
     titles = [it["title"] for it in out["items"]]
     assert titles.count("X One") == 1  # never duplicated — the invariant this test exists for
-    # R3 Pass E: the tail of this test used to assert the slot was then filled by the tier-3
+    # The tail of this test used to assert the slot was then filled by the tier-3
     # brand-cap re-admit. The cap is hard now, and every candidate here is BrandX, so the feed
     # ships short instead. The dedup guarantee above is unchanged and is what matters.
     assert "X Three" not in titles
@@ -1549,7 +1549,7 @@ def test_blend_report_falls_back_to_taste_key_for_inline_profiles():
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass F — the seams, exercised through build_blended_feed rather than the
+# The seams, exercised through build_blended_feed rather than the
 # pure blend. These are the paths where a wiring mistake reads as a clean zero.
 # ---------------------------------------------------------------------------
 
@@ -2082,7 +2082,7 @@ def test_the_first_door_that_refuses_is_the_one_reported():
 
 
 def test_the_widening_line_names_the_door_instead_of_assuming_the_garment_cap():
-    """SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one was
+    """SUPERSEDES `garment_cap_refused`, which named one door because only one was
     instrumented — so a candidate refused by anything else read as `garment_cap_refused 0` and the
     trace had to start from scratch. `refused_by` carries whichever door actually fired.
 

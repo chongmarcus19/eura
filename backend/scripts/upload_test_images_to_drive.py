@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload the clothing_images test set to a Google Drive folder (board #459).
+"""Upload the clothing_images test set to a Google Drive folder.
 
 Creates a folder ("Eura Test Images") via the API and uploads every image in data/clothing_images/,
 so CD can pull them via the Drive MCP for visual taste reads + harness grading. Uses the same

@@ -75,7 +75,7 @@ def test_a_bool_is_not_a_count():
 
 
 def test_it_reads_the_session_counter_not_the_turn_flag():
-    """`mira_controller.py:4514-4517` rules that a TURN-scoped licence must not read
+    """`eura_controller.py:4514-4517` rules that a TURN-scoped licence must not read
     `camera_frames_seen`, because a session counter takes that arm dark on every later text
     turn. S6 asks a SESSION question, so the session counter is the right one -- and the two
     must not be confused in either direction.
@@ -149,17 +149,17 @@ def test_a_real_unsighted_claim_is_still_caught(line):
     ],
 )
 def test_the_frame_count_never_raises_on_the_coaching_path(value, expected, why):
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.state = type("S", (), {"camera_frames_seen": value})()
     assert c._frames_seen_count() == expected, why
 
 
 def test_the_frame_count_survives_a_missing_state():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.state = None
     assert c._frames_seen_count() == 0
     c.state = type("S", (), {})()  # no such attribute at all

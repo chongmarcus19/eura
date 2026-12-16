@@ -1,6 +1,6 @@
 """Pure segmentation-routing decision, lifted from image_processing.py's router.
 
-This is the *decision* half of the "lift the router into LocalSegmenter" step (#266): given a
+This is the *decision* half of the "lift the router into LocalSegmenter" step: given a
 GPT-4V capture-type classification, decide WHICH segmentation pipeline handles the frame. It
 holds no models and does no I/O, so it is unit-testable in isolation and can't drift silently
 from the live router — LocalSegmenter consumes it, the tests pin it.

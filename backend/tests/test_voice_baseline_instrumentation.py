@@ -1,4 +1,4 @@
-"""ROUND 1 INSTRUMENTATION — the recorded coaching message must be the real one (board #636).
+"""ROUND 1 INSTRUMENTATION — the recorded coaching message must be the real one.
 
 Pure, no LLM/DB/network. Everything here is a pure function of a synthetic verdict.
 
@@ -97,7 +97,7 @@ def test_head_carries_both_moves():
     CONTENT rather than on phrasing now.
 
     The original form asserted the literal strings "the one to voice is the top-ranked" and "the one
-    move that bridges it". Round 3 (#654) deliberately removed the first: when a garment move and an
+    move that bridges it". Round 3 deliberately removed the first: when a garment move and an
     occasion move both exist they are now rendered as PEERS, because the imperative was what made the
     garment fix win 6 of 6 on the harm cell. The test correctly failed on that change.
 

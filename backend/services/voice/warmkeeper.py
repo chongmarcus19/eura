@@ -52,9 +52,9 @@ def _cache_ttl_is_long() -> bool:
 
 async def warm_controller_import() -> str:
     try:
-        from api.routes.hume import _get_mira_controller_class
+        from api.routes.hume import _get_eura_controller_class
 
-        _get_mira_controller_class()
+        _get_eura_controller_class()
         logger.info("[VOICE_WARM] stage=controller outcome=success")
         return "success"
     except Exception as exc:  # Warmup is never a serving gate.

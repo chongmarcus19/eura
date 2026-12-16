@@ -23,7 +23,7 @@ def _fmt(subsystems: list[str]) -> str:
     return " + ".join(subsystems) if subsystems else "nothing"
 
 
-# Board #88/#89. The taint pass does not track reads that arrive through a
+# The taint pass does not track reads that arrive through a
 # function ARGUMENT, so it under-reports reads by design — a missed read shows up
 # as write-only and gets checked, whereas an invented one would hide a dead
 # column forever. The direction is deliberate, but it means a write-only verdict

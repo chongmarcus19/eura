@@ -734,7 +734,7 @@ def test_every_controlled_token_is_reachable_from_a_users_own_words():
 
 
 def test_the_eleven_new_directions_exist_and_are_all_reachable():
-    """Depth-measured before proposed (board 72): each token had to be carryable by three or more
+    """Depth-measured before proposed: each token had to be carryable by three or more
     existing rows, because IDF is log(N/(df+1))+1 and a token on ONE row scores 5.23 against
     `classic`'s 1.74 — three times the weight on a lane too shallow to fill max_brands=6. `western`
     was cut for exactly that.
@@ -791,7 +791,7 @@ def test_the_category_axis_guard_catches_the_collision_that_nearly_shipped():
 
 
 def test_the_re_tag_landed_and_moved_only_what_it_should():
-    """SUPERSEDES `test_brand_selection_is_unchanged_until_the_rows_are_re_tagged` (board 84).
+    """SUPERSEDES `test_brand_selection_is_unchanged_until_the_rows_are_re_tagged`.
 
     That test pinned the state BETWEEN the vocabulary expansion and the re-tagging: tokens existed,
     no row carried them, so they had no IDF weight and no feed could move. It was written to hold
@@ -830,7 +830,7 @@ def test_the_re_tag_landed_and_moved_only_what_it_should():
     # Rarer token, higher weight — the property the depth measurement was built on.
     assert weights["scandi"] > weights["heritage"] > weights["classic"]
 
-    # THE PREDICTION, AND ITS LIMIT (board 92). Add-only RE-TAGGING cannot move an existing tag's
+    # THE PREDICTION, AND ITS LIMIT. Add-only RE-TAGGING cannot move an existing tag's
     # weight — it changes neither N nor any existing tag's df — and that is what retired the
     # standing worry about IDF re-ranking every lane.
     #
@@ -882,7 +882,7 @@ def _retagged(graph, slug, token):
 
 
 def test_a_new_tag_cannot_move_the_brands_a_lane_actually_matches():
-    """THE INVARIANT, IN THE FORM THAT SURVIVED MEASUREMENT (board 82/83).
+    """THE INVARIANT, IN THE FORM THAT SURVIVED MEASUREMENT.
 
     CD specified it as "a brand gaining a tag does not change selection for a persona whose lane has
     no overlap". That is achievable only by ordering EVERY brand on a tag-independent key, and doing
@@ -958,7 +958,7 @@ def test_selection_is_deterministic_under_graph_insertion_order():
 
 
 def test_a_profile_with_no_taste_signal_still_ranks_by_distinctiveness():
-    """MARCUS'S RULING (board 82): keep `distinct` for the zero-lane case. With nothing to match,
+    """MARCUS'S RULING: keep `distinct` for the zero-lane case. With nothing to match,
     "most described" is a defensible ranking and alphabetical is not — so the invariance holds for
     users who HAVE a lane, and a user with none keeps the documented no-signal fallback.
 

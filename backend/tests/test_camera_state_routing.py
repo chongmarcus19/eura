@@ -27,7 +27,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from controller.handlers.rating_handlers import camera_state_repair  # noqa: E402
-from controller.mira_controller import _CAMERA_STATE_HANDLED_BY_HANDLER  # noqa: E402
+from controller.eura_controller import _CAMERA_STATE_HANDLED_BY_HANDLER  # noqa: E402
 
 
 class _State:
@@ -128,9 +128,9 @@ class TestTheCheckRunsWhereRoutingBEGINS:
     def test_the_check_is_not_inside_execute_handler(self):
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._execute_handler)
+        src = inspect.getsource(EuraController._execute_handler)
         assert "camera_state_repair" not in src, "the check is back inside dispatch, where `unclear` never reaches it"
 
     def test_it_runs_before_the_unclear_branch(self):
@@ -138,9 +138,9 @@ class TestTheCheckRunsWhereRoutingBEGINS:
         the turns that classify as unclear — which is four of the eight A1 instances."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController.process_user_request)
+        src = inspect.getsource(EuraController.process_user_request)
         assert "_camera_state_line" in src, "the camera-state check is no longer called at all"
         assert src.index("_camera_state_line") < src.index('intents[0]["intent"] == "unclear"'), (
             "the camera-state check runs after the unclear early-return, so an unclear turn with a "
@@ -153,9 +153,9 @@ class TestTheCheckRunsWhereRoutingBEGINS:
         about to have an answer."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._camera_state_line)
+        src = inspect.getsource(EuraController._camera_state_line)
         assert "_evidence_is_pending" in src
 
     def test_a_comparison_over_a_seen_frame_is_in_scope_whatever_the_intent(self):
@@ -164,9 +164,9 @@ class TestTheCheckRunsWhereRoutingBEGINS:
         frame is about the look whatever the turn was labelled."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._camera_state_line)
+        src = inspect.getsource(EuraController._camera_state_line)
         assert "camera_frames_seen" in src
 
     def test_the_rating_path_still_owns_its_own_richer_check(self):
@@ -305,9 +305,9 @@ class TestSpokenOncePerEvidenceState:
         suppressing it then would leave her silent on a state that genuinely recurred."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._camera_state_line)
+        src = inspect.getsource(EuraController._camera_state_line)
         assert "last_camera_state_line" in src and "last_camera_state_seq" in src
         assert "camera_frames_seen" in src
 
@@ -316,9 +316,9 @@ class TestSpokenOncePerEvidenceState:
         different line would be a second repair, which is the loop wearing a new coat."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._camera_state_line)
+        src = inspect.getsource(EuraController._camera_state_line)
         block = src[src.index("already said at this frame count") - 400 :]
         assert 'return ""' in block
 
@@ -337,9 +337,9 @@ class TestTheProbeCounterIsWritten:
     def test_the_ship_seam_updates_the_count(self):
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController.process_user_request)
+        src = inspect.getsource(EuraController.process_user_request)
         assert "is_a_bare_probe" in src, "the probe rule has no caller — the D4 arm is dead"
         assert "else 0" in src, "the count never resets — 'consecutive' is a lie"
         # COUNTED OVER DOUBT TURNS. Keyed on any turn, the counter reset every time he changed
@@ -350,9 +350,9 @@ class TestTheProbeCounterIsWritten:
     def test_the_observation_carries_it_to_the_gate(self):
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController.process_user_request)
+        src = inspect.getsource(EuraController.process_user_request)
         assert "probes=" in src, "the count never reaches the gate that reads it"
 
     def test_a_new_frame_resets_it(self):
@@ -374,15 +374,15 @@ class TestTheOwnershipArmIsReachable:
     def test_the_controller_writes_the_closet_to_the_observation(self):
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController.process_user_request)
+        src = inspect.getsource(EuraController.process_user_request)
         assert "owns=" in src, "the closet never reaches the gate that checks the claim against it"
 
     def test_the_helper_reads_the_item_state(self):
         import inspect
 
-        from controller import mira_controller as mc
+        from controller import eura_controller as mc
 
         src = inspect.getsource(mc._owns_for_gate)
         assert "state_summary" in src and '"owns"' in src
@@ -390,7 +390,7 @@ class TestTheOwnershipArmIsReachable:
     def test_it_fails_closed_to_an_empty_closet(self):
         """`[]` means "no state, no claim" in the arm, so a helper that raises must return [] and
         not propagate — a gate must never cost the turn."""
-        from controller import mira_controller as mc
+        from controller import eura_controller as mc
 
         assert mc._owns_for_gate(object()) == []
 
@@ -409,10 +409,10 @@ class TestTheOwnershipArmIsReachable:
         """
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        turn = inspect.getsource(MiraController.process_user_request)
-        ctx = inspect.getsource(MiraController._build_coaching_context)
+        turn = inspect.getsource(EuraController.process_user_request)
+        ctx = inspect.getsource(EuraController._build_coaching_context)
         assert "owns=" in turn, "the early stamp is gone"
         assert "set_turn_owns" in ctx, (
             "the closet is never re-stamped after tier1 loads — the ownership arm reads [] on the "
@@ -480,7 +480,7 @@ class TestA5HeAnsweredTheQuestionTheRepairAsked:
         import types
 
         from controller import item_state as it
-        from controller import mira_controller as mc
+        from controller import eura_controller as mc
 
         states = {}
         it.seed_from_wardrobe(states, ["burgundy pants", "grey hoodie", "denim jacket"])
@@ -494,7 +494,7 @@ class TestA5HeAnsweredTheQuestionTheRepairAsked:
         import types
 
         from controller import item_state as it
-        from controller import mira_controller as mc
+        from controller import eura_controller as mc
         from services.mart.reference_card import is_verified_owned
 
         states = {}

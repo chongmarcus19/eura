@@ -880,7 +880,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
           // Match the authored onboarding audio envelope: respond quickly when
           // Eura begins a word, then ease out between syllables. Writing the raw
           // native meter directly made the Live orb's speaking ring chatter even
-          // though it is the exact same MiraOrb used in the intro.
+          // though it is the exact same EuraOrb used in the intro.
           const smoothing = normalized > agentAudioLevel.value ? 0.58 : 0.22;
           agentAudioLevel.value += (normalized - agentAudioLevel.value) * smoothing;
         },

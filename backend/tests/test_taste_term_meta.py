@@ -110,7 +110,7 @@ def test_restating_in_a_new_session_raises_conviction():
 
 def test_repeating_it_within_one_session_does_not_raise_conviction():
     """THE guard. The extractor fires several times per session and re-emits an in-window
-    term on ~40% of later turns (board #63) — none of that is the user insisting. Under the
+    term on ~40% of later turns — none of that is the user insisting. Under the
     decay model this was safe by accident; here it is structural."""
     first = build_term_meta(SOURCE_CONVERSATION, NOW, "session-1")
     for i in range(5):
@@ -546,7 +546,7 @@ def test_wiring_upsert_without_a_source_stores_the_inferred_base():
 
 @pytest.mark.asyncio
 async def test_wiring_conversation_extractor_declares_source_and_session():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -561,7 +561,7 @@ async def test_wiring_conversation_extractor_declares_source_and_session():
     ctrl.llm_client.analyze_with_text_async = AsyncMock(
         return_value={"taste_signals": {"dislikes_constraints": {"attributes": ["neon"]}}, "memories": []}
     )
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     await ctrl._extract_signals_and_memories(user_input="I hate neon", response="Noted.", intents=["fashion_question"])
 
@@ -579,7 +579,7 @@ async def test_wiring_conversation_extractor_passes_empty_user_text_on_a_non_pre
     preference about this turn — the classic case being a QUESTION that names the garment
     ("thinking about a linen shirt?") — the caller passes user_text="" so it cannot attest.
     Without this the self-reinforcing loop drives a once-stated dislike to 0.95."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -594,7 +594,7 @@ async def test_wiring_conversation_extractor_passes_empty_user_text_on_a_non_pre
     ctrl.llm_client.analyze_with_text_async = AsyncMock(
         return_value={"taste_signals": {"dislikes_constraints": {"attributes": ["linen"]}}, "memories": []}
     )
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
     await ctrl._extract_signals_and_memories(
         user_input="thinking about a linen shirt for dinner?", response="...", intents=["fashion_question"]
@@ -606,7 +606,7 @@ async def test_wiring_conversation_extractor_passes_empty_user_text_on_a_non_pre
 
 @pytest.mark.asyncio
 async def test_wiring_rejection_extractor_declares_source_and_session():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.user_id = "test-user"
@@ -623,7 +623,7 @@ async def test_wiring_rejection_extractor_declares_source_and_session():
         "confidence": 0.9,
     }
     with patch("methods.rejection_extractor.extract_rejection_reason", new_callable=AsyncMock, return_value=extraction):
-        await MiraController._extract_and_store_rejection(ctrl, "outfit-1", "I hate cargo pants", {}, False)
+        await EuraController._extract_and_store_rejection(ctrl, "outfit-1", "I hate cargo pants", {}, False)
 
     kwargs = ctrl.db.upsert_taste_extraction.call_args.kwargs
     assert kwargs["source"] == SOURCE_REJECTION

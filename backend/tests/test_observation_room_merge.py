@@ -240,7 +240,7 @@ def test_the_model_override_actually_reaches_the_call(monkeypatch):
 
 
 def test_context_used_is_never_empty_and_the_empty_cases_stay_distinguishable():
-    """THE FIELD-POPULATION CONTRACT (board #575/#586), and why it lives in code.
+    """THE FIELD-POPULATION CONTRACT, and why it lives in code.
 
     context_used is graded on every `said` test — #566 established that `said` reinforces the read
     rather than flipping occasion_fit, so it is the only place the effect is visible — and it was
@@ -307,7 +307,7 @@ def test_the_read_still_honours_its_own_text_only_flag(monkeypatch):
     """THE OTHER HALF of moving VERDICT_SEES_IMAGE out of the transport. The flag had to stop
     reaching Thread B; it must NOT have stopped working for THE READ, which is the layer it belongs
     to. Losing it would be silent — THE READ would just keep sending the photo, and the documented
-    text-only fallback (#350) would be gone with nothing to show for it."""
+    text-only fallback would be gone with nothing to show for it."""
     import json
 
     record: dict = {}

@@ -6,7 +6,7 @@ fail fast: it timed out and RETRIED (20 +1s +20 +2s +20 = ~63s minimum, before t
 multiplied it), which reads as a hang rather than an error. CD hit exactly that — inspect_room timing
 out twice at a 4-minute MCP ceiling.
 
-Shipped as a regression with Terra (#505/#506): THE READ used to be Sonnet through
+Shipped as a regression with Terra: THE READ used to be Sonnet through
 AsyncAnthropic(timeout=60.0); making it provider-agnostic moved it to the OpenAI path and cut its
 ceiling to a third, under a model whose measured tail does not fit.
 """

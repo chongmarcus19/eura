@@ -274,7 +274,7 @@ class Session:
 
 
 SEED_PROFILE = {
-    # D6 (board #111): the seed key was `summary`, but the render gate and the
+    # D6: the seed key was `summary`, but the render gate and the
     # review path key on `synthesized_anchor` — so across the whole 10-session
     # arc the seeded identity sat in the DB and NEVER rendered, and #107's
     # "frozen" read happened with no anchor in the prompt at all. Fixed here.
@@ -722,7 +722,7 @@ def _leaf_count(value) -> int:
 def _conviction_histogram(*stores) -> dict:
     """Tier counts across every store that holds term_meta.
 
-    Reads BOTH stores on purpose (board #79): a stated dislike routes to
+    Reads BOTH stores on purpose: a stated dislike routes to
     color_preferences.avoids if it is a colour and dislikes_constraints if it is
     not, and conviction then grows independently in each. Counting one store
     would undercount the promotions this arc is specifically trying to observe.

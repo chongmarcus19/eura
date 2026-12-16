@@ -1,6 +1,6 @@
 """R4 Pass D — bidirectional card signals.
 
-Pass D's Step 0 (board id 22) disproved four of the pass's own premises: the negative path already
+Pass D's Step 0 disproved four of the pass's own premises: the negative path already
 writes a continuous brand score, its accumulation is already capped one band short of removal, the
 interest signal is miswired rather than inert, and the sneaker carousel is a garment-category
 phenomenon that no brand-level mechanism can reach. What survived is three fixes, and these pin

@@ -325,7 +325,7 @@ def _blank_capture() -> dict:
         "repeat_questions": [],
         # A12 — an outfit she had already given, restated on a turn he did not ask for it.
         "restatements": [],
-        # A3 (Phase E) — DETECTED AND DELIBERATELY NOT CUT. Declared beside `restatements`
+        # A3 — DETECTED AND DELIBERATELY NOT CUT. Declared beside `restatements`
         # rather than created on first write, so "the detector found nothing to spare" and
         # "the sparing branch never ran" stay different readings.
         "restatements_spared": [],
@@ -501,7 +501,7 @@ def rewrite_capture() -> dict:
 #: The marker is stripped before the chain runs, so `[LOOK]` cannot carry the match; and once it
 #: is gone, "One more?" matched none of the alternatives below. Two of the five A4 repair
 #: templates were invisible here — `INVALID_MODEL_OUTPUT` and `FORK_READ_FAILED_LINE`, the
-#: second being board-approved copy (#70/#85).
+#: second being board-approved copy.
 #:
 #: This is one author's two mechanisms failing in the seam between them: the A4 copy and this
 #: guard were written in the same round, by me, and neither was checked against the other. The
@@ -520,7 +520,7 @@ _THE_ASK_RE = re.compile(
     # copy. Anchored on the question mark so it stays the ASK family and not any sentence
     # containing "one more": "one more layer would help" is a suggestion, not a request to look.
     r"|\bone\s+more(?:\s+\w+)?\s*\?"
-    # "Try the camera again?" — Marcus's NOT_CLOTHING_EMPTY line (board #116). THE GUARD WIDENED
+    # "Try the camera again?" — Marcus's NOT_CLOTHING_EMPTY line. THE GUARD WIDENED
     # RATHER THAN THE COPY REWRITTEN, and that is the opposite of the choice made for the
     # NOT_CLOTHING line one round earlier, on purpose: that wording was mine and cheap to change
     # to something the guard already knew, this wording is FINAL COPY from Marcus and the guard
@@ -985,7 +985,7 @@ def preserve_meaning(
 
 
 def protect_the_ask(before: str, after: str, stage: str = "") -> str:
-    """THE CHAIN MAY NOT DELETE THE ASK. Ruled 2026-08-28 (board #53).
+    """THE CHAIN MAY NOT DELETE THE ASK. Ruled 2026-08-28.
 
     THREE AMPUTATIONS, THREE SENTENCE SHAPES, ACROSS THREE ROUNDS:
 
@@ -1488,7 +1488,7 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Pass 5A — phrase-tic scrub (post-gen, deterministic)                         #
+# Phrase-tic scrub (post-gen, deterministic)                         #
 # --------------------------------------------------------------------------- #
 # 4 A/B iterations proved Haiku ignores prompt-level phrase bans regardless of
 # format/position. So banned phrase-tics get a deterministic post-gen pass — same
@@ -1498,7 +1498,7 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 # swap); predicate tics are DETECT-ONLY (cutting "grounds it"/"does the work"
 # leaves a fragment, and the right replacement is context-specific). No LLM/DB.
 
-# Pass 15.1 — staccato adjective wrap-ups ("Easy, put-together, done." / "Clean,
+# Staccato adjective wrap-ups ("Easy, put-together, done." / "Clean,
 # simple, sharp."). AI summary cadence where the model labels its own output; a
 # friend doesn't narrate the completion of a thought in three adjectives. Gated to a
 # closure-adjective VOCAB (not any \w+) so legit standalone lists ("Navy, grey,
@@ -1518,7 +1518,7 @@ _WRAPUP_ADJ = (
 # CUT: excise the matched phrase entirely (no recoverable meaning). Longest/most-
 # specific first so a broad pattern doesn't eat a span a narrower one should own.
 _PHRASE_CUT_PATTERNS = [
-    # Pass 15.1 — staccato adjective wrap-up: 2-3 vocab adjectives, comma-separated
+    # Staccato adjective wrap-up: 2-3 vocab adjectives, comma-separated
     # (optional trailing "and"), as a STANDALONE concluding sentence. Left-anchored to
     # a sentence boundary (^ or fixed-width post-punctuation lookbehind) so we excise
     # only the wrap-up, not the prior sentence's period; right side requires the
@@ -1530,15 +1530,15 @@ _PHRASE_CUT_PATTERNS = [
         rf"{_WRAPUP_ADJ}(?:,\s+(?:and\s+)?{_WRAPUP_ADJ}){{1,2}}\."
         r"(?=\s*$|\s+[A-Z])"
     ),
-    # Pass 15.1 — "Easy. Next." family: a single vocab adjective + "Next." closer at
+    # "Easy. Next." family: a single vocab adjective + "Next." closer at
     # end of response. Cut as a unit so neither orphan survives. De-overlap lets this
     # win over the single-word closer below for the shared "Next." span.
     re.compile(r"(?:^|(?<=[.!?]\s))" rf"{_WRAPUP_ADJ}\.\s+Next\.(?=\s*$)"),
-    # Pass 15.1 — standalone single-word closer at end: "Done." / "Easy." / "Next."
+    # Standalone single-word closer at end: "Done." / "Easy." / "Next."
     # Chatbot punctuation. Gated to the vocab (plus "Next") and the end of the
     # response so ordinary short declaratives mid-turn are never touched.
     re.compile(r"(?:^|(?<=[.!?]\s))" rf"(?:{_WRAPUP_ADJ}|Next)\.(?=\s*$)"),
-    # Pass 10.1 — widened from "that's/that is the move" to the full pronoun-subject
+    # Widened from "that's/that is the move" to the full pronoun-subject
     # set + verb forms. Anchored on a fixed pronoun list (NOT an unbounded \w+
     # subject, which matches leftmost and eats a whole clause); the "(the|your)
     # move" tail rejects "make a move" / "move on" / "move the …". Noun-subject
@@ -1562,12 +1562,12 @@ _PHRASE_CUT_PATTERNS = [
     # regression here loud instead of shipping.
 ]
 # SWAP: single-word, context-safe 1:1 replacement.
-# Pass 20.1 — "genuinely" as a compliment intensifier ("genuinely strong",
+# "genuinely" as a compliment intensifier ("genuinely strong",
 # "genuinely clean"). A Claude-specific AI tic. Gated to a positive-adjective VOCAB via
 # lookahead so the adjective stays OUTSIDE the matched span (we swap only the adverb) and
 # ordinary uses ("I genuinely don't know", "genuinely curious") are never touched.
 _GENUINELY_ADJ = r"strong|good|great|solid|sharp|clean|nice|cool|smart|fire|hard|well|perfect|sick|dope|tight"
-# THE PIPELINE'S OWN VOCABULARY, SPOKEN OUT LOUD (board #601/#602). Caught in the first voice
+# THE PIPELINE'S OWN VOCABULARY, SPOKEN OUT LOUD. Caught in the first voice
 # baseline: "For a dinner date, this is under the floor — you want a casual shirt and chinos at
 # minimum." `floor` is our internal name for the occasion gate, and she said it to a user.
 #
@@ -1735,7 +1735,7 @@ _PHRASE_DETECT_PATTERNS = [
     re.compile(r"\b(?:is|are)\s+doing\s+everything\b", re.I),
     re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
     re.compile(r"\b(?:does|do|doing)\s+(?:the\s+)?(?:heavy lifting|(?:real\s+)?work)\b", re.I),
-    # Pass 10.1 — noun-subject "X is the move" ("the henley is the move"). The
+    # Noun-subject "X is the move" ("the henley is the move"). The
     # pronoun forms are CUT above; this logs the noun-subject variant for
     # visibility without mutating (cutting the predicate would orphan the subject).
     # Negative lookahead skips the pronoun subjects already handled by the CUT.
@@ -2110,7 +2110,7 @@ def suppress_extra_questions(response: str) -> str:
     anywhere in the codebase.
 
     The rule exists only as prose today, in six prompt sites plus `eura_persona`, and
-    mira_controller.py records that THREE prose attempts at the neighbouring problem already
+    eura_controller.py records that THREE prose attempts at the neighbouring problem already
     failed before the deterministic suppressor above was built. This follows that precedent
     rather than adding a seventh prompt line.
 
@@ -2172,7 +2172,7 @@ def suppress_extra_questions(response: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Pass 5C.3 — premature-closure gate (post-gen enforcement of the 5A.2-tail rule  #
+# Premature-closure gate (post-gen enforcement of the 5A.2-tail rule  #
 # "never say you're done/set/good before accessories are covered — say that's the #
 # base"). Prompt-level bans don't hold on Haiku (same lesson as scrub_phrase_tics);#
 # this is the deterministic backstop. SWAP (not CUT) → leaves a grammatical close. #
@@ -2247,7 +2247,7 @@ _CLOSURE_SWAP_PATTERNS = [
     (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\s+to\s+go\b", re.I), _ROTATE),
     (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), _ROTATE),
     (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), _ROTATE),
-    # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
+    # "That's your outfit" / "that's your fit" is the same premature-close
     # claim, routed here (NOT scrub_phrase_tics) because the cut is accessory-gated:
     # this function already returns early when accessories are covered, so the swap
     # only fires when the close is genuinely premature. SWAP → grammatical close that
@@ -2909,7 +2909,7 @@ def suppress_restatement(
         for sentence in sentences:
             key = _outfit_key(sentence)
             if key and _is_restatement(key, prior_keys):
-                # A3 (Phase E) — DETECT, DO NOT DELETE, WHEN THE SENTENCE PRESCRIBES.
+                # A3 — DETECT, DO NOT DELETE, WHEN THE SENTENCE PRESCRIBES.
                 #
                 # `photo_long_session` T2 and T4: the pass deleted the decisive clause and
                 # shipped "Perfect. That's a daytime garden wedding." for a raw line that went
@@ -3423,7 +3423,7 @@ _PERSONAL_ATTRIBUTE_PATTERNS = [
         re.I,
     ),
     re.compile(r"\byour\s+(?:colou?ring|complexion|skin\s*tone|undertone|skin)\b", re.I),
-    # B2 WIDENED (Phase G, board #112). The list was scoped to BODY and SKIN nouns, and Codex
+    # B2 WIDENED. The list was scoped to BODY and SKIN nouns, and Codex
     # found the same claim shipping under a different one: "navy and grey aren't YOUR PALETTE".
     # A palette is a colour-analysis fact about him -- it needs `has_color_analysis` exactly as
     # `your complexion` does -- and it walked past a list that had never heard the word.
@@ -3603,7 +3603,7 @@ def detect_unsighted_visual_claims(response: str, frames_seen) -> list[str]:
     got past the prompt, which is the number the round reports.
 
     `frames_seen` is `SessionState.camera_frames_seen` -- SESSION-scoped, which is right here
-    and wrong elsewhere: `mira_controller.py:4514-4517` rules that a turn-scoped licence must
+    and wrong elsewhere: `eura_controller.py:4514-4517` rules that a turn-scoped licence must
     read `frame_seen_this_turn` instead, because a session counter takes that arm dark on every
     later text turn. S6 asks a session question, so it reads the session counter.
 

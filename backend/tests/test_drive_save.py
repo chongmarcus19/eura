@@ -1,4 +1,4 @@
-"""Unit tests for the board MCP's Drive write path (board #696).
+"""Unit tests for the board MCP's Drive write path.
 
 Offline: a fake Drive service stands in for `drive_images._client`, so nothing here touches Google
 and no credentials are needed. What is worth testing is not "does googleapiclient work" — it is the
@@ -226,7 +226,7 @@ def test_rejects_an_empty_name_or_a_path(drive, monkeypatch, bad):
 
 
 # --------------------------------------------------------------------------- #
-# uploading from disk — the bytes never touch the agent (board #698)           #
+# uploading from disk — the bytes never touch the agent           #
 # --------------------------------------------------------------------------- #
 def test_local_file_uploads_with_its_own_basename(drive, monkeypatch, tmp_path):
     monkeypatch.setattr(drive_images, "list_folders", lambda svc=None, name=None: [{"id": "fold-1", "name": "Audit"}])
@@ -460,7 +460,7 @@ def test_utf8_content_round_trips(drive, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# listing carries the per-file link (board #719)                               #
+# listing carries the per-file link                               #
 # --------------------------------------------------------------------------- #
 def test_listing_carries_the_id_and_a_view_link(drive, monkeypatch):
     """A report card titled with a filename cannot link to the photo without its id. Asking Drive

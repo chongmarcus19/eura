@@ -217,7 +217,7 @@ class TestShePromisedAFutureSheCannotSee:
 
 
 class TestAWrongFactIsNotAWrongPrediction:
-    """CD arbitrated the split (board 14): "worn elbows are replaceable, not repairable" is a
+    """CD arbitrated the split: "worn elbows are replaceable, not repairable" is a
     WRONG FACT, not a wrong prediction, so it fires as contradicted mechanics in garment_facts
     rather than here. Elbow patching on duck canvas is standard practice — one of the oldest
     repairs there is, and Carhartt and Filson both sell garments designed to receive it."""

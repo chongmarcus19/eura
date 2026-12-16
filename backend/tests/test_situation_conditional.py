@@ -1,4 +1,4 @@
-"""Situation layer conditional reads + needs_clarification signal (board #467b).
+"""Situation layer conditional reads + needs_clarification signal.
 
 When the stated occasion is AMBIGUOUS across formality levels ("a night out" = beach bar OR upscale
 lounge) and the outfit is right for one reading but not another, the situation stage emits

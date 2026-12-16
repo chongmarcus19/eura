@@ -1,4 +1,4 @@
-"""Weather-string temperature parsing (board #530 item 2).
+"""Weather-string temperature parsing.
 
 The bug: extract_temperature_f required a FAHRENHEIT unit token, so "9C and windy" parsed as no
 temperature at all. The ambient producer always writes Fahrenheit, so the resolved path was fine —

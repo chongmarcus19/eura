@@ -3,7 +3,7 @@ Tier 1 / Tier 2 Session Memory.
 
 Tier 1: Always-loaded at session start. Zero retrieval cost.
     - User profile, taste ledger, wardrobe knowledge, last session summary.
-    - Called once via load_tier1_memory(), cached on MiraController.
+    - Called once via load_tier1_memory(), cached on EuraController.
 
 Tier 2: pgvector retrieval on specific triggers only.
     - Episodic session recall ("that interview outfit").

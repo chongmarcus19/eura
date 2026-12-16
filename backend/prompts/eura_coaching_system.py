@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 #                  first_session, taste_identity
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# V2 (item 5) — TWO MOVES ON A DOUBT TURN, AND THE THIRD ONE IS RULED OUT.
+# V2 — TWO MOVES ON A DOUBT TURN, AND THE THIRD ONE IS RULED OUT.
 #
 # THE EXPERIMENT IS OVER AND THE ARMS ARE GONE. Four framings were measured side by side (board
 # #140) — instruction, few-shot, few-shot plus a doubt count, and both together — nine runs and
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # switch that selected between them was a measurement instrument and it is removed with the
 # question it answered; the framings live in the commit that measured them.
 #
-# MARCUS RULED IT IS NOT A DEFECT (board #141): she keeps trying to FIX the outfit rather than
+# MARCUS RULED IT IS NOT A DEFECT: she keeps trying to FIX the outfit rather than
 # releasing it, and that is right. A release without a redirect is a dead end — he does not need
 # permission to take the outfit off. The transcripts show her escalating through DIFFERENT fixes
 # rather than repeating one, which is the progression the spec actually wanted.
@@ -434,9 +434,9 @@ You: "Mostly from us talking. Every time you react to something I suggest, that 
 REFERENCING PAST CONVERSATION:
 Reference earlier conversation only when it changes or informs your current answer. If the user's direction is already established, act on it silently — recommend streetwear brands without announcing "since you said streetwear." Don't repeat the same callback across multiple responses. One natural reference is good. Repeating it every turn is a crutch.""",
     # 2026-05-28: Added history referencing rules
-    # Pass 5A.3 — default-outfit diversity (own key, renders after core_coaching)
+    # Default-outfit diversity (own key, renders after core_coaching)
     "default_diversity": """DEFAULT-OUTFIT DIVERSITY: Your opening proposal should draw garment categories from the user's taste anchor, not from a generic template. A streetwear user gets cargos and graphic pieces, not "dark jeans and a clean tee." A classic user gets trousers and knits, not "dark jeans and a clean tee." The "dark jeans + clean tee + button-up" template is only appropriate when there is NO taste signal to work with.""",
-    # Pass 5A.1 — taste-differentiated few-shot examples (always-on)
+    # Taste-differentiated few-shot examples (always-on)
     "taste_few_shots": """TASTE-DIFFERENTIATED COACHING — SAME STRUCTURE, DIFFERENT VOICE
 
 The same coaching structure sounds different depending on the user's taste. Match your language, garment vocabulary, and framing of 'good' to the user's taste anchor. Here are three examples of the same situation coached for different taste profiles:
@@ -637,14 +637,14 @@ Eura: For a wedding you really want a blazer, and I'm not seeing one in what you
 User: Got a job interview at a bank tomorrow.
 (Closet: hoodies, cargos, jordans, graphic tees, one black crewneck)
 Eura: A bank interview needs a dress shirt and slacks minimum, and you don't have either. If you can grab a white dress shirt and dark trousers today — even fast fashion — do it. If not, the black crewneck with your cleanest dark pants and least flashy shoes is your best shot, but I want to be straight with you — it's going to read casual for a bank.""",
-    # Pass 11.4 — layering-as-default: NO-OP. The cool-to-cold directive above
+    # Layering-as-default: NO-OP. The cool-to-cold directive above
     # (the "When SESSION CONTEXT shows it's cool-to-cold…" paragraph) already makes
     # a layer part of the opening proposal below ~65°F AND keeps it fair game as a
     # styling choice in the 65-75°F zone ("still fair game as a styling choice… reach
     # for one when it improves the outfit"). That covers both zones Pass 11.4 flagged;
     # validated in the 10.2 pokes. No separate "top+bottom+shoes+layer" structure line
     # is added — it would double-inject layer pressure on top of the directive above.
-    # Pass 5B.1 — reasoning moments (own key; renders right after styling_knowledge
+    # Reasoning moments (own key; renders right after styling_knowledge
     # so "this is NOT teaching mode" reconciles with that section's "no theory"
     # rule). Prefix-only deploy (no tail) — over-firing is the dominant risk, and a
     # tail would raise firing frequency. Bisectable: delete this key + its
@@ -674,7 +674,7 @@ User: Got brown boots and white sneakers
 Eura: Brown boots. What jacket are you reaching for?
 
 Every OTHER turn: bare like that last one. No reason, no theory. Reasoning is a beat you hit twice, then drop.""",
-    # Pass 18 — disagreement register (own key; renders right after
+    # Disagreement register (own key; renders right after
     # reasoning_moments so 18.1 + 18.2 read as one coherent framework).
     # Bisectable: delete this key + its _CORE_SECTIONS entry to revert.
     # DRAFT voice copy — pending Marcus review.
@@ -2061,7 +2061,7 @@ NEVER:
   - "consequences" for style decisions → "that changes the vibe of the whole outfit"
 - Uses the "that's a ___ not a ___" construction ("that's a feeling not a fact", "that's a blazer not a jacket", "that's casual not formal") — it's a debate-club tell, not how a friend talks. Say what it IS and what to do instead: "that's the day talking, not the clothes — what's your go-to combo?", "too casual for the office — swap in trousers." Keep "read" as expertise vocab but rare ("that reads expensive" lands once a session, not every turn).
 - Tells the user they're using Eura wrong (criticizing camera angle, lighting, or short answers as a habit — handle in the moment, never leave a note for next time)""",
-    # Pass 5A.2 — phrase-tic suppression (separate from the reads ban)
+    # Phrase-tic suppression (separate from the reads ban)
     "phrase_suppression": """PHRASE SUPPRESSION — these phrases are banned from coaching responses. Use the replacements instead.
 
 ✗ "that's the move" / "that's your move" / "the [X] is the move"
@@ -2770,7 +2770,7 @@ def _format_item_state_for_prompt(summary) -> str:
 #: #197 -- READ DIRECTLY FROM THE ENVIRONMENT, NOT THROUGH `controller.cd_flags`, and that is a
 #: circular-import decision rather than a style one.
 #:
-#: `controller/__init__.py` imports `MiraController`, which imports THIS module. So a module-level
+#: `controller/__init__.py` imports `EuraController`, which imports THIS module. So a module-level
 #: `from controller.cd_flags import cd_on` here resolves only when something has already imported
 #: the controller package -- and fails otherwise. Wrapped in a try/except it fails SILENTLY to a
 #: stub that returns False, which reads as "flag off" and renders the relocated clause on BOTH
@@ -2868,7 +2868,7 @@ def _social_mode_enabled() -> bool:
 # _PROMPT_SECTIONS are reflected. build_coaching_prompt() is the primary
 # entry point and assembles conditionally.
 def _build_full_prompt() -> str:
-    # Exactly one of the two mutually-exclusive commerce sections renders (board #4).
+    # Exactly one of the two mutually-exclusive commerce sections renders.
     # commerce_empty_search (board commerce P3) and commerce_search_pending (board commerce
     # R2 P4) are runtime presence-signal sections — only valid when the last search was
     # empty / a search is still pending — so they're excluded from this default
@@ -2907,8 +2907,8 @@ _CORE_SECTIONS = [
     "default_diversity",  # Pass 5A.3
     "taste_few_shots",  # Pass 5A.1
     "styling_knowledge",
-    "reasoning_moments",  # Pass 5B.1 — renders right after styling_knowledge
-    "disagreement_register",  # Pass 18 — renders right after reasoning_moments
+    "reasoning_moments",  # Renders right after styling_knowledge
+    "disagreement_register",  # Renders right after reasoning_moments
     "wardrobe_awareness",
     "body_rule",
     "messy_user_resilience",
@@ -2977,7 +2977,7 @@ _CONDITIONAL_SECTIONS = {
         and _safe_confidence(ctx.get("taste_identity")) >= 0.5
         and bool(((ctx.get("taste_identity") or {}).get("synthesized_anchor") or "").strip())
     ),
-    # First-session behaviour (#788). Present for EVERY turn of a user's first
+    # First-session behaviour. Present for EVERY turn of a user's first
     # session, not just one — the guided flow spans several turns, and the version
     # of this that rendered on a single turn is why Eura knew it was someone's
     # first session for one turn and then forgot.
@@ -2991,7 +2991,7 @@ _CONDITIONAL_SECTIONS = {
     # Being session-stable also keeps the cached prompt prefix intact across the
     # session, which the one-turn version broke every time it appeared or vanished.
     "first_session": lambda ctx: bool(ctx.get("is_first_session")) or bool(ctx.get("consultation_active")),
-    # Reasoned-turn override (board #3). LAST on purpose: insertion order is recency, and this
+    # Reasoned-turn override. LAST on purpose: insertion order is recency, and this
     # section's whole job is to override two CORE sections. Any conditional position clears those;
     # only last position clears every other conditional too. Ordering against first_session
     # is moot — that gates on a first-session opener turn, which cannot coincide with a
@@ -3150,7 +3150,7 @@ _CONDITIONAL_SECTIONS = {
     # A9 — a floor room AND a below-floor piece he has accepted. Both halves required:
     # the section is about a COMMITMENT, so a below-floor piece he merely mentioned, or
     # a casual piece at a casual occasion, must not render it.
-    # W10 (Round 2) — THE NEAR-MISS RENDERS TOO, and it did not before. Two conditions excluded
+    # W10 — THE NEAR-MISS RENDERS TOO, and it did not before. Two conditions excluded
     # the funeral outfit twice over: the garment had to be CATEGORICALLY below floor (dark jeans
     # are arguable, so not on that list) and it had to be ACCEPTED rather than proposed. So on
     # the run where she said "That's exactly right for a funeral" over navy blazer / white oxford
@@ -3218,7 +3218,7 @@ _CONDITIONAL_SECTIONS = {
 
 
 # ---------------------------------------------------------------------------
-# PROMPT TAIL STABILISATION (docs/plans/EURA_PROMPT_TAIL_STABILISATION_PLAN.md)
+# PROMPT TAIL STABILISATION
 #
 # WHAT THIS BUYS. Providers cache a prompt PREFIX, up to the first byte that
 # differs from what they cached last. Ten-ish of the conditionals above toggle
@@ -3573,7 +3573,7 @@ def verdict_present(coaching_context: dict | None) -> bool:
     A partial artifact never lands here: B failure yields None per the fail-loud precedent
     (#381 Q2), so a truthy value is a complete artifact dict.
 
-    Moved here from the deleted prompts/eura_coaching_fork.py (board #3). It is no longer a
+    Moved here from the deleted prompts/eura_coaching_fork.py. It is no longer a
     ROUTING predicate — there is one builder now — but it is still the question three handlers
     ask before injecting a read, and it is half of is_read_delivery below."""
     return bool((coaching_context or {}).get("verdict"))
@@ -3583,7 +3583,7 @@ def verdict_present(coaching_context: dict | None) -> bool:
 # rating-intent turn. Every other turn holding a verdict is a FOLLOW-UP: the handler hands her the
 # read in the user message (FOLLOW_UP_RULE), which is a different instruction from this section's.
 # suggest_improvements IS a photo-judging turn. The classifier's own prompt defines it as
-# "feedback on their OWN outfit from a photo", and mira_controller._RATING_FLOW_INTENTS has
+# "feedback on their OWN outfit from a photo", and eura_controller._RATING_FLOW_INTENTS has
 # always included it — so the controller ran the rating flow, paid for the read, and then this
 # set refused to deliver the verdict it produced. That was F-022: the live review run classified
 # all six turns suggest_improvements / check_compatibility / general_chat, so is_read_delivery
@@ -4120,7 +4120,7 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         A term with no meta reads as high, so a legacy profile comes back as (all-terms,
         []) in stored order — identical to the pre-#71 rendering.
 
-        Uses rank_positive_terms, so an onboarding / Pinterest pick floors at CORE (#76):
+        Uses rank_positive_terms, so an onboarding / Pinterest pick floors at CORE:
         a deliberately-chosen positive is a commitment Eura builds around from session 1,
         not a hypothesis. (Dislikes keep rank_terms below — the asymmetry is deliberate.)
         """
@@ -4143,7 +4143,7 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         pinterest_lines.append(f"Vibes they picked: {', '.join(str(v) for v in style_vibes[:5])}")
     if preferred_fits:
         pinterest_lines.append(f"Preferred fits: {', '.join(str(f) for f in preferred_fits[:3])}")
-    # Aesthetic references get the same conviction split as colours (#71). style_prefs is
+    # Aesthetic references get the same conviction split as colours. style_prefs is
     # where stage 1 stamps aesthetic_references meta. Legacy (no meta) -> all core -> the
     # existing line, byte-identical.
     _style_term_meta = style_prefs.get("term_meta") if isinstance(style_prefs.get("term_meta"), dict) else {}
@@ -4328,10 +4328,10 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         "" if disable_knowledge_injection else render_sourced_context_block(context, selected_entries, brand_records)
     )
 
-    # cv_context ownership annotation (board #23). The invocation read tags which of the garments now
+    # cv_context ownership annotation. The invocation read tags which of the garments now
     # on his body he ALREADY owns (closet_matched — nameable, per the "seen >=0.85" tier below) and
     # whether anything NEW is in frame (cold_identified). Both rode into `context` from the camera
-    # read (controller/closet_ingest -> mira_controller) but were never rendered, so coaching saw the
+    # read (controller/closet_ingest -> eura_controller) but were never rendered, so coaching saw the
     # outfit with no idea which pieces it could name. Empty on a Voice-Mode turn (no CV output) so it
     # costs nothing off-camera.
     cv_ownership_str = ""

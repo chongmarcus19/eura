@@ -1,4 +1,4 @@
-"""Unit tests for the Tier-1/Tier-2 checker logic (board #352) — pure, no LLM/DB."""
+"""Unit tests for the Tier-1/Tier-2 checker logic — pure, no LLM/DB."""
 
 from __future__ import annotations
 
@@ -244,7 +244,7 @@ def test_stability_reports_aesthetic_distinct():
     assert s["aesthetic_distinct"] == 2
 
 
-# --- flicker RATE (board #356): 5 photos x N passes -> fraction of photos that flicker ---
+# --- flicker RATE: 5 photos x N passes -> fraction of photos that flicker ---
 def _passes(dispositions, breaks_counts=None, aesthetics=None):
     n = len(dispositions)
     breaks_counts = breaks_counts or [0] * n

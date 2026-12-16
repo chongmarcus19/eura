@@ -431,7 +431,7 @@ def test_a_carried_term_is_not_denied():
     prompt. Telling the user it did nothing would be the same defect pointing the other way."""
     got = _reply({"toward": [_t("scarves")], "away": [], "target_negative": []})
     assert "leaning more into" not in got  # not over-claimed
-    # R5 Pass F. Two changes land on this line and both strengthen it. F0b moved `scarves` out of
+    # Two changes land on this line and both strengthen it. F0b moved `scarves` out of
     # the hedged bucket entirely — it routes to the scarves slot, so it is now an unhedged claim —
     # and board id 32 ruling 1 replaced "steer" with a human verb. The property this test exists for
     # is unchanged and now holds more strongly: the term is named and it is not denied.

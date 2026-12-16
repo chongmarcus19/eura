@@ -52,7 +52,7 @@ _LOOK_FIELD_ORDER: tuple[str, ...] = (
     "name",
     "taste_lane",
     "palette",
-    # R3 Pass F (item 6): without this in the order, `to_look_record` would silently DROP the
+    # Without this in the order, `to_look_record` would silently DROP the
     # authored tags on the way to disk and every new look would fail the loader's gate.
     "taste_tags",
     "silhouette",

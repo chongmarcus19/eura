@@ -15,7 +15,7 @@ which invites another "cool".
 
 ONE QUESTION PER TURN IS ALSO NEW. `suppress_repeat_question` is CROSS-TURN de-duplication and
 is blind to a turn that asks three fresh questions. The rule exists as prose in six prompt sites
-and `eura_persona`, and mira_controller records that three prose attempts at the neighbouring
+and `eura_persona`, and eura_controller records that three prose attempts at the neighbouring
 problem failed before the deterministic suppressor was built.
 
 The false-positive half is the expensive direction in all of them: a false filler eats a

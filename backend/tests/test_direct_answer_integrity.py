@@ -125,7 +125,7 @@ class TestOneImplementationOfTheQuestion:
         """The harness scorecard has asked this question since 2026-08-22 and answers
         it in its own module. Two vocabularies for one question is how three defects
         reached production last round."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text(encoding="utf-8")
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text(encoding="utf-8")
         assert "answer_must_survive" in src
 
     def test_the_pass_is_pure_on_junk(self):
@@ -180,5 +180,5 @@ class TestTheRepetitionGateDoesNotUndoT4:
     def test_the_controller_passes_the_same_classification_to_both_passes(self):
         """One act classification, two consumers. Two answers to this question is how
         the escape and the gate would drift apart."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text(encoding="utf-8")
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text(encoding="utf-8")
         assert src.count("_answer_must_survive(user_input)") >= 2

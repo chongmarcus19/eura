@@ -2,7 +2,7 @@
 
 Covers _finalize_session_end — the background task that distills the session and
 evicts the per-user controller on sidecar disconnect. No DB / no real controller:
-a fake controller stands in for MiraController so we test the teardown logic
+a fake controller stands in for EuraController so we test the teardown logic
 (distill, guard, evict, failure/timeout) in isolation.
 """
 
@@ -19,7 +19,7 @@ from api.routes import hume
 
 
 class _FakeController:
-    """Stand-in for MiraController: records on_session_end_async() calls."""
+    """Stand-in for EuraController: records on_session_end_async() calls."""
 
     def __init__(self, *, fail=False, slow=False):
         self.state = SimpleNamespace(session_id="ctrl-session-uuid")
@@ -114,25 +114,25 @@ async def test_finalize_times_out_and_still_evicts(clean_hume_state, monkeypatch
 
 # --- board #113 BUG 2: a reconnect blip must not kill the in-flight shop search ------
 #
-# A REAL MiraController with a REAL in-flight background shop search, torn down by the
+# A REAL EuraController with a REAL in-flight background shop search, torn down by the
 # REAL _finalize_session_end. Only the FSM/distillation scaffolding is stubbed: the
 # fake's on_session_end_async calls the controller's own _drop_pending_shop, which is
-# verbatim what mira_controller.on_session_end_async does first (":487").
+# verbatim what eura_controller.on_session_end_async does first (":487").
 
 
 def _shop_controller(monkeypatch, products, *, search_sec):
-    """A bare MiraController (no DB/FSM) carrying a live background shop search."""
+    """A bare EuraController (no DB/FSM) carrying a live background shop search."""
     import types
 
     import services.mart.recommend as rec_mod
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     async def reco(query, **kw):
         await asyncio.sleep(search_sec)
         return list(products)
 
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c._pending_shop = None
     c.user_id = "u"
     c.modality = "voice"

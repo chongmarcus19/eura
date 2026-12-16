@@ -30,7 +30,7 @@ class Persona:
     rejections: list[str]
     owns_warm: list[str]  # the full closet (returning user)
     owns_cold: list[str]  # 2-3 items (session-1 user — the week-1 test)
-    # R3 Pass D (P-D1): the brand-graph tags a real extraction resolved for this user. In prod
+    # The brand-graph tags a real extraction resolved for this user. In prod
     # these live on users.taste_identity; a persona declares them so the harness can exercise the
     # lane gate's tier 1 at all. EMPTY on every pre-existing persona ON PURPOSE — they then take
     # tier 2 (`_parse_taste`) exactly as before, so Phase 1, both Pass B validations and Pass C
@@ -121,7 +121,7 @@ _PERSONAS: dict[str, Persona] = {
             owns_warm=["black trousers", "white tee", "trench coat", "white sneakers", "silk blouse"],
             owns_cold=["white tee", "white sneakers", "black trousers"],
         ),
-        # R3 Pass D (P-D1) — THE FORWARD PIN, and the only persona here whose taste string was
+        # THE FORWARD PIN, and the only persona here whose taste string was
         # not written by us.
         #
         # Every other roster taste_identity was authored in the brand graph's own tag vocabulary
@@ -137,7 +137,7 @@ _PERSONAS: dict[str, Persona] = {
         # textures, earth tones", and named Taylor Stitch and Corridor. Neither CD nor CC wrote
         # it — sourcing it from the live path is the whole point, since either of us would have
         # written it in vocabulary we already know and reproduced the circularity one level down.
-        # Marcus authored it as-is (CD board id 12). FOUNDER-AUTHORED: do not edit the string.
+        # Marcus authored it as-is. FOUNDER-AUTHORED: do not edit the string.
         #
         # `_parse_taste` returns EMPTY on it — none of its words are graph tags — while the taste
         # itself is squarely on a lane the index serves well (Taylor Stitch, Sunspel, Drake's,

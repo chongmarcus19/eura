@@ -92,7 +92,7 @@ def test_the_magnitude_bands_reach_the_gate_and_only_eliminate_removes():
     """THE acceptance criterion for the ruling, and there was nothing like it before.
 
     The gate never read `mart_scores`, so soft / strong / eliminate pruned identically — measured
-    byte-identical at -3, -5 and -10 (board id 12). The bands the classifier exists to produce could
+    byte-identical at -3, -5 and -10. The bands the classifier exists to produce could
     not reach retrieval at all.
 
     STATED PRECISELY, because it is easy to overclaim here. What differs by band is the PENALTY

@@ -1,4 +1,4 @@
-"""M2 (item 3) — a card may not sell him a garment the same turn says he owns.
+"""M2 — a card may not sell him a garment the same turn says he owns.
 
 MEASURED ACROSS THE ARCHIVE, not constructed: 78 cards in 38 runs, and the exit criterion is
 ZERO cards on a garment the turn asserts he owns. Two survived, both on `own_then_buy`, and both

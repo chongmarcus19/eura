@@ -297,7 +297,7 @@ class Sandbox:
             self.state_store.save(slug, payload)
 
     async def coach(self, slug: str, text: str, **send_kwargs: Any) -> dict[str, Any]:
-        """One coaching turn through eura_mcp `send_message` (the real MiraController). Writes
+        """One coaching turn through eura_mcp `send_message` (the real EuraController). Writes
         to the DB (heard items, session memory); the sandbox does not touch the Mart here. The
         next `feed` picks up anything coaching wrote. The turn is PERSISTED to coaching_history
         (the controller returns it; the sandbox just wasn't saving it — CD #305) so the arc report

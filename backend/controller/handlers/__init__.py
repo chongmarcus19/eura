@@ -1,4 +1,4 @@
-# Handler mixins for MiraController
+# Handler mixins for EuraController
 
 import base64
 import logging

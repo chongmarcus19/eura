@@ -1,4 +1,4 @@
-"""Drive-backed test-image access for the board MCP viewer (board #516).
+"""Drive-backed test-image access for the board MCP viewer.
 
 WHY: the viewer built at #464 reads backend/data/clothing_images off local disk, so it only works on
 a machine holding the repo, and the image set can only be changed by committing files. Marcus wants a
@@ -17,7 +17,7 @@ THE SCOPE TRAP, because it decides whether hand-seeding works:
 This module works under EITHER. Under drive.file you see the app-uploaded set; re-mint with
 drive.readonly and the same code sees hand-seeded folders too, with no change here.
 
-AND THE SCOPE IS NOT ALWAYS THE ANSWER — that framing cost a week (board #520). "This folder is not
+AND THE SCOPE IS NOT ALWAYS THE ANSWER — that framing cost a week. "This folder is not
 visible" was written as though the scope were the only way to produce it, so when list_drive_images()
 said the Eura Test Images folder was invisible, everyone read the message and went to re-mint a token
 that had ALREADY carried drive.readonly since #516. The real cause was paging: name lookups scanned
@@ -26,7 +26,7 @@ they are indistinguishable from the outside, and only one of them is the one in 
 so before believing a scope diagnosis, run `python scripts/visual_qa_drive_auth.py --check`, which
 asks Google what the token actually holds instead of inferring it from a failure.
 
-WRITING (board #696): save_file() puts TEXT artifacts — audit reports and the shared state manifest
+WRITING: save_file() puts TEXT artifacts — audit reports and the shared state manifest
 — into Drive on the same credential. It is here rather than in its own module because the auth, the
 folder resolution and the scope trap are all the same ones; a separate module would import all three
 from this one anyway.
@@ -154,7 +154,7 @@ def list_images(folder: str | None = None) -> list[dict[str, str]]:
     # webViewLink is Drive's OWN canonical view URL — the one its web UI opens a file with — so the
     # caller never constructs drive.google.com/file/d/{id}/view by hand and never has to know that
     # shape. Deliberately NOT webContentLink, which is the DOWNLOAD url: clicking a photo in an audit
-    # report should preview it, not put a jpg in your downloads folder (board #719).
+    # report should preview it, not put a jpg in your downloads folder.
     res = (
         svc.files()
         .list(q=q, fields="files(id,name,mimeType,modifiedTime,webViewLink)", orderBy="modifiedTime desc")
@@ -304,7 +304,7 @@ def save_file(filename: str, content: str, folder: str) -> dict[str, Any]:
 
 
 def save_local_file(path: str, folder: str, filename: str | None = None) -> dict[str, Any]:
-    """Upload a file FROM DISK, so its bytes never pass through the agent (board #698).
+    """Upload a file FROM DISK, so its bytes never pass through the agent.
 
     THE MEASUREMENT THAT MOTIVATED THIS: a one-photo audit report cost ~5k tokens to move through
     save_file, and a ten-photo report ~25k — spent entirely on relaying a file that the MCP server,

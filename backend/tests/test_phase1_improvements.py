@@ -69,8 +69,8 @@ def _run(coro):
 
 
 def _build_controller():
-    """Create a MiraController with DB and LLM mocked out."""
-    from controller.mira_controller import MiraController
+    """Create a EuraController with DB and LLM mocked out."""
+    from controller.eura_controller import EuraController
 
     mock_db = MagicMock()
     mock_db.get_connection.return_value.__enter__ = MagicMock(return_value=MagicMock())
@@ -79,12 +79,12 @@ def _build_controller():
     mock_db.get_item_display_image.return_value = b"\x89PNG_fake"
 
     with (
-        patch("controller.mira_controller.ClosetDatabase", return_value=mock_db),
-        patch("controller.mira_controller.OpenAIClient") as mock_llm_cls,
+        patch("controller.eura_controller.ClosetDatabase", return_value=mock_db),
+        patch("controller.eura_controller.OpenAIClient") as mock_llm_cls,
     ):
         mock_llm = MagicMock()
         mock_llm_cls.return_value = mock_llm
-        controller = MiraController(user_id=_USER_ID)
+        controller = EuraController(user_id=_USER_ID)
         controller.db = mock_db
         controller.llm_client = mock_llm
     return controller
@@ -366,18 +366,18 @@ class TestAsyncCVOps:
         """_decode_frame is now an async method that offloads to thread."""
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert inspect.iscoroutinefunction(MiraController._decode_frame), (
+        assert inspect.iscoroutinefunction(EuraController._decode_frame), (
             "_decode_frame should be async (uses asyncio.to_thread)"
         )
 
     def test_decode_frame_sync_is_static(self):
         """_decode_frame_sync is a static method for thread offloading."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         # Check the MRO — the method may live on a mixin class
-        for klass in MiraController.__mro__:
+        for klass in EuraController.__mro__:
             if "_decode_frame_sync" in klass.__dict__:
                 assert isinstance(klass.__dict__["_decode_frame_sync"], staticmethod), (
                     "_decode_frame_sync should be @staticmethod"
@@ -393,7 +393,7 @@ class TestAsyncCVOps:
         import numpy as np
         from PIL import Image
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         # Create a tiny valid JPEG
         img = Image.new("RGB", (10, 10), color="red")
@@ -401,7 +401,7 @@ class TestAsyncCVOps:
         img.save(buf, format="JPEG")
         jpeg_bytes = buf.getvalue()
 
-        result = MiraController._decode_frame_sync(jpeg_bytes)
+        result = EuraController._decode_frame_sync(jpeg_bytes)
         assert isinstance(result, np.ndarray)
         assert result.shape == (10, 10, 3)
 
@@ -596,7 +596,7 @@ class TestDBInsertRetry:
         mock_open.__enter__ = MagicMock(return_value=MagicMock(read=MagicMock(return_value=b"img")))
         mock_open.__exit__ = MagicMock(return_value=False)
 
-        with patch("builtins.open", return_value=mock_open), patch("controller.mira_controller.time"):
+        with patch("builtins.open", return_value=mock_open), patch("controller.eura_controller.time"):
             with pytest.raises(Exception, match="DB down permanently"):
                 _run(ctrl.add_item_from_upload(b"\x89PNG_fake"))
 
@@ -616,7 +616,7 @@ class TestCombinedExtraction:
 
     def test_single_llm_call_for_both(self):
         """One LLM call produces taste signals AND memories."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -646,7 +646,7 @@ class TestCombinedExtraction:
         ctrl._memory_model = MagicMock()
         ctrl._memory_model.add_memory = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         _run(
             ctrl._extract_signals_and_memories(
@@ -673,7 +673,7 @@ class TestCombinedExtraction:
 
     def test_extraction_with_taste_only(self):
         """LLM returns taste signals but no memories — still works."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -696,7 +696,7 @@ class TestCombinedExtraction:
         )
         ctrl._memory_model = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         _run(
             ctrl._extract_signals_and_memories(
@@ -711,7 +711,7 @@ class TestCombinedExtraction:
 
     def test_extraction_with_memories_only(self):
         """LLM returns memories but no taste signals — still works."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -735,7 +735,7 @@ class TestCombinedExtraction:
         )
         ctrl._memory_model = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         _run(
             ctrl._extract_signals_and_memories(
@@ -749,13 +749,13 @@ class TestCombinedExtraction:
         assert ctrl._memory_model.add_memory.call_count == 2
 
     def test_no_old_methods_exist(self):
-        """Old separate methods should not exist on MiraController."""
-        from controller.mira_controller import MiraController
+        """Old separate methods should not exist on EuraController."""
+        from controller.eura_controller import EuraController
 
-        assert not hasattr(MiraController, "_extract_taste_signals"), (
+        assert not hasattr(EuraController, "_extract_taste_signals"), (
             "_extract_taste_signals should be removed (replaced by _extract_signals_and_memories)"
         )
-        assert not hasattr(MiraController, "_extract_memories"), (
+        assert not hasattr(EuraController, "_extract_memories"), (
             "_extract_memories should be removed (replaced by _extract_signals_and_memories)"
         )
 
@@ -931,7 +931,7 @@ class TestCombinedExtractionEdgeCases:
 
     def test_llm_returns_non_dict_result(self):
         """If LLM returns a non-dict (e.g. string), extraction exits gracefully."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -947,7 +947,7 @@ class TestCombinedExtractionEdgeCases:
         ctrl.llm_client.analyze_with_text_async = AsyncMock(return_value="not a dict")
         ctrl._memory_model = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         # Should not raise
         _run(
@@ -963,7 +963,7 @@ class TestCombinedExtractionEdgeCases:
 
     def test_memories_as_dict_treated_as_empty(self):
         """If LLM returns memories as dict instead of list, treated as empty."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -984,7 +984,7 @@ class TestCombinedExtractionEdgeCases:
         )
         ctrl._memory_model = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         _run(
             ctrl._extract_signals_and_memories(
@@ -998,7 +998,7 @@ class TestCombinedExtractionEdgeCases:
 
     def test_taste_signals_as_non_dict_ignored(self):
         """If taste_signals is a list/string, no crash and no upsert."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -1019,7 +1019,7 @@ class TestCombinedExtractionEdgeCases:
         )
         ctrl._memory_model = MagicMock()
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         _run(
             ctrl._extract_signals_and_memories(
@@ -1033,7 +1033,7 @@ class TestCombinedExtractionEdgeCases:
 
     def test_memory_save_failure_continues_to_next(self):
         """If saving one memory fails, remaining memories still processed."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         ctrl = MagicMock()
         ctrl.state = MagicMock()
@@ -1059,7 +1059,7 @@ class TestCombinedExtractionEdgeCases:
         # First call fails, second succeeds
         ctrl._memory_model.add_memory.side_effect = [Exception("DB error"), None]
 
-        ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+        ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
 
         # Should not raise
         _run(
@@ -1082,9 +1082,9 @@ class TestCombinedExtractionEdgeCases:
 class TestPerfTimerUsedInKey_Locations:
     """Verify that PerfTimer is wired into the key code paths."""
 
-    def test_mira_controller_imports_perf_timer(self):
-        """MiraController module uses PerfTimer."""
-        import controller.mira_controller as mc
+    def test_eura_controller_imports_perf_timer(self):
+        """EuraController module uses PerfTimer."""
+        import controller.eura_controller as mc
 
         assert hasattr(mc, "PerfTimer")
         assert hasattr(mc, "perf_logger")

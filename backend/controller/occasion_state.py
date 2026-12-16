@@ -149,7 +149,7 @@ _OCCASION_NOUNS = (
     "hearing",
     "trial",
     "arraignment",
-    # O1 (Phase H) — `court` WAS IN THE FLOOR LIST AND NOT IN THIS ONE, which is board #22
+    # O1 — `court` WAS IN THE FLOOR LIST AND NOT IN THIS ONE, which is board #22
     # finding 5 exactly, one word over. `_FLOOR_OCCASION_TOKENS` has carried "court" since it
     # was written, and "I have court on Monday" -- the way an American actually says it --
     # registered as NO OCCASION AT ALL, so the floor it has a token for could never apply.

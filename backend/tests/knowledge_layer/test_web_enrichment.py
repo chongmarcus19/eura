@@ -41,7 +41,7 @@ from services.fashion.web_enrichment import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 # (transcript, expected_query_type, expected_entity_substring)
-# Round 9 — gorpcore + quiet luxury moved off the trend-fires list: both
+# Gorpcore + quiet luxury moved off the trend-fires list: both
 # have entity-specific corpus entries, so they short-circuit to
 # curated_covered (no Tavily). barbiecore stands in as a TREND_KEYWORDS
 # member that's NOT in the corpus, so it still fires as a trend trigger.
@@ -1188,14 +1188,14 @@ def test_sourced_context_strips_forged_delimiters_from_body():
 
 
 def test_drop_enrichment_task_cancels_orphaned_task():
-    # The early-return cleanup (mira_controller._drop_enrichment_task) must cancel a fired-but-
+    # The early-return cleanup (eura_controller._drop_enrichment_task) must cancel a fired-but-
     # unused task and clear state. Tested on the unbound method to avoid the heavy controller
     # import where possible; skipped only if the controller module can't be imported.
     import types
 
     async def run():
         try:
-            from controller.mira_controller import MiraController
+            from controller.eura_controller import EuraController
         except Exception as e:  # pragma: no cover - import/env guard
             return ("skip", str(e))
 
@@ -1204,7 +1204,7 @@ def test_drop_enrichment_task_cancels_orphaned_task():
 
         task = asyncio.create_task(slow())
         obj = types.SimpleNamespace(_enrichment_task=task, _sourced_context="stale")
-        MiraController._drop_enrichment_task(obj)
+        EuraController._drop_enrichment_task(obj)
         await asyncio.sleep(0)  # let cancellation propagate
         return (obj._enrichment_task, obj._sourced_context, task.cancelled())
 

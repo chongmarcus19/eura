@@ -142,7 +142,7 @@ def test_unclear_is_still_not_knowledge_eligible():
 # Nobody authored that. There is no gym / athletic / activewear scope rule in the coaching prompt,
 # the persona, the knowledge corpus or any doc — and the documented product decision is the
 # opposite: docs/fashion_knowledge/archetypes.md has an authored "Athleisure / Elevated Gym"
-# archetype, and MIRA_FASHION_ANALYSIS_LOGIC.md says "GYM requests MUST have sporty vibes, low
+# archetype, and the original fashion-analysis spec said "GYM requests MUST have sporty vibes, low
 # formality", which is a requirement that they be SERVED.
 #
 # She improvised it, in the exact register of the one canned deflection that does live in the code

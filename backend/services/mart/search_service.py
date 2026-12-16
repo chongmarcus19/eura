@@ -190,7 +190,7 @@ class SearchService:
                     products = self._parse_results(fallback_data, max_results, max_price=float(params["max_price"]))
                     logger.info(f"shop_search_budget_fallback query={query!r} recovered={len(products)}")
 
-        # Telemetry (board #27): tag a genuine-empty feed distinctly from the
+        # Telemetry: tag a genuine-empty feed distinctly from the
         # timeout/error-empty path, so a "0 products" shop turn is
         # attributable downstream (Railway-greppable marker `shop_search_empty`).
         # Both return [], so without this they look identical to every caller.
@@ -275,7 +275,7 @@ class SearchService:
                 if attempt < retries:
                     time.sleep(0.6 * (attempt + 1))  # 0.6s, 1.2s, ...
                     continue
-                # Telemetry (board #27): the timeout/error-empty path. Same marker as the
+                # Telemetry: the timeout/error-empty path. Same marker as the
                 # genuine-empty case but reason=request_error, so a timed-out feed is
                 # distinguishable from a no-results feed in the logs without changing the
                 # [] return contract the engine/recommend.py depend on.
@@ -334,7 +334,7 @@ class SearchService:
     def resolve_immersive(self, token: str) -> dict[str, Any] | None:
         """Resolve an immersive_product_page_token to the real retailer link + thumbnails.
 
-        Calls SerpAPI's Immersive Product API (board #133). Returns a normalized
+        Calls SerpAPI's Immersive Product API. Returns a normalized
         ``{"link": <best store URL>, "thumbnails": [<image URLs>], "stores": [...]}``
         or ``None`` when there's no key/token or the call fails. `link` is the first
         store that has one (SerpAPI orders stores with "Best price" first). This is the
@@ -411,7 +411,7 @@ class SearchService:
                 # title omits it, so the look resolver scores palette on extensions, not
                 # just the (frequently color-less) title. Absent on the mock path.
                 "extensions": result.get("extensions") or [],
-                # Token for the Immersive Product API (board #133): resolves the real
+                # Token for the Immersive Product API: resolves the real
                 # retailer URL (stores[].link) + alternate thumbnails. Captured here so a
                 # gated post-select pass can enrich the final items; absent on the mock
                 # path (no token -> enrichment is a no-op). See services/mart/retailer_links.py.

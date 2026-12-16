@@ -8,7 +8,7 @@ graded `Episode`'s persistent cousin), which drives the SAME shared verbs the ha
 Tools:
   sandbox_create    seed (or re-seed) a durable test_sim_* user (persona preset or raw + kwargs)
   sandbox_show      capture a folder of garment photos into the user's closet (real ingest)
-  sandbox_coach     one coaching turn (real MiraController via eura_mcp; async-kickoff)
+  sandbox_coach     one coaching turn (real EuraController via eura_mcp; async-kickoff)
   sandbox_feed      rebuild the profile from the DB + fire a drop -> feed + delta
   sandbox_react     gesture / typed feedback -> writes the toward/away ledger (no regen)
   sandbox_delta     the last drop's feed diff
@@ -191,7 +191,7 @@ async def sandbox_show(user_id: str, folder: str, limit: int = 0) -> dict:
 async def sandbox_coach(
     user_id: str, text: str, shop: str = "default", camera_result: str | dict | None = None, wait: str = "auto"
 ) -> dict:
-    """One coaching turn through the real MiraController (eura_mcp send_message). Writes the transcript
+    """One coaching turn through the real EuraController (eura_mcp send_message). Writes the transcript
     + session memory to the DB (durable taste/known_facts land at session distillation); the next feed
     rebuilds from the DB. `shop`/`camera_result` pass through to the build-loop gates.
 

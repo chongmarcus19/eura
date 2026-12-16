@@ -199,7 +199,7 @@ CANONICAL_CATEGORIES: frozenset[str] = frozenset(
         # extras
         "accessories",
         "leather_goods",
-        # Board 90. The taxonomy was men-first and could not name the single most important
+        # The taxonomy was men-first and could not name the single most important
         # women's garment: `canonical_category("dresses")` returned None, so a brand could not
         # claim the shelf and — because `best_categories` decides CONSIDERATION rather than
         # ranking — a dress house would never have been looked at. `blouses` is deliberately
@@ -240,7 +240,7 @@ assert_taste_category_disjoint()
 # currently in the graph plus the obvious synonyms a new entry might use. Extend
 # this (not the gate) when a new flavor of an existing shelf shows up.
 CATEGORY_ALIASES: dict[str, str] = {
-    # dresses / skirts (board 90)
+    # dresses / skirts
     "dress": "dresses",
     "midi_dress": "dresses",
     "maxi_dress": "dresses",

@@ -1,6 +1,6 @@
 """Reasoning Multiplexer v1 — config constants (the tunable knobs).
 
-FROZEN schema: planning/REASONING_MULTIPLEXER_SCHEMA.md (board #348). This module holds
+FROZEN schema: planning/REASONING_MULTIPLEXER_SCHEMA.md. This module holds
 the values the schema deliberately pushed OUT of prompt text and into config so they can be
 tuned on real data without a schema change or a re-run of persisted artifacts:
 
@@ -22,7 +22,7 @@ import os
 # constant), don't hardcode a parallel list" (kickoff task 4). This frozenset is exactly the
 # distinct `taste_directions` values across services/fashion/data/brand_graph.jsonl.
 #
-# ALIASED to AESTHETIC_LANES at this boundary (#350 item 5): the vocabulary is right, but the
+# ALIASED to AESTHETIC_LANES at this boundary: the vocabulary is right, but the
 # source name "taste_directions" reintroduces the exact overload #348 renamed away — and it
 # would do so INSIDE Phase B, the one phase defined by never seeing taste. AESTHETIC = what the
 # OUTFIT reads as (B); taste_direction = the USER lane (C). One word, one meaning. The source
@@ -32,7 +32,7 @@ from services.fashion.brand_graph_schema import TASTE_DIRECTIONS as AESTHETIC_LA
 SCHEMA_VERSION = "1.0"
 
 # ---------------------------------------------------------------------------
-# Models — three phases, three physical calls (board #350 item 1). Model-per-phase is CONFIG.
+# Models — three phases, three physical calls. Model-per-phase is CONFIG.
 #
 # HISTORY: v1 first collapsed A+B onto one gpt-4o call (the frozen spec was internally
 # inconsistent about B's model; I flagged it at #349). CD's #350 ruling: SPLIT THE CALL. The
@@ -47,7 +47,7 @@ SCHEMA_VERSION = "1.0"
 #   C fit        -> Sonnet 4.6.
 # ---------------------------------------------------------------------------
 PERCEPTION_MODEL = "gpt-4o"
-# THE READ — gpt-4o as of board #149/#151, replacing gpt-5.6-terra (#549/#553).
+# THE READ — gpt-4o as of board #149/#151, replacing gpt-5.6-terra.
 #
 # WHY TERRA'S ORIGINAL JUSTIFICATION NO LONGER HOLDS. It was chosen for catching a pooling
 # trouser hem on kango_fit that Sonnet, Luna and Haiku all missed. That is now a CORRECT
@@ -62,12 +62,12 @@ PERCEPTION_MODEL = "gpt-4o"
 #   median stage latency       terra 9.7s                   gpt-4o 3.3s   (7.1s end-to-end)
 #   WORST CASE end-to-end      terra 16.2s                  gpt-4o 8.3s
 #   temperature                terra CANNOT (API: "does not support 0.2 ... Only the default (1)")
-#   cost                       a wash (#147)
+#   cost                       a wash
 #
 # THE WORST CASE IS THE POINT ON A VOICE PATH. Terra's spread is 2.4x min-to-max; a 16-second
 # silence is not a slow turn, it is a failed one. And terra being pinned at temperature 1.0
 # explains it — sampling variance becomes generation length, and generation length IS wall
-# clock on a generation-bound stage (#511).
+# clock on a generation-bound stage.
 #
 # THE OPEN RISK, NAMED. gpt-4o flagged ZERO mechanics as non-working across 20 slots where
 # terra flagged 2 and Sonnet 7. On a photo set with no confirmed faults, against an instrument
@@ -81,11 +81,11 @@ PERCEPTION_MODEL = "gpt-4o"
 # against a labelled set, put terra back.
 VERDICT_MODEL = "gpt-4o"
 # THE TASTE — gpt-5.6-terra as of #553. 3.5x faster (2.5s vs 8.7s) with recognition at 8/8 after
-# the fit-5 prompt fix; it was 0/8 before, copying the prompt's own example verbatim (#550/#551).
+# the fit-5 prompt fix; it was 0/8 before, copying the prompt's own example verbatim.
 # READ BY _call_fit DIRECTLY, not via the coaching_read route — that route is shared with
-# mira_controller.coaching_read_llm (the prod narrator) and THE ROOM, and neither was probed.
+# eura_controller.coaching_read_llm (the prod narrator) and THE ROOM, and neither was probed.
 #
-# DELIBERATELY UNCHANGED WHILE THE READ MOVES (#149). Sonnet measured better here — alignment
+# DELIBERATELY UNCHANGED WHILE THE READ MOVES. Sonnet measured better here — alignment
 # stable in 5/6 cells against terra's 3/6 and gpt-4o's 3/6, with all three discriminating
 # correctly across opposed personas (Theo old-money vs Dev streetwear, 3/3 each). But 6 cells
 # is one cell from a tie, and changing two stages at once means neither result is attributable.
@@ -128,7 +128,7 @@ SITUATION_MODEL = "gpt-4o"  # §5c occasion-fit; runs PARALLEL to B (both need o
 #
 # THE KNOWN COST, not papered over: gpt-4o fills `context_used` on 4/9 runs against Sonnet's 7/9,
 # and when it does it tends to quote his line back verbatim where Sonnet summarises the setting.
-# context_used is the field CD grades the `said` tests on (#566), so this is the one thing to watch
+# context_used is the field CD grades the `said` tests on, so this is the one thing to watch
 # in the ROOM matrix. Flipping back is this one line.
 OBSERVATION_ROOM_MODEL = "gpt-4o"
 # STEP 1 runs beside Thread A and Thread B and is cached on the occasion, so it costs no wall
@@ -147,7 +147,7 @@ FLOOR_MODEL = "gpt-4o"
 
 
 # B is multimodal (receives the image). If a future run must fall back to a text-only verdict,
-# set this False, and phase_runs + the board note record it as a known limitation (#350).
+# set this False, and phase_runs + the board note record it as a known limitation.
 VERDICT_SEES_IMAGE = True
 
 
@@ -440,7 +440,7 @@ SITUATION_PROMPT_VERSION = "situation-4"  # +rule 4b: add-vs-replace, activewear
 OBSERVATION_ROOM_PROMPT_VERSION = (
     "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "") + ("+rubric" if EURA_K1_FIT_RUBRIC else "")
 )  # +P1 room rule 12
-# STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
+# STEP 1, the floor. Text-only and cached on the occasion string, so the model choice
 # is about judgement rather than speed — it never sits on the critical path.
 FLOOR_PROMPT_VERSION = "floor-1"
 
@@ -457,13 +457,13 @@ FLOOR_PROMPT_VERSION = "floor-1"
 # so touching this constant would change THE READ's prompt, which is the one layer we validated
 # across #547-#553 and agreed not to disturb. business_formal exists over there because the bank
 # interview sits BETWEEN two buckets here, and having nowhere to put it is part of how the bar came
-# to be free-formed at all (#580).
+# to be free-formed at all.
 FLOOR_BUCKETS: tuple[str, ...] = ("formal", "business_casual", "casual")
 
 # ---------------------------------------------------------------------------
 # WHEN WEATHER IS ALLOWED TO SOFTEN A VERDICT (2026-08-12).
 #
-# cap_weather_veto exists because "you will be cold" is a warning and not a rejection (#626 item 2):
+# cap_weather_veto exists because "you will be cold" is a warning and not a rejection:
 # weather is almost always ADD A COAT, and a stylist who says start over when the answer is grab a
 # jacket is a bad stylist. That ruling stands and this does not touch it.
 #
@@ -575,7 +575,7 @@ def derive_disposition(
     # working.
     if needs_clarification and occasion_fit == "conditional" and EURA_CALL_PROBE:
         return "probe"
-    # 'conditional' (board #467b) = "depends on an unresolved variable" — treat as 'almost' when the
+    # 'conditional' = "depends on an unresolved variable" — treat as 'almost' when the
     # probe branch is off, so turning the flag off restores the previous interim exactly.
     if occasion_fit in ("borderline", "conditional") or max_break_severity == "major":
         return "almost"
@@ -626,7 +626,7 @@ KNOWLEDGE_MIN_RELEVANCE = 0.4
 PHRASING_TIER_REFERENCE_MIN = 0.85  # >= reference ("that navy blazer you showed me")
 PHRASING_TIER_HEDGE_MIN = 0.6  # 0.6-0.8 hedge ("I think you have a navy blazer...")
 
-# Read-time confidence decay is OFF for offline runs (#350 item 3). Heard-item confidence decays
+# Read-time confidence decay is OFF for offline runs. Heard-item confidence decays
 # by days-since-reference, so phrasing_tier could flip reference->hedge between two runs with no
 # prompt change — making a Step-5 prompt improvement indistinguishable from the clock. Pinned off
 # here; nothing is lost historically because each artifact already records the confidence it used.
@@ -651,7 +651,7 @@ EURA_REASONER_TASTE_FIT = os.getenv("EURA_REASONER_TASTE_FIT", "0") == "1"
 
 
 # ---------------------------------------------------------------------------
-# What is actually deployed (#553)
+# What is actually deployed
 # ---------------------------------------------------------------------------
 def deployed_models() -> dict[str, str]:
     """The four reasoner models THIS process will use, for /health to report.

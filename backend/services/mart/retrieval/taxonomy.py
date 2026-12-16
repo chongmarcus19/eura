@@ -77,7 +77,7 @@ NEED_TAXONOMY: dict[str, list[str]] = {
     "cargo_pants": ["aa-1-12"],
     "denim": ["aa-1-12"],
     "shorts": ["aa-1-14"],  # Clothing > Shorts
-    # Board 90. MEASURED, not guessed — this file's own rule, and the reason `dress_shoes` is
+    # MEASURED, not guessed — this file's own rule, and the reason `dress_shoes` is
     # still unmapped below. Each node was probed live and cross-checked with a query it should
     # REFUSE: aa-1-4 answers "wool tailored trousers" with wool DRESSES, and aa-1-15 answers it
     # with "Trouser Skirt" and "Skirt Pants". That is the node constraining the silhouette while

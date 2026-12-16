@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import services.mart.recommend as rec_mod
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from services.mart.query_planner import PlannedQuery, ShopPlan
 
 
@@ -182,7 +182,7 @@ async def test_extra_queries_run_together_and_interleave(monkeypatch):
         return [{"brand": "B", "title": f"{query} {i}", "product_url": f"https://x/{query}/{i}"} for i in range(3)]
 
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c._pending_shop = None
     c.user_id = "u"
     c.modality = "voice"
@@ -222,7 +222,7 @@ async def test_a_hung_extra_query_does_not_cancel_the_primary(monkeypatch):
 
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
     monkeypatch.setattr(cfg, "EURA_SHOP_SEARCH_TIMEOUT", 0.2)
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c._pending_shop = None
     c.user_id = "u"
     c.modality = "voice"

@@ -347,7 +347,7 @@ class TestRegexFastPathClosingSignals:
 
 
 # ----------------------------------------------------------------------------- #
-# Pass 26.3 — styling-pairing phrases skip the LLM → find_complementary           #
+# Styling-pairing phrases skip the LLM → find_complementary           #
 # ----------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "text",
@@ -417,7 +417,7 @@ def test_pass26_3_does_not_oversteal_shop_or_find(text, expected):
         "search for a waxed jacket",
         "where can I get chelsea boots under $300",
         # P3 ("I'm looking for …") is INTENTIONALLY explicit search, not a desire leak —
-        # active-search register, sibling of "look for". Do not narrow P3 (board #31).
+        # active-search register, sibling of "look for". Do not narrow P3.
         "I'm looking for a good overshirt",
     ],
 )

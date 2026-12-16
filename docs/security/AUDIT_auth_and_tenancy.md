@@ -194,7 +194,7 @@ if `payload.sub != session.user_id` on an already-stamped session.
 
 ---
 
-### F2 — An unresolved voice turn is attributed to a *different live user*, or pooled into one shared `test-user` identity that shares a MiraController
+### F2 — An unresolved voice turn is attributed to a *different live user*, or pooled into one shared `test-user` identity that shares a EuraController
 
 **Severity: 1 — Critical (cross-user data access)**
 [api/routes/hume.py:1074–1100](../../backend/api/routes/hume.py#L1074), consumed at
@@ -235,7 +235,7 @@ sidecar, an unresolved turn is attributed to them.
 borrow correctly refuses, and falls to `os.getenv("DEV_USER_ID") or "test-user"`.
 **There is no production guard on this line.** `_controllers` is keyed by `user_id`
 ([hume.py:558](../../backend/api/routes/hume.py#L558), [:804](../../backend/api/routes/hume.py#L804)),
-so every unresolved turn from every user collapses onto **one shared MiraController
+so every unresolved turn from every user collapses onto **one shared EuraController
 instance** holding one conversation state. User A's transcript is in the context
 window when user B's turn is answered.
 
@@ -458,7 +458,7 @@ of those ignores its `user_id` argument, there is an IDOR under it that this pas
 not have seen. `api/models.py` beyond `create_reset_token`. `services/mart/*`,
 `services/fashion/*`, `services/closet/extract.py`, `services/visual_qa_service.py`.
 The remaining ~1,500 lines of `hume.py` outside the four functions I read.
-`mira_controller.py` and `prompts/` were out of scope by instruction and I did not read them.
+`eura_controller.py` and `prompts/` were out of scope by instruction and I did not read them.
 
 **Paths I could not trace.**
 - Everything downstream of `_resolve_turn_user_id` — F2's *write* is asserted from the

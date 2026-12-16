@@ -209,14 +209,14 @@ def _brevity_directive(intent: str | None, modality: str, prior_substantive: boo
     (tight) so a missing signal never over-grants the roomy cap.
 
     A TIGHT turn always carries the one-clause commerce exemption so the proactive shop
-    offer survives (board Problem 6). Commerce is always on (board #126), so there is no
+    offer survives (board Problem 6). Commerce is always on, so there is no
     longer a non-commerce TIGHT. ROOMY is unchanged.
     """
     if modality != "voice" or intent not in _SUBSTANTIVE_INTENTS:
         return ""
     if not prior_substantive:
         return _BREVITY_ROOMY
-    # NO FLAG CHECK (board #126). Commerce is always live, so the tight cap always carries the
+    # NO FLAG CHECK. Commerce is always live, so the tight cap always carries the
     # one-clause commerce exemption. This used to branch on EURA_SHOP_ENABLED and the branch is
     # gone with the flag's product meaning; seven brevity tests caught the change, which is the
     # right number for a directive that ships on every substantive voice turn.
@@ -319,7 +319,7 @@ _MEMORY_USAGE_FEWSHOT = (
 
 
 # ---------------------------------------------------------------------------
-# Pass 1A — opening/discovery beat directives (volatile tail, bisectable units)
+# Opening/discovery beat directives (volatile tail, bisectable units)
 # ---------------------------------------------------------------------------
 # Three discrete, individually-revertable tail appends. Each lands in the
 # uncached per-turn block (after the SESSION CONTEXT marker), placed JUST BEFORE
@@ -450,7 +450,7 @@ _READS_VERB_SUPPRESSION = (
 
 
 # ---------------------------------------------------------------------------
-# Pass 1B — build/elevation beat directives (volatile tail, bisectable units)
+# Build/elevation beat directives (volatile tail, bisectable units)
 # ---------------------------------------------------------------------------
 # Three always-on tail appends for the middle of the conversation (after a
 # direction is set). Each reverts independently (constant + one append line).
@@ -490,7 +490,7 @@ Personality that WORKS:
 
 
 # ---------------------------------------------------------------------------
-# Pass 1C — close + camera invite directives (volatile tail, bisectable units)
+# Close + camera invite directives (volatile tail, bisectable units)
 # ---------------------------------------------------------------------------
 # Two discrete tail appends for the CLOSE beat. Placed after the 1B group, before
 # _brevity_directive (which stays last). Each reverts independently.
@@ -555,7 +555,7 @@ Match your language, garment vocabulary, and framing of "good" to the user's tas
 
 
 # ---------------------------------------------------------------------------
-# Pass 5A — dynamic lane garment-vocab injection (A/B winner, board id=11).
+# Dynamic lane garment-vocab injection (A/B winner, board id=11).
 # Prompt-prose bans (negative or BAD->GOOD) and purging the attractor did nothing
 # (0/6 lanes); injecting POSITIVE lane-specific garments next to the user turn
 # flipped all three lanes (6/6). Keyword-match the taste anchor -> lane; a
@@ -596,7 +596,7 @@ def _lane_garment_vocab(taste_identity, gender_preference=None) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Pass 5C — per-turn conditional injection of the accessory-finish (5C.1) and
+# Per-turn conditional injection of the accessory-finish (5C.1) and
 # camera-invite (5C.2) beats, REPLACING the always-on 1B.1/1C.2 tails (which fired
 # 0/10). Same lever as 5A: a short, positive, position-proximate instruction next
 # to the user turn beats a tail directive. State is a v0 keyword scan of
@@ -734,7 +734,7 @@ _ACCESSORY_CHECK_5C1 = {
     "_default": "ACCESSORY BEAT: the fit's there but accessories are untouched. Read the occasion in SESSION CONTEXT and lead with what fits it — sunglasses or a bag for daytime, a cap outdoors, a scarf if it's cold; fall back to a watch or chain for the evening. ONE ask, one or two categories, then move on. If they pass, close.",
 }
 
-# Pass 17.1 — context-aware 5C.1 tiers. The lane-matched copy above buries cold-weather
+# Context-aware 5C.1 tiers. The lane-matched copy above buries cold-weather
 # and formal accessories inside a "fall back to…" clause; these tiers make the ask LEAD
 # with the right categories instead. _accessory_check_5c1 picks: cold (below 50°F) and
 # formal each get a leading tier, both → a warmth-first blend, else the lane default.
@@ -747,7 +747,7 @@ _ACCESSORY_CHECK_5C1_COLD = (  # below 50°F — warmth leads (Pass 17.1; gloves
     "Lead with warmth — scarf, gloves, or a beanie. "
     "ONE ask, one or two categories, then move on. If they pass, close."
 )
-_ACCESSORY_CHECK_5C1_FORMAL = (  # formal occasion (Pass 17.1)
+_ACCESSORY_CHECK_5C1_FORMAL = (  # formal occasion
     "ACCESSORY BEAT: the fit's there but accessories are untouched, and this is a dressed-up "
     "occasion. Reach for occasion-appropriate pieces — a watch, a belt matched to the shoes, "
     "a pocket square if they've got one. ONE ask, one or two categories, then move on. If they pass, close."
@@ -760,7 +760,7 @@ _ACCESSORY_CHECK_5C1_COLD_FORMAL = (  # cold AND formal — blend, warmth first 
 
 
 def _accessory_check_5c1(lane: str | None, weather: str | None, occasion: str | None) -> str:
-    """Pick the 5C.1 accessory directive by context (Pass 17.1). Cold (below 50°F) and
+    """Pick the 5C.1 accessory directive by context. Cold (below 50°F) and
     formal each get a leading tier; both → a warmth-first blend; else the lane default."""
     temp = extract_temperature_f(weather)
     cold = temp is not None and temp < 50
@@ -773,7 +773,7 @@ def _accessory_check_5c1(lane: str | None, weather: str | None, occasion: str | 
         text, tier = _ACCESSORY_CHECK_5C1_FORMAL, "formal"
     else:
         text, tier = _ACCESSORY_CHECK_5C1.get(lane or "_default", _ACCESSORY_CHECK_5C1["_default"]), "default"
-    # Pass 17.2 — diagnostic (board id=2): log the inputs AND the selected tier on every
+    # Diagnostic (board id=2): log the inputs AND the selected tier on every
     # call so a None/misformatted weather or occasion at the call site is immediately
     # visible (a default fire alone can't distinguish "warm casual" from "weather lost").
     # Mirrors Pass 16.1's [WEATHER_16_1] idiom; guarded so it can never break assembly.
@@ -816,7 +816,7 @@ _CAMERA_OFFER_5C2 = (
     "still unresolvable from what he said."
 )
 
-# Pass 12.1 — camera shortcut for vague descriptions. Conditional injection (Step 2),
+# Camera shortcut for vague descriptions. Conditional injection (Step 2),
 # the position-adjacent backstop to the Step 1 styling_knowledge directive (which
 # under-fired in validation). Fires EARLY (2+ vague user descriptions, before an
 # outfit is assembled); independent of the late 5C.2 fit-invite.
@@ -842,7 +842,7 @@ _CAMERA_SHORTCUT_12_1 = (
     "If they pass, coach with what you have and don't re-ask."
 )
 
-# Pass 16.1 — cold-weather layer guarantee. T1 backstop to the 10.2 cool-to-cold directive
+# Cold-weather layer guarantee. T1 backstop to the 10.2 cool-to-cold directive
 # in eura_coaching_system.py, which under-fires in the 55-65°F band (it competes with the
 # model's default top+bottom+shoes structure and loses). This injection fires ONLY on the
 # first substantive turn, so the layer lands in the OPENING proposal; the 10.2 directive
@@ -855,7 +855,7 @@ _WEATHER_LAYER_16_1_COLD = (  # 45-49°F
     "WEATHER NOTE: It is {temp}°F. Include a heavier layer — overcoat, puffer, or parka — "
     "as part of the outfit. This is not optional at this temperature."
 )
-# Pass 26.4 — warmth accessories went 0/4 across Round 6 cold scenes: outerwear
+# Warmth accessories went 0/4 across Round 6 cold scenes: outerwear
 # always surfaced via 16.1, but the 5C.1 warmth gate needs >=3 Eura turns and the
 # 3-turn cold scenarios barely reached it. Fold scarf/gloves/beanie into the 16.1
 # opening injection below 45°F (separate tier so the 45-49°F COLD band is unchanged).
@@ -865,14 +865,14 @@ _WEATHER_LAYER_16_1_DEEP_COLD = (  # below 45°F
     "scarf, gloves, or beanie — one they own, or as a quick suggestion if they don't."
 )
 
-# Pass 22 — opinion maintenance after pushback. Position-adjacent escalation of the
+# Opinion maintenance after pushback. Position-adjacent escalation of the
 # Pass 18 disagreement_register directive (read-only eura_coaching_system.py), which
 # under-fires (~30%). Fires only when the user declines a suggestion; accept, hold the
 # opinion in ONE clause, then pivot — never re-push the declined item.
 # _OPINION_HOLD_22_SENTINEL is the SINGLE SOURCE OF TRUTH for the block's opening, on the same
 # discipline as _COVERAGE_GAP_SENTINEL and _MEMORY_FEWSHOT_SENTINEL above: the diagnostic references
 # it off this module rather than re-typing the text, so a reword cannot silently flip the check to
-# False. Phase 2 asserts on it (board #29 item 2) — Pass 22 is the entire behavioural delta of
+# False. Phase 2 asserts on it — Pass 22 is the entire behavioural delta of
 # f6288dc3, and before this there was no way to tell "it fired and she ignored it" from "it never
 # fired at all".
 _OPINION_HOLD_22_SENTINEL = "OPINION HOLD: They just declined your suggestion"
@@ -982,7 +982,7 @@ def get_system_prompt(
         from prompts.eura_coaching_system import build_coaching_prompt, is_read_delivery
 
         prompt = build_coaching_prompt(coaching_context)
-        # Pass 5A — inject lane garment-vocab into SESSION CONTEXT, right before the
+        # Inject lane garment-vocab into SESSION CONTEXT, right before the
         # user turn (A/B winner, board id=11). None => no confident lane / womenswear
         # => inject nothing. Targets the "User said:" marker in build_coaching_prompt's
         # body (present before the tail appends below). Done in the CALLER, not in
@@ -993,7 +993,7 @@ def get_system_prompt(
         )
         if _lane_vocab:
             prompt = prompt.replace("User said:", _lane_vocab + "\n\n" + "User said:", 1)
-        # Pass 5C — inject the accessory (5C.1) and camera (5C.2) beats next to the
+        # Inject the accessory (5C.1) and camera (5C.2) beats next to the
         # user turn, gated on a v0 keyword scan of recent_conversation. Replaces the
         # always-on 1B.1/1C.2 tails (removed below). Inject 5C.2 BEFORE 5C.1 so the
         # accessory beat ends up marker-adjacent (each .replace inserts before
@@ -1004,7 +1004,7 @@ def get_system_prompt(
         if _turn_count < _INJECT_DEPTH_CAP:
             _eura_text = "\n".join(_eura_turns(_recent))
             _all_text = _recent + "\n" + ((coaching_context or {}).get("transcript") or "")
-            # Pass 12.1 — camera shortcut for vague descriptions. Position-adjacent
+            # Camera shortcut for vague descriptions. Position-adjacent
             # backstop to the Step 1 styling_knowledge directive (under-fired in
             # validation). Scans USER turns ONLY — prior user turns from _recent plus
             # the CURRENT message (transcript; not yet in conversation_history, so the
@@ -1105,7 +1105,7 @@ def get_system_prompt(
             # LOW-INFO. "Watch or chain. One or the other." was T5 of the monosyllabic pack,
             # prescribed for a neckline nobody has seen, to a user who had said nothing.
             #
-            # NOT A REMOVAL. `EURA_PHASE_I_WAVE_REPORT.md` refused removing the heuristic and
+            # NOT A REMOVAL. The accessory evaluation refused removing the heuristic and
             # named the correct fix in the same breath -- "conditioning on the read and the
             # occasion" -- because I1 measured her SILENT on 76.1% of frames a human labelled
             # as wanting an accessory. These are conditions, and the OPTIONAL_ADD register rate
@@ -1196,7 +1196,7 @@ def get_system_prompt(
             # by either speaker. Lane-matched; closest to the marker (fires first).
             if _fire_5c1:
                 _lane = _detect_lane(((coaching_context or {}).get("taste_identity") or {}).get("synthesized_anchor"))
-                # Pass 17.1 — context-aware tier (cold / formal / blend / lane default).
+                # Context-aware tier (cold / formal / blend / lane default).
                 # _accessory_check_5c1 logs [ACCESSORY_5C1] with the inputs + selected tier.
                 _acc_text = _accessory_check_5c1(
                     _lane,
@@ -1206,7 +1206,7 @@ def get_system_prompt(
                 if cd_on(CD1_ACCESSORY_EARNED):
                     _acc_text = _accessory_check_cd1(_acc_text)
                 prompt = prompt.replace("User said:", _acc_text + "\n\n" + "User said:", 1)
-        # Pass 16.1 — cold-weather layer guarantee on the OPENING proposal. Independent of
+        # Cold-weather layer guarantee on the OPENING proposal. Independent of
         # the 5C depth-cap block above: gated on _prior_substantive_turn (the first
         # substantive turn, so the layer lands in the first real outfit even if the user
         # opened with small talk), NOT raw turn count. Tiered at 50°F; silent >=65°F (the
@@ -1250,7 +1250,7 @@ def get_system_prompt(
                     _logging.getLogger(__name__).info("[PROBE_B4] fired occasion=%r", _probe_occasion[:60])
                 except Exception:
                     pass  # instrumentation must never break prompt assembly
-        # Pass 22 — opinion maintenance after pushback. Escalation of the Pass 18
+        # Opinion maintenance after pushback. Escalation of the Pass 18
         # disagreement_register directive (read-only eura_coaching_system.py), which
         # under-fires (~30%). Event-triggered, so OUTSIDE the depth cap (that cap guards
         # PROACTIVE beats from nagging; this fires only when the user actually declined,
@@ -1267,7 +1267,7 @@ def get_system_prompt(
         # was not. `verdict_present` reads SESSION state, so one photo suppressed the opinion hold for
         # every remaining turn of the session — including chat turns six beats later where no read is
         # injected, no reason has been handed to her, and the mandate to state one was the only thing
-        # she had. That is the C1/C2 defect from Phase 0 (board #2), and the suppression is gone.
+        # she had. That is the C1/C2 defect from Phase 0, and the suppression is gone.
         #
         # The concern is now handled where it actually applies: on a read-delivery turn the
         # `verdict_active` section tells her to use the reason she was given. The two do not

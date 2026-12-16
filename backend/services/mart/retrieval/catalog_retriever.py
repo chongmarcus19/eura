@@ -102,7 +102,7 @@ class CatalogRetriever:
     # means "do not pass me the flag", which is how SerpApiRetriever and every test fake opt out
     # without a signature change.
     accepts_widening = True
-    # Board 26/27. Same opt-in contract, and only THIS retriever advertises it: SerpAPI carries
+    # Same opt-in contract, and only THIS retriever advertises it: SerpAPI carries
     # gender in the query text, not in a filter.
     accepts_gender = True
 
@@ -712,7 +712,7 @@ class CatalogRetriever:
         # 20% on a run where 4 of 5 needs fell back. This is the number the $75-tier decision
         # gets made against, so it must not be able to drift below the truth.
         #
-        # R4 Pass B: a TIER 2 need is Catalog-served too, and it must not read as a fallback. The
+        # A TIER 2 need is Catalog-served too, and it must not read as a fallback. The
         # two tier-2 counters are only incremented where the need was actually satisfied without a
         # SerpAPI call — a Branch B need that broadened and STILL fell through increments neither,
         # so this cannot drift below the truth in the direction the docstring forbids.

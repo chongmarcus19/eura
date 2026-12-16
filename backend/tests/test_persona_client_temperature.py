@@ -220,7 +220,7 @@ async def test_persona_response_normal_finish_not_trimmed():
 
 @pytest.mark.asyncio
 async def test_bypass_response_ceiling_lets_commerce_budget_through():
-    """R4 Pass 3 (Problem 9) — commerce product narration sizes its own budget
+    """R4 Pass 3 — commerce product narration sizes its own budget
     per requested item count (320 for 5 picks) and enforces density in-prompt.
     bypass_response_ceiling=True must let that 320 reach the LLM instead of the
     150 coaching ceiling clipping the last pick. Default (no flag) still caps."""

@@ -8,7 +8,7 @@ that English clothing vocabulary and its idioms can be enumerated, every loss is
 silent, and every loss drops the thing the user just said.
 
 `gpt-4o-mini` got all four of the defect utterances right zero-shot, with the prompt
-below and no examples. See `docs/plans/EURA_ITEM_EXTRACTION_SHAPE.md` and
+below and no examples. See `docs/design/EURA_ITEM_EXTRACTION_SHAPE.md` and
 `backend/probes/item_extraction_cost.py`.
 
 WHAT THIS MODULE IS NOT. It does not reason. It reads ONE utterance into rows.

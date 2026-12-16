@@ -36,7 +36,7 @@ def test_fork_turn_never_falls_back_to_the_scored_template():
     """base_response is format_rating_response over the PROD score — on rate_outfit it leads with
     "X out of 10". Two settled invariants died on this one path: the spoken line carried a number
     (~3 points of run-to-run noise, #404), and on text the turn quietly became the prod read despite
-    the no-fallback rule (#488)."""
+    the no-fallback rule."""
     base = "You're at a solid 8 out of 10 — the jacket's working."
     voice = RatingHandlersMixin._rating_narration_fallback(_me(used_fork=True), base)
     text = RatingHandlersMixin._rating_narration_fallback(_me(used_fork=True, modality="text"), base)
@@ -70,7 +70,7 @@ def test_voice_fallback_is_graceful_and_scoreless():
 
 
 def test_every_fallback_site_goes_through_the_helper():
-    """THREE returns now, not two (board #711): the empty-response guard, the except, and the new
+    """THREE returns now, not two: the empty-response guard, the except, and the new
     no-verdict return that replaced the score-derived message. Fixing some and not others would leave
     the invariant broken a fraction of the time."""
     src = inspect.getsource(RatingHandlersMixin._narrate_rating_coaching)

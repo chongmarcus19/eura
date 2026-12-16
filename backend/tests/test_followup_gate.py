@@ -11,7 +11,7 @@ defect: FOLLOW_UP_RULE's opening sentence is FALSE on a turn where nothing was d
 turn continues from it, by naming something she assessed or by being a subject-free reply adjacent
 to the read.
 
-The positive cases below are CD's actual smoke transcript (board #12), not invented ones.
+The positive cases below are CD's actual smoke transcript, not invented ones.
 """
 
 from __future__ import annotations

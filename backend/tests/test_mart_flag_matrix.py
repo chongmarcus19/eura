@@ -296,7 +296,7 @@ class TestUpstreamReachesDownstream:
             assert hasattr(c, field), f"the compiler stopped emitting {field}"
 
     def test_the_tier_floor_still_takes_the_compilers_register(self):
-        """TIER_FLOOR lost its flag because it measures and enforces nothing (board id 15). The
+        """TIER_FLOOR lost its flag because it measures and enforces nothing. The
         functions stay and still take the register the compiler produces, so when the
         enforcement is built the two halves already fit."""
         from services.mart.tier_floor import accessory_floor_ok, persona_register_violations

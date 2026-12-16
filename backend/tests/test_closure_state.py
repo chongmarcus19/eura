@@ -312,9 +312,9 @@ class TestPersonalAttributeClaims:
     def test_the_default_is_the_noisy_one(self):
         """False makes the detector fire more, never less — a missing profile cannot
         quietly disable the check."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert MiraController._has_color_analysis is False
+        assert EuraController._has_color_analysis is False
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +332,9 @@ class TestCameraBudget:
         """A controller with just enough state for `_take_camera_marker`."""
         from types import SimpleNamespace
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        ctl = MiraController.__new__(MiraController)
+        ctl = EuraController.__new__(EuraController)
         ctl.state = SimpleNamespace(
             camera_declined=state.get("declined", False),
             camera_invited_this_session=state.get("spent", False),
@@ -493,9 +493,9 @@ class TestPersonalAttributeClass:
         adding the lock-in and closure reads without guards reproduced it."""
         from types import SimpleNamespace
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        ctl = MiraController.__new__(MiraController)
+        ctl = EuraController.__new__(EuraController)
         ctl.state = SimpleNamespace(
             camera_declined=False,
             camera_invited_this_session=False,
@@ -900,9 +900,9 @@ class TestRestatementIsOccasionScoped:
         """Class-level default: every path that never reaches
         `_observe_user_item_state` — canned replies, early returns — must read False
         rather than raise inside the rewriter chain."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        assert MiraController._occasion_changed_this_turn is False
+        assert EuraController._occasion_changed_this_turn is False
 
 
 class TestFloorVocabulary:

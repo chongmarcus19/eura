@@ -227,7 +227,7 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
     if controller is not None and frame_bytes:
         # One function, both doors — the same reason settle_camera_invoke exists. This used to be
         # inlined here AND (differently) in eura_mcp, which is how the sim ended up calling
-        # SessionState.set_frame instead of MiraController.set_frame and silently losing speculative
+        # SessionState.set_frame instead of EuraController.set_frame and silently losing speculative
         # scoring. It also enters Camera Mode, which nothing in prod had ever actually done.
         receive_invocation_frame(controller, frame_bytes, log_tag=getattr(session, "user_id", "") or "")
 
@@ -303,7 +303,7 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
             """
             from controller.look_state import may_write_closet
 
-            # A8 (Phase E) — A THIRD PARTY'S CLOTHES ARE NOT HIS WARDROBE.
+            # A8 — A THIRD PARTY'S CLOTHES ARE NOT HIS WARDROBE.
             #
             # F11: five of five third-party photos were accepted as the user. Everything he
             # shows her lands in the closet as a SEEN item at high confidence, so a celebrity

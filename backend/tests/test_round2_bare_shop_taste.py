@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
 def _ctrl():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     ctrl = MagicMock()
     ctrl.state = MagicMock()
@@ -34,7 +34,7 @@ def _ctrl():
         return_value={"taste_signals": {"formality_range": {"min": "smart"}}, "memories": []}
     )
     ctrl._memory_model = MagicMock()
-    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+    ctrl._extract_signals_and_memories = EuraController._extract_signals_and_memories.__get__(ctrl)
     return ctrl
 
 

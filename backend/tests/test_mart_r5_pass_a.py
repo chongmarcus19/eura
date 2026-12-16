@@ -631,7 +631,7 @@ def test_demotions_reads_the_same_decay_seam_as_every_other_score(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# A4a follow-up — the two tail shapes CD's validation slice surfaced (board id 5)
+# A4a follow-up — the two tail shapes CD's validation slice surfaced
 # --------------------------------------------------------------------------- #
 
 
@@ -674,7 +674,7 @@ def test_the_new_tails_do_not_eat_a_model_name(clean):
 
 
 def test_the_turn_view_lists_no_longer_bypass_the_normaliser():
-    """THE FOURTH BYPASS (CD board id 5). `feed_digest` and `saved` both read the raw title, so
+    """THE FOURTH BYPASS. `feed_digest` and `saved` both read the raw title, so
     `ALD / New     Balance       475` came back with its space runs intact on every turn — and this
     is the surface CD reads on every call of an arc, more often than the report itself."""
     from mart_mcp.server import _turn_view
@@ -692,7 +692,7 @@ def test_the_turn_view_lists_no_longer_bypass_the_normaliser():
 
 
 # --------------------------------------------------------------------------- #
-# CD board id 7 — the four rulings
+# The four rulings
 # --------------------------------------------------------------------------- #
 
 

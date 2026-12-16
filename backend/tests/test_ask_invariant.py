@@ -6,7 +6,7 @@ THREE AMPUTATIONS, THREE SENTENCE SHAPES, THREE ROUNDS:
     CD       "Show me how they're sitting if you want a proper call."    -> the clause gone
     board 8  "Can't see it yet - show me again. [LOOK]"                  -> "Can't see it yet."
 
-RULED (board #53): fix the INVARIANT, not the stage. A per-stage patch fixes one of three if
+RULED: fix the INVARIANT, not the stage. A per-stage patch fixes one of three if
 they are different stages, and still leaves the class unprotected the next time a stage is added
 if they are the same one. So the constraint sits at chain level and is shape-independent.
 
@@ -81,7 +81,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         instrumented by the line that calls it rather than by remembering to instrument itself
         — which is the failure that produced the two-of-nine.
 
-        TEN SINCE RULING A (board #133): `suppress_redundant_scoped_question` joined the chain
+        TEN SINCE RULING A: `suppress_redundant_scoped_question` joined the chain
         as the last of the question stages. The count is the point — it is what makes adding a
         stage a decision rather than a side effect.
 
@@ -110,7 +110,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         stage turns a dash into a sentence boundary and "Hang on, no -- the denim" would then
         be two sentences with the marker stranded as its own clause.
         """
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         # FOURTEEN SINCE ROUND 2 (W10): `repair_floor_superlative` joined after the closure
         # defuse — the one mutating stage for a floor room with an arguable garment in play.
@@ -126,7 +126,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         rather than as a bare 10: a new call site has to be added to `_OUTSIDE_THE_CHAIN`
         deliberately, so a guard appearing somewhere nobody reasoned about still fails here.
         """
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         _OUTSIDE_THE_CHAIN = (
             '_rw.protect_the_ask(cleaned, _cut, "cut_camera_invite")',
@@ -167,7 +167,7 @@ class TestTheChainCanAttributeItsOwnEdits:
         adjacency to one named guard would have failed the moment a second was added, which is
         what happened.
         """
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(line for line in src.splitlines() if not line.lstrip().startswith("#"))
         # WHITESPACE-INSENSITIVE, not line-adjacent. Ruling A's stage takes a fourth argument
         # (`allow_loss`) and its guard calls wrap across lines, which a line-window matcher reads
@@ -281,7 +281,7 @@ class TestTheJ7CollisionIsResolvedBothWays:
     def test_the_gate_is_keyed_on_w1s_state_not_a_second_reading(self):
         """A second private notion of "is this a repair" is how two spellings of one answer
         drift apart. It reads `may_claim_outfit`, which is already the answer."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "may_claim_outfit as _may_claim" in code
         assert "_is_repair" in code
@@ -354,7 +354,7 @@ class TestTheGuardIsLitOnTheLeastEvidencedTurn:
     """
 
     def _probe(self, *, frame=None, verdict_hash=None, frame_hash=None, look_state=None):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         probe = types.SimpleNamespace(
             state=types.SimpleNamespace(
@@ -364,7 +364,7 @@ class TestTheGuardIsLitOnTheLeastEvidencedTurn:
             ),
             _frame_hash=lambda: frame_hash,
         )
-        return MiraController._evidence_is_pending(probe)
+        return EuraController._evidence_is_pending(probe)
 
     def test_a_text_turn_has_no_evidence_pending(self):
         """No frame ever landed. J7 must stay live here -- this is the case the naive fix
@@ -390,19 +390,19 @@ class TestTheGuardIsLitOnTheLeastEvidencedTurn:
         a new one -- but the old behaviour is the defect, so this is worth seeing. It is the
         conservative direction: an unknown answer must not newly protect every invite in the
         product, which is the failure mode of the fix that was not shipped."""
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
         exploding = types.SimpleNamespace(
             state=types.SimpleNamespace(current_frame=b"x"),
             _frame_hash=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
         )
-        assert MiraController._evidence_is_pending(exploding) is False
+        assert EuraController._evidence_is_pending(exploding) is False
 
     def test_the_guard_expression_consults_both_arms(self):
         """Source-level, same idiom as `test_the_gate_is_keyed_on_w1s_state_not_a_second_reading`
         above, because the bug was the SHAPE of the boolean and a behavioural test on the
         downstream helper cannot see it."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "_evidence_is_pending()" in code, (
             "the pending-evidence arm is gone, so an absent look state takes the else branch "
@@ -425,7 +425,7 @@ class TestTheGuardRecognisesTheCopyItProtects:
         [~ REPEAT ASK CUT: One more?]
 
     The ask was amputated by `suppress_repeat_question` -- a stage that IS wrapped in
-    `protect_the_ask` (mira_controller:1839) -- and `ask_protections` reported ZERO across all
+    `protect_the_ask` (eura_controller:1839) -- and `ask_protections` reported ZERO across all
     178 spoken turns of the wave. The guard ran, consulted its pattern, and saw nothing to
     protect, because `[LOOK]` is stripped before the chain and "One more?" matched none of the
     alternatives. A guard that cannot recognise its subject cannot report, which is family 4

@@ -33,7 +33,7 @@ from typing import Any
 
 from services.mart.product_tokens import is_sku_token
 
-# R4 Pass A (Problem 11). Merchant titles carry the listing's whole spec sheet, and the card
+# Merchant titles carry the listing's whole spec sheet, and the card
 # rendered it raw: "Vegetable Tanned Leather Belt | Classic Brown - XXXL - Waist 126-136 cm /
 # 50"-54" / No" is a real row from Richard wk3/wk9, trailing bare token and all. 43 of the 722
 # distinct titles across the reports on disk (6%) carry size, waist, fabric, seller notes or a
@@ -61,7 +61,7 @@ _TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
         # Retailer suffix after a pipe — the card renders `source` in its own field already, so
         # this is duplication paid for in title space.
         r"\s*\|\s*(?:end clothing|end\.|ssense|farfetch|mr porter)\s*$",
-        # R5 Pass A (Problem 15). Five more tails, measured on the 170 distinct titles across the
+        # Five more tails, measured on the 170 distinct titles across the
         # R4 validation reports. Same construction as the nine above: end-anchored, delimiter-led,
         # so a title with no appended spec field still returns byte-identical.
         #
@@ -83,7 +83,7 @@ _TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
         # delimiter-led patterns above cannot see it: the delimiter is a bracket.
         r"\s*\(\s*(?:\d{1,2}(?:\.\d)?\s*w?\s*[x×]\s*\d{1,2}(?:\.\d)?\s*[lr]?"  # noqa: RUF001
         r"|xx?x?[sml]|[2-5]xl)\s*\)\s*$",
-        # R5 Pass A (CD board id 5). Two shapes measured on CD's validation slice, neither of which
+        # Two shapes measured on CD's validation slice, neither of which
         # any pattern above could see. They shipped on LOOK cards, which briefly looked like a
         # third path bypassing this function — it is not: looks and standalone pieces share one
         # `_card` helper and both normalise. The rules simply did not cover these tails.
@@ -115,7 +115,7 @@ _TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
         r"(?<=\S)\s+\d{2}\s*[x×]\s*\d{2}\s*$",  # noqa: RUF001
     )
 )
-# R5 Pass A (Problem 15) — a LEADING SKU. New direction: every pattern above is end-anchored.
+# A LEADING SKU. New direction: every pattern above is end-anchored.
 #
 # DELIMITER-LED ONLY, and the delimiter is the entire guard (CD board id 3, amendment 1). The first
 # draft of this rule allowed a whitespace-led run too, guarded by "something with letters must

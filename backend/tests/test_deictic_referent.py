@@ -29,7 +29,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 from prompts.eura_coaching_system import build_coaching_prompt  # noqa: E402
 
 _MARKER = "HE POINTED AT SOMETHING INSTEAD OF NAMING IT"
@@ -42,7 +42,7 @@ def _ctrl(subject="shirt", verdict=None):
         last_garment_subject=subject,
         get_verdict=lambda: verdict,
     )
-    c._deictic_subject = types.MethodType(MiraController._deictic_subject, c)
+    c._deictic_subject = types.MethodType(EuraController._deictic_subject, c)
     return c
 
 

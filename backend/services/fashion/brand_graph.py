@@ -438,7 +438,7 @@ _TASTE_DIRECTION_FALLBACK: tuple[str, ...] = (
 def taste_direction_vocabulary() -> list[str]:
     """The distinct `taste_directions` values the brand graph actually carries, sorted.
 
-    R3 Pass D (P-D1). ONE definition, because this vocabulary is about to have two consumers
+    R3 Pass D. ONE definition, because this vocabulary is about to have two consumers
     that must not drift: the extraction prompt (which tells the model what it may choose from)
     and the code-side validator (which drops anything the model returns outside it). If those
     two disagree, the model is offered a tag and then silently stripped of it — a failure that

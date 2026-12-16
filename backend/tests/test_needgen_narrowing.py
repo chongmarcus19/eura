@@ -27,7 +27,7 @@ def _sig(toward=None, away=None, drop=None):
     return {"toward": toward or [], "away": away or [], "drop": drop or []}
 
 
-# --- is_color_term: the orthogonal color/tone axis (#173) ---
+# --- is_color_term: the orthogonal color/tone axis ---
 
 
 def test_is_color_term_concrete_colors_and_tone_phrases():
@@ -121,7 +121,7 @@ def test_effective_profile_no_color_leaves_palette_and_preferred_untouched():
 
 
 def test_verbose_color_phrase_routes_to_color_not_style():
-    # Regression for the #232 leak (#233 item 2a): a VERBOSE descriptive color phrase — color
+    # Regression for the #232 leak: a VERBOSE descriptive color phrase — color
     # words embedded mid-sentence, not a short tone-family token — must route to the color axis,
     # not dilute the style bucket. Exercises is_color_term's re.findall token-scan branch (now in
     # color_vocab) end-to-end through the Mart routing; existing tests only cover single words +

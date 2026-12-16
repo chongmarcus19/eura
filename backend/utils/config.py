@@ -35,7 +35,7 @@ else:
     DATABASE_CONFIG = {
         "host": os.getenv("DB_HOST", "localhost"),
         "port": os.getenv("DB_PORT", "5432"),
-        "database": os.getenv("DB_NAME", "mira_db"),
+        "database": os.getenv("DB_NAME", "eura_db"),
         "user": os.getenv("DB_USER", "postgres"),
         "password": os.getenv("DB_PASSWORD", ""),
     }
@@ -156,7 +156,7 @@ EURA_WEB_ENRICHMENT_ENABLED = os.getenv("EURA_WEB_ENRICHMENT_ENABLED", "").strip
 #   - Obscure-real (Hestia): research helps only when it grounds (nondeterministic).
 #   - Unknown/fake (Qhvarn/Velloria): research confabulates a confident dress code
 #     ~2/3 of the time with no machine-detectable signal — uncloseable without a
-#     corroboration build (#203).
+#     corroboration build.
 #   - Dominant latency stage, and the latency can't be gated off the result
 #     (grounded vs ungrounded is only known AFTER the 3.9s call) — only NOT firing
 #     the call removes it.
@@ -228,7 +228,7 @@ EURA_GENDER_STRICT = os.getenv("EURA_GENDER_STRICT", "off").strip().lower() in (
 # Voice-path SerpAPI budget for the conversational shop (NOT the global SERPAPI_*
 # defaults, which stay at 15s/2 for the off-voice Mart REST feed + fixture recorder).
 # Read by services/mart/recommend.py and threaded into a voice-scoped SearchService.
-# Board #27: the original 5s/1 cap was too tight for SerpAPI google_shopping latency,
+# The original 5s/1 cap was too tight for SerpAPI google_shopping latency,
 # which is highly variable (measured sub-100ms when SerpAPI has the query cached, up to
 # >10s on a cold query). Cold queries blew the 5s budget on both attempts and the search
 # returned [] silently -> no products on the shop turn. Raised to 12s/2. This no longer
@@ -303,7 +303,7 @@ EURA_SHOP_REQUERY_ENABLED = os.getenv("EURA_SHOP_REQUERY_ENABLED", "on").strip()
     "on",
 )
 
-# EURA_SHOP_ASYNC decouples shop_for_item from the voice turn (board #20): Phase 1
+# EURA_SHOP_ASYNC decouples shop_for_item from the voice turn: Phase 1
 # returns a fast canned "give me a sec" bridge and fires the SerpAPI search as a
 # background task; Phase 2 narrates the products on a later, narration-compatible turn.
 # DEFAULT ON. OFF = the synchronous handler (the voice turn blocks on SerpAPI) — instant
@@ -558,7 +558,7 @@ SHOPIFY_LANE_GATE_ENABLED = os.getenv("SHOPIFY_LANE_GATE_ENABLED", "").strip().l
     "on",
 )
 
-# SHOPIFY_SHOP_LOCAL_ENABLED (CD board id 52): inject local_products into the CONVERSATIONAL
+# SHOPIFY_SHOP_LOCAL_ENABLED: inject local_products into the CONVERSATIONAL
 # (in-chat) shop path (services/mart/recommend.py), SEPARATE from the feed flag
 # SHOPIFY_LOCAL_INDEX_ENABLED so the feed flips first and the live voice/coaching shop path flips
 # second (higher risk profile). When on, recommend_products wraps its search_fn with
@@ -573,27 +573,27 @@ SHOPIFY_SHOP_LOCAL_ENABLED = os.getenv("SHOPIFY_SHOP_LOCAL_ENABLED", "").strip()
     "on",
 )
 
-# SHOPIFY_LOOKS_LOCAL_POLICY (CD board id 37): the LOOKS surface's explicit local-merge policy —
+# SHOPIFY_LOOKS_LOCAL_POLICY: the LOOKS surface's explicit local-merge policy —
 # "serp_leads" (SerpAPI leads, local appended; what is LIVE and the A/B control) or "local_leads"
 # (local leads; the A/B alternative, argued to give better set/tier coherence). Read at call time so
 # the looks A/B can flip it per run without a restart. Standalone always uses "alternate" (C1) and is
 # not affected by this. Only meaningful when SHOPIFY_LOCAL_INDEX_ENABLED is on.
 #
-# CAVEAT — this measurement is CONDITIONED ON THE CURRENT POOL (board id 39/40). The A/B that
+# CAVEAT — this measurement is CONDITIONED ON THE CURRENT POOL. The A/B that
 # selected "serp_leads" ran against a local pool of only ~4 productive brands (of the 8 configured;
 # the rest returned no in-budget in-category rows). "serp_leads" won because a thin local pool can't
 # reliably fill every look role. If the brand count grows materially — e.g. the full-graph recon
-# (board id 40) surfaced ~15 more working Shopify endpoints — this measurement is STALE and must be
+# surfaced ~15 more working Shopify endpoints — this measurement is STALE and must be
 # RE-RUN, not inherited. A denser, more role-diverse pool could flip the result toward "local_leads".
 SHOPIFY_LOOKS_LOCAL_POLICY = os.getenv("SHOPIFY_LOOKS_LOCAL_POLICY", "serp_leads").strip().lower()
 
 # Background shop results older than this (seconds) are dropped rather than narrated —
-# prices/listings go stale. Read in MiraController._narrate_pending_shop.
+# prices/listings go stale. Read in EuraController._narrate_pending_shop.
 EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 
 # Hard ceiling on the background shop search itself, so the fire-and-forget task can
 # NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
-# MiraController._fire_shop_search.
+# EuraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 # THE TEXT DOOR'S CEILING IS LONGER, and only the text door's. A text search that outlives its HTTP
 # response is kept alive and revealed on the user's next message (chat_handlers "deferred_text"),
@@ -603,7 +603,7 @@ EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 EURA_SHOP_TEXT_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_TEXT_SEARCH_TIMEOUT", "40"))
 
 # THE TEXT DOOR'S TWO RESERVES, carved out of the shop_for_item handler budget
-# (mira_controller._HANDLER_TIMEOUTS). Text has no second channel, so it waits for the search
+# (eura_controller._HANDLER_TIMEOUTS). Text has no second channel, so it waits for the search
 # inside the one HTTP response -- but the wait used to be EURA_SHOP_SEARCH_TIMEOUT + 0.5 = 25.5s
 # inside a handler that is killed at 25s, so a cold SerpAPI query (prod 2026-09-10: two 11s read
 # timeouts, 22.9s) could never be narrated: the search landed 5 products at second 23, the
@@ -802,7 +802,7 @@ EURA_MART_DISABLE_SCORE_DECAY = os.getenv("EURA_MART_DISABLE_SCORE_DECAY", "").s
     "on",
 )
 
-# EURA_MART_LOOK_SERVE_NOTHING (R3 Pass F, item 5b): lead a drop with NO look when every surviving
+# EURA_MART_LOOK_SERVE_NOTHING: lead a drop with NO look when every surviving
 # look candidate sits in a lane the user has ELIMINATED.
 #
 # G9 is ratified — tags demote, never drop — and the look count is a ceiling, so the sort always
@@ -833,7 +833,7 @@ EURA_MART_LOOK_SERVE_NOTHING = os.getenv("EURA_MART_LOOK_SERVE_NOTHING", "on").s
 )
 
 
-# --- Retrieval engine selection (CD board id 13/14) ----------------------------------------
+# --- Retrieval engine selection ----------------------------------------
 # EURA_RETRIEVAL_ENGINE picks which engine the mart retrieves products from.
 #
 #   serpapi  DEFAULT. Today's behaviour, byte-identical. This is also the ROLLBACK value —

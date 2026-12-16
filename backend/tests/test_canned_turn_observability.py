@@ -10,12 +10,12 @@ see a single one.
 
 TWO SITES WERE WORSE THAN THE REST and both are in `process_user_request`:
 
-  `mira_controller.py` handler-except   logged the message and the intent and NO TRACEBACK, so the
+  `eura_controller.py` handler-except   logged the message and the intent and NO TRACEBACK, so the
                                         one string a user actually hears could not be traced from
                                         prod logs. It is the site that produces the documented
                                         F-021 class, and every OTHER emission site in the handlers
                                         already logged with `exc_info=True`.
-  `mira_controller.py` empty-responses  shipped a canned apology with NO LOG LINE OF ANY KIND.
+  `eura_controller.py` empty-responses  shipped a canned apology with NO LOG LINE OF ANY KIND.
                                         Invisible in prod, invisible in the turn record, shaped
                                         like an answer at the API boundary.
 """
@@ -28,13 +28,13 @@ from services.observability import turn_record
 
 
 class _Ctrl:
-    """`_note_canned_turn` on a bare object. Constructing a real MiraController reaches the DB
+    """`_note_canned_turn` on a bare object. Constructing a real EuraController reaches the DB
     pool, and the method touches nothing but the turn_record module."""
 
     def __init__(self):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        self._note_canned_turn = MiraController._note_canned_turn.__get__(self)
+        self._note_canned_turn = EuraController._note_canned_turn.__get__(self)
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_the_two_live_handler_sites_call_it():
     rat = (base / "rating_handlers.py").read_text()
     assert '"handler:find_complementary", e' in sel
     assert 'f"handler:{label}", e' in rat
-    # GUARDED ON THE ATTRIBUTE, not called bare. `_note_canned_turn` lives on MiraController and
+    # GUARDED ON THE ATTRIBUTE, not called bare. `_note_canned_turn` lives on EuraController and
     # these are MIXINS, so an uncomposed use would raise AttributeError out of the except arm
     # whose whole job is to return a handled error -- telemetry turning a handled failure into an
     # unhandled one. Asserted so the guard cannot be tidied away.
@@ -127,7 +127,7 @@ def test_both_dark_sites_call_it():
     unit test without standing up a full controller and an intent list."""
     from pathlib import Path
 
-    src = Path(__file__).resolve().parents[1] / "controller" / "mira_controller.py"
+    src = Path(__file__).resolve().parents[1] / "controller" / "eura_controller.py"
     text = src.read_text()
     assert "self._note_canned_turn(f\"handler:{intent_data['intent']}\", e)" in text
     assert 'self._note_canned_turn("empty_responses", None)' in text

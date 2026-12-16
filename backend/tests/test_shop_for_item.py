@@ -59,7 +59,7 @@ from eura_mcp import build_loop
         ("spend like 100 to 150", 150.0),  # money: "spend"
         ("I can do 100 to 150", 150.0),  # money: "can do" cue -> range upper bound, not pre-cue 100
         ("I spent 300 to 400 on my last jacket", 400.0),  # money: "spent"
-        # board #12 — bare ranges WITHOUT a money signal are no longer a budget
+        # Bare ranges WITHOUT a money signal are no longer a budget
         ("like 100 to 150", None),
         ("between 100 and 150", None),
         ("it's gonna be 90 to 100 degrees today", None),
@@ -73,7 +73,7 @@ from eura_mcp import build_loop
         ("I can do 200", 200.0),
         ("I'd spend 200", 200.0),
         ("I'd go up to 200", 200.0),
-        # board #4 — size-range floor: implausibly-low range is sizing, not budget
+        # Size-range floor: implausibly-low range is sizing, not budget
         ("I'm a 10 to 12 in most brands, find me a chore coat", None),
         ("yeah could you find me some options?", None),
     ],
@@ -497,7 +497,7 @@ def test_grade_shop_missing_url_flags():
 
 
 def _fake_self():
-    """Minimal stand-in for the MiraController mixin self the handler reaches into."""
+    """Minimal stand-in for the EuraController mixin self the handler reaches into."""
     s = types.SimpleNamespace()
     s.user_id = "test_user"
     s.modality = "voice"
@@ -511,7 +511,7 @@ def _fake_self():
     # None through its own gates and these tests keep exercising the prod path they are about. A
     # lambda would go stale the way this file's _build_coaching_context stub once did.
     s._fork_improvement_answer = lambda ui, _s=s: SelectionHandlersMixin._fork_improvement_answer(_s, ui)
-    # A1/A11 (Phase E): the shop handler now consults the held read before deflecting to "name
+    # A1/A11: the shop handler now consults the held read before deflecting to "name
     # the piece". Bound REAL, same argument as the two above — with no verdict and no frame on
     # this double it returns "" through its own gates, so these tests keep exercising the prod
     # path. Stubbing it to "" would make the frame-blindness this fixes invisible here again.
@@ -526,7 +526,7 @@ def _fake_self():
     s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
 
     async def _bcc(user_input):
-        # A DICT, like the real _build_coaching_context (mira_controller). It used to return "",
+        # A DICT, like the real _build_coaching_context (eura_controller). It used to return "",
         # and when the narrator started doing `coaching_ctx["modality"] = ...` this stub began
         # raising TypeError on 30 tests — a stale stub, silently red for weeks.
         return {}
@@ -569,7 +569,7 @@ async def test_handler_happy_path(monkeypatch):
 
     _patch_common(monkeypatch, reco)
     me = _fake_self()
-    me.state.shop_budget_max = 300.0  # board #8: upstream owns the parse; seed the session budget
+    me.state.shop_budget_max = 300.0  # Upstream owns the parse; seed the session budget
     out = await ChatHandlersMixin._handle_shop_for_item(
         me, {"item": "field jacket"}, "find me a field jacket under $300", {}
     )
@@ -868,7 +868,7 @@ async def test_a_product_ask_always_searches(monkeypatch):
         "where can i get good chelsea boots",
         "look for a waxed cotton jacket",
         "shop for some loafers",
-        # board #31: explicit search verbs added to the keep-list
+        # Explicit search verbs added to the keep-list
         "pull up some chelsea boots",
         "show me options for boots",
         # board id 5 P1: slacks joined the noun alternation, so this stops costing an LLM call
@@ -893,7 +893,7 @@ def test_regex_routes_shop(text):
         ("i need new selvedge jeans", "shop_for_item"),
         ("i kinda want some different pants", "shop_for_item"),
         ("i need a good overshirt", "shop_for_item"),
-        # board #31: "pull up" requires a product determiner — the possessive-action
+        # "pull up" requires a product determiner — the possessive-action
         # reading is a physical act, not a search, and must not fire SerpAPI.
         ("pull up my pants", "shop_for_item"),
         ("pull up your jeans", "shop_for_item"),
@@ -994,7 +994,7 @@ def test_coerce_budget():
 
 def _self_with_profile_budget(budget):
     s = _fake_self()
-    # Profile budget lives INSIDE taste_identity (board #34): the handler reads it from
+    # Profile budget lives INSIDE taste_identity: the handler reads it from
     # the same row it already loads for synthesized_anchor.
     s.db = types.SimpleNamespace(
         get_taste_identity=lambda uid: {"synthesized_anchor": "elevated workwear", "budget_max": budget}
@@ -1108,19 +1108,19 @@ def test_clear_temporary_state_resets_shop_search_empty():
 async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
     """A budget stated on a fashion_question turn is parsed + persisted UPSTREAM of intent
     routing (process_user_request), so it is already on session state when a later
-    shop_for_item turn dispatches — proving carryover across the intent switch (board #8)."""
+    shop_for_item turn dispatches — proving carryover across the intent switch."""
     from unittest.mock import MagicMock, patch
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     mock_db = MagicMock()
     mock_db.get_taste_identity.return_value = {"synthesized_anchor": "rugged heritage"}  # no profile budget
     with (
-        patch("controller.mira_controller.ClosetDatabase", return_value=mock_db),
-        patch("controller.mira_controller.OpenAIClient"),
-        patch("controller.mira_controller.UserMemoryModel"),
+        patch("controller.eura_controller.ClosetDatabase", return_value=mock_db),
+        patch("controller.eura_controller.OpenAIClient"),
+        patch("controller.eura_controller.UserMemoryModel"),
     ):
-        c = MiraController(user_id="board8_user", modality="voice")
+        c = EuraController(user_id="board8_user", modality="voice")
     c.db = mock_db
     c._tier1_memory = None  # post-processing reads it; the (mocked) real handler would set it
 
@@ -1135,7 +1135,7 @@ async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
     monkeypatch.setattr(c, "_capture_consultation_response_if_pending", lambda *a, **k: None)
     monkeypatch.setattr(c, "_retrieve_tier2_if_triggered", _empty_recall)
     monkeypatch.setattr(c, "_extract_signals_and_memories", _noop_async)
-    monkeypatch.setattr("controller.mira_controller.fire_web_enrichment", _noop_async)
+    monkeypatch.setattr("controller.eura_controller.fire_web_enrichment", _noop_async)
 
     # Route turn 1 -> fashion_question (coaching), turn 2 -> shop_for_item.
     turns = iter(
@@ -1149,7 +1149,7 @@ async def test_budget_from_coaching_turn_carries_to_shop_turn(monkeypatch):
     async def _fake_classify(**kwargs):
         return next(turns)
 
-    monkeypatch.setattr("controller.mira_controller.classify_intents", _fake_classify)
+    monkeypatch.setattr("controller.eura_controller.classify_intents", _fake_classify)
 
     # Record (intent, budget-on-state) each time routing dispatches to a handler.
     seen = []
@@ -1242,7 +1242,7 @@ def _narration_capture_self(monkeypatch):
     s._fork_followup_context = lambda ctx, _s=s: ChatHandlersMixin._fork_followup_context(_s, ctx)
 
     async def _bcc(user_input):
-        # A DICT, like the real _build_coaching_context (mira_controller). It used to return "",
+        # A DICT, like the real _build_coaching_context (eura_controller). It used to return "",
         # and when the narrator started doing `coaching_ctx["modality"] = ...` this stub began
         # raising TypeError on 30 tests — a stale stub, silently red for weeks.
         return {}
@@ -1250,7 +1250,7 @@ def _narration_capture_self(monkeypatch):
     s._build_coaching_context = _bcc
     s._get_taste_context_block = lambda: ""
     # Narration reads self.state for the board-P5 second-item offer; the real caller is always
-    # a MiraController with state, so the stub must provide it (default: no pending offer).
+    # a EuraController with state, so the stub must provide it (default: no pending offer).
     s.state = types.SimpleNamespace(shop_pending_item=None, shop_pending_offered=False)
     monkeypatch.setattr(eura_persona, "get_system_prompt", lambda *a, **k: "SYS")
     return s, captured

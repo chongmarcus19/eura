@@ -46,12 +46,12 @@ _SNAPSHOT_ONLY = frozenset(
         "malformed_out",
         "llm_resp_chars",
         "llm_finish_reason",
-        # A3 (board #17) — the prompt-cache pair. Same class as the two above: read off the
+        # A3 — the prompt-cache pair. Same class as the two above: read off the
         # LLM CALL rather than off the rewriter chain, so their absence from
         # `_blank_capture()` is correct.
         "llm_cache_read",
         "llm_cache_write",
-        # A1/A2 (Phase F) — the gate's own counters, read off `persona_client` rather than off
+        # A1/A2 — the gate's own counters, read off `persona_client` rather than off
         # the rewriter chain, so their absence from `_blank_capture()` is correct for the same
         # reason the five above are. Added because they had NO reader at all until the closing
         # wave shipped four leaked-reasoning turns and I could not tell whether the gate never

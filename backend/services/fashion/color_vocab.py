@@ -1,8 +1,8 @@
 """Shared color / tone vocabulary (extracted from looks_resolver, CD #233 item 2b).
 
-The concrete-color FAMILY map (board #163) + the tone-family PHRASES (#173/#225) + the
+The concrete-color FAMILY map + the tone-family PHRASES + the
 `is_color_term` classifier that decides whether a free-text taste term is a COLOR/tone
-signal — an axis ORTHOGONAL to the style lane (#173). Lifted out of `looks_resolver` into a
+signal — an axis ORTHOGONAL to the style lane. Lifted out of `looks_resolver` into a
 shared home now that there is a 2nd consumer (the Mart's color routing in `mart.py`) beyond
 the look resolver, and before the #239 closet work adds a 3rd. No behavior change — the look
 resolver and the Mart re-import these names from here.
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-# Wider color vocabulary for the POST-HOC match (board #163): a target color counts as
+# Wider color vocabulary for the POST-HOC match: a target color counts as
 # present if ANY word in its family appears in the product's extensions/title. Lets a
 # "brown" target match a "tan"/"rust"/"cognac" boot, a "cream" target match "ecru"/
 # "oatmeal", etc. — the recall the strict single-token substring lacked. Targets not
@@ -36,7 +36,7 @@ COLOR_FAMILY: dict[str, list[str]] = {
 
 
 # Tone-family PHRASES the concrete-color COLOR_FAMILY doesn't carry. A color/tone signal is
-# an ORTHOGONAL axis to a style lane (#173) — this small set complements COLOR_FAMILY, it is
+# an ORTHOGONAL axis to a style lane — this small set complements COLOR_FAMILY, it is
 # NOT a parallel color word-list (CD #225: reuse COLOR_FAMILY, don't duplicate it).
 _TONE_FAMILIES: frozenset[str] = frozenset(
     {
@@ -90,7 +90,7 @@ def _names_a_garment(t: str) -> bool:
 
 def is_color_term(term: str) -> bool:
     """True when a free-text taste term is a COLOR / tone signal — an axis ORTHOGONAL to the
-    style lane (#173), so the Mart routes it to the color channel (`color_palette`) instead of
+    style lane, so the Mart routes it to the color channel (`color_palette`) instead of
     the style-preference bucket where it would dilute the lane. Reuses the #173 COLOR_FAMILY
     vocab for concrete colors ('navy', 'olive', 'camel'), plus the tone-family phrases above
     ('earth tones') that COLOR_FAMILY doesn't cover.

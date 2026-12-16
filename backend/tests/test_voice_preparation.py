@@ -11,7 +11,7 @@ from fastapi import HTTPException
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from controller.eura_persona import get_system_prompt
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from controller.session_state import SessionState
 from services.voice.preparation import VoicePreparationRegistry
 
@@ -107,7 +107,7 @@ async def test_registry_is_bounded():
 
 
 async def _context_from_snapshot(snapshot: dict, transcript: str) -> tuple[dict, dict]:
-    controller = MiraController.__new__(MiraController)
+    controller = EuraController.__new__(EuraController)
 
     async def noop():
         return None

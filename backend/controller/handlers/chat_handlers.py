@@ -216,7 +216,7 @@ _SHOP_BUDGET = re.compile(
 # plausible budget AND the utterance is about clothes or money (see `_parse_shop_budget`).
 _SHOP_BUDGET_TOTAL_CUE = re.compile(r"\b(\d[\d,]*)\s*(?:total|all[\s-]in)\b", re.IGNORECASE)
 # NOT A BUDGET, WHATEVER THE CUE SAYS. `_parse_shop_budget` runs on EVERY turn
-# (mira_controller.py:1009), and `under`/`max`/`about` are ordinary English before ordinary
+# (eura_controller.py:1009), and `under`/`max`/`about` are ordinary English before ordinary
 # nouns. Two false positives were live before this round and are fixed by it rather than by the
 # new cues: "keep it under 30 minutes" parsed to 30.0 and "about 40 people" parsed to 40.0.
 #
@@ -242,9 +242,9 @@ _SHOP_BUDGET_POST_CUE = re.compile(
 # Bare price ("$200", "200 dollars") — fallback when there's no cue.
 _SHOP_PRICE_PLAIN = re.compile(r"\$\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
 # No clothing budget is realistically under ~$25, so a low "X to Y" range is far more likely
-# sizing ("I'm a 10 to 12") than a budget — the range parse ignores it below this. (board #4)
+# sizing ("I'm a 10 to 12") than a budget — the range parse ignores it below this.
 _MIN_PLAUSIBLE_BUDGET = 25.0
-# Money signal (board #12) — a BARE numeric range only counts as a budget when the utterance
+# Money signal — a BARE numeric range only counts as a budget when the utterance
 # also carries one of these, so non-money ranges ("90 to 100 degrees", "100 to 150 people")
 # parsed on every turn don't become a budget. Includes the board #4 "can do"/"could do" cue
 # family so "I can do 100 to 150" still resolves to the range's upper bound (150), not the
@@ -259,7 +259,7 @@ _MONEY_SIGNAL = re.compile(
 # legit stacked modifiers ("dark olive heavyweight cotton twill chore jacket").
 _SHOP_QUERY_MAX_WORDS = 8
 
-# Canned bridge lines for the async shop path (board #20). A deterministic string, NOT
+# Canned bridge lines for the async shop path. A deterministic string, NOT
 # an LLM call: keeps Phase 1 at zero hot-path latency and side-steps the (FSM-gated) A6
 # commerce ban entirely. Rotated by conversation length so repeats don't sound robotic.
 _SHOP_BRIDGE_LINES = (
@@ -277,7 +277,7 @@ def _to_float(raw: str | None) -> float | None:
         return None
 
 
-# --- Spoken-number normalization (board #12 Problem 2) ---------------------------
+# --- Spoken-number normalization ---------------------------
 # Voice transcripts render numbers as WORDS ("a hundred bucks"), but every budget
 # regex below requires a digit group, so a spoken budget silently parses to None and
 # no cap is applied. We normalize spoken numerals to digits FIRST, then run the
@@ -412,7 +412,7 @@ def _parse_shop_budget(text: str) -> float | None:
     bound), a post-positioned cue ("150 max"), a pre-positioned cue ("under 150"),
     then a bare price ("$200" / "200 dollars").
     """
-    # Normalize spoken numbers to digits first (board #12 Problem 2) so voice
+    # Normalize spoken numbers to digits first so voice
     # transcripts like "under a hundred bucks" reach the digit-based regexes below.
     text = _normalize_spoken_numbers(text)
 
@@ -426,7 +426,7 @@ def _parse_shop_budget(text: str) -> float | None:
         return _to_float(m.group(group))
 
     # Range — take the upper bound, but ONLY when the utterance carries a money signal
-    # (board #12): a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
+    #: a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
     # read as a budget now that this runs on every turn. Also ignore implausibly-low ranges
     # (sizing, not budget).
     mr = _SHOP_BUDGET_RANGE.search(text)
@@ -711,7 +711,7 @@ def _clean_shop_query(text: str) -> str:
         # request that resolves to no garment and names nothing ("clothing for client lunch")
         # asks him what he is after instead of spending a search on the word "clothing".
         #
-        # BUT A NAME IS SEARCHABLE (Round 2). The Round 1 version deflected everything the brand
+        # BUT A NAME IS SEARCHABLE. The Round 1 version deflected everything the brand
         # graph did not know, and SKIMS is not in the graph — "what's skims got" went from a good
         # search to a question. Board id 8 P5 already paid for that regression once. So only a
         # request made ENTIRELY of generic words deflects; anything else keeps the old string,
@@ -1053,7 +1053,7 @@ def _cap_query_words(query: str) -> str:
 
 
 # Board R3 P2 — adjustment cues that MODIFY the prior shop query instead of starting fresh.
-# Board id 8: the definitions moved to controller/coaching_keywords.py when the intent classifier
+# The definitions moved to controller/coaching_keywords.py when the intent classifier
 # started needing them too — it has to ROUTE an adjustment here before this function can apply
 # one, and it cannot import this module (handlers import the classifier, not the reverse).
 _ADJ_BUDGET_RE = ADJ_BUDGET_RE
@@ -1495,7 +1495,7 @@ def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:
     # So ask the parser itself. If this utterance carries a real, parseable ceiling and names no
     # garment, it is a budget adjustment whatever vocabulary the cue lists happen to hold — and it
     # stays correct as those lists change. The ceiling itself already rode into `shop_budget_max`
-    # (mira_controller.py, every turn), so returning `prior` unchanged re-runs the same garment
+    # (eura_controller.py, every turn), so returning `prior` unchanged re-runs the same garment
     # under the new cap.
     #
     # False positives are already handled where they belong: `_NON_MONEY_UNIT` rejects
@@ -2082,7 +2082,7 @@ def _is_sufficiency_question(text: str) -> bool:
 
 
 class ChatHandlersMixin:
-    """Mixin providing chat/question handler methods for MiraController."""
+    """Mixin providing chat/question handler methods for EuraController."""
 
     def _fork_followup_context(self, coaching_ctx: dict | None) -> str:
         """(d2) board #478 Q1 — the held reasoner read, for a FOLLOW-UP chat turn.
@@ -2598,7 +2598,7 @@ Top colors: {color_summary}.
             )
 
             # If Eura proactively offered to shop a gap here, arm the pending-shop slot so a
-            # follow-up "yeah" runs a real search instead of dead-ending in chat (Problem 6).
+            # follow-up "yeah" runs a real search instead of dead-ending in chat.
             self._maybe_arm_shop_offer(response_text)
             # A visual reference for the piece she just named. Fire-and-forget in the sense
             # CLAUDE.md means it: None on any failure, and the answer stands either way.
@@ -3081,7 +3081,7 @@ Top colors: {color_summary}.
                 "data": None,
             }
 
-        # #203: honor Gemini's own not-found / unknown signal FIRST — before the
+        # Honor Gemini's own not-found / unknown signal FIRST — before the
         # trust gate's grounding-discard overwrites it. When Gemini reports it
         # couldn't find the venue (an explicit "unknown" dress_code_level, or a
         # "not found" / "no information" note), that's a reliable hedge signal:
@@ -3107,7 +3107,7 @@ Top colors: {color_summary}.
                 "data": {"research": research},
             }
 
-        # Trust gate (#201): if the (non-not-found) result isn't actually backed by
+        # Trust gate: if the (non-not-found) result isn't actually backed by
         # retrieved web sources (grounding_supports/chunks empty), it may be a
         # confabulation — Gemini hallucinates a plausible dress code for venues
         # it can't find. Discard it and fall back to the coaching model's own
@@ -3183,7 +3183,7 @@ Top colors: {color_summary}.
         is extractable — a "yeah" must never route into an empty query. Only writes the flags;
         consumption/clearing (one-turn TTL) stays in _handle_general_chat.
         """
-        # NO FLAG CHECK (board #126). Commerce is always on, so arming a pending offer is
+        # NO FLAG CHECK. Commerce is always on, so arming a pending offer is
         # unconditional; the guards below are about whether there is anything to arm.
         state = getattr(self, "state", None)
         if state is None or getattr(state, "shop_pending_offered", False):
@@ -3235,7 +3235,7 @@ Top colors: {color_summary}.
         no second channel to defer to and nothing to gain by trying.
 
         `deferred=True` is the scheduled run calling back in — see
-        `MiraController._schedule_reference_cards`, which is the only caller that passes it.
+        `EuraController._schedule_reference_cards`, which is the only caller that passes it.
 
         DEFERRAL REQUIRES A PHONE TO DEFER TO, and that is the whole condition — not the modality
         alone. `_card_deliver` is injected by `api/routes/hume._new_controller` and by nothing
@@ -3476,7 +3476,7 @@ Top colors: {color_summary}.
         gate was inert. It fired exactly once in the validation wave and looked like it worked,
         which is the kind of intermittent pass that is worse than a clean failure.
 
-        `state_summary(self._item_states())` is the call `mira_controller` already makes and the
+        `state_summary(self._item_states())` is the call `eura_controller` already makes and the
         one the harness renders its STATE line from.
 
         `owns` ONLY. `owns_hedged` and `owns_unspoken` are deliberately excluded: refusing to
@@ -3494,7 +3494,7 @@ Top colors: {color_summary}.
     def _query_from_held_read(self) -> str:
         """The garment she is LOOKING AT, as a search query, or "" when there is none.
 
-        A1/A11 (Phase E). A0 fired five shopping-camera packs and the shop handler asked the
+        A1/A11. A0 fired five shopping-camera packs and the shop handler asked the
         user to name the piece on three of them, while a successful read of that piece sat in
         session state:
 
@@ -3547,7 +3547,7 @@ Top colors: {color_summary}.
         brand affinities, so a liked brand cannot enter a query the user did not name.
         """
         try:
-            from controller.mira_controller import _HANDLER_TIMEOUTS
+            from controller.eura_controller import _HANDLER_TIMEOUTS
             from services.mart import query_planner
 
             state = self.state
@@ -3972,7 +3972,7 @@ Top colors: {color_summary}.
             logger.warning(f"shop_for_item: gender load failed (non-critical, using men): {e}")
 
         if EURA_SHOP_ASYNC:
-            # Phase 1 (board #20): fire the search in the background. Board R3 P0: then
+            # Phase 1: fire the search in the background. Board R3 P0: then
             # bounded-peek for products so the common (warm SerpAPI) case narrates in the
             # SAME turn; only a cold query (>EURA_SHOP_INFLIGHT_AWAIT_SEC) falls back to the
             # canned bridge + later _narrate_pending_shop turn.
@@ -4013,7 +4013,7 @@ Top colors: {color_summary}.
             # Read from `_HANDLER_TIMEOUTS` rather than restated, so the two cannot drift apart
             # again. Function-local import: the handlers are mixins OF that module.
             if self.modality == "text":
-                from controller.mira_controller import _HANDLER_TIMEOUTS
+                from controller.eura_controller import _HANDLER_TIMEOUTS
 
                 _shop_budget = float(_HANDLER_TIMEOUTS.get("shop_for_item", 25))
                 # FROM HANDLER START, NOT FROM THE PEEK. The dispatcher's 25s began when this
@@ -4052,7 +4052,7 @@ Top colors: {color_summary}.
                     # 4.6s before she spoke, which reads as a search panel with a delayed narrator.
                     #
                     # Retailer resolution has been running concurrently since the search finished
-                    # (mira_controller._done), and the narration above just spent ~4.5s on the
+                    # (eura_controller._done), and the narration above just spent ~4.5s on the
                     # coaching LLM — comfortably more than the ~1.2s a resolve costs — so this
                     # await is normally already satisfied and adds nothing. The deadline exists for
                     # the day it is not: reveal with Google links rather than hold her response,
@@ -4196,7 +4196,7 @@ Top colors: {color_summary}.
         over_cap: bool = False,
     ) -> dict:
         """Narrate found products in Eura's voice. Shared by the synchronous shop path, the
-        async Phase-2 narration (board #20), and the harness.
+        async Phase-2 narration, and the harness.
 
         `count` (board commerce P4): an explicit user-requested number (1-5) -> narrate exactly
         that many; None -> the default 2-3. `over_cap`: the user asked for more than 5, so push
@@ -4234,7 +4234,7 @@ Top colors: {color_summary}.
             logger.debug("J6b: could not stamp products for the claim arm", exc_info=True)
 
         coaching_ctx = await self._build_coaching_context(user_input)
-        # R4 Pass 3 (Problem 8): surface modality into the coaching context so the
+        # R4 Pass 3: surface modality into the coaching context so the
         # commerce_text_list_format section can gate on it. get_system_prompt takes
         # modality as its own arg but does not thread it into build_coaching_prompt's
         # context, and _build_coaching_context never sets it — so the section's
@@ -4260,7 +4260,7 @@ Top colors: {color_summary}.
             user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
-        # CONDITION 16's VOICE HALF IS CONCEDED (board #78). THREE ATTEMPTS, ALL MEASURED.
+        # CONDITION 16's VOICE HALF IS CONCEDED. THREE ATTEMPTS, ALL MEASURED.
         #
         # She narrates brand and price while the phone is showing both. hume.py:1136 pushes the
         # picks as cards BEFORE the words stream, so reading the tag aloud is redundant.
@@ -4447,7 +4447,7 @@ Top colors: {color_summary}.
                 max_tokens=max_tokens,
                 temperature=0.7,
                 system_message=system_msg,
-                # R4 Pass 3 (Problem 9): honor the per-count budget computed above
+                # R4 Pass 3: honor the per-count budget computed above
                 # (180 / 320) instead of the 150 coaching ceiling — commerce
                 # narration enforces its own density via count_instruction. Without
                 # this, a 5-item request was clamped to 150 and clipped the 5th pick.

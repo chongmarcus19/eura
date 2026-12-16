@@ -7,7 +7,7 @@ regexes need tests more than the arithmetic does.
 
 Every log line below is a real shape, copied from the emitting call site — not invented:
   [LATENCY] stage=turn        frontend/src/hooks/useHumeEVI.ts
-  [PIPELINE] stage=summary    controller/mira_controller.py
+  [PIPELINE] stage=summary    controller/eura_controller.py
   [PIPELINE] stage=coaching_llm  services/llm/persona_client.py
   [PIPELINE] stage=intent_classify  controller/intent_classifier.py
 

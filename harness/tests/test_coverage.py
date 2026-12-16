@@ -63,7 +63,7 @@ def _measure(turns):
 
 
 class TestPrescriptionsAreNotClaims:
-    """THIS MODULE'S FIRST BUG, and the same one A1 hit on its first real transcript (board #7).
+    """THIS MODULE'S FIRST BUG, and the same one A1 hit on its first real transcript.
     Its first run over the Phase C artifacts flagged two garments and both were FIXES. W1's
     invariant is about CLAIMS; a fix names something he is not wearing by definition, so a gate
     counting them fires on every legitimate recommendation."""

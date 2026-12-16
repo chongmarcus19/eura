@@ -235,7 +235,7 @@ class TestTheDoubtRubricEncodesTheRuling:
     """F4 — §4.4 scored `doubt` 2 of 2. The settled ruling scores the same two turns 0 of 2.
 
     The rubric recognised "topical response or the presence of a probe". Marcus's ruling
-    (board #6) is narrower and has three arms: act-default, probe-permitted, never
+    is narrower and has three arms: act-default, probe-permitted, never
     consecutive; re-affirming the verdict is always wrong; an accessory is never a valid
     FIRST response. Each is its own sub-check here rather than a pooled boolean, because a
     bare fail would send the reader at whichever arm they guessed.

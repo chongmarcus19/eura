@@ -1,7 +1,7 @@
 # Eura Backend
 <!-- Last verified: 2026-09-08 -->
 
-FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `MiraController`) — keep filenames as-is, but write user-facing strings as Eura.
+FastAPI backend for Eura, the voice-first, taste-first AI style coach. The product is **Eura**; the codebase still uses "mira" in many file/class names (e.g. `EuraController`) — keep filenames as-is, but write user-facing strings as Eura.
 
 **Phase 0 (May 2026)** severed routing for closet management, the legacy outfit generator, and scheduling. The old handler files (`closet_handlers.py`, `generation_handlers.py`, `scheduling_handlers.py`) and `methods/generation/` remain on disk but are not routed. A focused `OutfitCreationHandlersMixin` now owns first-class `create_outfit` requests using the current coaching stack; it does not reactivate the legacy generator.
 
@@ -20,7 +20,7 @@ Backend runs from `backend/` as working directory. All imports are relative to t
 from api.auth import get_current_user              # NOT backend.api.auth
 from api.schemas import ApiResponse                # NOT backend.api.schemas
 from services.storage.closet_db import ClosetDatabase
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from methods.generation import create_outfit
 from utils.config import DATABASE_CONFIG
 ```
@@ -73,13 +73,13 @@ def some_method(...) -> dict:
 
 ## Key Rules
 - Prompt templates live in `methods/prompts/*.txt` and `services/llm/prompts/*.txt` — prefer editing prompts over code
-- `controller/handlers/` (6 mixins + `__init__`) is the largest live surface, and `controller/mira_controller.py` is the largest single module in `controller/`. Both are far bigger than any line count previously quoted here — check with `wc -l` rather than trusting a number in a doc.
+- `controller/handlers/` (6 mixins + `__init__`) is the largest live surface, and `controller/eura_controller.py` is the largest single module in `controller/`. Both are far bigger than any line count previously quoted here — check with `wc -l` rather than trusting a number in a doc.
 - `methods/generation/` and the closet/scheduling handlers are routing-severed Phase 0 — files stay, no live entry points. Do not extend.
 - Tests in `tests/` use real DB (no test database) — be careful with test data
 - Test imports: `sys.path.insert(0, str(Path(__file__).parent.parent))`
 
 ## File Risk Levels
-**CRITICAL** (breaks multiple systems): `api/main.py`, `controller/mira_controller.py`, `controller/response_rewriter.py`, `controller/coaching_keywords.py`, `api/routes/hume.py`, `controller/handlers/chat_handlers.py`, `controller/handlers/rating_handlers.py`, `controller/handlers/selection_handlers.py`, `controller/image_processing.py`, `services/storage/closet_db.py`, `prompts/eura_coaching_system.py`
+**CRITICAL** (breaks multiple systems): `api/main.py`, `controller/eura_controller.py`, `controller/response_rewriter.py`, `controller/coaching_keywords.py`, `api/routes/hume.py`, `controller/handlers/chat_handlers.py`, `controller/handlers/rating_handlers.py`, `controller/handlers/selection_handlers.py`, `controller/image_processing.py`, `services/storage/closet_db.py`, `prompts/eura_coaching_system.py`
 **MODERATE** (affects direct dependents): `api/auth.py`, `api/routes/conversation.py`, `controller/intent_classifier.py`, `methods/rating.py`, `services/llm/openai_client.py`, `services/llm/persona_client.py` (the actual coaching client)
 **SAFE** (isolated changes): `api/schemas.py`, `methods/prompts/`, `controller/response_formatter.py`
 **ROUTING-SEVERED Phase 0** (do not extend): `controller/handlers/closet_handlers.py`, `controller/handlers/generation_handlers.py`, `controller/handlers/scheduling_handlers.py`, `methods/generation/`
@@ -89,6 +89,6 @@ def some_method(...) -> dict:
 - Voice-first by default. Camera is invocation-only — turns on when the user explicitly asks ("rate me", "look at this"), CV pipeline only fires when `camera_active=True`. Each invocation also fires a **fire-and-forget** background job that segments visible garments and FashionCLIP-embeds them into the internal closet (`closet_items`) — never blocks the voice path.
 - The fashion knowledge layer (`services/fashion/`, LIVE) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT. Curated corpus (`knowledge_selector`/`knowledge_store`) + `brand_graph` + Tavily live-search enrichment (`web_enrichment`), assembled into the coaching prompt via `prompts/fashion_reasoning.py`.
 - Coaching/persona LLM is **Claude Sonnet 4.6** (task-routed via `services/llm/model_router.py`; was Haiku 4.5 until 2026-06-18), not Gemini. Intent classification and memory extraction/distillation are OpenAI gpt-4o-mini; memory embedding uses `text-embedding-3-small`.
-- The `MiraController.process_user_request()` signature is the contract the CLM endpoint (`api/routes/hume.py`) and the text door (`api/routes/conversation.py`) depend on — adding optional kwargs is safe; changing existing params is not.
+- The `EuraController.process_user_request()` signature is the contract the CLM endpoint (`api/routes/hume.py`) and the text door (`api/routes/conversation.py`) depend on — adding optional kwargs is safe; changing existing params is not.
 
 For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.

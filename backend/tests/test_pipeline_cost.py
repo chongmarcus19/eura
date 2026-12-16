@@ -6,7 +6,7 @@ sites and multiplying — which is how it got answered wrong twice, once by a
 factor of about two.
 
 The merge case is the one worth pinning. Two phases can share one physical call
-(board #571) and the pair's cost is recorded ONCE, on the phase that owns it,
+ and the pair's cost is recorded ONCE, on the phase that owns it,
 with the passenger carrying zeros and a `merged_into`. Summing every row would
 double-count; dropping the passenger silently would look like a lost stage.
 """

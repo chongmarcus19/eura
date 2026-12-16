@@ -66,7 +66,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 }
 
 
-# Model → provider, for ad-hoc overrides (board #547/#549). A PREFIX table rather than a lookup of
+# Model → provider, for ad-hoc overrides. A PREFIX table rather than a lookup of
 # every model name, so a model released tomorrow works without a code change. Deliberately NARROW: an
 # unrecognised prefix RAISES rather than defaulting, because silently sending "gpt-5.6-terra" to
 # Anthropic surfaces as a confusing auth error several frames from the actual mistake.
@@ -310,7 +310,7 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     # stylist judgment, above the gpt-4o-mini ceiling. SEPARATE route from
     # research_extraction so each upgrades independently.
     "brand_intake_research": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
-    # Mart FEED generation + holistic judging — FRONTIER tier (board #138/#140). The
+    # Mart FEED generation + holistic judging — FRONTIER tier. The
     # per-step model sweep (mini / haiku / sonnet x 3 steps x 3 personas, scored on real
     # feeds) showed: need-gen on sonnet beats mini ~+2 consistently (richer, more on-taste
     # queries → better feeds; corroborated by the model-agnostic item-score), and the

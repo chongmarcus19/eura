@@ -1,4 +1,4 @@
-"""W3 (board #25) — session-ending language fires only when he has actually ended it.
+"""W3 — session-ending language fires only when he has actually ended it.
 
 WHAT THE CROSSED REPLAY CAUGHT. The clean-yes send-off was unconditional, so it fired on
 every clean-yes turn regardless of what was asked: 15 of 15 rejections and 9 of 9 change

@@ -1,4 +1,4 @@
-"""Tests for the Shopify Local Product Index (board #1).
+"""Tests for the Shopify Local Product Index.
 
 Pure-unit coverage (no network / no DB) for normalization, extraction, feed-shape, source
 classification, and the feed hook. A guarded DB block covers upsert idempotency, stale
@@ -459,7 +459,7 @@ def test_c1_alternation_by_need_index(monkeypatch):
 
 
 def test_explicit_policy_overrides_index(monkeypatch):
-    # CD board id 37: the merge leader is set by an EXPLICIT policy, not spec_id shape.
+    # The merge leader is set by an EXPLICIT policy, not spec_id shape.
     import services.shopify.query as q
     from services.shopify.feed_hook import ALTERNATE, LOCAL_LEADS, SERP_LEADS, augment_search_fn
 
@@ -479,7 +479,7 @@ def test_explicit_policy_overrides_index(monkeypatch):
 
 
 def test_each_surface_gets_its_policy():
-    # CD board id 37: wiring assertion so the per-surface policy cannot silently drift.
+    # Wiring assertion so the per-surface policy cannot silently drift.
     import inspect
 
     import utils.config as cfg
@@ -544,7 +544,7 @@ def test_phase2_offgraph_local_still_sinks(monkeypatch):
     # off-graph local must NOT win even when it LEADS — not_in_graph sinks it below the in-graph
     # SerpAPI item. Merge order changes only the tiebreak, not the sort key.
     #
-    # The brand here is SYNTHETIC on purpose (R3 Pass G). This test used to use Alex Mill as its
+    # The brand here is SYNTHETIC on purpose. This test used to use Alex Mill as its
     # off-graph example, and then Alex Mill was authored into the graph — so a founder data edit
     # turned a behavioural test red without the behaviour changing at all. A test whose SUBJECT is
     # "a brand the graph does not know" must not name a real brand, because every real brand is one
@@ -665,7 +665,7 @@ def test_per_need_diag_carries_shopify_local_when_flag_on(monkeypatch):
     assert counter["injected"] >= 1 and counter["survived"] >= 1
 
 
-# --- sync exit-code threshold (CD board id 10) ---------------------------------------------
+# --- sync exit-code threshold ---------------------------------------------
 
 
 def test_sync_exit_code_threshold():
@@ -867,7 +867,7 @@ def _spec_taste(taste_identity: str, gender: str = "men") -> ProductSpec:
     )
 
 
-# R4 Pass C. A taste string measured to resolve to NO graph tag, shared by every test below that
+# A taste string measured to resolve to NO graph tag, shared by every test below that
 # needs the UNRESOLVED-lane branch. It is a constant with a guard rather than a literal per test
 # because `techwear` — the previous choice — stopped being unresolved the moment C3 authored its
 # alias, and three tests here silently became matched-branch tests. The guard fails loudly the next
@@ -925,7 +925,7 @@ def test_lane_gate_unresolved_taste_degrades_to_unrestricted(monkeypatch):
     costs nothing and failing closed costs everything. Every brand here is founder-vouched, so
     unfiltered local supply still beats the mass-retail open web beside it.
 
-    FIXTURE RE-POINTED (R4 Pass C). This was written on kai's "techwear" string as THE unresolved
+    FIXTURE RE-POINTED. This was written on kai's "techwear" string as THE unresolved
     lane; C3 authored the `techwear` alias, so that string now resolves via tier 2 and the test
     stopped exercising the unresolved branch. Third instance of this staleness class in two rounds —
     hence `_UNRESOLVED_TASTE` and its guard below, so the next vocabulary row fails loudly here.
@@ -944,7 +944,7 @@ def test_lane_gate_unresolved_taste_degrades_to_unrestricted(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D (P-D2) — the instrument. These pin the DISTINCTIONS, not the counts:
+# The instrument. These pin the DISTINCTIONS, not the counts:
 # `injected: 0` had three causes and rendered as one silent zero for a full round.
 # ---------------------------------------------------------------------------
 
@@ -1094,7 +1094,7 @@ def test_report_instrument_never_touches_the_card_or_meta_opening_tags():
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D (P-D1) — the three pins. Each tests a DIFFERENT thing and they are
+# The three pins. Each tests a DIFFERENT thing and they are
 # not interchangeable; see CD board id 10 / DESIGN_LOG entry 3.
 # ---------------------------------------------------------------------------
 
@@ -1216,12 +1216,12 @@ def test_persona_profile_carries_tags_only_when_declared():
     jules = get_persona("jules").profile()
     assert jules["resolved_taste_tags"] == ["minimalist", "workwear", "casual-default"]
     assert jules["tag_confidence"] == 0.7
-    # The founder-authored string, verbatim (CD board id 12) — this assertion is the guard.
+    # The founder-authored string, verbatim — this assertion is the guard.
     assert jules["taste_identity"] == "intentional simplicity - taste without announcement"
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D — P-D6 (fail-closed cache) and P-D5 (requery suppression).
+# P-D6 (fail-closed cache) and P-D5 (requery suppression).
 # ---------------------------------------------------------------------------
 
 
@@ -1346,7 +1346,7 @@ def test_tags_are_absent_not_empty_when_tier_1_did_not_resolve(monkeypatch):
 
 
 def test_a_need_with_no_garment_noun_reads_not_run_not_a_fourth_tier():
-    """Richard's `unknown 1` (CD board id 14). The gate never ran for that need —
+    """Richard's `unknown 1`. The gate never ran for that need —
     `query_local_products` returns before it when the query names no garment — so it is not a
     resolution state. It is already counted as `no_garment_key`, which now also renders."""
     from mart_mcp.server import _short_line

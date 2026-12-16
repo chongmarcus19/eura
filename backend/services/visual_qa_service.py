@@ -4,7 +4,7 @@ Flow (spec: EURA visual-QA weekend build):
     MMS -> Twilio webhook -> api/routes/visual_qa.py -> process_inbound_mms() here
       1. download the image from Twilio's media URL
       2. store it in S3 under visual_qa/ (durable link for the Sheet)
-      3. run the photo through the REAL coaching pipeline — a fresh MiraController per
+      3. run the photo through the REAL coaching pipeline — a fresh EuraController per
          photo, frame landed via camera_transport.receive_invocation_frame (the exact
          prod frame-arrival path: Camera Mode + set_frame + speculative pre-score),
          then process_user_request(). No custom scoring prompt: the rate path fires
@@ -457,9 +457,9 @@ async def evaluate_photo(
     from services.observability import turn_record
 
     if controller_factory is None:
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        controller_factory = MiraController
+        controller_factory = EuraController
     if frame_receiver is None:
         from controller.camera_transport import receive_invocation_frame
 

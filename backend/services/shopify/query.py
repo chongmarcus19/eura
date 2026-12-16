@@ -15,7 +15,7 @@ Matching (all AND-ed):
   * price_cents <= max_price*100                         — when a budget cap is supplied
   * colors && ARRAY[color]                               — ONLY when the need carries an
     EXPLICIT constraints['color'] (symmetric with SerpAPI's query text). The user's SOFT
-    palette is never turned into a hard filter here (board #96).
+    palette is never turned into a hard filter here.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ _DEFAULT_LIMIT = 20
 # Broad cap fetched BEFORE colorway dedup, so the caller's `limit` counts DISTINCT products, not
 # colorways. A null/broad-category need could match a large slice (Taylor Stitch alone has 569
 # available rows); 200 still yields far more than the ~10-20 distinct products a need consumes and
-# bounds the worst case. (CD board id 18)
+# bounds the worst case.
 _SQL_FETCH_CAP = 200
 
 
@@ -49,7 +49,7 @@ def query_local_products(
 ) -> list[dict[str, Any]]:
     """Local candidates for `spec`, in SerpAPI dict shape. [] on no-match / any error.
 
-    `trace` (R3 Pass D, P-D2) accumulates WHY this need injected what it did. Optional and
+    `trace` accumulates WHY this need injected what it did. Optional and
     additive — every existing caller is unchanged, and with it absent this function behaves
     byte-identically.
 
@@ -432,7 +432,7 @@ def _brand_taste_map() -> dict[str, set[str]]:
             if name:
                 m[name] = {str(t).strip().lower() for t in (rec.get("taste_directions") or []) if isinstance(t, str)}
     except Exception as e:
-        # R3 Pass D (P-D6). Return the empty map WITHOUT caching it. Caching here meant one
+        # Return the empty map WITHOUT caching it. Caching here meant one
         # unlucky first call — a graph unreadable for a moment at process start — dropped 100% of
         # local rows for every persona for the LIFETIME of the process, and it was
         # indistinguishable from an honest lane miss. A transient failure must not become a

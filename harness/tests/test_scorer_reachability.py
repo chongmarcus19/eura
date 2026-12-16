@@ -526,7 +526,7 @@ class TestTheConsoleShowsWhatTheArtifactHolds:
             {"colour": {"live": 4, "dark": 0}, "body": {"live": 0, "dark": 4}},
             "rule 3.1",
         ),
-        # CD board #119. The card half of condition 5 is enforced and the spoken half is not, so
+        # The card half of condition 5 is enforced and the spoken half is not, so
         # a reader who sees only the card line concludes the condition is clean. This asserts the
         # spoken count reaches the console on its own.
         "spoken_false_ownership": (

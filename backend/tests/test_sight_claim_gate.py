@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest  # noqa: E402
 
 from controller.look_state import LookState  # noqa: E402
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 
 _CV = {
     "items": ["burgundy pants", "black tee", "denim jacket", "white sneakers"],
@@ -53,18 +53,18 @@ class TestALookThatForbidsClaimsShowsHerNothing:
         ],
     )
     def test_the_four_failure_states_withhold_sight(self, state):
-        out = MiraController._sight_context(_probe(state.value), _CV)
+        out = EuraController._sight_context(_probe(state.value), _CV)
         assert out["cv_output"] == [], f"{state.value} still handed her a list to speak"
 
     def test_the_ownership_annotations_go_with_it(self):
         """`closet_matched` reads "of these, already his" — an ownership note about a list that
         is not there is worse than no note."""
-        out = MiraController._sight_context(_probe(LookState.NO_IMAGE.value), _CV)
+        out = EuraController._sight_context(_probe(LookState.NO_IMAGE.value), _CV)
         assert out["closet_matched"] == [] and out["cold_identified"] is False
 
     def test_the_closet_specifically_cannot_arrive_as_sight(self):
         """The black frame named his CLOSET. That is the substitution, not a generic list."""
-        out = MiraController._sight_context(_probe(LookState.NO_IMAGE.value), _CV)
+        out = EuraController._sight_context(_probe(LookState.NO_IMAGE.value), _CV)
         for owned in ("burgundy pants", "denim jacket"):
             assert owned not in out["cv_output"]
 
@@ -82,7 +82,7 @@ class TestAnOrdinaryTurnStillSees:
         ],
     )
     def test_a_claimable_look_is_untouched(self, state):
-        out = MiraController._sight_context(_probe(state.value), _CV)
+        out = EuraController._sight_context(_probe(state.value), _CV)
         assert out["cv_output"] == _CV["items"]
         assert out["closet_matched"] == _CV["closet_matches"]
         assert out["cold_identified"] is True
@@ -90,15 +90,15 @@ class TestAnOrdinaryTurnStillSees:
     def test_an_unreasoned_state_still_sees(self):
         """Matches `may_claim_outfit`'s own permissive default: muting her on a state nobody
         has reasoned about looks exactly like the model going quiet."""
-        assert MiraController._sight_context(_probe(None), _CV)["cv_output"] == _CV["items"]
-        assert MiraController._sight_context(_probe("something_new"), _CV)["cv_output"] == _CV["items"]
+        assert EuraController._sight_context(_probe(None), _CV)["cv_output"] == _CV["items"]
+        assert EuraController._sight_context(_probe("something_new"), _CV)["cv_output"] == _CV["items"]
 
     def test_no_cv_context_is_not_an_error(self):
-        assert MiraController._sight_context(_probe(None), None)["cv_output"] == []
+        assert EuraController._sight_context(_probe(None), None)["cv_output"] == []
 
     def test_a_broken_gate_costs_the_annotation_and_not_the_turn(self):
         exploding = types.SimpleNamespace(state=None)
-        out = MiraController._sight_context(exploding, _CV)
+        out = EuraController._sight_context(exploding, _CV)
         assert out["cv_output"] == _CV["items"]
 
 
@@ -108,11 +108,11 @@ class TestItIsTheSamePredicateAsTheCardPath:
         apart — the argument look_state.py makes about its own neighbours."""
         import inspect
 
-        src = inspect.getsource(MiraController._sight_context)
+        src = inspect.getsource(EuraController._sight_context)
         assert "may_claim_outfit" in src
 
     def test_the_context_builder_uses_it(self):
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "**self._sight_context(cv_context)," in code, (
             "the coaching context builds cv_output directly again, so the closet can reach the prompt labelled as sight"

@@ -181,7 +181,7 @@ def test_feedback_prompt_includes_feed_brands():
 
 
 def test_effective_profile_soft_then_promote():
-    """R3 validation (CD board id 23 item 1b): the SUBJECT is unchanged — a dial-down renders as
+    """R3 validation: the SUBJECT is unchanged — a dial-down renders as
     "less X" and an elimination as a rejection — but the trigger is no longer a repetition COUNT.
     A count could not tell -3 from -10, so two soft dial-downs told this prompt the user had
     rejected a lane the gate was only demoting. The band is what promotes now."""
@@ -273,7 +273,7 @@ def test_feedback_prompt_routes_brand_negative_to_away_not_target_negative():
     # attribute). That half is unchanged and is what this pins.
     #
     # The other half of this test — that such language is SOFT — was superseded by R3 Pass E and
-    # Marcus's ruling (board id 8). "stop showing me Nike" and "less Nike" produced byte-identical
+    # Marcus's ruling. "stop showing me Nike" and "less Nike" produced byte-identical
     # state, which is precisely the defect the magnitude ladder exists to fix; absolute language now
     # earns the elimination weight. Asserting on the ROUTING rather than on a literal phrase from
     # one revision of the prompt, so a reworded prompt that keeps the contract still passes.
@@ -283,7 +283,7 @@ def test_feedback_prompt_routes_brand_negative_to_away_not_target_negative():
 
 
 def test_repeated_feedback_compounds_the_magnitude_without_becoming_an_avoid():
-    """R3 validation (CD board id 23 item 1). This asserted "two = promoted" until Marcus ruled
+    """R3 validation. This asserted "two = promoted" until Marcus ruled
     that "less" must not become "none" by repetition — and board id 21 proved a DUPLICATE TOOL CALL
     can supply the second "less" on its own, so any count a double-send can reach produces phantom
     eliminations. Repetition still compounds; what it no longer does is cross the door.
@@ -416,7 +416,7 @@ def test_load_state_sums_counts_when_two_keys_normalize_to_one():
     m = _mart()
     m.load_state({"away": {"Levi&#39;s": 1, "Levi's": 1}})
     assert m.away == {"Levi's": 2}
-    # R3 validation (item 1b): the summed COUNT no longer promotes — the recorded band does. The
+    # R3 validation: the summed COUNT no longer promotes — the recorded band does. The
     # normalizer is the subject here, so what is pinned is that both copies fold onto one key and
     # that the folded key is the one the promotion door reads.
     assert m.state_view()["rejected"] == []
@@ -425,7 +425,7 @@ def test_load_state_sums_counts_when_two_keys_normalize_to_one():
 
 
 # --------------------------------------------------------------------------- #
-# board #12 — report wiring: one run document, no silent overwrites (B2/B3)
+# Report wiring: one run document, no silent overwrites (B2/B3)
 # --------------------------------------------------------------------------- #
 
 
@@ -441,7 +441,7 @@ def test_report_filenames_do_not_collide_within_one_second(tmp_path, monkeypatch
 
 
 def test_three_drops_produce_ONE_run_document_named_for_the_persona(tmp_path, monkeypatch):
-    # CD's exact validation scenario (board #12): three weekly drops with report=True used to
+    # CD's exact validation scenario: three weekly drops with report=True used to
     # write three indistinguishable feed_report_blend_inline_<ts>.html files — the failure that
     # made Richard's Phase 1 run unrecoverable, still live on the primary tool path.
     import mart_mcp.server as server
@@ -581,7 +581,7 @@ def test_a_gesture_on_a_LOOK_renders_its_card_in_the_report():
 def test_a_gesture_after_a_drop_does_not_erase_that_weeks_change_rate(tmp_path, monkeypatch):
     # Drop-then-gesture is the ORDINARY pattern: the drop lands, the user reacts to it. A gesture
     # turn carries no delta, so refreshing the week's panel used to overwrite change_rate with
-    # None and drop it from the document entirely. The ratified protocol (board #12) gates
+    # None and drop it from the document entirely. The ratified protocol gates
     # signal-persistence fixes on this report PLUS coherence and change_rate — so the acceptance
     # instrument was quietly losing one of its two gating metrics in normal use.
     import mart_mcp.server as server
@@ -639,7 +639,7 @@ def test_each_week_carries_its_own_signals_with_their_cards(tmp_path, monkeypatc
 
 
 # --------------------------------------------------------------------------- #
-# board #12 — entity-encoded refs must still match (B1)
+# Entity-encoded refs must still match (B1)
 # --------------------------------------------------------------------------- #
 
 _ABER = "Abercrombie & Fitch Premium Heavyweight"
@@ -1182,7 +1182,7 @@ def test_dataclasses_smoke():
 
 
 def test_signal_regen_now_false_marks_dirty_without_rebuild():
-    # cadence (#182) applies to signals too: a gesture dirties the feed; the next drop
+    # cadence applies to signals too: a gesture dirties the feed; the next drop
     # rebuilds it. State still mutates immediately.
     m = _mart()
 
@@ -1604,7 +1604,7 @@ def test_get_report_digest_mode_is_the_tool_contract(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# R5 Pass A (Problem 12) — a week renders ITS OWN signals, in causal order
+# A week renders ITS OWN signals, in causal order
 # --------------------------------------------------------------------------- #
 
 
@@ -1767,7 +1767,7 @@ def test_an_earlier_week_is_never_recomputed(tmp_path, monkeypatch):
 
 
 def test_an_unnamed_product_is_dropped_and_attributed_through_a_real_blend(monkeypatch):
-    """R5 Pass A (Problem 15). The counter only helps if it survives the trip to
+    """R5 Pass A. The counter only helps if it survives the trip to
     `standalone_meta["short_reasons"]`, where `_short_line` renders it — and that dict is an
     EXPLICIT KEY LIST, which is exactly how `signal_effect` was silently dropped at this layer for
     a full round while `build_feed` emitted it correctly.
@@ -1801,7 +1801,7 @@ def test_an_unnamed_product_is_dropped_and_attributed_through_a_real_blend(monke
 
 
 def test_the_catalog_block_survives_the_blend_layer(monkeypatch):
-    """R5 Pass A (Problem 13). `standalone_meta` is an EXPLICIT KEY LIST, and that is how
+    """R5 Pass A. `standalone_meta` is an EXPLICIT KEY LIST, and that is how
     `signal_effect` was silently dropped at this layer for a full round while `build_feed` emitted
     it correctly — a clean absence that read as "the feature never ran".
 

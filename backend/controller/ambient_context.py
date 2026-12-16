@@ -3,7 +3,7 @@ entry points — the voice path (api/routes/hume.py CLM) and the text path
 (api/routes/conversation.py). Board #319 item 6 + follow-up (both-paths).
 
 load_proactive_context had no production caller, so the authored cold-weather /
-seasonal coaching rules never fired: the readers (mira_controller.py outfit scoring +
+seasonal coaching rules never fired: the readers (eura_controller.py outfit scoring +
 coaching prompt, rating_handlers) only ever saw the static state.context defaults
 ("weather":"mild", "calendar_season":"current"). These functions are the missing
 writer, resolved once at session init and refreshed on long sessions, and MUST be the

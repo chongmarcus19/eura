@@ -21,7 +21,7 @@ from backend.utils.config import DATABASE_CONFIG
 
 def create_database():
     """Create the Mira database if it doesn't exist"""
-    # Connect to postgres database to create mira_db
+    # Connect to postgres database to create eura_db
     conn_params = DATABASE_CONFIG.copy()
     db_name = conn_params.pop("database")
     conn_params["database"] = "postgres"

@@ -33,7 +33,7 @@
 -- that closed cleanly (see migration 071's header) — if you ever see it violated, the
 -- session-end stamp has drifted back ahead of the drain.
 --
--- Backfilled rows (backend/scripts/backfill_session_activity.py) carry
+-- Backfilled rows (from a one-off backfill script) carry
 -- modality='voice' as a GUESS — the pre-071 tables never recorded it. Any modality
 -- split covering weeks before 071 shipped is wrong. Cohort membership is unaffected.
 -- ============================================================================

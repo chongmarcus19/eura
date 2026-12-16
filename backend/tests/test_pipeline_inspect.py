@@ -1,4 +1,4 @@
-"""Tests for the stage-by-stage reasoner debugger (board #517).
+"""Tests for the stage-by-stage reasoner debugger.
 
 The renderers are tested against a REAL VerdictArtifact built from the real schema, not a mock. A
 debugger asserted against a hand-written stub passes forever while the schema drifts underneath it —
@@ -226,7 +226,7 @@ def test_taste_is_keyed_on_the_user(monkeypatch):
     asyncio.run(P._run_full(b"img", "user-b", "drinks", None, None))
     asyncio.run(P._run_full(b"img", "user-a", "drinks", None, None))
 
-    # RESOLVED ids, not the strings passed in (board #698). _run_full now runs user_id through
+    # RESOLVED ids, not the strings passed in. _run_full now runs user_id through
     # resolve_user_id above the cache key, so a slug and its UUID address ONE cached run instead of
     # paying for two identical ~35s runs. This test asserts the PROPERTY it always asserted — two
     # users are two runs, a repeat is a cache hit — rather than the spelling of the id, which is no

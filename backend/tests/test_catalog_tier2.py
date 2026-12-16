@@ -1,6 +1,6 @@
 """R4 Pass B — TIER 2, the ungated Catalog call.
 
-Marcus's three-tier waterfall (board id 4/6). Tier 1 is the GID-gated call over vouched brands,
+Marcus's three-tier waterfall. Tier 1 is the GID-gated call over vouched brands,
 tier 3 is SerpAPI and exists only for brands that are not on Shopify at all. Between them there was
 nothing, so a need the 28 GID brands could not fill went straight to the open web — which is why a
 demoted brand vanished instead of being replaced by another on-lane merchant, and why feeds ran

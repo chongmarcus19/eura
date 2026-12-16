@@ -5,7 +5,7 @@ founders produced these labels by listening to what she said, and scoring the in
 measure it for not knowing things it is deliberately blind to -- 12 of the 18 usable labels name an
 occasion or a weather change, and THE READ sees neither.
 
-THREE BUCKETS, NEVER BLENDED (board #191), because they have three different fixes:
+THREE BUCKETS, NEVER BLENDED, because they have three different fixes:
 
   OBSERVATION ERROR      she names a garment or colour that is not in the photograph. A vision
                          failure. Ground truth is the Aug-15 manifest's garment list per frame plus

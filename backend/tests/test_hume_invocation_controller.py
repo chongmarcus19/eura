@@ -50,7 +50,7 @@ class _RecordingSession:
 @pytest.fixture(autouse=True)
 def _isolate_controllers(monkeypatch):
     monkeypatch.setattr(hume_mod, "_controllers", {})
-    monkeypatch.setattr(hume_mod, "_get_mira_controller_class", lambda: _FakeController)
+    monkeypatch.setattr(hume_mod, "_get_eura_controller_class", lambda: _FakeController)
     # Keep the CV/ingest half out of it — this is about the controller, not the vision read.
     monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
 

@@ -124,9 +124,9 @@ import types  # noqa: E402
 
 
 def _retrieval_for(turn, monkeypatch):
-    """Run MiraController._retrieve_tier2_if_triggered unbound against a stub self, returning
+    """Run EuraController._retrieve_tier2_if_triggered unbound against a stub self, returning
     (whether retrieval was reached, the trigger string it embedded)."""
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     seen = {}
 
@@ -137,7 +137,7 @@ def _retrieval_for(turn, monkeypatch):
     monkeypatch.setattr("services.memory.session_memory.retrieve_tier2_memory", _fake_retrieve, raising=False)
 
     stub = types.SimpleNamespace(user_id="u1", db=None, llm_client=None, _tier2_attempted=None)
-    memories = asyncio.run(MiraController._retrieve_tier2_if_triggered(stub, turn))
+    memories = asyncio.run(EuraController._retrieve_tier2_if_triggered(stub, turn))
     return memories, seen.get("trigger"), stub._tier2_attempted
 
 

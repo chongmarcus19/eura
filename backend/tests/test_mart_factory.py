@@ -161,7 +161,7 @@ def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
 
     The fallback means "no basis to choose". Choosing by array index is not a basis.
 
-    FIXTURE RE-POINTED (R4 Pass C). This was built on kai's "techwear" string as THE canonical
+    FIXTURE RE-POINTED. This was built on kai's "techwear" string as THE canonical
     resolves-to-nothing case; C3 authored the `techwear` alias, so that string now resolves and no
     longer exercises the fallback branch at all. Same staleness class Pass B found in Pass G's
     suite one round earlier. Re-pointed at a term measured still unresolved, with the guard below
@@ -229,7 +229,7 @@ def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
 
 
 def test_tier1_matches_graph_tags_not_the_free_text_lane():
-    """R3 Pass F (item 6). Tier 1 used to substring-match resolved tags against `taste_lane`, so
+    """R3 Pass F. Tier 1 used to substring-match resolved tags against `taste_lane`, so
     only `streetwear` and `minimalist` — the two tags that happen to appear verbatim in a lane
     string — could ever hit. `workwear`, `outdoor`, `classic`, `prep` and the rest hit nothing,
     which is why a user asking for less rugged workwear moved no look."""
@@ -265,7 +265,7 @@ def test_select_looks_is_idempotent():
 
 
 def test_the_trace_describes_this_build_not_the_first_one():
-    """R3 Pass F (item 1), the staleness trap.
+    """R3 Pass F, the staleness trap.
 
     A `Mart` is LONG-LIVED across an arc — `ensure_feed` returns a stored drop as-is and
     `_commit_turn` regenerates — and the Pass E C1 probe deliberately drove five drops through one
@@ -303,7 +303,7 @@ def test_explain_look_selection_matches_what_selection_actually_did():
 
 # --- the WIRING: build_mart's default path is what actually runs in prod ------------------
 def test_build_mart_default_path_hands_over_the_whole_set(monkeypatch):
-    """R3 Pass F (item 1): this door NO LONGER narrows — `build_blended_feed` is the single
+    """R3 Pass F: this door NO LONGER narrows — `build_blended_feed` is the single
     narrowing point.
 
     It used to narrow here and then `build_blended_feed` narrowed the same list again. The second
@@ -383,7 +383,7 @@ def test_persisted_drop_is_served_without_rebuild():
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass D (P-D9) — look selection was purely lexical, so a user-language taste
+# Look selection was purely lexical, so a user-language taste
 # string fell back to ALL looks and the cap truncated the right one out.
 # ---------------------------------------------------------------------------
 
@@ -396,13 +396,13 @@ def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
     anchor = "intentional simplicity - taste without announcement"
 
     # Without tags there is still no lexical match, so this is the no-basis fallback. R3 Pass F
-    # (item 3) changed what that costs: the fallback no longer truncates, so the right look is at
+    # changed what that costs: the fallback no longer truncates, so the right look is at
     # least PRESENT — but it is present alongside three off-lane looks, in file order, with no
     # basis to rank them. Not losing the look is not the same as choosing it.
     assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == _ids(_LOOK_SET)[:3]
 
     # With the resolved tags: the lane matches lead and survive the cap, and the off-lane looks are
-    # gone. R3 Pass F (item 6) widened what "lane match" means — tier 1 now intersects the look's
+    # gone. R3 Pass F widened what "lane match" means — tier 1 now intersects the look's
     # OWN graph tags instead of substring-searching its free-text lane, so `workwear` reaches
     # rugged_casual_fall (tags [outdoor, workwear]) where before it reached nothing at all. jules
     # therefore carries TWO candidates, which is the difference between a selector that can move
@@ -460,7 +460,7 @@ def test_tags_match_the_lane_only_not_the_id_or_name():
     ]
 
 
-# R3 Pass F (item 2): the registry generalized from ONE function to the whole look taste-read
+# The registry generalized from ONE function to the whole look taste-read
 # surface. `callee -> (required kwargs, minimum call sites)`.
 #
 # Every entry is a door where a taste channel enters the look path. The failure this catches is
@@ -471,7 +471,7 @@ def test_tags_match_the_lane_only_not_the_id_or_name():
 # The minimum-call-site floor matters as much as the kwarg check — a door that DISAPPEARS (a
 # refactor that inlines a call) is just as invisible as one that is added.
 _LOOK_TASTE_DOORS: dict[str, tuple[tuple[str, ...], int]] = {
-    # P-D9: resolved graph tags reach look SELECTION. One prod call site since Pass F item 1
+    # Resolved graph tags reach look SELECTION. One prod call site since Pass F item 1
     # collapsed build_mart's redundant narrowing.
     # R5 Pass D (30a): `tag_scores` joins it. The stored tags are FROZEN AT ONBOARDING —
     # `effective_profile` never rewrites them — so without the live ledger the selector could not

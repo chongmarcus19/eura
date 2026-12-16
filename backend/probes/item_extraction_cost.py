@@ -15,7 +15,7 @@ took a live run to find and a narrowed regex to fix:
   black Chelseas but not tonight  A6's own defining sentence from the spec
 
 Zero-shot, no examples, no vocabulary list, temperature 0. See
-`docs/plans/EURA_ITEM_EXTRACTION_SHAPE.md` for what the numbers mean and the shape
+`docs/design/EURA_ITEM_EXTRACTION_SHAPE.md` for what the numbers mean and the shape
 they argue for.
 """
 

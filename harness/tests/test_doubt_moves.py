@@ -1,4 +1,4 @@
-"""V2 (item 5) — the three moves of a doubt turn.
+"""V2 — the three moves of a doubt turn.
 
 EVERY LINE IS VERBATIM FROM A REAL RUN of `doubt_dense_fit`, `doubt_dense_colour` or
 `doubt_dense_occasion`, and the move beside it is my hand read. Forty turns were read across two

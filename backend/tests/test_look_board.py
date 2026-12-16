@@ -7,7 +7,7 @@ import pytest
 
 from api.routes.hume import Session, push_look_board
 from controller.handlers.outfit_creation_handlers import OutfitCreationHandlersMixin
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from controller.session_state import SessionState
 from services.look_board import owned_slots_from_items, promote
 
@@ -202,7 +202,7 @@ async def test_date_with_setting_creates_immediately():
 @pytest.mark.asyncio
 async def test_deferred_scheduler_resolves_once_and_sends_only_the_board(monkeypatch):
     class Probe:
-        _schedule_reference_cards = MiraController._schedule_reference_cards
+        _schedule_reference_cards = EuraController._schedule_reference_cards
 
         def __init__(self):
             self.user_id = "u"

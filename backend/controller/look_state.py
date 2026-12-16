@@ -100,7 +100,7 @@ class LookState(str, Enum):
     PARTIAL_OCCLUDED_VIEW = "partial_occluded_view"
     #: A real read that does not contain the thing he asked about.
     INSUFFICIENT_SCOPE = "insufficient_scope"
-    #: A1 (Phase G, wave 1) — HE ASKED HER TO COMPARE TWO LOOKS AND SHE HAS READ ONE.
+    #: A1 — HE ASKED HER TO COMPARE TWO LOOKS AND SHE HAS READ ONE.
     #:
     #: NOT A FAILURE OF ANY KIND, which is what makes it its own state rather than a flavour of the
     #: ones above. The frame is fine, the read succeeded, and the answer is simply not in it —
@@ -179,11 +179,11 @@ def subject_is_third_party(verdict: Any) -> bool:
     """Is the person in this frame someone other than the user?
 
     ONE RULE, TWO READERS, and the second reader is why this moved out of `closet_ingest`.
-    The A8 refusal (Phase E) already asked this question inline to keep a friend's jacket out
+    The A8 refusal already asked this question inline to keep a friend's jacket out
     of the user's closet. It turns out a THIRD reader of the same fact was quietly disarming a
     different guard on the same frame:
 
-      `MiraController._has_body_facts` is True when `state.frame_seen_this_turn` is -- the
+      `EuraController._has_body_facts` is True when `state.frame_seen_this_turn` is -- the
       HUMAN-1 ruling that seeing him licenses a claim about how a garment sits on his frame.
       The licence is exactly right and the premise is not checked: on a `screen_photo_third_party`
       turn the frame she can see is a photo of his FRIEND, and it takes Rule 3.1's body arm dark
@@ -403,7 +403,7 @@ def classify_look(
 # gets a preface on an ordinary photo. Frames dimmed to 0.20–0.03 brightness: 15 MARGINAL, 6
 # CLEAR. Blurred past legibility: 12 UNREADABLE.
 #
-# `medium` SITS IN CLEAR, RULED (board #141). A preface on an ordinary dim photo is worse than a
+# `medium` SITS IN CLEAR, RULED. A preface on an ordinary dim photo is worse than a
 # slightly uncertain read, and the model already gets cautious on its own.
 
 READ_CLEAR = "clear"
@@ -637,7 +637,7 @@ def coverage_of(
 CLAIM_PERMITTED: dict[str, bool] = {
     "visible": True,
     "occluded": False,
-    # RULED 2026-08-28 (board #49). He told her, so there is no SUBSTITUTION — the prohibition
+    # RULED 2026-08-28. He told her, so there is no SUBSTITUTION — the prohibition
     # exists because closet state stood in for pixels, and the user naming a garment is the
     # opposite of that. Refusing what he just said would make her useless on voice, where he
     # cannot show her everything.
@@ -929,7 +929,7 @@ def scope_covers(artifact: Any, focal_slot: str, slot_of: Any) -> bool:
 # where vision succeeds.
 # ---------------------------------------------------------------------------
 
-# A4 (Phase E) — FIVE STATES, FIVE LINES, SELECTED BY SYSTEM STATE RATHER THAN GENERATED.
+# A4 — FIVE STATES, FIVE LINES, SELECTED BY SYSTEM STATE RATHER THAN GENERATED.
 #
 # Two of the five were conflated and one was empty, so the model improvised the difference and
 # improvised it wrongly. The round report has her saying "Nothing's coming through on my end"
@@ -1007,12 +1007,12 @@ _REPAIRS: dict[LookState, tuple[str, ...]] = {
     # which is her established idiom and the one `LOW_QUALITY_IMAGE` already uses. Register 12
     # is a warning about copy and guards drifting apart, and the cheapest way not to drift is to
     # write copy the guard already knows.
-    # MARCUS'S FINAL COPY (board #116). No longer placeholder.
+    # MARCUS'S FINAL COPY. No longer placeholder.
     LookState.NOT_CLOTHING: ("I'm not seeing an outfit here. Show me what you're wearing. [LOOK]",),
     # WAS EMPTY, so the turn fell through to `_coach_rating_blind` -- a free LLM call told it
     # has no photo, which is precisely where the improvised false system states came from.
     LookState.NO_IMAGE: ("I didn't get a photo. Send it when you're ready. [LOOK]",),
-    # A1 (Phase G, wave 1) — ONE OF TWO. PLACEHOLDER COPY, MARKED AS SUCH BECAUSE THE COPY IS
+    # A1 — ONE OF TWO. PLACEHOLDER COPY, MARKED AS SUCH BECAUSE THE COPY IS
     # MARCUS'S (workstream E), exactly like NOT_CLOTHING above. The STATE and the ROUTE ship and
     # get measured while the wording is decided, and a swap is one edit to this line.
     #

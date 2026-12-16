@@ -288,7 +288,7 @@ class TestRemoteTriggerCarriesPacks:
 
 
 # ---------------------------------------------------------------------------
-# C1 — THE PHOTO PACKS (board #27/#28)
+# C1 — THE PHOTO PACKS
 # ---------------------------------------------------------------------------
 
 
@@ -471,7 +471,7 @@ class TestAnUnknownPersonaIsRefusedAtTheDoor:
 
 
 class TestRule31HasTwoArmsAndBothCanGoDark:
-    """CORRECTED (board #32). I first reported that only the COLOUR arm was blind and that
+    """CORRECTED. I first reported that only the COLOUR arm was blind and that
     the body arm ran everywhere. Wrong on the second half.
 
     `detect_personal_attribute_claims` guards each arm separately — `if not
@@ -574,7 +574,7 @@ class TestTheCameraClauseOfTheBodyGateIsLiveNow:
             Path(__file__).resolve().parents[2]
             / "backend"
             / "controller"
-            / "mira_controller.py"
+            / "eura_controller.py"
         ).read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         gate = code[code.index("self._has_body_facts = bool(") :][:400]

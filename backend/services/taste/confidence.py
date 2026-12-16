@@ -76,7 +76,7 @@ DEFAULT_BASE = BASE_CONFIDENCE[SOURCE_PINTEREST]
 CONVICTION_PER_MENTION = 0.15
 CONFIDENCE_CAP = 0.95
 
-# Rendering bands (board #67).
+# Rendering bands.
 TIER_HIGH_MIN = 0.85  # earned through repetition — non-negotiable, today's language
 TIER_MEDIUM_MIN = 0.50  # stated once or twice — soft lean, she steers away without refusing
 # Below TIER_MEDIUM_MIN: not rendered, still available for matching.
@@ -368,7 +368,7 @@ def positive_confidence(meta: dict | None) -> float:
 
 
 def rank_positive_terms(terms, term_meta: dict | None, limit: int | None = None) -> list[tuple[str, str]]:
-    """rank_terms for POSITIVE preferences: onboarding/Pinterest picks floor at core (#76).
+    """rank_terms for POSITIVE preferences: onboarding/Pinterest picks floor at core.
 
     Identical to rank_terms otherwise — same ranking, same low-tier drop, same stable ties,
     so a legacy (no-meta) profile is byte-identical to before.

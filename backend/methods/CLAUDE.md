@@ -36,7 +36,7 @@ Two independent outfit-scoring paths exist. Changes to one do NOT propagate to t
 - `generation/scoring.py::score_outfits_batch()` — gpt-4o-mini, env-configurable model
 - `outfit_scorecard.py::OutfitScorecard.evaluate_batch()` — gpt-4o-mini default, overridable via `SCORECARD_MODEL` env var
 - Toggled by `USE_SCORECARD_GENERATION` flag in `generation/__init__.py`
-- Track N9 in `EURA_CLAUDE_CODE_PLAN.md` will unify these. **Don't add more model routing complexity until then.**
+- Both are dormant; don't unify or extend them.
 
 ## Adaptive Blend (Triple-Site Hazard)
 `_adaptive_blend()` is defined in `generation/scoring.py` but called from **three locations** in `generation/core.py`. If you tune the blend ratio, update all three or none — drift between sites silently changes generation behavior.
@@ -65,5 +65,5 @@ Two independent outfit-scoring paths exist. Changes to one do NOT propagate to t
 ## Pitfalls
 - Circular import risk between `generation/` ↔ `rating.py` (worked around with lazy imports — keep doing that).
 - `generation/core.py` is 1,878 lines — splitting it is in scope post-TestFlight, not now.
-- The `accessory` and `bag` sub-categories need a `sub_category` migration before fully working — see "Key technical debt" in `docs/analysis/EURA_TECHNICAL_DEBT.md`.
+- The `accessory` and `bag` sub-categories need a `sub_category` migration before fully working.
 - No automated test suite for outfit quality. Test by running real prompts against a populated user.

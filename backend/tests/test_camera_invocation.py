@@ -124,11 +124,11 @@ def test_declined_section_yields_to_unavailable():
 # says "bracket LOOK" out loud AND no camera opens.
 # ---------------------------------------------------------------------------
 def test_take_camera_marker_strips_and_records_on_any_exit():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     from controller.session_state import SessionState
 
-    ctrl = MiraController.__new__(MiraController)  # no DB/LLM — we're testing the choke point only
+    ctrl = EuraController.__new__(EuraController)  # no DB/LLM — we're testing the choke point only
     ctrl.state = SessionState(user_id="u1", session_id="s1")
 
     cleaned = ctrl._take_camera_marker("Let me see it. [LOOK]")
@@ -137,11 +137,11 @@ def test_take_camera_marker_strips_and_records_on_any_exit():
 
 
 def test_take_camera_marker_leaves_a_normal_reply_alone():
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
     from controller.session_state import SessionState
 
-    ctrl = MiraController.__new__(MiraController)
+    ctrl = EuraController.__new__(EuraController)
     ctrl.state = SessionState(user_id="u1", session_id="s1")
 
     cleaned = ctrl._take_camera_marker("Still fine — the silhouette is classic.")
@@ -154,9 +154,9 @@ def test_the_unclear_early_return_goes_through_the_choke_point():
     # straight back without stripping. Both unclear-path returns must call _take_camera_marker.
     import inspect
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
 
-    src = inspect.getsource(MiraController.process_user_request)
+    src = inspect.getsource(EuraController.process_user_request)
     unclear_blocks = [ln for ln in src.splitlines() if "_handle_unclear_request" in ln]
     assert len(unclear_blocks) >= 2, "expected the two unclear early-return paths"
     assert src.count("_take_camera_marker") >= 3, (
@@ -202,7 +202,7 @@ def test_session_state_defaults_are_the_safe_ones():
 # ---------------------------------------------------------------------------
 # THE TRAIL. Flags say what is true NOW; they carry no time and no causality, so they cannot answer
 # "I invoked — did a camera ever actually appear?". That is exactly the shape of the routing bug
-# (#385): camera_invoked=True, screen black, and nothing in the system comparing the two.
+#: camera_invoked=True, screen black, and nothing in the system comparing the two.
 # ---------------------------------------------------------------------------
 def _state():
     from controller.session_state import SessionState

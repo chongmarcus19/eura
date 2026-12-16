@@ -1,4 +1,4 @@
-"""Unit tests for the vision color deep-check (board #166).
+"""Unit tests for the vision color deep-check.
 
 Fully offline + deterministic: a FAKE checker stands in for the gpt-4o-mini call and
 `_fetch_image` is monkeypatched, so there is NO network and NO OpenAI. We test

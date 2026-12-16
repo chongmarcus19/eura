@@ -18,12 +18,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from services.fashion.knowledge_selector import select_knowledge
 
 
 def _ctl(intent, params=None, pending_shop=None):
-    c = object.__new__(MiraController)
+    c = object.__new__(EuraController)
     c._pipeline_metrics = {"intent": intent, "params": params or {}}
     c._pending_shop = pending_shop
     return c

@@ -1,4 +1,4 @@
-"""Stage-by-stage inspection of the reasoner (board #517).
+"""Stage-by-stage inspection of the reasoner.
 
 Turns the pipeline from a black box into a debugger: seed a profile, show an outfit, and see what
 EACH LAYER actually produced. When the coaching is wrong, this says WHICH LAYER to tune.
@@ -108,7 +108,7 @@ def _one_image(matches: list, name: str, where: str, describe) -> Any:
 
 
 def load_image(name: str, folder: str | None = None) -> bytes:
-    """Drive first, local fallback. Drive is the shared library (#516) so CD and Marcus inspect the
+    """Drive first, local fallback. Drive is the shared library so CD and Marcus inspect the
     SAME photo; local keeps this working with no credentials.
 
     An AMBIGUOUS name raises (see AmbiguousImageName). Note the collision check sits outside the
@@ -152,7 +152,7 @@ async def _run_ab(
 ):
     """OBSERVATION + THE READ + THE ROOM, from ONE real pipeline run. Cached.
 
-    verdict_model is IN THE CACHE KEY (board #545): two models on the same photo are two different
+    verdict_model is IN THE CACHE KEY: two models on the same photo are two different
     reads, and serving one from the other's cache would silently compare a model against itself —
     which is exactly the class of mistake that produced the false break discrepancy at #536.
     """
@@ -194,7 +194,7 @@ async def _run_full(
     """...then THE TASTE and THE CALL, for THIS user. Cached per user, since that is the one input
     that legitimately changes the answer for the same photo.
 
-    user_id may be a readable slug OR a UUID (board #698). Resolution happens HERE, above the cache
+    user_id may be a readable slug OR a UUID. Resolution happens HERE, above the cache
     key, for two reasons: it fixes inspect_taste and inspect_call in one place rather than two, and
     it means `test_audit_jordan` and its UUID address the SAME cache entry instead of paying for two
     identical ~35s runs and then inviting a comparison between them.
@@ -250,7 +250,7 @@ async def _run_coaching(
     if hit and time.time() - hit[0] < _CACHE_TTL:
         return {**hit[1], "cache": "hit"}
 
-    from controller.mira_controller import MiraController
+    from controller.eura_controller import EuraController
     from services.reasoner import artifact_to_dict
 
     art = await _run_full(image, uid, occasion, weather, said, verdict_model, fit_model)
@@ -258,7 +258,7 @@ async def _run_coaching(
     # The coach_one path (scripts/coach_one.py), unchanged — a bare controller with the artifact
     # handed in through the one seam that exists for it. No FSM position, no session row, no
     # conversation history. rating_handlers.py is CRITICAL and is CALLED here, never edited.
-    controller = MiraController(user_id=uid, modality="voice")
+    controller = EuraController(user_id=uid, modality="voice")
     controller.state.set_verdict(artifact_to_dict(art))
     # HOW LONG THE SPOKEN LINE TOOK. The four reasoner phases have always reported their own
     # latency (see _phase_ms / phase_cost, both attached to THE CALL), and this stage — the only
@@ -305,7 +305,7 @@ async def _run_coaching(
 def _phase_ms(art, phase: str) -> str:
     """One stage's latency, as a string.
 
-    MERGE-AWARE (board #571). Two phases can share one physical call, and the pair's cost is
+    MERGE-AWARE. Two phases can share one physical call, and the pair's cost is
     recorded once — on the phase that owns the call — with the passenger at 0ms. Printing that bare
     0 would read as "free" and printing an invented half would be a measurement nobody took, so the
     string says which call it rode in and what the pair actually cost.
@@ -337,7 +337,7 @@ def render_observation(ab) -> dict[str, Any]:
 
 
 def render_read(ab) -> dict[str, Any]:
-    """What she THINKS about the clothes as clothes — GOOD AND BAD (board #517).
+    """What she THINKS about the clothes as clothes — GOOD AND BAD.
 
     Deliberately leads with the positive fields. Break count is ONE signal, not the measure of a
     read: a stylist saying "the proportions are carrying this, the palette is cohesive, the fit is a

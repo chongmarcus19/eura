@@ -85,7 +85,7 @@ class TestSection:
 
 
 class TestItRendersOnTheTurnsTheDefectActuallyFiredOn:
-    """V1 (item 5) — THE COPY WAS NOT WRONG, IT WAS ABSENT.
+    """V1 — THE COPY WAS NOT WRONG, IT WAS ABSENT.
 
     All five no-change contradictions in the 1,941-turn archive
     (`harness/tests/test_accessory_register.py` carries them verbatim) landed on turns with

@@ -68,7 +68,7 @@ from .taste import resolve_taste_identity
 # Diet inputs (§2) — the EXACT inputs each phase receives in v1, named at module scope so the
 # build-failing test can assert taste_identity (and any taste-bearing signal) never appears in the
 # verdict room. If someone widens B's inputs to include taste, that test fails the build.
-# WIDENED BY MERGE 1 (board #571), and widened HONESTLY. OBSERVATION now shares a physical call with
+# WIDENED BY MERGE 1, and widened HONESTLY. OBSERVATION now shares a physical call with
 # THE ROOM, so the same request carries the occasion, the weather, the setting facts and the recent
 # user turns. None of those are taste — the wall #568 cares about is that Thread B never receives
 # taste_identity, the lane or the closet, and it does not. But the DietAudit is the artifact's own
@@ -87,7 +87,7 @@ VERDICT_INPUTS_V1 = ["subject", "image", "mechanics_knowledge"]
 # started receiving it. Corrected on the same principle merge 1 widened the perception list under:
 # the DietAudit is the artifact's own record of what each phase was FED, so a list that omits a real
 # input is a lie told by the exact structure built to prevent one. Found while reading this layer
-# for merge 2 (board #568); it is not a merge-2 change and does not depend on one.
+# for merge 2; it is not a merge-2 change and does not depend on one.
 FIT_INPUTS_V1 = ["verdict_block", "taste_identity", "closet_matches", "taste_brand_knowledge", "utterance"]
 
 _ROLES = {"top", "bottom", "outerwear", "footwear", "headwear", "accessory", "full_body"}
@@ -482,7 +482,7 @@ def _map_situation_block(d: Any) -> SituationBlock:
     d = d if isinstance(d, dict) else {}
     occasion_fit = _one_of(d.get("occasion_fit"), _OCCASION_FIT, "on")
     # needs_clarification only means something for a conditional read; force-false otherwise so a
-    # model that sets the flag without a conditional fit can't trigger a spurious ask (board #467b).
+    # model that sets the flag without a conditional fit can't trigger a spurious ask.
     needs_clarification = bool(d.get("needs_clarification")) and occasion_fit == "conditional"
     return SituationBlock(
         occasion_fit=occasion_fit,
@@ -616,7 +616,7 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
     existed — but only in the database, which meant answering "which layer is the tallest pole?"
     took a throwaway script instead of a log search.
 
-    THE FORMULA WAS WRONG AND IS FIXED HERE (board #571). It read `p + max(v, s) + f`, which was
+    THE FORMULA WAS WRONG AND IS FIXED HERE. It read `p + max(v, s) + f`, which was
     the PRE-#508 shape: OBSERVATION first, then THE READ beside THE ROOM. Since #508 the threads are
     THE READ beside (OBSERVATION -> ROOM), i.e. `max(v, p + s) + f`, so the old line overstated
     every run by the whole length of OBSERVATION whenever THE READ was the pole — which is almost
@@ -676,7 +676,7 @@ def _apply_floor_override(fit: FitBlock | None, verdict: VerdictBlock | None, ch
     and unread here: #591 §7 puts THE READ out of scope, and removing a field from a validated
     prompt to delete a line of dead plumbing is a bad trade.
 
-    A FLOOR THAT DID NOT FIRE IS NOT A FLOOR THAT PASSED. Most rooms have no code (#593), so checks
+    A FLOOR THAT DID NOT FIRE IS NOT A FLOOR THAT PASSED. Most rooms have no code, so checks
     is empty on most turns and the register stays C's call, exactly as it is today.
     """
     if fit is None:
@@ -1018,7 +1018,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     removes a real round trip and hands THE ROOM the photo through its own observation. Merging
     OBSERVATION into THE READ instead — the shape #568 originally proposed — would have deleted a
     round trip that was already free (Thread B hides in THE READ's shadow) while adding observation
-    output tokens to the longest pole in the pipeline; THE READ is generation-bound (#511).
+    output tokens to the longest pole in the pipeline; THE READ is generation-bound.
 
     Baseline before the merge, n=9, evals/reasoner/topology_baseline.json: READ median 8.4s,
     Thread B median 5.7s (OBSERVATION 3.9s + ROOM 1.8s), TASTE 3.2s, prewarm wall median 12.3s.
@@ -1033,7 +1033,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     configuration. The controlled A/B (scripts/read_handrail_bakeoff.py) has both arms finding the
     same break in near-identical words.
 
-    verdict_model (board #545): override THE READ's model for an A/B probe. THE ROOM and OBSERVATION
+    verdict_model: override THE READ's model for an A/B probe. THE ROOM and OBSERVATION
     are deliberately NOT overridable — a probe that changes two layers at once cannot attribute the
     difference to either.
     """
@@ -1153,7 +1153,7 @@ async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> AB
             subject.occasion,
             subject.weather,
             subject.situational_context,
-            subject.setting_facts,  # #530: the refine path must not drop what he already told her
+            subject.setting_facts,  # The refine path must not drop what he already told her
         )
         situation = _map_situation_block(situation_d)
     else:
@@ -1265,7 +1265,7 @@ async def run_c(
         turn_index=turn_index,
         created_ts=_now_iso(),
         endpoint="outfit_photo",
-        # WHO and WHICH PHOTO (#584/#586). user_id was already resolved above for the closet
+        # WHO and WHICH PHOTO. user_id was already resolved above for the closet
         # retriever and the taste identity — it was reaching the fit_block and then being dropped
         # on the floor, which is precisely what made every persisted row an orphan.
         user_id=user_id,

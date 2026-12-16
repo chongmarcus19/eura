@@ -1,6 +1,6 @@
 """Read-only diagnostics extracted around a `process_user_request` turn.
 
-Everything here reads existing state — no edits to `mira_controller.py`. Verified
+Everything here reads existing state — no edits to `eura_controller.py`. Verified
 reachable (see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap A):
   - intent           -> controller._pipeline_metrics["intent"]   (set at :640)
   - knowledge_count  -> controller._pipeline_metrics["knowledge_entries"]
@@ -241,7 +241,7 @@ def prompt_snapshot() -> dict:
         "brevity_directive": None,
         "_primary_intent": None,
         "_prior_substantive_turn": None,
-        # Reasoned-turn arm (board #3). Without these the harness can see the prompt but not
+        # Reasoned-turn arm. Without these the harness can see the prompt but not
         # whether the reasoned SECTION rendered, which is the thing a Phase 1/2 failure has to be
         # attributed to. verdict_active is the section gate; disposition and the frame hash say
         # which read it was gating on.
@@ -330,7 +330,7 @@ def prompt_snapshot() -> dict:
             "verdict_active": bool(cap.get("verdict_active")),
             "verdict_disposition": cap.get("disposition"),
             "verdict_frame_hash": cap.get("verdict_frame_hash"),
-            # Pass 22 — did the opinion hold reach the model this turn? Injection-side, so a fixture
+            # Did the opinion hold reach the model this turn? Injection-side, so a fixture
             # can tell "she was told and ignored it" from "the gate never fired", the same way
             # memory_fewshot and coverage_hedge do for their blocks.
             "prompt_has_opinion_hold": bool(cap.get("opinion_hold")),
@@ -373,7 +373,7 @@ def rewrite_snapshot() -> dict:
         "malformed_out": None,
         "llm_resp_chars": None,
         "llm_finish_reason": None,
-        # A3 (board #17). The prompt-cache pair, which `persona_client` has computed on every
+        # A3. The prompt-cache pair, which `persona_client` has computed on every
         # coaching call for months and which never left the process. CD's hypothesis for the
         # 3-4s cold/warm spread is that the cold path pays the cache WRITE and the warm path
         # takes the READ — unfalsifiable without these two, which is the same argument the
@@ -405,7 +405,7 @@ def rewrite_snapshot() -> dict:
         "repeat_questions": [],
         "unassembled_endorsements": [],
         "restatements": [],
-        # A3 (Phase E) — DETECTED AND DELIBERATELY NOT CUT. Forwarded beside `restatements`
+        # A3 — DETECTED AND DELIBERATELY NOT CUT. Forwarded beside `restatements`
         # rather than folded into it: "she restated and we removed it" and "she restated and we
         # kept it because it also prescribed" are different facts about the turn, and the
         # narrowing is only auditable if a reader can tell them apart.
@@ -603,7 +603,7 @@ def context_timings() -> dict:
     cumulative wall-clock the old values were.
     """
     try:
-        from controller.mira_controller import LAST_CONTEXT_TIMINGS
+        from controller.eura_controller import LAST_CONTEXT_TIMINGS
 
         return dict(LAST_CONTEXT_TIMINGS)
     except Exception:
@@ -650,7 +650,7 @@ def conversation_state(controller: Any) -> dict:
         "active_occasion": None,
         "unresolved_occasions": [],
         "eura_proposed_last_turn": [],
-        # A6 (Phase E) — WHAT THE CONVERSATION IS CURRENTLY ABOUT.
+        # A6 — WHAT THE CONVERSATION IS CURRENTLY ABOUT.
         #
         # `last_garment_subject` is the field F9 turns on, and A6 fixed the writer so it
         # advances on every route rather than on two. That fix has no instrument without this:

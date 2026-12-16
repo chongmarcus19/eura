@@ -12,7 +12,7 @@ WHAT EVERY EXTRACTOR OWES ITS CALLER:
                 user_phrasing independent of the confidence branch, so these
                 outlive the anchor sentence they were extracted alongside.
   - `chips`   — 1-4 short display labels. The app animates her learning as the
-                user talks (board #138), and without a display-ready field the
+                user talks, and without a display-ready field the
                 frontend would have to special-case seven JSON shapes and change
                 every time we re-word a prompt.
   - `status`  — ok / empty / failed. `failed` is a value, never an exception:
@@ -22,7 +22,7 @@ TWO RULES COPIED INTO EVERY SYSTEM MESSAGE, both already paid for in this
 codebase:
   1. "The values are FORMAT examples, NOT defaults." The distillation prompt's
      realistic example name got copied into `known_facts` at a measured 66% rate
-     (board #52). Same model, same failure available here.
+    . Same model, same failure available here.
   2. Only what the transcript states. No inference, no filling in the obvious.
      This is someone's permanent profile written from four sentences of speech.
 

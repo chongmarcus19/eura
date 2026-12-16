@@ -244,9 +244,9 @@ class TestTheLeakedReasoningArmStillCatchesItsOwnInstances:
         """
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController)
+        src = inspect.getsource(EuraController)
         assert '_build_persona_client("persona_response")' in src, (
             "the coaching client is no longer built as persona_response — the leak, sensory and "
             "vocabulary arms are all gated on that task name and would silently stop running"

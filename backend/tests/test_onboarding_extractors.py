@@ -141,7 +141,7 @@ async def test_the_transcript_is_sanitized_before_it_reaches_the_model():
 @pytest.mark.asyncio
 async def test_an_answer_that_states_nothing_produces_nothing():
     """THE fabrication class. The distillation prompt's example name got copied
-    into known_facts at a measured 66% rate (board #52) — same model, same door.
+    into known_facts at a measured 66% rate — same model, same door.
     An empty extraction is the correct output, and it must not read as `ok`."""
     llm = _FakeLLM({"name": None, "occupation": None, "location": None, "life_context": [], "quotes": []})
     result = await extract_intro_who(_turn("intro_who", "Uh, not much to say really."), llm)

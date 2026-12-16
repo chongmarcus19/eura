@@ -2,8 +2,8 @@
 
 ONE RULE, TWO CALLERS, the same argument as `utterance_address` and `observation_use`:
 
-    backend/controller/mira_controller.py    the GATE -- substitutes a template for a turn
-                                             that commits it (Phase G, wave 1)
+    backend/controller/eura_controller.py    the GATE -- substitutes a template for a turn
+                                             that commits it
     harness/image_consumption.py             the INSTRUMENT -- counts turns that did
 
 WHAT THIS IS FOR. Phase F shipped eight turns across five packs in which she told the user her

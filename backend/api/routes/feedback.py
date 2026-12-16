@@ -31,7 +31,7 @@ transcript review they point at. That is a deliberate choice, not a gap to fill 
 adding a push channel is a separate decision, and the table is the record either
 way.
 
-OUT OF SCOPE, DELIBERATELY (#221). No ratings, NPS or CSAT — at TestFlight cohort
+OUT OF SCOPE, DELIBERATELY. No ratings, NPS or CSAT — at TestFlight cohort
 size a quantitative score is noise. No voice-path intent: feedback text must
 never reach the coaching prompt, because a user saying "that was wrong" making
 Eura apologise or narrate herself violates the voice spec. This is an outcome

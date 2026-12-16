@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 
 def _record_decision(method: str, intents: list[dict]) -> None:
-    """Per-turn record (board #127): WHICH MECHANISM decided this turn's intent.
+    """Per-turn record: WHICH MECHANISM decided this turn's intent.
 
     Draft field, and the reason it is in the draft at all: "the regex was wrong"
     and "the LLM was wrong" are the same bad turn from the outside and completely
@@ -309,7 +309,7 @@ _REGEX_INTENTS = {
                 re.I,
             ),
             # Explicit search verbs — require a garment noun to fire. Desire verbs
-            # (recommend/suggest/i need/i want/i'd like/get) were removed (board #31):
+            # (recommend/suggest/i need/i want/i'd like/get) were removed:
             # implicit interest must reach a coaching turn that offers to search, not
             # auto-fire SerpAPI. "find/pull up/show me options for" are explicit search.
             # "pull up" needs a product determiner (some/a/the/…) so the possessive-action
@@ -634,7 +634,7 @@ def _try_regex_fast_path(
     if frame_seen and _CAM_SOURCING_RE.search(text):
         return [{"intent": "shop_for_item", "params": {"item": "this"}, "priority": 1}]
 
-    # Board id 8 — ADJUSTING the picks she just showed ("more fitted", "cheaper", "in olive",
+    # ADJUSTING the picks she just showed ("more fitted", "cheaper", "in olive",
     # "any others?"). The shop handler has had `_maybe_adjust_prior_query` for this since board
     # R3 P2 — it rebuilds the query from `last_shop_query` so an adjustment re-searches the same
     # garment type instead of re-extracting from a context-less utterance — but nothing routed a
@@ -650,7 +650,7 @@ def _try_regex_fast_path(
     # THE TWO CLOSING REGEXES DISAGREED. `_REGEX_INTENTS["general_chat"]` carries its own closing
     # pattern, and it needs "I'm/we're + good/set/done" or a bare "that works". W6 widened
     # `_CLOSURE_RE` for the acknowledgment+endorsement shape ("ok good", "cool, that works") and
-    # `mira_controller` has been setting `closed_at_turn` off it ever since -- but the ROUTING
+    # `eura_controller` has been setting `closed_at_turn` off it ever since -- but the ROUTING
     # decision never read it. So the signal arrived, the state was set, and the turn still went
     # to the LLM, which reads "that works" as an outfit reference, routes `analyze_outfit`, and
     # the blind-coach handler hands the model "ask what they're wearing"

@@ -1,4 +1,4 @@
-"""Step 0 of the #568 topology change (board #570/#571): measure the CURRENT topology.
+"""Step 0 of the #568 topology change: measure the CURRENT topology.
 
 The before/after comparison has to be against numbers taken THIS WEEK, not #552's single 80s_fit
 run — THE READ's own run-to-run variance (10.6-18.8s) is larger than most of the savings being

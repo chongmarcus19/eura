@@ -31,7 +31,7 @@ def test_host_of_strips_www():
 
 def test_card_img_prefers_baked_base64_over_a_hotlinked_url():
     """SerpAPI thumbnails are Google-CDN hotlink-protected and render as a 403 broken image
-    when linked directly — that 403 is the entire reason baking exists (board #69)."""
+    when linked directly — that 403 is the entire reason baking exists."""
     assert sr.card_img_src({"image_b64": "B", "image_url": "U"}) == "B"
     assert sr.card_img_src({"image_url": "U"}) == ""
 

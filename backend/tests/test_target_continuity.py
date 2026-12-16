@@ -215,7 +215,7 @@ class TestTheSubjectAdvancesOnEveryRoute:
     def test_the_controller_advances_it_before_routing(self):
         """Source-level: the POSITION is the fix. Advancing after routing is what created the
         hole, because only two routes ever reached the writer."""
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "advance_target_subject(user_input, self.state)" in code, (
             "the per-turn advance is gone, so the subject only moves on the two selection routes again and F9 returns"

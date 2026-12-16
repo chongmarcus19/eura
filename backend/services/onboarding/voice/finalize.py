@@ -344,7 +344,7 @@ def _write_known_facts(db, user_id: str, facts: dict[str, Any], transcript_blob:
 
     Uses the distillation service's own merge so onboarding and coaching accumulate
     identically — and its name grounding, because a name that isn't literally in the
-    transcript is a fabrication that Eura will say out loud (board #52).
+    transcript is a fabrication that Eura will say out loud.
     """
     if not facts:
         return False

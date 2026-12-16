@@ -161,7 +161,7 @@ async def submit_pmf(
 
     # UNPACK THE TUPLE. `is_rate_limited` returns (is_limited, remaining, reset), and a
     # populated tuple is always truthy — `if rate_limiter.is_rate_limited(...)` limits
-    # every caller on their FIRST request. Two endpoints shipped with that bug (#729);
+    # every caller on their FIRST request. Two endpoints shipped with that bug;
     # feedback.py documents it at its own call site. This is not a third.
     is_limited, _, _ = rate_limiter.is_rate_limited(f"pmf:{user_id}", 5, 3600)
     if is_limited:

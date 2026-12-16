@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake off models on THE READ — BLINDED, because we already have a favourite (board #547/#548).
+"""Bake off models on THE READ — BLINDED, because we already have a favourite.
 
 Marcus: "we know they will be faster but we dont know if we lose quality." So this is built to
 answer QUALITY, with latency as a side column rather than the headline.

@@ -17,7 +17,7 @@ Saturday that gets funeral gravity is a different failure with the same cause.
 
 import pytest
 
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 
 
 class _FSM:
@@ -32,7 +32,7 @@ class _State:
 
 def _controller(occasion=None):
     """The line is assembled from state alone, so it needs no database and no model."""
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = _FSM(occasion)
     c.state = _State()
     return c
@@ -73,7 +73,7 @@ def test_an_unnamed_occasion_still_says_the_request_survived():
 
 
 def test_it_never_raises_because_it_runs_inside_an_except_arm():
-    c = MiraController.__new__(MiraController)
+    c = EuraController.__new__(EuraController)
     c.fsm = None
     assert c._timeout_carry_line()  # no fsm at all
     c.fsm = _FSM(object())  # not a string

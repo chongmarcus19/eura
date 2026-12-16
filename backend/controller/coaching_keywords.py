@@ -25,7 +25,7 @@ _ACCESSORY_RE = re.compile(
     re.I,
 )
 
-# Pass 21 — WARMTH accessories only (scarf/gloves/beanie/etc.). A SEPARATE vocabulary
+# WARMTH accessories only (scarf/gloves/beanie/etc.). A SEPARATE vocabulary
 # from _ACCESSORY_RE above, used to gate the cold/blend 5C.1 tiers: a style accessory
 # (tie, watch) raised in a 38°F scene must NOT suppress the scarf/gloves ask. `hat`/
 # `beanie` overlap with _ACCESSORY_RE by design — the two regexes are independent.
@@ -151,12 +151,12 @@ _SPECIFICITY_RE = re.compile(
 )
 
 
-# Pass 16.1 — Fahrenheit temperature in a weather string. Rendered form is "58°F"
+# Fahrenheit temperature in a weather string. Rendered form is "58°F"
 # (format_weather), but also accept "58F", "58 degrees", "fahrenheit"; allow a leading
 # minus. Number is captured; the unit token is required so bare counts don't false-match.
 _TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
 
-# CELSIUS (board #530 item 2). The ambient producer always writes Fahrenheit, so this never fired on
+# CELSIUS. The ambient producer always writes Fahrenheit, so this never fired on
 # the resolved path — but `weather` is ALSO free text a caller can pass straight through
 # (rating_handlers reads params.get("weather", ...)), and the visual-QA / MMS and x-ray paths do
 # exactly that. "9C and windy" parsed as nothing, so every cold-weather rule was silent on it.
@@ -164,7 +164,7 @@ _TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
 _TEMP_C_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:°\s*C|celsius|centigrade|C)\b", re.I)
 
 
-# Pass 22 — soft-rejection ("pushback") in the CURRENT user message. Deliberately
+# Soft-rejection ("pushback") in the CURRENT user message. Deliberately
 # narrow: false negatives are cheaper than false positives here. Must NOT match
 # questions ("what about X instead?"), counter-proposals ("how about the blue one?"),
 # or agreements ("yeah that works"). `'?` after I/I'm/I'll absorbs the apostrophe
@@ -237,7 +237,7 @@ def prescribes_a_change(sentence: str) -> bool:
     return bool(_PRESCRIBES_A_CHANGE_RE.search(sentence or ""))
 
 
-# Pass 22 — recommendation language in EURA's prior turn. The safety net: the
+# Recommendation language in EURA's prior turn. The safety net: the
 # opinion-hold injection fires only when a pushback THIS turn declines an actual
 # suggestion LAST turn. If Eura's prior turn was a question or confirmation (no
 # suggestion language), the gate stays closed even on "nah."
@@ -259,7 +259,7 @@ _SUGGESTION_RE = re.compile(
     r"|\bwould give\b"
     r"|\bwould land\b"
     r"|\bI'?d reach for\b"
-    # Pass 22.1 — additional recommendation phrasings. Pass 22.2 — also match the
+    # Additional recommendation phrasings. Pass 22.2 — also match the
     # contraction form ("bomber's the call"), how Eura phrases it most often. The
     # apostrophe is literal so a bare "...s the call" can't false-match.
     r"|(?:\bis|'s) the call\b"
@@ -278,7 +278,7 @@ _SUGGESTION_RE = re.compile(
 #
 # This module's own docstring has claimed since Pass 5C that it owns the "closure"
 # vocabulary. It did not — the patterns lived in intent_classifier's general_chat
-# fast-path (Pass 2.3) and in response_rewriter's send-off cuts, with nothing
+# fast-path and in response_rewriter's send-off cuts, with nothing
 # shared. Promoting the vocabulary here is the fix the docstring was describing.
 #
 # WHAT THIS IS FOR, and it is narrower than "did the user say something final".
@@ -1017,7 +1017,7 @@ def has_vague_camera_suggest(text: str) -> bool:
 
 
 def extract_temperature_f(text: str) -> int | None:
-    """Pull a Fahrenheit integer from a session-context weather string (Pass 16.1).
+    """Pull a Fahrenheit integer from a session-context weather string.
 
     Handles the rendered "58°F, clear" / "58°F" forms plus "58F", "58 degrees", negatives
     ("0°F", "-5°F"), and — since board #530 — CELSIUS ("9C and windy", "9°C"), converted.
@@ -1042,10 +1042,10 @@ def extract_temperature_f(text: str) -> int | None:
     return None
 
 
-# Descriptive weather words -> a representative °F (board #530 item 2).
+# Descriptive weather words -> a representative °F.
 #
 # THESE NUMBERS ARE FOUNDER-TUNABLE AND DELIBERATELY IN ONE TABLE. CD deferred the cold-weather
-# THRESHOLD question to Marcus and Wahab post-Monday (#530), and "what temperature is 'cold'" is
+# THRESHOLD question to Marcus and Wahab post-Monday, and "what temperature is 'cold'" is
 # that same question wearing a different hat — 'cold' in Miami is not 'cold' in Chicago. So this is
 # plumbing that makes the words legible, NOT a ruling on where the tiers should sit; tuning it is a
 # one-table edit rather than a hunt through the codebase.
@@ -1120,13 +1120,13 @@ def count_vague_garment_mentions(text: str) -> int:
 
 def has_pushback_pattern(text: str) -> bool:
     """True if `text` (the current user message) is a soft rejection of a suggestion
-    (Pass 22). Narrow by design — see _PUSHBACK_RE. Pair with has_suggestion_language
-    on Eura's prior turn before acting; alone it over-fires on "nah."""
+    . Narrow by design — see _PUSHBACK_RE. Pair with has_suggestion_language
+     on Eura's prior turn before acting; alone it over-fires on "nah."""
     return bool(text) and bool(_PUSHBACK_RE.search(text))
 
 
 def has_suggestion_language(text: str) -> bool:
-    """True if `text` (Eura's prior turn) contained recommendation language (Pass 22).
+    """True if `text` (Eura's prior turn) contained recommendation language.
     The safety net for the opinion-hold gate: no prior suggestion → no opinion to hold."""
     return bool(text) and bool(_SUGGESTION_RE.search(text))
 
@@ -1142,7 +1142,7 @@ def has_suggestion_language(text: str) -> bool:
 # and guessing at her intent.
 #
 # The controller strips the marker before the text is ever spoken or displayed
-# (see mira_controller.process_user_request), so it can never reach TTS.
+# (see eura_controller.process_user_request), so it can never reach TTS.
 #
 # One source of truth: prod turns the flag into an open-the-camera signal, and the
 # MCP build loop reads the SAME flag. Sim and prod agree by construction — not
@@ -1186,7 +1186,7 @@ def strip_camera_invocation(text: str) -> tuple[str, bool]:
 # on that" and a bare "can I see?" as asks, prod did not. Same question, two answers — so the
 # incoherence number the eval reported was computed by a different detector than the one prod logs
 # a miss with. That is the two-fork bug we already killed once in build_loop's camera-invite regex
-# (#387); this was its twin, hiding in the grader.
+# ; this was its twin, hiding in the grader.
 #
 # The eval's vocabulary was the fuller one and it wins outright — prod's was a strict subset. Prod
 # was therefore UNDER-REPORTING: she could ask to look in words prod didn't recognise, emit no
@@ -1201,7 +1201,7 @@ _ASKED_TO_LOOK_RE = re.compile(
     # THE DEVICE-DIRECTED ASK. `turn the camera` was already here and is the same class —
     # asking him to OPERATE the camera rather than to show her a garment — but it carried one
     # verb. The injected-failure pack produced "want to FLIP the camera on" and this predicate
-    # stayed silent on the cleanest missing marker of the round. It is wired (mira_controller
+    # stayed silent on the cleanest missing marker of the round. It is wired (eura_controller
     # :838); it simply did not recognise the sentence. Widening is free, as the note above says:
     # the predicate only ever writes a log line.
     r"|(turn|flip|switch|put|pop|get|open)\s+(the\s+)?camera"
@@ -1229,7 +1229,7 @@ def asked_to_look_without_marker(text: str, invoked: bool) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# IS THIS TURN CONTINUING FROM THE READ SHE JUST GAVE? (board #3 item 1)
+# IS THIS TURN CONTINUING FROM THE READ SHE JUST GAVE?
 #
 # The held reasoner read used to be injected into EVERY general-chat and fashion-question turn for
 # the rest of the session once a photo had landed, because the gate asked only "does a verdict
@@ -1411,7 +1411,7 @@ def is_anaphoric_followup(text: str) -> bool:
     return bool(_ANAPHORIC_FOLLOWUP_RE.match(text))
 
 
-# --- shop-adjustment cues (board id 8) -------------------------------------------------
+# --- shop-adjustment cues -------------------------------------------------
 #
 # "cheaper", "in olive", "something more structured", "show me more" — an utterance that
 # MODIFIES the last shop turn rather than naming a new garment. Defined here rather than in
@@ -1802,7 +1802,7 @@ def implies_a_new_frame(text: str) -> bool:
     return not focal_target(text)
 
 
-#: A1 (Phase G, wave 1) — A COMPARISON OF TWO LOOKS.
+#: A1 — A COMPARISON OF TWO LOOKS.
 #:
 #: THE FIRST DRAFT REQUIRED A COMPARATIVE **AND** AN EXPLICIT PLURALITY WORD, AND IT MISSED TWO OF
 #: THE FOUR REAL UTTERANCES. "which has the better fit, and which has the better colour" contains
@@ -1845,7 +1845,7 @@ _ASKS_TO_COMPARE_RE = re.compile(
 )
 
 
-#: A1 (Phase G, wave 1) — HE IS ASKING ABOUT HER SIGHT, not about the clothes.
+#: A1 — HE IS ASKING ABOUT HER SIGHT, not about the clothes.
 #:
 #: "still nothing?" and "can you not see it" are turns ABOUT the read, on packs where the read had
 #: just failed, and they classify as `fashion_question` and `unclear` respectively. Without this
@@ -1899,7 +1899,7 @@ def supplied_the_outfit(text: str, extract_garments: Any = None) -> bool:
         # ONE GARMENT COUNTS WHEN HE IS ANSWERING RATHER THAN ASKING, and the grammar separates
         # those better than the count does.
         #
-        # A5, live 3 of 3 on `photo_flat_garment` in the 56-run wave (CD board #119):
+        # A5, live 3 of 3 on `photo_flat_garment` in the 56-run wave:
         #
         #     USER  ok, it's the navy pair with the white sneakers
         #     EURA  I can see this, but not the sneakers — show me the whole fit?
@@ -1987,7 +1987,7 @@ def is_change_request(text: str) -> bool:
 def expresses_doubt(text: str) -> bool:
     """He is unsure about what he is wearing. NOT a question about the world.
 
-    Marcus's ruling (board #6) hangs off this: under doubt the response is act-default,
+    Marcus's ruling hangs off this: under doubt the response is act-default,
     probe-permitted, never two questions running — and re-affirming the verdict is always
     wrong. An accessory question is not a valid FIRST response to doubt.
     """
@@ -2102,7 +2102,7 @@ def classify_act(text: str) -> str:
     # W2 — DOUBT OUTRANKS REJECTION, and the overlap is real. `has_pushback_pattern`
     # catches "i'm not sure about it", and reading it as a rejection is what produced the
     # baseline failure: she treated hesitation as a no, re-affirmed the verdict, and asked
-    # about a watch. Marcus's ruling (board #6) gives doubt its own response shape —
+    # about a watch. Marcus's ruling gives doubt its own response shape —
     # act-default, probe-permitted, never two questions running — and that shape is
     # unreachable while the act is being read as something else.
     if expresses_doubt(text):

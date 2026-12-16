@@ -184,7 +184,7 @@ def select_knowledge(
     # The fix is a SECOND key rather than a rewritten `_primary_intent`, because that field has at
     # least four other consumers — the `not_an_outfit_turn` prompt section and the
     # `_READ_DELIVERY_INTENTS` gate (prompts/eura_coaching_system.py), `detect_density_overage`
-    # (mira_controller.py) and the prompt-assembly telemetry (eura_persona.py). Overwriting it to
+    # (eura_controller.py) and the prompt-assembly telemetry (eura_persona.py). Overwriting it to
     # make this one gate pass would render commerce-shaped sections and change density mode on a
     # turn the classifier deliberately kept social.
     primary_intent = context.get("knowledge_intent") or context.get("_primary_intent")
@@ -299,7 +299,7 @@ def select_knowledge(
             _metrics["knowledge_entries"] = len(selected)
             _metrics["knowledge_domains"] = _domains
             _metrics["knowledge_entry_ids"] = _rules
-        # Per-turn record (board #127), draft field. The `rule` slug is an entry's
+        # Per-turn record, draft field. The `rule` slug is an entry's
         # identity in entries.jsonl — there is no separate id column — so it is what
         # a reader needs in order to go and look at what she was actually handed.
         # Unlike the count above, this outlives the log line: "she gave generic

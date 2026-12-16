@@ -577,9 +577,9 @@ class TestRecapLicenceIsSpentAfterOneTurn:
     recap one turn earlier."""
 
     def _ctrl(self, history):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        c = MiraController.__new__(MiraController)
+        c = EuraController.__new__(EuraController)
         c.state = type("S", (), {"conversation_history": history, "session_id": "s"})()
         return c
 

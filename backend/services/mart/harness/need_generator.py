@@ -1,6 +1,6 @@
 """Need-generator — turn a user PROFILE into a set of feed Needs (step 3).
 
-The mart-owned LLM step (board #62/#63): consumes the user model coaching produces
+The mart-owned LLM step: consumes the user model coaching produces
 (gender, taste, declared preferences, rejections, owned items) and emits the Needs a
 curated feed is built from. Each Need carries an ORIGIN (board 2026-06-17):
 
@@ -13,7 +13,7 @@ Design principles:
 - CONSERVATIVE on gaps (CD): never invent a gap from silence; lean on affinity/
   enhancement, which reason from what's KNOWN (taste + owns).
 - AVOID rejections (CD #66): the user's dislikes are a hard filter on what to surface.
-- BUDGET is NOT asked of the model (board #66) — the model guessed loosely. It's
+- BUDGET is NOT asked of the model — the model guessed loosely. It's
   resolved DETERMINISTICALLY per-category by resolve_budget_ceiling: owned-brand
   inference -> authored cold-start band. Faithful to the infer-first design.
 
@@ -42,7 +42,7 @@ Completer = Callable[[str], Awaitable[str]]
 _GEN_TASK = "need_generation"  # claude-sonnet-4-6 via model_router (board #138/#140 sweep)
 _ORIGINS = ("gap", "affinity", "enhancement")
 
-# Undertone -> a SOFT tone family the generator leans toward (board #96): warm skin reads
+# Undertone -> a SOFT tone family the generator leans toward: warm skin reads
 # best in earthy tones, cool in jewel tones, neutral in balanced. This is the "understand
 # undertone logic, don't pass raw JSONB" step. Soft preference only — never a hard filter.
 _UNDERTONE_TONES: dict[str, str] = {
@@ -174,7 +174,7 @@ _CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
     "belts": ("belt",),
     "scarves": ("scarf",),
     "hats": ("hat", "cap", "beanie"),
-    # Board 90 — the two garments the vocabulary could not name. LAST in the dict on purpose:
+    # The two garments the vocabulary could not name. LAST in the dict on purpose:
     # `_widen_categories` walks this mapping in order and takes the first FREE category, so
     # position is preference, and these must never be the widening's first reach for a men's drop.
     # See the gender guard there — order is the mitigation, the guard is the fix.
@@ -318,7 +318,7 @@ def _category_pool(profile: dict[str, Any]) -> list[str]:
     The three other `_CATEGORY_TERMS` entries missing here (`accessories`, `watches`, `jewelry`) are
     deliberate — they arrive by other routes — which is exactly why the gap did not look like one.
 
-    GENDER-AWARE IS ALSO THE HAZARD FIX. The widening guard added with the category (board 90) kept
+    GENDER-AWARE IS ALSO THE HAZARD FIX. The widening guard added with the category kept
     a men's drop from being widened into a dress; putting the pool restriction HERE stops a men's
     dress need from being generated in the first place. The guard stays as defence in depth, per
     Marcus — two barriers, and the outer one no longer has to be the only one."""
@@ -628,7 +628,7 @@ def classify_directions(mart_signals: dict[str, Any]) -> dict[str, dict[str, Any
 def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Style-LANE toward / away terms — what `_focus_directive` counts and names.
 
-    TOWARD (R3 Pass G): every term whose class is in `STYLE_CLASSES` — a graph tag, or a term that
+    TOWARD: every term whose class is in `STYLE_CLASSES` — a graph tag, or a term that
     resolves to nothing at all. See `classify_directions` above for why colour and brand stay out.
 
     AWAY: unchanged, still `_parse_taste`-filtered. The asymmetry is deliberate and CD-scoped. Pass G
@@ -639,7 +639,7 @@ def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str
     DIVERGENCE, DELIBERATE: `mart_sim._style_terms` keeps the old tag-only rule, because the lane
     GAUGES measure alignment to a graph lane and a lane with no tag cannot be scored against. So a
     Pass G-era drop reports `nonstyle_toward: ["tailored", "refined"]` for terms that DID steer it.
-    That is by design, not a miss — see EURA_MART_R3_VALIDATION_PROTOCOL.md §2. Do not collapse the two.
+    That is by design, not a miss. Do not collapse the two.
     """
     from services.mart.harness.brand_gate import _parse_taste
 
@@ -648,7 +648,7 @@ def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str
     return toward, away
 
 
-# R3 Pass G. The lane string now carries UNVALIDATED user language — that is Option C's accepted cost —
+# The lane string now carries UNVALIDATED user language — that is Option C's accepted cost —
 # so it is bounded HERE rather than trusted to have been bounded upstream. `mart._clean_term` does bound
 # a term at `TERM_MAX_LEN` on its way into the ledger, but it only runs inside `Mart._bump`, and
 # `build_generation_prompt` reads `profile["mart_signals"]`: a hand-authored profile dict (the harness,
@@ -666,46 +666,46 @@ _LANE_MAX_CHARS = 80
 
 def lane_terms(toward: list[str]) -> list[str]:
     """What the FEED FOCUS line NAMES the lane with: the RESOLVED TAGS a term maps to, falling back
-    to the raw string only for a term that resolves to nothing.
+     to the raw string only for a term that resolves to nothing.
 
-    WHY (R4 Pass C, C2). `_focus_directive` used to name the lane with the user's own words for every
-    counted term, resolved or not — R3 Pass G's Option C, whose own comment called it "UNVALIDATED
-    user language ... Option C's accepted cost". That gave one term two channels: "more Japanese
-    streetwear influence" resolved to {streetwear} for the gate AND put the token `Japanese` into the
-    generation prompt six times, where the model wrote it into a query and retrieval title-matched
-    it. Both channels ran, and only one was intended.
+     WHY (R4 Pass C, C2). `_focus_directive` used to name the lane with the user's own words for every
+     counted term, resolved or not — R3 Pass G's Option C, whose own comment called it "UNVALIDATED
+     user language ... Option C's accepted cost". That gave one term two channels: "more Japanese
+     streetwear influence" resolved to {streetwear} for the gate AND put the token `Japanese` into the
+     generation prompt six times, where the model wrote it into a query and retrieval title-matched
+     it. Both channels ran, and only one was intended.
 
-    MEASURED, not argued. Dev, same nudge, both arms:
+     MEASURED, not argued. Dev, same nudge, both arms:
 
-        raw strings     7/7, including "Hakama Mens Modern Japanese Wide Leg Streetwear Trousers"
-                        (techwear storm) and "Japanese Wide Leg Pants" (shadxw) — unknown-merchant
-                        title-token matches, the Tokyocanvas class exactly
-        resolved tags   5/7, without them
+         raw strings     7/7, including "Hakama Mens Modern Japanese Wide Leg Streetwear Trousers"
+                         (techwear storm) and "Japanese Wide Leg Pants" (shadxw) — unknown-merchant
+                         title-token matches, the Tokyocanvas class exactly
+         resolved tags   5/7, without them
 
-    The concern that killed the first version of this change was that the raw string might be
-    load-bearing — that `streetwear` alone would not retrieve Okayama selvedge. It is not: BAPE came
-    through on BOTH arms via the semantic path, and the round's best Japanese pulls (3sixteen,
-    Anonymousism, Neighborhood, Good On) are all graph brands carrying streetwear tags, so the tag
-    path reaches them. The raw string was adding junk, not reach. The 5/7 shortfall is pool depth
-    (Problem 9), which tier 2 addresses — not something to fix by polluting the query.
+     The concern that killed the first version of this change was that the raw string might be
+     load-bearing — that `streetwear` alone would not retrieve Okayama selvedge. It is not: BAPE came
+     through on BOTH arms via the semantic path, and the round's best Japanese pulls (3sixteen,
+     Anonymousism, Neighborhood, Good On) are all graph brands carrying streetwear tags, so the tag
+     path reaches them. The raw string was adding junk, not reach. The 5/7 shortfall is pool depth
+    , which tier 2 addresses — not something to fix by polluting the query.
 
-    R5 PASS C §22b — THE RAW-STRING FALLBACK IS GONE. It used to read "an unresolved term still
-    contributes its raw string, because there is nothing else it could contribute", and that was
-    true when this was the only channel. It no longer is: `route_toward_term` gives a garment term a
-    slot and a material term a bounded set of slots, so there IS somewhere else, and it is a place
-    where the term is a request rather than a lane.
+     R5 PASS C §22b — THE RAW-STRING FALLBACK IS GONE. It used to read "an unresolved term still
+     contributes its raw string, because there is nothing else it could contribute", and that was
+     true when this was the only channel. It no longer is: `route_toward_term` gives a garment term a
+     slot and a material term a bounded set of slots, so there IS somewhere else, and it is a place
+     where the term is a request rather than a lane.
 
-    Measured cost of the old fallback: Richard's four unresolved terms rendered as "he keeps pulling
-    toward Japanese raw denim, men's running shoes, running shoes, scarves" over a sentence
-    instructing the model to propose only things living inside them. Seven slots collapsed onto
-    three garment families and the feed shipped 4 of 8 — with every need covered. This is the line
-    that did it, and R4 Pass C's C2 change had already found the same defect one door over ("that
-    gave one term two channels ... both channels ran, and only one was intended").
+     Measured cost of the old fallback: Richard's four unresolved terms rendered as "he keeps pulling
+     toward Japanese raw denim, men's running shoes, running shoes, scarves" over a sentence
+     instructing the model to propose only things living inside them. Seven slots collapsed onto
+     three garment families and the feed shipped 4 of 8 — with every need covered. This is the line
+     that did it, and R4 Pass C's C2 change had already found the same defect one door over ("that
+     gave one term two channels ... both channels ran, and only one was intended").
 
-    A lane is now exactly what the name says: the resolved graph tags, and nothing else.
+     A lane is now exactly what the name says: the resolved graph tags, and nothing else.
 
-    Order-stable and deduped: the lane string truncates at `_LANE_MAX_TERMS`, so a term's position
-    decides whether it survives at all.
+     Order-stable and deduped: the lane string truncates at `_LANE_MAX_TERMS`, so a term's position
+     decides whether it survives at all.
     """
     from services.mart.harness.brand_gate import _parse_taste
 
@@ -1285,7 +1285,7 @@ def _coerce_need(
     # graph_prefer stage can demote `away` / drop rejected / boost `toward` in the RESULTS.
     if mart_signals:
         user_context["mart_signals"] = mart_signals
-    # R3 Pass E: the CONTINUOUS score ledger, the post-fetch rerank's actual sort input.
+    # The CONTINUOUS score ledger, the post-fetch rerank's actual sort input.
     # Conditional for the same reason `taste_tags` is — a profile with no scores produces a
     # byte-identical `user_context`, so every prior harness measurement is unmoved.
     if mart_scores:
@@ -1528,7 +1528,7 @@ async def generate_needs(
     generation rule-aware (board #88 (a)) — tie it to the engine's knowledge_rules
     config so the whole rules pipeline is one switch and the A/B stays clean.
 
-    `trace` (R3 Pass G) accumulates how each `toward` term resolved — optional and additive, the
+    `trace` accumulates how each `toward` term resolved — optional and additive, the
     same contract `query_local_products(trace=...)` uses, so with it absent this function behaves
     byte-identically. It lives HERE rather than in `build_generation_prompt` because that function
     is documented and tested as a cache key and must stay pure."""
@@ -1557,9 +1557,9 @@ async def generate_needs(
     taste = profile.get("taste_identity") or profile.get("taste") or ""
     owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
     mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
-    mart_scores = profile.get("mart_scores")  # R3 Pass E — set by Mart.effective_profile()
+    mart_scores = profile.get("mart_scores")  # Set by Mart.effective_profile()
     allowed = frozenset(_category_pool(profile))  # CD Pass C: the same pool the prompt offered
-    # R3 Pass D (P-D1): pre-resolved taste tags, if the profile carries them. In prod they come
+    # Pre-resolved taste tags, if the profile carries them. In prod they come
     # off users.taste_identity via the closet profile reader; in the harness a persona declares
     # them. Absent -> None -> the Need is byte-identical to before.
     taste_tags = {
@@ -1603,7 +1603,7 @@ async def generate_needs(
             # bands. `resolve_budget_ceiling_with_source` labels the rung it used, and none of its
             # rungs mean "the user said so" — `explicit` means a per-query budget on the spec.
             nd.constraints["budget_ceiling_source"] = "user_stated"
-        # Board id 11/16 — the UNNUMBERED nudge ("too expensive"), applied last.
+        # The UNNUMBERED nudge ("too expensive"), applied last.
         #
         # AFTER the min() above, not before, so "too expensive" always actually tightens. Applied
         # before it, a user who had already said "nothing over $80" would get no movement at all

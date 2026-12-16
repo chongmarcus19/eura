@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class ClosetHandlersMixin:
-    """Mixin providing closet operation handler methods for MiraController."""
+    """Mixin providing closet operation handler methods for EuraController."""
 
     async def _handle_closet_addition(self, params: dict, user_input: str, context: dict) -> dict:
         """

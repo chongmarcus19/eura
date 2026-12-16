@@ -1806,7 +1806,7 @@ def may_rename(
     its NAME to a garment he was asking whether to BUY. A recap reads the name, so she
     now believes he owns a Todd Snyder flannel because he asked about one.
 
-    BOTH COMPONENTS, and the first version read only colour (board 43). CD's
+    BOTH COMPONENTS, and the first version read only colour. CD's
     proportions run renamed a seeded `denim jacket` to Eura's proposed `cropped
     jacket` — `:denim:jacket` against `::jacket`, no colour on either side, so the
     colour half had nothing to look at. `burgundy pants` -> `high-waist pants` was

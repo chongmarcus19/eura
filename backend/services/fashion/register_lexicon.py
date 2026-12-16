@@ -1,7 +1,7 @@
 """Register lexicon — resolve an away term to the STYLE REGISTERS it dials down, and recognise a
 register in a product's own words.
 
-WHY THIS EXISTS (R5 Pass C, Problem 1). An away steer today reaches only the 109 curated brands.
+WHY THIS EXISTS. An away steer today reaches only the 109 curated brands.
 `engine._candidate_score` has two axes and an off-graph candidate misses both: the BRAND axis is
 `brand_scores.get(_score_slug(p), 0.0)` and `_score_slug` returns '' for anything off-graph, so it
 scores 0.0 by dict-miss; the TAG axis reads `dirs`, which is populated ONLY by

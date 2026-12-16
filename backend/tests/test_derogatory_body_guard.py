@@ -75,7 +75,7 @@ class TestItIsNeverGatedOnState:
         assert params == ["response"], params
 
     def test_it_is_called_without_state_at_the_call_site(self):
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert "detect_derogatory_body_claims(final_response)" in code
 
@@ -185,6 +185,6 @@ class TestTheSessionCounterHasAReader:
     def test_the_controller_writes_it(self):
         from pathlib import Path
 
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "eura_controller.py").read_text()
         code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         assert 'LAST_REWRITE_CAPTURE["camera_frames_seen"]' in code

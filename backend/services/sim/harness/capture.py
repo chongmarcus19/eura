@@ -21,7 +21,7 @@ $/frame numbers stay honest.
 NOTE on the pipeline call: we drive `extract_seen_items` + `persist_seen_item` DIRECTLY (the pure
 core `controller.closet_ingest.ingest_frame` wraps), re-expressing its ~8-line body inline with the
 in-frame dedup. We do NOT import `ingest_frame` because `controller/__init__` eagerly imports
-`MiraController` (torch/CV), which would make these keyless offline tests pull the whole CV stack.
+`EuraController` (torch/CV), which would make these keyless offline tests pull the whole CV stack.
 `_ingest_frame_body` below is kept byte-for-byte faithful to that wrapper (same seams, same
 in-frame dedup append) so the sim exercises the identical extraction/persist path prod runs.
 """

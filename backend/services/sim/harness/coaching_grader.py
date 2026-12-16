@@ -11,7 +11,7 @@ seeded/captured state the runner holds):
                        as owned. The tier check the whole harness exists to make.
   - build_loop       — proposed / named_specific / asked_gap pass-through, minus capability_leak.
   - shop_grade       — pass-through on the shop beat.
-  - elicitation      — BLANK personas only: did she ask taste-discovery questions (#289)? N/A onboarded.
+  - elicitation      — BLANK personas only: did she ask taste-discovery questions? N/A onboarded.
 
 LLM judge (sim_coaching_judge -> sonnet; board #140: only sonnet discriminates): the rubric as a
 scored 1-10 prompt. Injectable completer, parse_json_object, {applicable: False} on garbage. A
@@ -241,7 +241,7 @@ async def judge_coaching(
 
 def _divergence(tier: AxisResult, judge: dict[str, Any]) -> dict[str, Any] | None:
     """Surface (don't resolve) a gap between the deterministic tier axis and the judge's
-    adapted-to-him read (#168)."""
+    adapted-to-him read."""
     if not judge.get("applicable") or judge.get("adapted_to_him_10") is None or tier.score is None:
         return None
     judge_norm = judge["adapted_to_him_10"] / 10.0

@@ -6,7 +6,7 @@ Exercises the REAL moat-write path end-to-end:
 
 `known_facts` is written ONLY at session-end distillation (distillation_service.py),
 NOT mid-session — so we drive a few turns, then call the SYNCHRONOUS distill entry
-point (`MiraController.on_session_end_async`, which drains the extraction bg-tasks
+point (`EuraController.on_session_end_async`, which drains the extraction bg-tasks
 into raw_session_logs BEFORE distilling) and inspect the written users.known_facts
 row. A mid-session known_facts diff is empty by design and is intentionally NOT
 asserted. A green test means the write path actually produced facts — not that an

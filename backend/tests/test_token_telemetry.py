@@ -157,7 +157,7 @@ def test_the_openai_branch_reports_tokens_and_invents_no_cache_stat(monkeypatch)
 
     The original note on that branch was right and is preserved: prompt caching is the Anthropic
     branch's mechanism, and ABSENT cache keys let a reader tell "no cache on this provider" from
-    "cache missed". Reporting cache_read=0 would be the wrong-default mistake (#588) one layer over.
+    "cache missed". Reporting cache_read=0 would be the wrong-default mistake one layer over.
     So the fix adds the token counts we DO have and invents nothing.
 
     Asserted on the RETURNED DICT, not on the source text — a first version of this test scanned the

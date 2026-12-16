@@ -5,7 +5,7 @@ three-direction edges (+ rich block for base-only brands) to brand_edge_staging.
 Marcus scans the X->Y table and edits/keeps rows; this folds the approved rows onto the
 MATCHING existing brand records and normalizes every entry to one uniform shape. The
 result is the local brand_graph.jsonl that open_brand_pr() pushes onto the open
-brand-graph PR (#215), updating it in place.
+brand-graph PR, updating it in place.
 
 Unlike brand_graph_merge (which APPENDS new brands), this UPDATES existing brands:
   - aspiration_alternatives / budget_alternatives / adjacencies <- set from the staged

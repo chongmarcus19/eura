@@ -1,6 +1,6 @@
 """Unit tests must not reach the live API — the guard for the bug that turned main red.
 
-WHAT HAPPENED. The floor layer (#593) made run_ab call phases.run_floor unconditionally. Every
+WHAT HAPPENED. The floor layer made run_ab call phases.run_floor unconditionally. Every
 reasoner test that stubbed run_observation_room but not run_floor therefore made a REAL network
 call. They passed on a dev machine, which has keys, and 401'd on CI, which does not — so main
 merged red and the failure looked like an environment problem rather than a defect.

@@ -59,7 +59,7 @@ def _denied_here(transcript: str, text: str) -> bool:
     Same thin-wrapper discipline as `_divested_here` below and for the same reason: ONE
     implementation of the question, in `item_state`, never a second copy here. `item_extractor`
     has called `denied_here` since T2; this writer never did, which is how a denial became an
-    ownership row (board #157).
+    ownership row.
     """
     try:
         from controller.item_state import denied_here
@@ -244,7 +244,7 @@ async def extract_and_save_entries(
                 # Brand, only when the user actually named one in THIS mention. Until this
                 # landed, closet_items.brand was NULL for every real user and the bought/seen
                 # phrasing tier ("the Taylor Stitch blazer") was structurally unreachable — the
-                # read half (#423) rendered a column nothing ever wrote. None stays the norm.
+                # read half rendered a column nothing ever wrote. None stays the norm.
                 brand = _detect_brand(text, item_type)
 
                 db.add_seen_item(

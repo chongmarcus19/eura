@@ -1,4 +1,4 @@
-"""The sixth stage: the spoken line, read off the same run as the other five (board #700).
+"""The sixth stage: the spoken line, read off the same run as the other five.
 
 Offline. `_run_full` and the controller are both stubbed, so what is under test is the three
 properties the report depends on — the line is cached per (run, utterance, analysis_mode), used_fork
@@ -32,7 +32,7 @@ class _FakeState:
 
 
 class _FakeController:
-    """Stands in for MiraController. `lines` is a queue so a second call can return DIFFERENT words
+    """Stands in for EuraController. `lines` is a queue so a second call can return DIFFERENT words
     for the identical question — which is the exact behaviour the cache exists to pin."""
 
     lines: list[str] = []
@@ -68,13 +68,13 @@ def stub(monkeypatch):
     # Every test in this file is about what happens when it is ON.
     monkeypatch.setenv("EURA_REASONED_COACHING", "1")
 
-    controller_mod = type(sys)("controller.mira_controller")
-    controller_mod.MiraController = _FakeController
+    controller_mod = type(sys)("controller.eura_controller")
+    controller_mod.EuraController = _FakeController
     reasoner_mod = type(sys)("services.reasoner")
     reasoner_mod.artifact_to_dict = lambda art: {"artifact": art}
 
     monkeypatch.setattr(pi, "_run_full", _fake_run_full)
-    monkeypatch.setitem(sys.modules, "controller.mira_controller", controller_mod)
+    monkeypatch.setitem(sys.modules, "controller.eura_controller", controller_mod)
     monkeypatch.setitem(sys.modules, "services.reasoner", reasoner_mod)
     pi._coach_cache.clear()
     _FakeController.calls = []

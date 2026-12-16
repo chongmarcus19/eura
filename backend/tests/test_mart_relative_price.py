@@ -1,6 +1,6 @@
 """Board id 11/16 — "too expensive": a price nudge with no number.
 
-MEASURED across the 15-message sweep (board id 10): "nothing over $80" worked perfectly and
+MEASURED across the 15-message sweep: "nothing over $80" worked perfectly and
 "too expensive" wrote NOTHING, because the classifier prompt explicitly told the model to
 discard it ("has no number, so it is not a budget — leave it out entirely"). CD pulled this
 ahead of occasion on the grounds that it is one of the most likely things anyone types into

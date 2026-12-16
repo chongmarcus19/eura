@@ -98,7 +98,7 @@ def test_resolve_empty_dir(shop_dir):
     assert ms._resolve_shop(None) is None
 
 
-# --- template fill (board #129) -------------------------------------------------
+# --- template fill -------------------------------------------------
 
 
 def test_shop_html_fills_template(shop_dir):

@@ -4,7 +4,7 @@ Handles the user's color palette (selfie-derived seasonal colors).
 
 Note: the manual style-dial / colors-i-like pickers and the /complete
 aggregate + duplicate /color-palette/analyze endpoints were removed in the
-convergence cleanup (board #313 item 3) — Eura learns taste through
+convergence cleanup — Eura learns taste through
 conversation, not manual pickers. Selfie color analysis lives on the
 dedicated /color-analysis router; these two routes only read/write the
 persisted palette (the post-onboarding bridge + onboarding flow call them).

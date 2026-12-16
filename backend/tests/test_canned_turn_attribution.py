@@ -37,7 +37,7 @@ class _Ctl:
     def __init__(self):
         self._last_canned_turn = {}
 
-    from controller.mira_controller import MiraController as _MC
+    from controller.eura_controller import EuraController as _MC
 
     _note_canned_turn = _MC._note_canned_turn
 
@@ -88,7 +88,7 @@ class TestTheAttributionDoesNotOutliveItsTurn:
         """
         import re
 
-        src = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+        src = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
         blank = re.search(r"^\s*self\._last_canned_turn = \{\}\s*$", src, re.M)
         assert blank, "process_user_request must blank _last_canned_turn at the top of the turn"
         assert src.index("reset_rewrite_capture()") < blank.start(), (
@@ -101,7 +101,7 @@ class TestTheTimeoutPathIsADifferentPopulation:
         """If these ever converge, every attribution built on the split becomes wrong."""
         from controller.response_formatter import format_error_response
 
-        src = Path(__file__).parent.parent.joinpath("controller/mira_controller.py").read_text()
+        src = Path(__file__).parent.parent.joinpath("controller/eura_controller.py").read_text()
         assert "Sorry, that's taking longer than expected." in src
         assert format_error_response("api_error") == (
             "I'm having a temporary hiccup. Can you try that again in a moment?"

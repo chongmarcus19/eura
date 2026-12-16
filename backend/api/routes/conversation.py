@@ -23,7 +23,7 @@ from api.models import ConversationModel
 from api.schemas import ApiResponse, SendMessageRequest, StartConversationRequest
 from controller.ambient_context import refresh_ambient_if_stale_budgeted
 from controller.camera_transport import receive_invocation_frame
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from services.mart.card_contract import MAX_SHOP_CARDS, SHOP_CARD_FIELDS
 from services.mart.reference_card import MAX_REFERENCE_CARDS, REFERENCE_CARD_FIELDS
 from services.storage.closet_db import ClosetDatabase
@@ -39,8 +39,8 @@ conversation_model = ConversationModel()
 _controllers: TTLCache = TTLCache(maxsize=100, ttl=900)
 
 
-def get_or_create_controller(user_id: str, session_id: str | None = None) -> MiraController:
-    """Get or create a MiraController for a user session.
+def get_or_create_controller(user_id: str, session_id: str | None = None) -> EuraController:
+    """Get or create a EuraController for a user session.
 
     When creating a fresh controller for an existing conversation,
     hydrate conversation_history from DB so Eura has full context.
@@ -48,7 +48,7 @@ def get_or_create_controller(user_id: str, session_id: str | None = None) -> Mir
     key = f"{user_id}:{session_id}" if session_id else user_id
 
     if key not in _controllers:
-        controller = MiraController(user_id=user_id, session_id=session_id)
+        controller = EuraController(user_id=user_id, session_id=session_id)
 
         # Hydrate conversation history from DB if this is an existing conversation
         if session_id:
@@ -427,7 +427,7 @@ async def send_message(
                     import base64
 
                     image_bytes = base64.b64decode(attachment.data)
-                    # Same seam as the voice door, minus Camera Mode (board #483). A bare set_frame
+                    # Same seam as the voice door, minus Camera Mode. A bare set_frame
                     # here left the PREVIOUS photo's reasoner verdict in session state, and the fork
                     # narrator's staleness guard keys on the occasion rather than the frame — so with
                     # the fork flag on, a newly attached photo could be answered with the old read.
@@ -436,7 +436,7 @@ async def send_message(
                     receive_invocation_frame(
                         controller, image_bytes, camera_mode=False, prewarm=False, provenance="attachment"
                     )
-                    # prewarm=False: the text RATING TURN runs the fork synchronously (board #488), so
+                    # prewarm=False: the text RATING TURN runs the fork synchronously, so
                     # a background run here would duplicate a ~42s pipeline and put two writers on
                     # set_verdict for the same frame. The supersede above still runs — text STORES its
                     # verdict, and a stored verdict is exactly what can outlive its photo.

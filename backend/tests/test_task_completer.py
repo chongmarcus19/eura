@@ -80,7 +80,7 @@ def test_openai_compatible_route_uses_chat_completions(monkeypatch):
     assert _FakeChatCompletions.last["temperature"] == 0.4
     # The OpenAI branch asks for the SAME ceiling the Anthropic branch uses. get_client's own
     # default is 20.0s, tuned for chat-sized calls; a route pointed at a slower model times out
-    # and retries under it, which presents as a hang rather than an error (#505/#506).
+    # and retries under it, which presents as a hang rather than an error.
     assert seen["timeout"] == tc._TIMEOUT_SEC
 
 

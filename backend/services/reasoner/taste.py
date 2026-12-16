@@ -1,4 +1,4 @@
-"""Taste-identity resolution for Phase C (board #350 item 2).
+"""Taste-identity resolution for Phase C.
 
 C must resolve taste from a RESOLVABLE SOURCE, not a single env var, so run 1 exercises the
 taste-bearing half of C and the multi-profile A/B slice is real (one photo across N seeded
@@ -26,13 +26,13 @@ logger = logging.getLogger(__name__)
 
 class TasteResolutionError(RuntimeError):
     """A taste source was SPECIFIED but could not be resolved. Taste-bearing C must not silently
-    run taste-less (board #356): the name-vs-uuid bug produced a plausible-but-taste-less C and
+    run taste-less: the name-vs-uuid bug produced a plausible-but-taste-less C and
     every Tier-1 check still passed (the diet audit passes trivially when taste is nowhere at all).
     FAIL LOUD instead of defaulting to NULL."""
 
 
 def _read_taste_identity(user_id: str) -> Any:
-    """Read taste_identity, retrying ONCE on a dead connection (board #539).
+    """Read taste_identity, retrying ONCE on a dead connection.
 
     THE FAILURE: CD's first inspect_call of a session died with "server closed the connection
     unexpectedly"; the retry worked. The reasoner is unusually exposed to this — it is the one
@@ -44,7 +44,7 @@ def _read_taste_identity(user_id: str) -> Any:
     The connection is killed by something we do not control — Railway's proxy, a Postgres restart, a
     failover, a network blip. NONE of those correlate with idle time, so no threshold prevents them;
     a probe against the live pool reconnected cleanly at 25s, 45s, 120s, 240s and 300s idle, which
-    falsified the idle-reaping theory outright (board #543). "Make the connection not die" is not
+    falsified the idle-reaping theory outright. "Make the connection not die" is not
     an available option.
 
     That leaves detect-before-use or recover-on-failure. Detect-before-use means validating on every
@@ -56,7 +56,7 @@ def _read_taste_identity(user_id: str) -> Any:
     designed behaviour. It is a band-aid only if it is silent, which is why the log below is loud.
 
     RETRY ONLY ON A CONNECTION-LEVEL ERROR, never on a missing row. resolve_taste_identity is
-    FAIL-LOUD by design (#356): a user_id that resolves to nothing MUST raise rather than silently
+    FAIL-LOUD by design: a user_id that resolves to nothing MUST raise rather than silently
     become a no-taste run, because masking that is the exact bug the guard exists for. A blanket
     retry-on-Exception would blur the two, so the except clause names the psycopg2 transport errors
     and nothing else.

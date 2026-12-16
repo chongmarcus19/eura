@@ -81,7 +81,7 @@ class TestSeam2TheBareDemonstrative:
 
 class TestSeam4TheCameraStateExemption:
     def test_shop_for_item_is_exempt_and_the_read_intents_are_not(self):
-        from controller.mira_controller import (
+        from controller.eura_controller import (
             _CAM_PRECEDENCE_EXEMPT,
             _CAMERA_STATE_HANDLED_BY_HANDLER,
         )

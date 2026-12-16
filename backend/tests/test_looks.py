@@ -46,7 +46,7 @@ def _candidate(look_id="rugged_casual_fall", **over):
         "look_id": look_id,
         "name": "Rugged-Casual Fall",
         "taste_lane": "rugged-casual fall",
-        # R3 Pass F (item 6): the lane in brand-graph vocabulary. Required on any look that lands
+        # The lane in brand-graph vocabulary. Required on any look that lands
         # in an official set file — it is the only field taste selection and taste ordering read.
         "taste_tags": ["outdoor", "workwear"],
         "palette": "earthy / muted / warm",
@@ -443,7 +443,7 @@ def test_pr_worktree_always_cleaned_up(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# R3 Pass F (item 6) — taste_tags: the lane in brand-graph vocabulary.
+# Taste_tags: the lane in brand-graph vocabulary.
 # ---------------------------------------------------------------------------
 
 

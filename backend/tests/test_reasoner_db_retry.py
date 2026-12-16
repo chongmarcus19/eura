@@ -1,4 +1,4 @@
-"""The reasoner's taste read survives a reaped connection (board #539/#540).
+"""The reasoner's taste read survives a reaped connection.
 
 CD's first inspect_call of a session died on "server closed the connection unexpectedly"; the retry
 worked. The reasoner is unusually exposed: it is the one caller that reaches the DB after ~40s of
@@ -6,7 +6,7 @@ pure LLM work, from an MCP server that can sit idle for many minutes between cal
 connection is far likelier to have been reaped at the far end than on a normal request.
 
 THE TEST THAT MATTERS MOST is the one asserting the retry does NOT weaken the fail-loud guard.
-resolve_taste_identity raises when a user_id resolves to nothing (#356) precisely so a missing taste
+resolve_taste_identity raises when a user_id resolves to nothing precisely so a missing taste
 cannot silently become a no-taste run. A blanket retry-on-Exception would have blurred a dead socket
 with an empty result, which is a worse bug than the one being fixed.
 """
@@ -84,7 +84,7 @@ def test_a_non_transport_error_is_not_retried():
 
 
 def test_an_inline_profile_never_touches_the_db():
-    """Precedence (#350) is unchanged by any of this."""
+    """Precedence is unchanged by any of this."""
     assert taste_mod.resolve_taste_identity(inline={"anchor": "x"}, user_id="u1") == {"anchor": "x"}
     assert _DB.calls == 0
 

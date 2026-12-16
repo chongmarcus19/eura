@@ -635,7 +635,7 @@ class UserModel:
         Cluster A — the onboarding write was the gap; every user's gender_preference was NULL).
 
         Two separate reads, two targets, one atomic write:
-          - ``users.gender_preference`` — the coaching-context / persona read (mira_controller,
+          - ``users.gender_preference`` — the coaching-context / persona read (eura_controller,
             eura_persona, the coaching prompt). Stored VERBATIM as the onboarding id
             ("womenswear"/"menswear"/"both-fluid"): eura_persona already branches on the raw
             "womenswear" form, so this is the shape those readers expect.

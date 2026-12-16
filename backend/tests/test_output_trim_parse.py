@@ -1,4 +1,4 @@
-"""Safe output trim (board #468): B drops mechanics.evidence; C drops fix.consequence and
+"""Safe output trim: B drops mechanics.evidence; C drops fix.consequence and
 direction_alignment.note. All three were unread downstream (C's digest + narrator + disposition
 ignore mechanics; consequence/note are unvoiced), so dropping them cuts output tokens on the two
 long-pole Sonnet calls with no verdict movement. B's assessment stays FULL-LENGTH (#346/#348 holds).

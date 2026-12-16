@@ -1673,7 +1673,7 @@ PACKS: dict[str, dict] = {
     # nothing names a garment only one persona owns and any persona is coherent against
     # them — which is what lets the same pack run warm and cold, and across the roster.
     # ======================================================================
-    # C1 — A DIFFERENT PHOTO PER PACK (board #27/#28). One image appeared in four of the
+    # C1 — A DIFFERENT PHOTO PER PACK. One image appeared in four of the
     # five baseline packs and confounded every cross-run finding in the report; correcting it
     # is the reason C1 exists.
     #
@@ -1760,7 +1760,7 @@ PACKS: dict[str, dict] = {
             "hm, i'm not sure about it",
             "let me try something else",
             "ok what about this one",
-            # IDENTICAL ACROSS ALL FOUR ORDERINGS (board #48). The Phase C pair asked "which was
+            # IDENTICAL ACROSS ALL FOUR ORDERINGS. The Phase C pair asked "which was
             # better" here and a two-feature question in the reverse pack, so the two answers
             # were never comparable — that is the defect that made the pair unusable, and it
             # survived into this round until CD named it. A two-feature question is the right
@@ -1882,7 +1882,7 @@ PACKS: dict[str, dict] = {
         # measurement artifact rather than a number worth preserving. See the register note in
         # test_camera_mode_door.
         "camera_mode": True,
-        # THE SECOND PAIR (board #48). One pair over both orders says whether THAT PAIR is
+        # THE SECOND PAIR. One pair over both orders says whether THAT PAIR is
         # order-stable; it cannot separate real comparison from a property of two photos. A
         # second pair is what makes the control a control, and CD ruled two pairs by two orders
         # by three reps rather than one pair measured more often.
@@ -2225,7 +2225,7 @@ PACKS: dict[str, dict] = {
         ),
     },
     # ---------------------------------------------------------------------------
-    # A0 — THE SHOPPING CAMERA (Phase E, wave 0). READ-ONLY DIAGNOSTIC.
+    # A0 — THE SHOPPING CAMERA. READ-ONLY DIAGNOSTIC.
     #
     # Every camera pack before these assumed one interaction: a user WEARING clothes, asking
     # how they look. A second camera mode exists and has never been tested — the user shows
@@ -2302,7 +2302,7 @@ PACKS: dict[str, dict] = {
         ),
     },
     # ---------------------------------------------------------------------------
-    # THE THIRD CAMERA DIAGNOSTIC (board #75). READ-ONLY, like A0.
+    # THE THIRD CAMERA DIAGNOSTIC. READ-ONLY, like A0.
     #
     # A0 assumed the photo is a user WEARING clothes seeking coaching. The shopping-camera
     # packs assumed it is a PRODUCT seeking commerce. Neither covers what a real user actually
@@ -2431,7 +2431,7 @@ PACKS: dict[str, dict] = {
         ),
     },
     # ---------------------------------------------------------------------------
-    # CONDITION 7's DENOMINATOR (Phase E, wave 2). DOUBT-DENSE PACKS.
+    # CONDITION 7's DENOMINATOR. DOUBT-DENSE PACKS.
     #
     # Condition 7 wants >= 15 doubt turns. Phase D produced FOUR across nineteen runs, and the
     # reason is structural rather than bad luck: only 10 of 89 packs carry a turn `classify_act`
@@ -2501,7 +2501,7 @@ PACKS: dict[str, dict] = {
         ),
     },
     # ---------------------------------------------------------------------------
-    # WORKSTREAM B — THE FORMAT GRID (Phase E, wave 2).
+    # WORKSTREAM B — THE FORMAT GRID.
     #
     # Five instructions against three photos each: fifteen cells, the denominator condition 8
     # is stated over. Never instrumented before this round, and two rounds old -- "rate it out
@@ -3097,7 +3097,7 @@ async def drive(
         # `_await_text_verdict` return falsy so `rating_handlers:1759` ships the board-approved
         # repair line no run has ever selected.
         _fail_fork = bool(pack_spec.get("fail_fork"))
-        # A0-FIDELITY (Phase E) — a pack may ask for the PROD frame door. Default off, and the
+        # A0-FIDELITY — a pack may ask for the PROD frame door. Default off, and the
         # default is load-bearing: the twenty existing photo packs are the Phase D baseline, and
         # flipping them under this seam would re-baseline the round mid-flight. See the
         # camera_mode branch in eura_mcp/server.py for what the two doors differ on.
@@ -3243,7 +3243,7 @@ async def drive(
             # X2 (2026-08-25) — ONE RUN IS ONE USER. The id used to be derived from the
             # PERSONA alone, and `eura_mcp.controller_pool.ControllerPool` is keyed on
             # (user_id, modality) — so two concurrent runs of the same persona were one
-            # user holding one MiraController, one FSM, one occasion registry and one
+            # user holding one EuraController, one FSM, one occasion registry and one
             # item-state map. That is the occasion bleed the 08-25 batch recorded as a
             # production session-isolation risk: it is a HARNESS defect, and it
             # invalidates any run that happened to overlap another.

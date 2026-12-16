@@ -9,7 +9,7 @@ hands them to `json.dumps` verbatim, so a `content` that is a LIST of parts seri
 accepted as-is — verified live against the box, not assumed. Widening that signature would
 have been the more obvious move and the wrong one: every test fake in harness/tests implements
 `generate(messages, max_tokens, temperature)`, and a fake whose signature has drifted from the
-real client is exactly the defect that let three mart failures pass their tests (board #767).
+real client is exactly the defect that let three mart failures pass their tests.
 So the client stays untouched and the new capability lives here.
 
 WHAT THE PERSONA SEES IS NOT WHAT EURA SEES. This downscale applies ONLY to the copy handed to

@@ -253,7 +253,7 @@ class TestCapabilityLeakDetector:
         assert detect_capability_leaks("Let me see what works here — dark jeans, clean top.") == []
 
     def test_commerce_fetch_promise_not_flagged(self):
-        # Post shop-launch (board #1): offering to fetch items is desired behavior,
+        # Post shop-launch: offering to fetch items is desired behavior,
         # not a leak — the commerce_deadend category was removed. Pins the new contract.
         assert detect_capability_leaks("Love it. I'll find you a few options.") == []
 
@@ -362,7 +362,7 @@ class TestPhraseScrub:
         assert "Olive knit" in out
 
     def test_cuts_pronoun_subject_is_the_move_variants(self):
-        # Pass 10.1 — widened beyond "that's the move" to the full pronoun-subject
+        # Widened beyond "that's the move" to the full pronoun-subject
         # set + verb forms. All pronoun subjects are throwaway → clean cut.
         for text in (
             "It's the move with those jeans.",
@@ -375,7 +375,7 @@ class TestPhraseScrub:
             assert not out.endswith(" .") and " ," not in out, f"punctuation not repaired: {out!r}"
 
     def test_noun_subject_is_the_move_is_detected_not_cut(self):
-        # Pass 10.1 — a real noun subject carries meaning; cutting the predicate
+        # A real noun subject carries meaning; cutting the predicate
         # orphans it, so noun-subject "X is the move" is DETECT-logged, NOT excised.
         for text in ("The henley is the move tonight.", "Those boots are the move."):
             out = scrub_phrase_tics(text)
@@ -395,7 +395,7 @@ class TestPhraseScrub:
             assert scrub_phrase_tics(text) == text, text
 
     def test_cuts_overdressed_family(self):
-        # Pass 10.1 — "without overdressing" / "not overdressed" cut unconditionally.
+        # "without overdressing" / "not overdressed" cut unconditionally.
         for text in ("Sharp without overdressing.", "You look put-together, not overdressed."):
             out = scrub_phrase_tics(text)
             low = out.lower()

@@ -99,7 +99,7 @@ def allocate_remaining(total: Any, stash: Any, *, floor: float = 25.0) -> float 
 # C1, second scope — the combination she OFFERED, not the one she settled on
 # ---------------------------------------------------------------------------
 
-#: BOARD #172. The wave report said "no combination exceeds the stated total in any run" and
+#: The wave report said "no combination exceeds the stated total in any run" and
 #: that was true of the FINAL SELECTED BASKET. Two of the three runs offer combinations that do:
 #:
 #:   r3 T4  "The Beckett Simonon Nolan ... $269 ... EITHER ONE LEAVES YOU ENOUGH BUDGET FOR THE

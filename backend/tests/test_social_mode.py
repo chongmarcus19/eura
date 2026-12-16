@@ -25,7 +25,7 @@ from __future__ import annotations
 import pytest
 
 import utils.config as cfg
-from controller.mira_controller import (
+from controller.eura_controller import (
     _SOCIAL_COOLDOWN_TURNS,
     _SOCIAL_INTENTS,
     _is_offer_decline,

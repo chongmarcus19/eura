@@ -170,9 +170,9 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
 
     me = SimpleNamespace(state=_St(), user_id="u", _frame_hash=lambda f=None: "HA")
     # Without this the run raised AttributeError, the voice path swallowed it, and this test still
-    # asserted "UNSET" — passing green while proving nothing about F1 (board #494).
+    # asserted "UNSET" — passing green while proving nothing about F1.
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
-    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # Bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
     # except-Exception path runs and returns {} — which is the resilience being asserted: a
     # memory failure must never take down a reasoner run, it just means THE ROOM asks.
     me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
@@ -236,7 +236,7 @@ def test_prewarm_joins_the_run_already_in_flight(monkeypatch):
     me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
     me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
-    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # Bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
     # except-Exception path runs and returns {} — which is the resilience being asserted: a
     # memory failure must never take down a reasoner run, it just means THE ROOM asks.
     me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
@@ -344,7 +344,7 @@ def test_both_proactive_hint_sites_are_fork_guarded():
 # --- F4 re-fire: the deep-read cache-hit path re-warms the reasoner ----------------------------
 def test_deep_read_cache_hit_rewarms_reasoner():
     """A failed first prewarm must still let the considered read engage on a later beat. The flag
-    half of this assertion went with the flag (board #711); the re-warm is now unconditional."""
+    half of this assertion went with the flag; the re-warm is now unconditional."""
     import inspect
 
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)

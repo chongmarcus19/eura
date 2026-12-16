@@ -44,7 +44,7 @@ CONFIDENCE_TASTE_WRITE_THRESHOLD = 0.6
 CONFIDENCE_AUDIT_ONLY_FLOOR = 0.5
 
 # Bare rejection phrases that carry no extractable signal.
-# Shared between voice (mira_controller.py) and REST (outfits.py) paths.
+# Shared between voice (eura_controller.py) and REST (outfits.py) paths.
 BARE_REJECTIONS = frozenset({"pass", "no", "nah", "nope", "skip", "next", "meh"})
 
 # Singleton LLM client for extraction — avoids per-call connection pool churn.

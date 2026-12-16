@@ -4,7 +4,7 @@ The slice this covers: a brand row says who it sells to, `select_brands` filters
 value the gate filters with is the RESOLVED per-query gender — the same one the Catalog filter
 carries — rather than a second reading of the account.
 
-WHAT THESE TESTS DO NOT PROVE, stated here so a green run is not over-read (board 64):
+WHAT THESE TESTS DO NOT PROVE, stated here so a green run is not over-read:
   - NOT that a women's feed is good. With zero women's rows in the graph the gate selects nothing
     for a woman and the feed goes UNSTEERED (tier 2 / tier 3), which is neither success nor
     regression. The re-author pass over the womenswear houses is a BLOCKER for a steered women's
@@ -82,7 +82,7 @@ def test_every_row_gets_genders_and_lean_without_the_curated_file_being_touched(
 
 
 def test_a_plural_token_normalises_instead_of_deleting_the_brand():
-    """CONDITION TWO (board 65). `setdefault` alone leaves a hole with teeth: a row reading
+    """CONDITION TWO. `setdefault` alone leaves a hole with teeth: a row reading
     ["womens"] HAS the key, so the default never fires, the plural matches neither a men's spec nor
     a women's, and the brand vanishes from every feed with no error anywhere.
 
@@ -166,7 +166,7 @@ def _knitwear_pool(graph, gender="men", **kw):
 
 
 def test_the_mens_filter_now_bites_because_womens_rows_exist():
-    """SUPERSEDED CLAIM (board 92). This asserted that a men's spec and an unfiltered spec select the
+    """SUPERSEDED CLAIM. This asserted that a men's spec and an unfiltered spec select the
     SAME pool — true while every row defaulted to men, which is what made the gender slice
     byte-identical for the shipped product when it landed.
 
@@ -225,7 +225,7 @@ def test_a_brand_selling_both_is_selected_by_either_side():
 
 
 def test_the_cut_is_traced_because_an_empty_pool_has_two_causes():
-    """NOT optional (board 64/65). `selected []` under a women's spec means "no women's rows" —
+    """NOT optional. `selected []` under a women's spec means "no women's rows" —
     indistinguishable from "no category fit" unless the filter says what it did. This round produced
     two traces that existed only because a filter cut silently."""
     _, debug = _knitwear_pool(BrandGraph(), gender="women")
@@ -241,7 +241,7 @@ def test_the_cut_is_traced_because_an_empty_pool_has_two_causes():
 
 
 def test_the_gate_filters_on_the_resolved_gender_not_the_account():
-    """MARCUS'S OPTION A RULING (board 65). A woman asking for a "men's crewneck" must GET men's:
+    """MARCUS'S OPTION A RULING. A woman asking for a "men's crewneck" must GET men's:
     `resolve_query_gender` owns that decision one layer up, and the gate is HANDED the answer.
 
     Read off `user_context` instead, this same request would select WOMEN'S brands and then search
@@ -271,7 +271,7 @@ def test_an_unsupplied_gender_falls_back_to_the_account_so_direct_callers_are_un
     _, debug = select_brands(_spec(gender="women"), BrandGraph())
     assert debug["gender_filter"] == "women", "an unsupplied gender must fall back, not disable"
     # And a profile value that is not men/women means DO NOT FILTER — never "filter by something
-    # unrecognised". `both` is a real forward-looking profile value (board 65).
+    # unrecognised". `both` is a real forward-looking profile value.
     _, both = select_brands(_spec(gender="both"), BrandGraph())
     assert both["gender_filter"] is None and both["eliminated_by_gender"] == []
 
@@ -390,7 +390,7 @@ def test_the_per_need_row_carries_the_gender_trace_to_the_report():
     assert '"gender_filter": gate["gender_filter"]' in src
     assert '"eliminated_by_gender": gate["eliminated_by_gender"]' in src
     assert 'if gate.get("gender_filter")' in src, "must be present-only, not an unconditional key"
-    # Board 76: the resolved lane rides the same copy, and is the third field to be lost by it if
+    # The resolved lane rides the same copy, and is the third field to be lost by it if
     # nobody pins it. `select_brands` has emitted `taste_tags` since R4 Pass B; this is the step
     # that was missing for every report in the archive.
     assert '"taste_tags": gate["taste_tags"]' in src
@@ -503,7 +503,7 @@ def test_dresses_and_skirts_exist_in_every_place_a_category_has_to_exist():
     # Aliases, so an authored row can say "dress" or "midi_dress" and still resolve.
     assert canonical_category("dress") == "dresses"
     assert canonical_category("midi_skirt") == "skirts"
-    # `blouses` deliberately absent — it collapses into shirts honestly (board 90).
+    # `blouses` deliberately absent — it collapses into shirts honestly.
     assert canonical_category("blouses") is None
 
 
@@ -569,7 +569,7 @@ def test_a_womens_generator_can_actually_ask_for_a_dress():
     assert "dresses" in build_generation_prompt({"gender": "women", "taste_identity": "prairie dresses"}, n=7)
 
     # And a men's pool must not offer them — the hazard fixed at its SOURCE rather than only at the
-    # widening chooser, which stays as defence in depth (board 90).
+    # widening chooser, which stays as defence in depth.
     mens = _category_pool({"gender": "men"})
     assert "dresses" not in mens and "skirts" not in mens
     assert "dresses" not in build_generation_prompt({"gender": "men", "taste_identity": "rugged workwear"}, n=7)

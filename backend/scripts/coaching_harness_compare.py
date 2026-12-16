@@ -37,7 +37,7 @@ load_dotenv(_backend_root / ".env")
 
 from openai import AsyncOpenAI  # noqa: E402
 
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.eura_controller import EuraController  # noqa: E402
 from scripts.coaching_harness import SCENARIOS  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -71,7 +71,7 @@ MODEL_CONFIGS = {
 }
 
 
-def _patch_controller_for_model(controller: MiraController, model_key: str) -> None:
+def _patch_controller_for_model(controller: EuraController, model_key: str) -> None:
     """Swap controller.llm_client to route through the requested provider/model.
 
     Mutates the existing OpenAIClient instance rather than replacing it so any
@@ -173,9 +173,9 @@ async def _run_scenario_capturing(
     """Run one scenario for one model, capture stdout + collect per-turn responses."""
     # Re-enter the canonical run_scenario for behavior parity — we just need to
     # interpose `_patch_controller_for_model` at the right moment. The shared
-    # runner constructs its own MiraController inside, so we pre-empt with a
+    # runner constructs its own EuraController inside, so we pre-empt with a
     # thin copy that mirrors that path but allows patching.
-    controller = MiraController(user_id=user_id, modality="voice")
+    controller = EuraController(user_id=user_id, modality="voice")
     controller.init_fsm()
     controller.set_camera(camera)
     _patch_controller_for_model(controller, model_key)

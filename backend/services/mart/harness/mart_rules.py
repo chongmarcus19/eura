@@ -1,5 +1,5 @@
 """Mart-actionable knowledge rules — the bridge that lets the mart ACT on the
-knowledge layer's fit/silhouette opinions (board #88).
+knowledge layer's fit/silhouette opinions.
 
 The coaching layer already knows "men's skinny jeans read dated in 2026" and Haiku
 obeys it; the mart never saw it, so a slim-fit chino could still surface in the feed
@@ -15,7 +15,7 @@ A rule is any knowledge entry carrying a `mart_rule` block:
     }
 
 Rules are read from ONE source — entries.jsonl, the curated corpus the coaching layer
-also loads (board #103). This mirrors the brand graph exactly: brand_graph.py loads only
+also loads. This mirrors the brand graph exactly: brand_graph.py loads only
 brand_graph.jsonl, and knowledge_staging.jsonl is a TRANSIENT intake buffer, never read
 live. Eura's rule sourcer (step B) proposes into staging; knowledge_merge lands the valid
 ones into entries.jsonl (so they go live locally, uncommitted, like the staged brands in
@@ -24,7 +24,7 @@ brand_graph.jsonl); open_knowledge_pr carries that onto main for the human vet. 
 
 The live coaching loader ignores the mart_rule block; only the mart reads it. This is
 intentionally a DETERMINISTIC consumer — it carries the trend currency. The feed judge
-stays rule-independent (board #95/#96), so it can be an honest check that this worked.
+stays rule-independent, so it can be an honest check that this worked.
 """
 
 from __future__ import annotations
@@ -142,7 +142,7 @@ def rules_for(category: str, gender: str) -> list[MartRule]:
 def _strip_excluded(query: str, exclude_terms: tuple[str, ...]) -> str:
     """Drop whole whitespace tokens that contain a banned cut word (hyphens read as
     spaces, word-bounded). Stops a generator-supplied 'slim-fit' from surviving right
-    next to an appended 'straight fit' (board #101). Only ruled categories reach here,
+    next to an appended 'straight fit'. Only ruled categories reach here,
     where 'slim'/'skinny' is always the dated cut — so dropping the token is safe."""
     if not exclude_terms:
         return query

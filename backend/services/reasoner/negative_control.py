@@ -9,7 +9,7 @@ proves only that a shared object is shared — NOT that taste structurally canno
 flagged this over-claim in #356. This module runs the OPPOSITE experiment: it reruns A+B PER PROFILE
 with that profile's taste_identity injected into B's context.
 
-R2 RESCOPE (board #409). The diet question ("is withholding taste from B load-bearing?") was ANSWERED
+R2 RESCOPE. The diet question ("is withholding taste from B load-bearing?") was ANSWERED
 on the clean signal by the #409 gate run — taste, handed to B, escalated the occasion break and moved
 the disposition yes->almost. So this module is no longer DISCOVERY. It is a REGRESSION DETECTOR: it
 must stay green so the situation artifact's later input-widening cannot silently reintroduce a taste
@@ -113,7 +113,7 @@ def _inject_taste_into_verdict_prompt(
 
 
 def verify_taste_landed(taste_text: str, injected_user: str) -> None:
-    """LANDING PROOF (board #392). The negative control is only interpretable if the injected taste
+    """LANDING PROOF. The negative control is only interpretable if the injected taste
     ACTUALLY reached B. An unresolved/empty taste makes the injection a silent no-op, which reads
     IDENTICALLY to a robust diet — so a no-change result would be ambiguous. Fail loud instead.
 
@@ -290,7 +290,7 @@ async def run_ab_taste_injected(
     taste_text = "" if is_null_arm else render_taste_identity(taste_identity)
     system, user = _inject_taste_into_verdict_prompt(subject, perception_d, taste_text, b_know.prompt_text)
     if not is_null_arm:
-        verify_taste_landed(taste_text, user)  # board #392: fail loud if the injection didn't land
+        verify_taste_landed(taste_text, user)  # Fail loud if the injection didn't land
     verdict_d, _ = await phases.call_verdict_llm(system, user, image_bytes, prompt_version=NEG_CONTROL_PROMPT_VERSION)
     return verdict_d
 

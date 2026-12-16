@@ -219,7 +219,7 @@ def _best_match(garment: GarmentRef, items: list[dict[str, Any]], now: datetime)
         return None
     _, item, role = best
     stored = float(item.get("confidence") or 0.0)
-    # #350 item 3: decay is pinned OFF for offline runs so phrasing_tier can't flip on the clock
+    # Decay is pinned OFF for offline runs so phrasing_tier can't flip on the clock
     # between two Step-5 comparison runs. When on, it's read-time recency decay.
     eff = stored if OFFLINE_DISABLE_DECAY else decay(stored, item.get("last_referenced_at"), now)
     if role is None:

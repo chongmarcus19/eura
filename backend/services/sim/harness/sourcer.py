@@ -12,7 +12,7 @@ Mode A + Mode B:
     (rembg route); `google_images` "man wearing X" -> worn/on-body (FASHN route). Both the search
     and the fetch are INJECTED seams (`search_fn` / `fetch_fn`) so offline tests use fakes; the
     default wiring is live-smoke only.
-  - Mode C (Kimi) is deferred (#289).
+  - Mode C (Kimi) is deferred.
 
 Every fetched image is cached to disk (`frozen`-for-images): source once, replay forever, zero
 network on repeat, deterministic at the capture input. The cache is keyed by (query, engine) so a

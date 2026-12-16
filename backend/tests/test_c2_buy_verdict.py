@@ -144,7 +144,7 @@ class TestTheArm:
 
 
 # ---------------------------------------------------------------------------
-# BOARD #172 — the zero was behaviour, but not the behaviour claimed
+# The zero was behaviour, but not the behaviour claimed
 #
 # The wave report said C2's arm did not fire because she did not commit the defect on any of the
 # three should_i_buy runs. She commits it three times across two of them:

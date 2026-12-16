@@ -63,9 +63,9 @@ class TestBothReadersUseIt:
     def test_the_body_licence_reads_it_too(self):
         import inspect
 
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        src = inspect.getsource(MiraController._build_coaching_context)
+        src = inspect.getsource(EuraController._build_coaching_context)
         assert "subject_is_third_party" in src, "the body licence is still granted by any frame"
 
 
@@ -73,9 +73,9 @@ class TestTheLicence:
     """The behaviour, not the source: `_has_body_facts` on a turn with a frame that is not him."""
 
     def _controller(self, verdict, *, body_notes=None):
-        from controller.mira_controller import MiraController
+        from controller.eura_controller import EuraController
 
-        me = MiraController.__new__(MiraController)
+        me = EuraController.__new__(EuraController)
         me.state = types.SimpleNamespace(
             frame_seen_this_turn=True,
             get_verdict=lambda: verdict,

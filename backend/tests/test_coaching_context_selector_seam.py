@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from controller.mira_controller import MiraController
+from controller.eura_controller import EuraController
 from controller.session_state import SessionState
 from services.fashion import knowledge_selector as sel
 
@@ -65,7 +65,7 @@ async def _real_coaching_context(intent: str | None, transcript: str) -> dict:
     touches is supplied. The method body itself is the real one — that is the point, since
     a source-level string check would not catch a key threaded under the wrong name.
     """
-    controller = MiraController.__new__(MiraController)
+    controller = EuraController.__new__(EuraController)
 
     async def _noop():
         return None

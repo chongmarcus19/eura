@@ -138,7 +138,7 @@ def test_nomination_totals_are_disjoint():
     assert len(names) == len(set(names))
 
 
-# --- THE ASSIGNMENT FILE (#663) ------------------------------------------------------------------
+# --- THE ASSIGNMENT FILE ------------------------------------------------------------------
 #
 # Occasions are authored by CD BEFORE any photo is viewed, so difficulty is a property of the design
 # rather than of a judgement about each image. These pin the validation, and the first one is the

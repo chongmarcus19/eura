@@ -2,7 +2,7 @@
 """Eura Profile Injection MCP — local stdio server.
 
 Four tools (V0): set_profile, send_message, inspect_state, reset. Routes through
-the real MiraController; seeds synthetic `test_`-prefixed users. See
+the real EuraController; seeds synthetic `test_`-prefixed users. See
 EURA_MCP_IMPLEMENTATION_PLAN.md.
 
 Run from backend/ (so backend modules import cleanly):
@@ -34,7 +34,7 @@ sys.path.insert(0, str(_BACKEND))
 load_dotenv(_BACKEND / ".env")
 
 # Lightweight imports only at startup, so the server answers initialize/tools-list
-# instantly. The heavy MiraController/CV stack (torch, FashionCLIP) is imported
+# instantly. The heavy EuraController/CV stack (torch, FashionCLIP) is imported
 # lazily on the first send_message — see _send_pool(). DB chatter is kept off the
 # stdout JSON-RPC stream.
 with contextlib.redirect_stdout(sys.stderr):
@@ -56,7 +56,7 @@ with contextlib.redirect_stdout(sys.stderr):
 
 mcp = FastMCP("eura-profile-injection")
 
-# The controller pool is created lazily: constructing a MiraController pulls in
+# The controller pool is created lazily: constructing a EuraController pulls in
 # torch / FashionCLIP (~10-30s), which must not block server startup. DB-only
 # tools (set_profile / inspect_state / reset) run without it.
 _real_pool = None
@@ -93,7 +93,7 @@ def _send_pool():
 
 
 def _prewarm() -> None:
-    """Load the MiraController/CV stack (torch, FashionCLIP) in the background at
+    """Load the EuraController/CV stack (torch, FashionCLIP) in the background at
     startup, so the first send_message doesn't pay the cold ~10-30s model load —
     which can exceed the MCP client's tool-call timeout. Best-effort; the lazy
     path in _send_pool still works if this fails.
@@ -356,7 +356,7 @@ async def send_message(
     photo_folder: str | None = None,
     camera_mode: bool = False,
 ) -> dict:
-    """Send a turn through the real MiraController and return response + diagnostics.
+    """Send a turn through the real EuraController and return response + diagnostics.
 
     SHOP TURNS: when the turn routes to shop_for_item (live product search), the return
     stays a lightweight TEXT dict — `products` (title/brand/price/source/image_url/
@@ -508,7 +508,7 @@ async def send_message(
             controller._await_text_verdict = _no_fork_verdict  # type: ignore[method-assign]
 
         # Build-loop fixture: apply the seeded occasion to the live FSM, which
-        # mira_controller reads (self.fsm.occasion) when assembling the coaching
+        # eura_controller reads (self.fsm.occasion) when assembling the coaching
         # context. The FSM only overwrites occasion on a freshly-parsed one, so a
         # seeded value persists through the turn. No controller/prompt edit.
         scenario = read_scenario(user_uuid)
@@ -571,7 +571,7 @@ async def send_message(
             #
             # This used to be `controller.state.set_frame(...)` plus `fsm.camera_active = False`.
             # Both were wrong, in opposite directions. SessionState.set_frame is not
-            # MiraController.set_frame — the controller's also fires _pre_score_frame() — so the sim
+            # EuraController.set_frame — the controller's also fires _pre_score_frame() — so the sim
             # could never exercise speculative scoring. And forcing camera_active False pinned the
             # sim to the sequential path... which, it turns out, is the ONLY path prod ever took,
             # because nothing in prod ever set camera_active True. The sim was accidentally right
@@ -672,7 +672,7 @@ async def send_message(
                 _logging.getLogger(__name__).warning(
                     "verdict_photo: the reasoner failed; no claim may be made: %s", _reasoner_error
                 )
-            # LAND THE PHOTO, NOT JUST THE READ (board #3). Prod gets here via
+            # LAND THE PHOTO, NOT JUST THE READ. Prod gets here via
             # receive_invocation_frame, which calls set_frame FIRST and then stamps the verdict with
             # that frame's hash — so the held read always knows which photo it describes. This seam
             # only ever did the second half, which was invisible until is_read_delivery started
@@ -766,7 +766,7 @@ async def send_message(
                 result = await controller.process_user_request(text, return_full_result=True, cv_context=_cv_context)
             knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
-        # Board #20/#23 — async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
+        # Async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
         # canned bridge with data.shop_pending; the search runs in the background. In
         # "immediate" mode (default) resolve it HERE — AFTER latency_ms is recorded, so the
         # number reflects only the fast voice turn — awaiting the search AND narrating the
@@ -780,7 +780,7 @@ async def send_message(
                 result["response"] = _resolved["response"]  # narration replaces the bridge for grading
         # She may have asked to look. In prod the transport now resolves that into what actually
         # happened to her ask — pushed to a phone, skipped (a camera is already up), or delivered to
-        # nobody (#385). The sim never ran ANY of it, so last_invoke_landed() read False after every
+        # nobody. The sim never ran ANY of it, so last_invoke_landed() read False after every
         # simulated invoke and the #385 shape was unreachable without a device. Same function prod
         # calls; the only difference is who's on the other end of `deliver`.
         from controller.camera_transport import settle_camera_invoke
@@ -1254,7 +1254,7 @@ def set_camera(
     Only the args you pass are changed. Returns the registers after the write.
     """
     # Local import: `controller.camera_transport` runs controller/__init__, which pulls
-    # MiraController + torch. _send_pool() below loads that anyway, so this costs nothing here —
+    # EuraController + torch. _send_pool() below loads that anyway, so this costs nothing here —
     # but at module scope it would drag torch into MCP server startup.
     from controller.camera_transport import apply_camera_feedback
 
@@ -1319,7 +1319,7 @@ _STUB_FRAME_BYTES = b"eura-mcp-offline-verdict-stub-frame"
 
 @mcp.tool()
 def inject_verdict(user_id: str, verdict_json: str, modality: str = "voice") -> dict:
-    """Canned/offline coaching-fork seam (board #381): set a full verdict artifact on SessionState
+    """Canned/offline coaching-fork seam: set a full verdict artifact on SessionState
     WITHOUT running the reasoner (no OPENAI/ANTHROPIC/DB, no latency). Pass a JSON string of a
     complete VerdictArtifact dict, or "null"/"" to clear. Writes through set_verdict — the SAME state
     field the live seam (send_message verdict_photo) and the later MMS reroute use. SESSION-LIVED: it
@@ -1340,7 +1340,7 @@ def inject_verdict(user_id: str, verdict_json: str, modality: str = "voice") -> 
         return {"error": f"verdict_json is not valid JSON: {e}"}
     if not isinstance(verdict, dict):
         return {"error": "verdict_json must be a JSON object (a full VerdictArtifact dict) or null"}
-    # A VERDICT WITHOUT A PHOTO CANNOT BE DELIVERED (board #3). is_read_delivery requires the held
+    # A VERDICT WITHOUT A PHOTO CANNOT BE DELIVERED. is_read_delivery requires the held
     # read's frame hash and the live frame's hash to both exist and match, because a read of a
     # previous outfit must never be voiced for the outfit in hand. This tool used to stamp no hash at
     # all, so every injected verdict scored verdict_active False and the offline seam could not reach
@@ -1403,7 +1403,7 @@ async def resolve_taste_tags(user_id: str) -> dict:
     """Run the SHIPPED tag resolution over a user who already has a taste identity (R3 Pass F, N4).
 
     THE PROBLEM THIS OPENS A DOOR FOR. Tag resolution is dispatched from one place —
-    `mira_controller._dispatch_taste_identity` — behind a session-count gate: formation at
+    `eura_controller._dispatch_taste_identity` — behind a session-count gate: formation at
     sessions 1-3, cadence review at >3 and every 5th. A persona SEEDED with a taste identity has
     no distilled sessions, so it satisfies neither branch and its `resolved_taste_tags` stays
     null forever. Dev is the proof it is a path problem and not a vocabulary one: his taste

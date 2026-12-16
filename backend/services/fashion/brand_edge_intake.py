@@ -1,6 +1,6 @@
 """brand_edge_intake — one-shot frontier batch that proposes substitution EDGES.
 
-The budget-substitution engine (board #114/#115) reads `aspiration_alternatives` to
+The budget-substitution engine reads `aspiration_alternatives` to
 route a shopper DOWN from an over-budget brand to its value cousin. Only 30/104 brands
 carry edges today, clustered in old-money/minimal — so the Theo A/B barely fired
 (board #115-117). This module proposes edges for the rest, BOTH directions:
