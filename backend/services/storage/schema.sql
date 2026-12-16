@@ -1,4 +1,4 @@
--- Mira Closet Database Schema
+-- Eura Closet Database Schema
 -- Complete schema including API extensions for authentication, conversations, and scheduling
 -- Version: 2.0.0
 

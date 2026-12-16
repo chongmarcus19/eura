@@ -1,5 +1,5 @@
 """
-Authentication routes for Mira API.
+Authentication routes for Eura API.
 Handles user registration, login, token refresh, and password management.
 """
 

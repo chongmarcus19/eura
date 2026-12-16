@@ -1,5 +1,5 @@
 /**
- * Mira Mart Type Definitions
+ * Eura Mart Type Definitions
  * Types matching the Mart Flask API (port 5001) response shapes
  */
 

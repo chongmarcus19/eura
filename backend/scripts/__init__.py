@@ -1,3 +1,3 @@
 """
-Database initialization and utility scripts for Mira backend.
+Database initialization and utility scripts for Eura backend.
 """

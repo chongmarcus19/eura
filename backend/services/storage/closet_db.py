@@ -1,5 +1,5 @@
 """
-PostgreSQL database client for Mira closet management.
+PostgreSQL database client for Eura closet management.
 Provides CRUD operations for users, closet items, and outfits.
 """
 
@@ -87,7 +87,7 @@ def close_pool():
 
 
 class ClosetDatabase:
-    """Database client for Mira closet operations"""
+    """Database client for Eura closet operations"""
 
     def __init__(self, config=None):
         """Initialize database client with connection config"""

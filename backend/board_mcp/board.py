@@ -10,7 +10,7 @@ reaches them directly (it does). A general channel — mostly design-tradeoff
 discussion, but a message can also be an actionable ask. It carries messages; Claude
 Code acts only when it gets a turn (a human prompt, or a poll loop), never on its own.
 
-Storage dir: $EURA_BOARD_DIR, else <Mira>/planning/. Both clients run on the same
+Storage dir: $EURA_BOARD_DIR, else <repo>/planning/. Both clients run on the same
 machine, so the default path is shared automatically.
 """
 
@@ -26,7 +26,7 @@ _VALID_AUTHORS = ("code", "desktop", "human")
 
 
 def _board_dir() -> Path:
-    # Read the env each call so tests can repoint it; default to <Mira>/planning.
+    # Read the env each call so tests can repoint it; default to <repo>/planning.
     return Path(os.getenv("EURA_BOARD_DIR") or (Path(__file__).resolve().parents[2] / "planning"))
 
 

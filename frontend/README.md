@@ -11,7 +11,6 @@ The Expo / React Native client for Eura. It holds the live voice screen, the cam
 | `src/hooks/` | Session, voice and onboarding hooks |
 | `src/services/` | API client, auth and voice connection |
 | `modules/audio/` | Custom native audio module, with patches to the Hume iOS SDK |
-| `modules/expo-native-photo/` | Native photo capture module |
 | `tests/` | `node:test` suites |
 
 ## Running it

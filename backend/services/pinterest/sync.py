@@ -260,7 +260,7 @@ class PinterestSyncService:
         If source is 'merged', resets to defaults (loses closet data too).
 
         Args:
-            user_id: Mira user ID
+            user_id: Eura user ID
 
         Returns:
             True if successful
@@ -326,7 +326,7 @@ async def onboarding_scan_background(
     On any fatal error: set onboarding_status = 'failed'
 
     Args:
-        user_id: Mira user UUID
+        user_id: Eura user UUID
         access_token: Pinterest OAuth access token
         board_ids: Board IDs the user selected for scanning
         db: Optional ClosetDatabase instance
@@ -485,7 +485,7 @@ async def onboarding_scan_background(
                     extraction_failures += 1
                     continue
 
-                # Store source image URL for Mira board seeding (avoids N+1 get_pin calls)
+                # Store source image URL for Eura board seeding (avoids N+1 get_pin calls)
                 if pin_info.get("image_url"):
                     attributes["source_image_url"] = pin_info["image_url"]
 
@@ -709,12 +709,12 @@ async def manual_sync_background(
     db=None,
 ):
     """
-    Background task for manual "Sync Now" — diffs Mira board pins against stored signals.
+    Background task for manual "Sync Now" — diffs Eura board pins against stored signals.
 
     Pipeline:
     1. Set status = 'scanning', clear last_sync_error
     2. Get mira_board_id (create if missing)
-    3. Fetch all pin IDs from Mira board
+    3. Fetch all pin IDs from Eura board
     4. Fetch all stored signal pin_ids (source='pinterest')
     5. Diff: new pins (board - stored), removed pins (stored - board)
     6. For new pins: download, FashionCLIP filter, GPT-4V extract, store signal

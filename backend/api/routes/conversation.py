@@ -1,5 +1,5 @@
 """
-Conversation and AI routes for Mira API.
+Conversation and AI routes for Eura API.
 Handles chat conversations, voice input, and style advice.
 """
 

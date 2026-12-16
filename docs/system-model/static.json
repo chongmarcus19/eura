@@ -11694,7 +11694,7 @@
       "context": "_sync_load_tier1",
       "subsystem": "memory"
     },
-    "requested": {
+    "ranked": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",
@@ -11702,7 +11702,7 @@
       "context": "batch_query_local_products",
       "subsystem": "other"
     },
-    "ranked": {
+    "requested": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",

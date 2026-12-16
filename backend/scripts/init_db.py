@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Database initialization script for Mira.
+Database initialization script for Eura.
 Creates database and runs schema to set up all tables.
 
 Usage:
@@ -20,7 +20,7 @@ from backend.utils.config import DATABASE_CONFIG
 
 
 def create_database():
-    """Create the Mira database if it doesn't exist"""
+    """Create the Eura database if it doesn't exist"""
     # Connect to postgres database to create eura_db
     conn_params = DATABASE_CONFIG.copy()
     db_name = conn_params.pop("database")
@@ -115,7 +115,7 @@ def verify_tables():
 
 def main():
     """Main initialization function"""
-    print("🚀 Initializing Mira Database\n")
+    print("🚀 Initializing Eura Database\n")
     print("=" * 50)
 
     try:

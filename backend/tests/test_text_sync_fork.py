@@ -188,16 +188,14 @@ def test_failure_line_stays_in_her_register():
 
 
 def test_the_wording_stays_a_reviewable_constant():
-    """Board #492 asked for the wording to be BROUGHT, not invented silently; #505 approved it.
+    """The wording was written and approved as product copy, not invented at a call site.
 
-    The banner moved PROPOSED -> APPROVED, which is why this test changed — but its intent did not:
-    a user-facing line that two paths depend on stays a NAMED CONSTANT with its reasoning attached,
+    A user-facing line that two paths depend on stays a NAMED CONSTANT with its reasoning attached,
     so the next person to question it finds the constraints it was written to rather than an
     f-string at a call site.
     """
     src = inspect.getsource(rh)
     assert "APPROVED WORDING" in src
-    assert "board #492" in src and "#505" in src
     assert "PROPOSED WORDING" not in src  # the ruling landed; the pending banner should not linger
 
 

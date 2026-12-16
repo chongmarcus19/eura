@@ -18,15 +18,15 @@ warning. That is why this copy exists.
 3. Package it — either script works, they produce equivalent archives:
 
    ```bash
-   python scripts/package_skill.py Mira/skills/eura-pipeline-audit   # any OS; use this on Windows
-   scripts/package_skill.sh Mira/skills/eura-pipeline-audit          # Mac/Linux, needs the zip binary
+   python scripts/package_skill.py skills/eura-pipeline-audit   # any OS; use this on Windows
+   scripts/package_skill.sh skills/eura-pipeline-audit          # Mac/Linux, needs the zip binary
    ```
 
    Prefer the Python one on Windows — Git Bash ships no `zip`, so the shell version cannot run there
    without installing MSYS2 packages. The two are kept in behavioural sync by hand; change one and
    you change the other.
 
-   Writes `Mira/build/eura-pipeline-audit-<YYYY-MM-DD>.zip`, prints the path and byte count, and
+   Writes `build/eura-pipeline-audit-<YYYY-MM-DD>.zip`, prints the path and byte count, and
    applies the exclude rules so nobody re-derives them by hand: this `README.md` stays out (it is
    provenance for us, not part of the skill), along with `__pycache__/`, `.pytest_cache/`, `.git/`,
    `*.pyc` and `.DS_Store`. The archive's inner folder is named after the skill with `SKILL.md` at

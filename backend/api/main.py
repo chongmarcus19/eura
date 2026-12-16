@@ -1,7 +1,7 @@
 """
-Mira Backend API - Main Application
+Eura Backend API - Main Application
 
-FastAPI application for the Mira AI Fashion Assistant.
+FastAPI application for the Eura AI Fashion Assistant.
 Provides RESTful API endpoints for authentication, closet management,
 outfit generation, and AI-powered fashion conversations.
 """
@@ -182,7 +182,7 @@ async def lifespan(app: FastAPI):
     # Startup
     # Again: uvicorn's access logger did not exist at import time.
     _install_log_redaction()
-    logger.info("Starting Mira Backend API...")
+    logger.info("Starting Eura Backend API...")
 
     # Validate critical config before anything else
     from api.auth import validate_jwt_config
@@ -474,7 +474,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"rembg warmup failed (non-fatal): {e}")
 
-    logger.info("Mira Backend API started successfully")
+    logger.info("Eura Backend API started successfully")
 
     # Shared voice warmup runs after the server begins accepting connections.
     # The reusable service also owns the optional 45-minute keepalive so startup
@@ -492,7 +492,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    logger.info("Shutting down Mira Backend API...")
+    logger.info("Shutting down Eura Backend API...")
 
     try:
         from services.voice.preparation import registry as voice_preparation_registry
@@ -537,7 +537,7 @@ async def lifespan(app: FastAPI):
 # Disable API docs in production (set ENVIRONMENT=production)
 _is_production = os.getenv("ENVIRONMENT", "").lower() == "production"
 app = FastAPI(
-    title="Mira Backend API",
+    title="Eura Backend API",
     description="AI Fashion Assistant API - Provides endpoints for closet management, outfit generation, and AI-powered style conversations.",
     version="1.0.0",
     docs_url=None if _is_production else "/docs",
@@ -766,7 +766,7 @@ async def root():
     Returns API information.
     """
     return {
-        "name": "Mira Backend API",
+        "name": "Eura Backend API",
         "version": "1.0.0",
         "description": "AI Fashion Assistant API",
         "docs": "/docs",

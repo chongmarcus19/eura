@@ -37,13 +37,13 @@ Full handoff detail: coaching_bugs_handoff.md.
 
 ### P3: Phrasing Discipline
 Prompt edits: `wardrobe_awareness` split (confirmed → assertive, conversational → hedged, unknown → suggestion), `generation_no_closet` discipline, new `taste_identity` section (three coaching registers — implicit anchoring as default, soft reference for significant conflicts, explicit callback reserved for strong alignment or major contradictions), `USING ONBOARDING SIGNALS` carve-out, cold-start `user_msg` cleanup, fallback string softening, preserve `source` tag in Tier 1 wardrobe load. Eura never recites the three-register labels (`practical`/`aspirational`/`emotional`) — those are internal only. `user_phrasing` is the primary source for direct references; `synthesized_anchor` is what Eura surfaces when she coaches against the identity. (Supersedes the original `taste_anchor` name.)
-**Key files:** [backend/prompts/eura_coaching_system.py](backend/prompts/eura_coaching_system.py), [backend/controller/handlers/generation_handlers.py](backend/controller/handlers/generation_handlers.py), [backend/services/memory/session_memory.py:95](backend/services/memory/session_memory.py#L95).
+**Key files:** [backend/prompts/eura_coaching_system.py](../backend/prompts/eura_coaching_system.py), [backend/controller/handlers/generation_handlers.py](../backend/controller/handlers/generation_handlers.py), [backend/services/memory/session_memory.py:95](../backend/services/memory/session_memory.py#L95).
 **Effort:** ~0.5 day, ~30 lines across 2–3 files. Risk: low.
 
 ### P1: Taste Identity Framework
 Migration 032 adds `users.taste_identity` JSONB: `user_phrasing[]` (primary — user's actual sentences), `synthesized_anchor` (one natural sentence Eura references in coaching), plus internal-only register labels (`practical`, `aspirational`, `emotional`), `set_at_session`, `confidence`. The three-register structure is Eura's internal synthesis, not something the user produces. New `_extract_taste_identity()` synthesizes at end of sessions 1–3. New `taste_identity` prompt section surfaces only `synthesized_anchor` + `user_phrasing` to Eura (never the register labels). First-session voice consultation flow — conversational elicitation driven by FSM state, not frontend. Tier 1 memory load includes `taste_identity`.
 **First-session trigger:** `distilled_sessions count = 0 AND taste_identity IS NULL` → FSM enters a consultation sub-state at session start; Eura asks 2–3 natural questions (*"when you feel really good in what you're wearing, what's the outfit?"*, *"what do you want people to think when you walk in?"*, *"is there a look or person whose style you admire?"*) — never a word-count quiz. If the user declines or pivots to a task ("help me pick an outfit"), the consultation yields silently and `_extract_taste_identity()` synthesizes from behavioral signals across sessions 1–3 as the fallback path. Behavioral synthesis is the expected-to-fire path — consultation is a bonus signal.
-**Key files:** `backend/migrations/032_taste_identity.sql` (new), [backend/controller/taste_context.py](backend/controller/taste_context.py), [backend/services/storage/closet_db.py](backend/services/storage/closet_db.py), [backend/services/memory/session_memory.py](backend/services/memory/session_memory.py), [backend/prompts/eura_coaching_system.py](backend/prompts/eura_coaching_system.py), [backend/controller/fsm_session.py](backend/controller/fsm_session.py) (first-session flow gate).
+**Key files:** `backend/migrations/032_taste_identity.sql` (new), [backend/controller/taste_context.py](../backend/controller/taste_context.py), [backend/services/storage/closet_db.py](../backend/services/storage/closet_db.py), [backend/services/memory/session_memory.py](../backend/services/memory/session_memory.py), [backend/prompts/eura_coaching_system.py](../backend/prompts/eura_coaching_system.py), [backend/controller/fsm_session.py](../backend/controller/fsm_session.py) (first-session flow gate).
 **Effort:** 2–3 days. Risk: low (additive).
 
 ---
@@ -51,19 +51,19 @@ Migration 032 adds `users.taste_identity` JSONB: `user_phrasing[]` (primary — 
 ## Phase B — Visual Output + Camera Signal (Week 2)
 
 ### P2B: Cold-Start Mart Card
-Parse `_coach_generate_without_closet()` output into structured slots (JSON mode on the existing LLM call), query [backend/services/mart/search_service.py](backend/services/mart/search_service.py) for product matches per slot, return `data: {items: [{category, name, image_url, product_url, source: "mart"}]}`. Push through sidecar as `outfit_item` messages with `source: "mart"` chip. Frontend renders non-tappable reference tiles in `OutfitCarousel`.
+Parse `_coach_generate_without_closet()` output into structured slots (JSON mode on the existing LLM call), query [backend/services/mart/search_service.py](../backend/services/mart/search_service.py) for product matches per slot, return `data: {items: [{category, name, image_url, product_url, source: "mart"}]}`. Push through sidecar as `outfit_item` messages with `source: "mart"` chip. Frontend renders non-tappable reference tiles in `OutfitCarousel`.
 **Latency model — fire-and-forget.** SerpAPI is 1–3s per slot; serial queries across 3–4 slots would add 3–12s to voice response. The voice response MUST NOT block on product search. Flow: coaching LLM returns structured outfit + spoken narration → TTS stream starts immediately → Mart queries fan out in parallel in a background task → cards arrive as async sidecar messages after voice completes. 6s total batch timeout; render partial cards; drop failed slots silently.
-**Key files:** [backend/controller/handlers/generation_handlers.py](backend/controller/handlers/generation_handlers.py), [backend/services/mart/search_service.py](backend/services/mart/search_service.py), [api/routes/hume.py](backend/api/routes/hume.py), frontend/src/components/live/OutfitCarousel.tsx.
+**Key files:** [backend/controller/handlers/generation_handlers.py](../backend/controller/handlers/generation_handlers.py), [backend/services/mart/search_service.py](../backend/services/mart/search_service.py), [api/routes/hume.py](../backend/api/routes/hume.py), frontend/src/components/live/OutfitCarousel.tsx.
 **Effort:** 2–3 days. Risk: low.
 
 ### Celebrity Image Grid
 Implement `celebrity_style` handler fully (see bug fix). SerpAPI Google Images search for 2–3 reference looks, push through sidecar as new `mood_card` message (simple: name + 2–3 image URLs + coaching narration). No N6 product library, no FashionCLIP. Same fire-and-forget pattern as P2B — voice narration unblocked, images follow.
-**Key files:** [backend/controller/handlers/chat_handlers.py](backend/controller/handlers/chat_handlers.py), [backend/services/research/research_service.py](backend/services/research/research_service.py), [api/routes/hume.py](backend/api/routes/hume.py), new `MoodCard.tsx` component.
+**Key files:** [backend/controller/handlers/chat_handlers.py](../backend/controller/handlers/chat_handlers.py), [backend/services/research/research_service.py](../backend/services/research/research_service.py), [api/routes/hume.py](../backend/api/routes/hume.py), new `MoodCard.tsx` component.
 **Effort:** 1–2 days. Risk: low (image-rights: link to source, don't embed permanently).
 
 ### Camera Signal Wiring (pulled forward from Phase D)
-End-to-end camera-on/off signal: frontend permission flow → `camera_state` sidecar inbound message → [backend/controller/fsm_session.py](backend/controller/fsm_session.py) `camera_active` flag → coaching prompt `voice_mode` section already gated on this. Pre-emptive vision trigger on camera-on (already built) fires from the sidecar handler. This lives in Week 2 because it is mostly sidecar work parallelizable with Mart/celebrity LLM work, and because Decision #5 (camera pre-TestFlight) leaves zero slack if signal wiring waits until W3–4.
-**Key files:** [api/routes/hume.py](backend/api/routes/hume.py), [frontend/src/hooks/useEuraSidecar.ts](frontend/src/hooks/useEuraSidecar.ts), [backend/controller/fsm_session.py](backend/controller/fsm_session.py).
+End-to-end camera-on/off signal: frontend permission flow → `camera_state` sidecar inbound message → [backend/controller/fsm_session.py](../backend/controller/fsm_session.py) `camera_active` flag → coaching prompt `voice_mode` section already gated on this. Pre-emptive vision trigger on camera-on (already built) fires from the sidecar handler. This lives in Week 2 because it is mostly sidecar work parallelizable with Mart/celebrity LLM work, and because Decision #5 (camera pre-TestFlight) leaves zero slack if signal wiring waits until W3–4.
+**Key files:** [api/routes/hume.py](../backend/api/routes/hume.py), [frontend/src/hooks/useEuraSidecar.ts](../frontend/src/hooks/useEuraSidecar.ts), [backend/controller/fsm_session.py](../backend/controller/fsm_session.py).
 **Effort:** 1–1.5 days. Risk: medium — **hard-blocked on dual SessionManager bug fix (pre-req table).**
 
 ---
@@ -71,8 +71,8 @@ End-to-end camera-on/off signal: frontend permission flow → `camera_state` sid
 ## Phase C — Fashion Knowledge (Week 3)
 
 ### P5: Engineering
-New `backend/prompts/fashion_reasoning.py` — Python dict by key (principles, clusters, seasonal, occasion). Loader selects subset by `aesthetic_fingerprint` + detected occasion. Inject into `build_coaching_prompt()` as new `fashion_knowledge` conditional section. Keyword routing — no RAG at v0 corpus size. Optionally, expand [backend/methods/generation/vibes.py](backend/methods/generation/vibes.py) binary incompatibility pairs into positive aesthetic vocabulary entries.
-**Key files:** `backend/prompts/fashion_reasoning.py` (new), [backend/prompts/eura_coaching_system.py](backend/prompts/eura_coaching_system.py), [backend/methods/generation/vibes.py](backend/methods/generation/vibes.py).
+New `backend/prompts/fashion_reasoning.py` — Python dict by key (principles, clusters, seasonal, occasion). Loader selects subset by `aesthetic_fingerprint` + detected occasion. Inject into `build_coaching_prompt()` as new `fashion_knowledge` conditional section. Keyword routing — no RAG at v0 corpus size. Optionally, expand [backend/methods/generation/vibes.py](../backend/methods/generation/vibes.py) binary incompatibility pairs into positive aesthetic vocabulary entries.
+**Key files:** `backend/prompts/fashion_reasoning.py` (new), [backend/prompts/eura_coaching_system.py](../backend/prompts/eura_coaching_system.py), [backend/methods/generation/vibes.py](../backend/methods/generation/vibes.py).
 **Effort:** 1–2 days engineering. Risk: low.
 
 ### P5: Content
@@ -90,12 +90,12 @@ Camera *signal* wiring ships in Phase B (Week 2). Phase D is the passive-learnin
 **Layer 1 — Silent recognition during camera-on.** CV pipeline already built. Wire binary `0x01` frame handler to match detected garments against closet via pgvector image_embedding; on miss, write a `conversational_entries` row with `source: "camera"` + attributes.
 **Layer 2 — Natural mention during WAITING state.** FSM-aware prompt addendum: when `waiting_state AND unrecognized_item_queue > 0`, surface one item naturally (*"haven't seen that jacket before — want me to remember it?"*). One mention per waiting period; do not batch.
 **Layer 3 (deferred post-TestFlight):** dedicated scan mode on explicit request. Manual upload in ClosetScreen.tsx covers this gap for TestFlight.
-**Key files:** [api/routes/hume.py](backend/api/routes/hume.py) (`BINARY_CAMERA_FRAME` handler exists; `BINARY_ADD_TO_CLOSET` stub needs implementation), [backend/services/memory/conversational_entry_service.py](backend/services/memory/conversational_entry_service.py), [backend/controller/fsm_session.py](backend/controller/fsm_session.py) (WAITING-state prompt logic), [backend/services/computer_vision/](backend/services/computer_vision/) (existing CV pipeline).
+**Key files:** [api/routes/hume.py](../backend/api/routes/hume.py) (`BINARY_CAMERA_FRAME` handler exists; `BINARY_ADD_TO_CLOSET` stub needs implementation), [backend/services/memory/conversational_entry_service.py](../backend/services/memory/conversational_entry_service.py), [backend/controller/fsm_session.py](../backend/controller/fsm_session.py) (WAITING-state prompt logic), [backend/services/computer_vision/](../backend/services/computer_vision/) (existing CV pipeline).
 **Effort:** 4–6 days. Risk: medium (CV accuracy thresholds + UX of Layer 2 mention timing).
 
 ### P2A: Collage in Sidecar
 Wire existing backend/services/visualization/collage.py into `push_outfit()`. After `outfit_item` messages, generate 900×1200 PNG → S3 upload → new `outfit_collage` sidecar message (URL, not base64, to stay under latency budget). Frontend extends `VisualizedImageDisplay` to render the collage. Becomes useful once N8 starts populating closets.
-**Key files:** backend/services/visualization/collage.py (exists, no changes), backend/methods/outfit_preview.py, [api/routes/hume.py](backend/api/routes/hume.py), frontend/src/components/live/OutfitCarousel.tsx.
+**Key files:** backend/services/visualization/collage.py (exists, no changes), backend/methods/outfit_preview.py, [api/routes/hume.py](../backend/api/routes/hume.py), frontend/src/components/live/OutfitCarousel.tsx.
 **Effort:** 1–2 days. Risk: low.
 
 ---
@@ -103,12 +103,12 @@ Wire existing backend/services/visualization/collage.py into `push_outfit()`. Af
 ## Phase E — Proactive Outreach (Week 4)
 
 ### Push Infrastructure
-Install `expo-notifications` in [frontend/package.json](frontend/package.json), register device token in [App.tsx](frontend/App.tsx), add migration for `users.expo_push_token`, add `PUT /user/push-token` route, add `remote-notification` to `UIBackgroundModes` in [frontend/app.config.js](frontend/app.config.js), new `backend/services/notifications/expo_push_service.py` for delivery. Explicit first-run opt-in prompt with clear framing (*"Let Eura reach out when something relevant's coming up?"*).
+Install `expo-notifications` in [frontend/package.json](../frontend/package.json), register device token in [App.tsx](../frontend/App.tsx), add migration for `users.expo_push_token`, add `PUT /user/push-token` route, add `remote-notification` to `UIBackgroundModes` in [frontend/app.config.js](../frontend/app.config.js), new `backend/services/notifications/expo_push_service.py` for delivery. Explicit first-run opt-in prompt with clear framing (*"Let Eura reach out when something relevant's coming up?"*).
 **Effort:** 1.5 days. Risk: medium (APNs config is new ground — validate on TestFlight device early).
 
 ### Weather Nudge
 New `backend/services/nudge_scheduler.py` (APScheduler, matches existing scheduler pattern). Daily `CronTrigger(hour=8)` → for each opted-in user with saved location, call existing Tomorrow.io integration → if significant change (temp drop >15°F, rain >60%, etc.) send templated push. Dedup: one weather nudge per user per 24h.
-**Key files:** `backend/services/nudge_scheduler.py` (new), [backend/services/research/research_service.py](backend/services/research/research_service.py), [backend/api/main.py](backend/api/main.py) (lifespan hook).
+**Key files:** `backend/services/nudge_scheduler.py` (new), [backend/services/research/research_service.py](../backend/services/research/research_service.py), [backend/api/main.py](../backend/api/main.py) (lifespan hook).
 **Effort:** 1 day. Risk: low.
 
 ### Life-Event Nudge Stub

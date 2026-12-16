@@ -4,7 +4,7 @@ Unit tests for response_formatter unratable detection and confidence_note handli
 No LLM calls — pure deterministic logic tests.
 
 Usage:
-    cd /home/ubuntu/Mira/backend
+    cd backend
     python3 -m pytest tests/test_response_formatter_unratable.py -v
     # or without pytest:
     python3 tests/test_response_formatter_unratable.py

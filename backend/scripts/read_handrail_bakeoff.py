@@ -9,7 +9,7 @@ photo, key written separately. We already believe handrail-free is fine because 
 hem without one — which is exactly the prior that grading with labels attached would measure
 instead of the reads.
 
-  python -m scripts.read_handrail_bakeoff --env ../../Mira/backend/.env
+  python -m scripts.read_handrail_bakeoff --env .env
 """
 
 from __future__ import annotations

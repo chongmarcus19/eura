@@ -1,4 +1,4 @@
-"""Session state management for Mira controller.
+"""Session state management for Eura controller.
 Tracks conversation context, recent actions, and temporary data.
 """
 

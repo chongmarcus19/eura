@@ -23,10 +23,10 @@ compression level and member ordering — and that is fine. The contract is that
 produces identical trees.
 
 Usage:
-    python scripts/package_skill.py Mira/skills/eura-pipeline-audit
+    python scripts/package_skill.py skills/eura-pipeline-audit
 
 Output:
-    Mira/build/<skill-name>-<YYYY-MM-DD>.zip
+    build/<skill-name>-<YYYY-MM-DD>.zip
 
 The archive holds ONE top-level folder named after the skill, with SKILL.md at the top of it:
 
@@ -89,7 +89,7 @@ def main() -> int:
     args = ap.parse_args()
 
     # Resolve the repo from THIS file's location rather than the caller's cwd, so the output always
-    # lands in Mira/build/ no matter where the command was run from. Matches the bash version.
+    # lands in build/ no matter where the command was run from. Matches the bash version.
     repo_dir = Path(__file__).resolve().parent.parent
     build_dir = repo_dir / "build"
 

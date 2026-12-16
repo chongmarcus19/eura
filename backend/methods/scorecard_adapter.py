@@ -1,7 +1,7 @@
 """
 Scorecard Data Adapter
 
-Normalizes items from Mira's dual-level field storage into consistent
+Normalizes items from Eura's dual-level field storage into consistent
 ScorecardItemView objects for evaluation.
 """
 

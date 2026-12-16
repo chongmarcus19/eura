@@ -1,5 +1,5 @@
 """
-Storage service for Mira's closet database.
+Storage service for Eura's closet database.
 Handles all database operations for users, items, and outfits.
 """
 

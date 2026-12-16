@@ -1,5 +1,5 @@
 /**
- * HTTP Client for Mira API
+ * HTTP Client for Eura API
  * Handles all HTTP requests with authentication and error handling
  */
 

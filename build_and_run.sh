@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Mira Build and Run Script
+# Eura Build and Run Script
 # Manages backend services and iOS builds
 
 set -e  # Exit on error
@@ -18,7 +18,7 @@ BACKEND_DIR="$SCRIPT_DIR/backend"
 FRONTEND_DIR="$SCRIPT_DIR/frontend"
 
 echo -e "${BLUE}================================================${NC}"
-echo -e "${BLUE}     Mira Development Environment Manager${NC}"
+echo -e "${BLUE}     Eura Development Environment Manager${NC}"
 echo -e "${BLUE}================================================${NC}"
 echo ""
 

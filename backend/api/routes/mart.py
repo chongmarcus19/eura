@@ -1,5 +1,5 @@
 """
-Mira Mart routes — the shopping surface.
+Eura Mart routes — the shopping surface.
 
 The live feed (GET /mart/feed) runs entirely through the shared harness engine via
 the Mart factory (services/mart/mart_factory + app_feed). This module also hosts

@@ -1,5 +1,5 @@
 """
-API Routes for Mira Backend
+API Routes for Eura Backend
 """
 
 from .auth import router as auth_router

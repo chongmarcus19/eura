@@ -1,6 +1,6 @@
 /**
  * Mart Service
- * Handles all Mira Mart shopping feed operations
+ * Handles all Eura Mart shopping feed operations
  */
 
 import { Image } from "react-native";

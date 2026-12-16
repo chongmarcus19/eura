@@ -1,5 +1,5 @@
 """
-Mira Controller - Main orchestration layer.
+Eura Controller - Main orchestration layer.
 Handles user interactions, intent classification, workflow execution, and response formatting.
 """
 
@@ -598,7 +598,7 @@ class EuraController(
     SelectionHandlersMixin,
 ):
     """
-    Main controller for Mira conversational AI stylist.
+    Main controller for Eura conversational AI stylist.
 
     Orchestrates:
     - Intent classification (understand user requests)
@@ -619,7 +619,7 @@ class EuraController(
         Args:
             user_id: UUID of the user
             session_id: Optional session ID (generated if not provided)
-            modality: "text" (API) or "voice" (LiveKit agent)
+            modality: "text" (API) or "voice" (Hume voice session)
         """
         self.user_id = user_id
         self.modality = modality

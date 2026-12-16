@@ -1,5 +1,5 @@
 """
-Styling Profile routes for Mira API.
+Styling Profile routes for Eura API.
 Handles the user's color palette (selfie-derived seasonal colors).
 
 Note: the manual style-dial / colors-i-like pickers and the /complete

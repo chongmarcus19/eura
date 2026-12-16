@@ -1,5 +1,5 @@
 """
-Pydantic schemas for Mira API request/response validation.
+Pydantic schemas for Eura API request/response validation.
 Defines all data models used by the API endpoints.
 """
 

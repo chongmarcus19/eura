@@ -10,7 +10,7 @@
 
 - **What Eura is:** voice-first, taste-first AI style coach for men (iOS). Learns taste through
   conversation, no closet upload. Coaching model = Claude Haiku 4.5. Camera is **invocation-only**
-  ("Eura, look at this"). Codebase still says "Mira."
+  ("Eura, look at this"). Codebase still says "Eura."
 - **The question this layer answers:** does grounding Eura in real, remembered outfits make her
   styling **more concrete / current / less bland** than her own generic model knowledge?
 - **The unit is a complete remembered LOOK (exemplar), NOT a rule or a statistic.** e.g.

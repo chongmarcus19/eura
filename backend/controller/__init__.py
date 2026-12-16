@@ -1,5 +1,5 @@
 """
-Mira Controller Package - Orchestration layer for conversational AI stylist.
+Eura Controller Package - Orchestration layer for conversational AI stylist.
 
 Handles:
 - Intent classification (understand user requests)

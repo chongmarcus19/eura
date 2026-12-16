@@ -1,7 +1,7 @@
 """Durable divestment — a garment he gave away stops coming back next session.
 
-APPROVED BY MARCUS, board #9. The spec is `docs/design/EURA_DURABLE_DIVESTMENT_SPEC.md`
-and this implements it WITH his three amendments, which are noted at each site.
+The spec is `docs/design/EURA_DURABLE_DIVESTMENT_SPEC.md`; this implements it with three
+amendments, which are noted at each site.
 
 THE GAP THIS CLOSES. The session fix (`5a72b85d`) flips a divested item to `not_owned`
 for the rest of the conversation and nothing else. The next session starts from the

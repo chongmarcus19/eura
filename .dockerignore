@@ -65,8 +65,6 @@ docs/
 
 # Other directories not needed for backend
 color_pallette/
-livekit/
-livekit_html/
 taste_profile/
 package.json
 package-lock.json

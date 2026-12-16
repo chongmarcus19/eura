@@ -1,5 +1,5 @@
 """
-OpenAI Client for Mira
+OpenAI Client for Eura
 Handles OpenAI API calls for fashion analysis and rating
 """
 

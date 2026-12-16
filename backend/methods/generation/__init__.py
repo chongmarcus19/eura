@@ -1,5 +1,5 @@
 """
-Generation methods for Mira closet system.
+Generation methods for Eura closet system.
 Provides outfit creation and complementary item suggestions.
 
 All public names are re-exported here for backward compatibility.

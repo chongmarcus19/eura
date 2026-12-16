@@ -28,7 +28,7 @@ Summary of UI/UX decisions made for the Eura Live screen redesign.
 
 **Decision:** Orb = **connect/disconnect Eura** (not capture).
 
-- Tapping the orb starts or stops the LiveKit voice session
+- Tapping the orb starts or stops the voice session
 - The orb is the identity of the screen — it represents Eura, not the camera
 - Capture has its own dedicated button below the orb
 

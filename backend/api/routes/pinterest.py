@@ -499,7 +499,7 @@ async def create_mira_board(
     _: None = Depends(require_pinterest_configured),
 ) -> dict[str, Any]:
     """
-    Create the Mira Style board if it doesn't exist.
+    Create the Eura Style board if it doesn't exist.
 
     Called by frontend when user views TasteProfile and no board exists.
     Runs in background — frontend polls GET /status for mira_board_id.
@@ -547,9 +547,9 @@ async def trigger_sync(
     _: None = Depends(require_pinterest_configured),
 ) -> dict[str, Any]:
     """
-    Trigger manual sync of the Mira Style board.
+    Trigger manual sync of the Eura Style board.
 
-    Diffs the Mira board's current pins against stored signals:
+    Diffs the Eura board's current pins against stored signals:
     - New pins on board → download, extract, store as signals
     - Removed pins → delete corresponding signals
     - Recomputes taste profile
@@ -661,7 +661,7 @@ def _callback_success_html() -> HTMLResponse:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Opening Mira...</title>
+    <title>Opening Eura...</title>
     <meta http-equiv="refresh" content="0;url={deep_link}">
     <style>
         body {{
@@ -696,11 +696,11 @@ def _callback_success_html() -> HTMLResponse:
     <div class="container">
         <div class="icon">&#10003;</div>
         <h1>Pinterest Connected!</h1>
-        <p>Opening Mira...</p>
+        <p>Opening Eura...</p>
         <div class="spinner"></div>
         <div class="fallback" id="fallback">
             <p style="font-size: 0.9rem; opacity: 0.9;">App didn't open automatically?</p>
-            <a href="{deep_link}" class="btn">Open Mira</a>
+            <a href="{deep_link}" class="btn">Open Eura</a>
         </div>
     </div>
     <iframe style="display:none" src="{deep_link}"></iframe>
@@ -763,8 +763,8 @@ def _callback_error_html(message: str) -> HTMLResponse:
         <div class="icon">&#10007;</div>
         <h1>Connection Failed</h1>
         <p>{message}</p>
-        <p><small>Opening Mira...</small></p>
-        <a href="{deep_link}" class="btn" style="display:none" id="fallback">Open Mira</a>
+        <p><small>Opening Eura...</small></p>
+        <a href="{deep_link}" class="btn" style="display:none" id="fallback">Open Eura</a>
     </div>
     <iframe style="display:none" src="{deep_link}"></iframe>
     <script>

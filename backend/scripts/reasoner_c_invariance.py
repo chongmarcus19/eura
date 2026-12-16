@@ -89,7 +89,7 @@ def main() -> int:
     ap.add_argument("--profiles", required=True)
     ap.add_argument("--occasion", default=None)
     ap.add_argument("--utterance", default=None)
-    ap.add_argument("--env", default="../Mira/backend/.env")
+    ap.add_argument("--env", default=".env")
     ap.add_argument(
         "--i-understand-this-is-a-control",
         dest="gate",

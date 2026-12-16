@@ -1,5 +1,5 @@
 """
-Database models for Mira API.
+Database models for Eura API.
 Extends the existing database schema with additional tables for authentication and extended user data.
 """
 

@@ -1,5 +1,5 @@
 """
-Mira Mart - Search Service (SerpAPI Integration)
+Eura Mart - Search Service (SerpAPI Integration)
 
 Uses SerpAPI Google Shopping to fetch real product results.
 Designed to be easily replaceable with other search providers.
@@ -27,7 +27,7 @@ try:
     if not dotenv_path:
         possible_paths = [
             Path(__file__).parent.parent.parent / ".env",  # <repo>/.env
-            Path(__file__).parent.parent.parent / "backend" / ".env",  # /Mira/backend/.env
+            Path(__file__).parent.parent.parent / "backend" / ".env",  # backend/.env
         ]
         for path in possible_paths:
             if path.exists():

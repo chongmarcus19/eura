@@ -1,5 +1,5 @@
 """
-User management routes for Mira API.
+User management routes for Eura API.
 Handles user profile operations and style preferences.
 """
 
@@ -363,7 +363,7 @@ def _generate_summary(
 
     # Fallback: if we have data but no style extracted yet
     if has_pinterest:
-        return "Mira is learning your style from your Pinterest pins. Check back soon for personalized insights!"
+        return "Eura is learning your style from your Pinterest pins. Check back soon for personalized insights!"
 
     return "Start building your style profile by connecting Pinterest, adding items to your closet, or saving outfits!"
 

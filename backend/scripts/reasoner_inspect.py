@@ -14,7 +14,7 @@ This is an inspection surface over UNLABELED images: it produces IMPRESSIONS, no
 Usage (from backend/):
   python -m scripts.reasoner_inspect \
      --images data/clothing_images/grey_fit.jpg,data/clothing_images/80s_fit.jpg \
-     --profile test_rm_rugged --env ../Mira/backend/.env \
+     --profile test_rm_rugged --env .env \
      --out ../evals/reasoner/inspect --html
   # no --profile => a deliberate no-taste run (C treats lane alignment as unknown)
 """
@@ -168,7 +168,7 @@ def main() -> int:
     p.add_argument("--profile", default=None, help="seeded test_ profile name; omit for a no-taste run")
     p.add_argument("--occasion", default=None)
     p.add_argument("--utterance", default=None)
-    p.add_argument("--env", default="../Mira/backend/.env")
+    p.add_argument("--env", default=".env")
     p.add_argument("--out", default=None, help="output basename; writes <out>.json (+ <out>.html with --html)")
     p.add_argument("--html", action="store_true", help="also write a self-contained inspection page")
     args = p.parse_args()

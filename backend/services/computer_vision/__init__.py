@@ -1,5 +1,5 @@
 """
-Computer Vision Services for Mira
+Computer Vision Services for Eura
 Provides clothing segmentation, person detection, and embedding generation
 """
 

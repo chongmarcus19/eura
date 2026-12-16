@@ -1,5 +1,5 @@
 """
-Authentication and security utilities for Mira API.
+Authentication and security utilities for Eura API.
 Handles JWT token creation/validation, password hashing, and user authentication.
 """
 

@@ -1,5 +1,5 @@
 /**
- * Type definitions for Mira API
+ * Type definitions for Eura API
  * These match the backend API specification
  */
 

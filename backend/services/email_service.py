@@ -1,5 +1,5 @@
 """
-Email service for Eura/Mira backend: password resets and mart emails.
+Email service for the Eura backend: password resets and mart emails.
 
 AMAZON SES, through send_email only. Needs SES_ACCESS_KEY_ID + SES_SECRET_ACCESS_KEY (IAM
 user eura-backend-ses, send-only); without them nothing is sent and send_email returns

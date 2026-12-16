@@ -60,7 +60,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--images", default="data/clothing_images")
     ap.add_argument("--folder-name", default=_FOLDER_NAME)
-    ap.add_argument("--env", default="../Mira/backend/.env")
+    ap.add_argument("--env", default=".env")
     args = ap.parse_args()
     _load_env(args.env)
 

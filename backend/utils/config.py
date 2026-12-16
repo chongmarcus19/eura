@@ -1,5 +1,5 @@
 """
-Configuration for Mira backend.
+Configuration for Eura backend.
 Loads settings from environment variables.
 """
 

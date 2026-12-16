@@ -66,7 +66,7 @@
         "api/routes/color_analysis.py:202",
         "api/routes/profile.py:333",
         "controller/ambient_context.py:124",
-        "controller/handlers/rating_handlers.py:2047",
+        "controller/handlers/rating_handlers.py:2039",
         "methods/generation/inspo.py:172",
         "methods/generation/targets.py:930"
       ]
@@ -1350,18 +1350,18 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "verdict_artifacts.disposition is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:1490, controller/handlers/rating_handlers.py:142, services/visual_qa_service.py:634. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:1490, controller/handlers/rating_handlers.py:134, services/visual_qa_service.py:634. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/reasoner/persistence.py:52",
         "possible arg-read: controller/eura_persona.py:1490",
-        "possible arg-read: controller/handlers/rating_handlers.py:142",
+        "possible arg-read: controller/handlers/rating_handlers.py:134",
         "possible arg-read: services/visual_qa_service.py:634"
       ],
       "subject": "verdict_artifacts.disposition",
       "candidate_only": true,
       "possible_arg_reads": [
         "controller/eura_persona.py:1490",
-        "controller/handlers/rating_handlers.py:142",
+        "controller/handlers/rating_handlers.py:134",
         "services/visual_qa_service.py:634"
       ]
     },

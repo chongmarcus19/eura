@@ -1,5 +1,5 @@
 """
-Retrieval methods for Mira closet system.
+Retrieval methods for Eura closet system.
 Provides atomic functions for fetching items, embeddings, and user preferences.
 """
 

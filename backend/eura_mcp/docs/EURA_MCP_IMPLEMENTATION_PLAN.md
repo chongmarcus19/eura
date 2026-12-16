@@ -1,6 +1,6 @@
 # Eura Profile Injection MCP — Implementation Plan (V0)
 
-*Companion to `EURA_PROFILE_INJECTION_MCP_SPEC.md`. Status: pre-implementation plan, grounded in the current `Mira/backend` codebase.*
+*Companion to `EURA_PROFILE_INJECTION_MCP_SPEC.md`. Status: pre-implementation plan, grounded in the `backend/` codebase.*
 
 **Ownership & audience.** MCP testing is owned by the MCP owner — this is *their* tool for driving Eura's coaching against seeded synthetic profiles. It is **not** Marcus's; Marcus owns the coaching-harness primitives and any schema migrations the MCP depends on. The success criteria in §5 are the contract this owner tests against.
 
@@ -30,7 +30,7 @@
 
 The existing scripted harness is the working template for the whole `send_message` path:
 
-`Mira/backend/scripts/coaching_harness.py:192-233`
+`backend/scripts/coaching_harness.py:192-233`
 ```python
 controller = EuraController(user_id=user_id, modality="voice")
 controller.init_fsm()
@@ -49,7 +49,7 @@ result = await controller.process_user_request(user_text, return_full_result=Tru
 | Taste identity write | `services/storage/closet_db.py:440` | `upsert_taste_identity()` — **merge semantics** (see Gap C) |
 | User CRUD | `services/storage/closet_db.py:162/194/866` | `create_user`, `get_user`, `delete_user` (delete cascades) |
 | Session summaries | `migrations/029_distilled_sessions.sql` | `distilled_sessions` table (occasion, items_worn, outcome, taste_signals, + embedding) |
-| Config / DB URL | `utils/config.py` | loads `Mira/backend/.env`; `DATABASE_URL` or `DB_*` vars |
+| Config / DB URL | `utils/config.py` | loads `backend/.env`; `DATABASE_URL` or `DB_*` vars |
 | MCP dependency | `requirements.txt` | `mcp`/`fastmcp` **not present** — must be added (dev-only) |
 
 Python: 3.11 target, 3.10 on EC2. The MCP runs **locally on a developer machine over stdio**, so a modern Python for the MCP process is fine.
@@ -171,7 +171,7 @@ These mirror the spec's §6 and are the first scripted assertions once tools wor
 ## 6. Module layout
 
 ```
-Mira/backend/eura_mcp/          # NOT "mcp/" — see naming note below
+backend/eura_mcp/          # NOT "mcp/" — see naming note below
   __init__.py
   server.py            # stdio FastMCP server; registers the 4 tools
   profiles.py          # slug<->uuid5, test_ guard, verified Gap C/D seeding, reset, inspect
@@ -180,7 +180,7 @@ Mira/backend/eura_mcp/          # NOT "mcp/" — see naming note below
   selftest.py          # Phase-3 self-test (DB-only assertions + optional behavioral gate)
   README.md            # run + Claude Desktop config + limitations
   _profile_state/      # inert lifecycle_state sidecar (created on demand; no DB column exists)
-Mira/backend/requirements-mcp.txt   # dev-only: mcp library
+backend/requirements-mcp.txt   # dev-only: mcp library
 ```
 Lives under `backend/` so it imports `EuraController`, `closet_db`, `session_memory` exactly as the harness does. No new prod dependencies; `requirements-mcp.txt` is dev-only.
 

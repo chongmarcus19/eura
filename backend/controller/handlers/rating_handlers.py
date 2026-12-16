@@ -25,16 +25,8 @@ logger = logging.getLogger(__name__)
 
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
-# APPROVED WORDING. board #492 asked for it to be BROUGHT rather than invented; ruled at #505;
-# REPLACED BY A RULING OF THE SAME WEIGHT (Phase E, A4): PROPOSED at board #70, APPROVED BY
-# MARCUS, relayed at board #85. #492's requirement still governs — this line was brought and
-# approved, not written at a call site, and the approval is named here rather than assumed.
-#
-# WORTH RECORDING THAT THE APPROVAL AND THE SHIP CROSSED IN THE POST. The line was written and
-# committed against the proposal at #70; the ruling landed at #70 and did not reach me, so I
-# reported condition 4 as still blocked on copy at board #82 while the approved copy was already
-# in the tree. Nothing shipped unapproved — but "I am blocked on a ruling" is a claim about the
-# board, and it wants the same re-read as a claim about a number.
+# APPROVED WORDING. This line is product copy, written and approved as such rather than
+# improvised at a call site. Change it the same way.
 #
 # THE LINE THIS REPLACES SAID: "That didn't come through on my end — send it again?"
 #

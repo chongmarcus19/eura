@@ -211,7 +211,7 @@ def _generate_summary(
 ) -> str:
     """Generate a human-readable style summary."""
     if signal_count == 0 and closet_count == 0:
-        return "Add reference images to help Mira understand your style aspirations."
+        return "Add reference images to help Eura understand your style aspirations."
 
     if signal_count == 0:
         return _closet_only_summary(top_colors, top_vibes, formality, closet_count)
@@ -261,5 +261,5 @@ def _closet_only_summary(top_colors, top_vibes, formality, closet_count):
         f"Based on your {closet_count} closet items: "
         f"Your closet leans {top_vibe} with a preference for {top_color} tones. "
         f"Most items fall in the {formality_desc} range ({formality['min']}-{formality['max']}). "
-        "Upload reference images to show Mira your style aspirations."
+        "Upload reference images to show Eura your style aspirations."
     )

@@ -1,5 +1,5 @@
 """
-Intent classification for Mira controller.
+Intent classification for Eura controller.
 Uses OpenAI to understand user requests and extract intents with parameters.
 Supports multi-intent requests (e.g., "Rate this and add to closet").
 """

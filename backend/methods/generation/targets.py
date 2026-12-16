@@ -717,7 +717,7 @@ async def infer_outfit_targets(user_profile: dict, request_text: str, context: d
     logger.info(f"Inferring outfit targets from request: '{request_text[:50]}...'")
 
     # Build the prompt
-    system_prompt = """You are a fashion planner for Mira, an AI personal stylist.
+    system_prompt = """You are a fashion planner for Eura, an AI personal stylist.
 
 Convert the user's outfit request into a precise JSON specification. Do NOT invent clothing items.
 Only describe TARGET attributes that the outfit should have.

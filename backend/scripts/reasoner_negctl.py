@@ -21,7 +21,7 @@ Usage (from backend/):
   python -m scripts.reasoner_negctl \
      --photos data/clothing_images/grey_fit.jpg,data/clothing_images/80s_fit.jpg \
      --profiles test_rm_rugged,test_rm_street,test_rm_oldmoney_student,test_rm_minimal \
-     --env ../Mira/backend/.env --out ../evals/reasoner/negctl.json \
+     --env .env --out ../evals/reasoner/negctl.json \
      --i-understand-this-injects-taste-into-B
 """
 
@@ -195,7 +195,7 @@ def main() -> int:
         help="reruns of the first profile on identical input to measure the DISPOSITION self-floor "
         "(the escalation criterion; K>=5, board #409 §4)",
     )
-    p.add_argument("--env", default="../Mira/backend/.env")
+    p.add_argument("--env", default=".env")
     p.add_argument("--out", default=None)
     p.add_argument(
         "--i-understand-this-injects-taste-into-B",

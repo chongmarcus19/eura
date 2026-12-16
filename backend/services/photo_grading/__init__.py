@@ -1,5 +1,5 @@
 """
-Photo Grading Service for Mira Camera System
+Photo Grading Service for Eura Camera System
 
 Provides quality assessment for captured clothing photos.
 """

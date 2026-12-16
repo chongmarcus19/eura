@@ -2,7 +2,7 @@
 #
 # Package a skill directory into a zip that claude.ai will accept.
 #
-# The repo copy under Mira/skills/ is the source of truth; the skill that actually
+# The repo copy under skills/ is the source of truth; the skill that actually
 # runs is a claude.ai user skill. This script is the bridge between the two, so the
 # exclude rules stop being re-derived by hand on every update.
 #
@@ -15,11 +15,11 @@
 # written where whoever edits either one will see it.
 #
 # Usage:
-#   scripts/package_skill.sh Mira/skills/eura-pipeline-audit
+#   scripts/package_skill.sh skills/eura-pipeline-audit
 #   bash scripts/package_skill.sh ../skills/eura-pipeline-audit
 #
 # Output:
-#   Mira/build/<skill-name>-<YYYY-MM-DD>.zip
+#   build/<skill-name>-<YYYY-MM-DD>.zip
 #
 # The archive contains ONE top-level folder named after the skill, with SKILL.md at
 # the top of it — the layout claude.ai expects:
@@ -41,7 +41,7 @@ Arguments:
   <skill-directory>   Path to the skill (must contain SKILL.md at its root).
 
 Output:
-  Mira/build/<skill-name>-<YYYY-MM-DD>.zip  (created, overwritten if it exists)
+  build/<skill-name>-<YYYY-MM-DD>.zip  (created, overwritten if it exists)
 
 Excluded from the archive:
   README.md at the skill root   provenance for us, not part of the skill
@@ -55,7 +55,7 @@ die() {
 }
 
 # Resolve the repo from THIS script's location, not the caller's cwd, so the output
-# always lands in Mira/build/ no matter where it is invoked from.
+# always lands in build/ no matter where it is invoked from.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$REPO_DIR/build"

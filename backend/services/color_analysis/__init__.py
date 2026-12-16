@@ -1,5 +1,5 @@
 """
-Color Analysis Services for Mira
+Color Analysis Services for Eura
 Selfie quality grading and color palette analysis helpers.
 """
 

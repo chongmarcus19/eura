@@ -1,5 +1,5 @@
 """
-Response formatting for Mira controller.
+Response formatting for Eura controller.
 Converts method output data structures into conversational text.
 """
 

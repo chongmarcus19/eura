@@ -1,5 +1,5 @@
 """
-Pinterest Integration Service for Mira.
+Pinterest Integration Service for Eura.
 
 This package provides Pinterest OAuth authentication and API access
 for extracting user style preferences from their saved pins.

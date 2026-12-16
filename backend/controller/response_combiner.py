@@ -1,5 +1,5 @@
 """
-Response combining for Mira controller.
+Response combining for Eura controller.
 Uses OpenAI to naturally combine multiple handler responses into coherent conversation.
 """
 

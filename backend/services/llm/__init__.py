@@ -1,5 +1,5 @@
 """
-LLM Services for Mira
+LLM Services for Eura
 OpenAI API integration
 """
 

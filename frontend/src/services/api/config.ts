@@ -1,5 +1,5 @@
 /**
- * API Configuration for Mira Backend
+ * API Configuration for Eura Backend
  */
 
 // Determine the API base URL based on environment

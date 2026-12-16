@@ -171,7 +171,7 @@ class BatchEvaluationResponse(BaseModel):
 class ScorecardItemView(BaseModel):
     """Normalized view of a closet item for scorecard evaluation.
 
-    Handles the dual-level field storage in Mira's data model:
+    Handles the dual-level field storage in Eura's data model:
     - item_id: Always at top level
     - category: Can be top-level OR in semantic_data
     - Semantic fields: In semantic_data JSONB, with potential top-level fallbacks
