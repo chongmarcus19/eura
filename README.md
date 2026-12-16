@@ -13,8 +13,6 @@ Built by **Marcus Chong** and **Wahab Akanbi** from September 2025 to December 2
 </p>
 <p align="center"><sub>Voice conversation · Text chat · Personalized shopping feed</sub></p>
 
-## What you could do
-
 - **Talk through what to wear.** Describe the occasion, ask how to style a piece, or talk through an outfit by voice or text.
 - **Show Eura your outfit.** The camera opened briefly when asked. Eura used a curated set of 333 hand-reviewed fashion rules covering proportion, color, layering, occasion, and brand positioning to give specific feedback.
 - **Pick up where you left off.** Eura remembered your preferences and the clothes you’d shown or mentioned, so it could suggest combinations using pieces you already owned.
