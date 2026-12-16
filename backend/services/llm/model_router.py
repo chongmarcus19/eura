@@ -18,9 +18,8 @@ Providers covered:
     - mistral  → Mistral AI (OpenAI-compatible, drop-in via base_url)
     - google   → Gemini (uses google-genai SDK separately — not OpenAI-compatible)
 
-Not wired into any production call sites yet. This is foundation + the
-Mistral validation script (scripts/validate_mistral_classification.py)
-uses it to smoke-test the provider swap before production rollout.
+Most production LLM calls are routed through here; the route table below is where
+a task's provider and model are chosen.
 """
 
 from __future__ import annotations

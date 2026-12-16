@@ -337,8 +337,8 @@ def build_perception_prompt(subject: SubjectBlock) -> tuple[str, str]:
     perception block.
 
     NOT the shipping path since board #571 — run_ab now calls the merged OBSERVATION+ROOM prompt.
-    This stays because the negative control and the offline probes (kimi_verdict_probe,
-    read_handrail_bakeoff) run OBSERVATION alone on purpose, and because merge 1 is one commit to
+    This stays because the negative control and the offline probe
+    read_handrail_bakeoff run OBSERVATION alone on purpose, and because merge 1 is one commit to
     revert if the merged observation reads worse than gpt-4o's.
     """
     user = (
