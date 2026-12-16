@@ -2,7 +2,7 @@
 
 **Eura is an AI personal stylist for iPhone that helps you decide what to wear and how to make an outfit work.** Talk to Eura about where you’re going, or ask it to look at what you’re wearing through your camera. It tells you what works and what it would change, and remembers your preferences across conversations.
 
-Built by **Marcus Chong** and **Wahab Akanbi** from September 2025 to December 2026. Released through TestFlight. The hosted app shut down in December 2026.
+Built by **Marcus Chong** and **Wahab Akanbi** from September 2025 to December 2026. Released through TestFlight.
 
 <p align="center">
   <img src="docs/media/eura-voice.gif" width="240" alt="Voice conversation with Eura">
