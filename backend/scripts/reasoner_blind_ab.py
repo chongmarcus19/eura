@@ -18,7 +18,7 @@ photo count — thin below ~15.
 Usage (from backend/):
   python -m scripts.reasoner_blind_ab --images data/clothing_images \
      --profile test_rm_rugged --occasion "a night out" \
-     --out ../evals/reasoner/blind_ab --env <repo>/backend/.env
+     --out ../evals/reasoner/blind_ab --env .env
 """
 
 from __future__ import annotations

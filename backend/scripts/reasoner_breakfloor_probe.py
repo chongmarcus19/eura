@@ -13,7 +13,7 @@ K defaults to 5 (#404 §5: two samples is a lower bound on noise, not a measurem
 
 Usage (from backend/):
   python -m scripts.reasoner_breakfloor_probe --photo data/clothing_images/grey_fit.jpg \
-     --profile test_rm_rugged --env <repo>/backend/.env --k 5
+     --profile test_rm_rugged --env .env --k 5
 """
 
 from __future__ import annotations

@@ -7,7 +7,7 @@ drive.file OAuth the Visual-QA pipeline uses (the token can only touch files/fol
 Makes the folder link-readable so it is accessible; prints the folder id + shareable link.
 
 Usage (from backend/):
-  python -m scripts.upload_test_images_to_drive --env <repo>/backend/.env
+  python -m scripts.upload_test_images_to_drive --env .env
 """
 
 from __future__ import annotations

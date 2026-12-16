@@ -122,7 +122,7 @@ When building the run's photo entries, attach `drive_link` alongside `filename` 
 {
   "filename": "mens_casual_office_look_18.jpg",
   "category": "mens_casual",
-  "drive_link": "https://drive.google.com/drive/folders/DRIVE_ID_PLACEHOLDER",
+  "drive_link": "https://drive.google.com/drive/folders/<FOLDER_ID>",
   "scenarios": [...]
 }
 ```

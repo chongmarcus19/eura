@@ -12,7 +12,7 @@ Usage (from backend/):
   python -m scripts.reasoner_c_invariance \
      --photo data/clothing_images/80s_fit.jpg \
      --profiles test_rm_rugged,test_rm_street,test_rm_oldmoney_student,test_rm_minimal \
-     --env <repo>/backend/.env --i-understand-this-is-a-control
+     --env .env --i-understand-this-is-a-control
 """
 
 from __future__ import annotations

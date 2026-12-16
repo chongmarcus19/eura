@@ -3,8 +3,7 @@
 Complete guide for setting up Mira on macOS for local development.
 
 > **EC2 Instance Note**: This EC2 hosts two parallel Mira instances:
-> - `/home/ubuntu/<founder>/Mira` (Marcus's instance)
-> - `/home/ubuntu/<founder>/Mira` (Eura's instance)
+> - `/home/ubuntu/<founder>/Mira` (one checkout per founder)
 >
 > This setup guide refers to the marcuschong instance. Both share the same PostgreSQL database and system dependencies.
 
@@ -140,7 +139,7 @@ API_PORT=8000
 OPENAI_API_KEY=sk-...
 
 # JWT Configuration
-JWT_SECRET_KEY=test-jwt-secret-placeholder
+JWT_SECRET_KEY=<generate-a-long-random-string>
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
 ```
 
@@ -225,8 +224,8 @@ python agent.py dev
 The `livekit/.env` should contain:
 ```
 LIVEKIT_URL=wss://mira-rvhbkbvn.livekit.cloud
-LIVEKIT_API_KEY=LIVEKIT_KEY_PLACEHOLDER
-LIVEKIT_API_SECRET=LIVEKIT_SECRET_PLACEHOLDER
+LIVEKIT_API_KEY=<your-livekit-key>
+LIVEKIT_API_SECRET=<your-livekit-secret>
 OPENAI_API_KEY=sk-...
 DEEPGRAM_API_KEY=84ed93de...
 ```

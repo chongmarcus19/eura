@@ -61,14 +61,5 @@
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     }
-  },
-  "submit": {
-    "production": {
-      "ios": {
-        "appleId": "apple-id@example.com",
-        "ascAppId": "1234567890",
-        "appleTeamId": "TEAMID1234"
-      }
-    }
   }
 }

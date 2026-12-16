@@ -93,7 +93,7 @@ design (Step 0) with CD on the board BEFORE building; don't build on relayed opi
 explicit go-ahead ([[feedback-build-discipline]]).
 
 ENV: `Mira/backend/.env` has OPENAI + ANTHROPIC + DB (load it the way the reasoner scripts do via
-`--env <repo>/backend/.env`). NO Google/sheet creds. Windows: PowerShell
+`--env .env`). NO Google/sheet creds. Windows: PowerShell
 is primary (Bash tool also available); no `node`; no `git stash` in this checkout. Seeded profiles
 (name→uuid resolved by the drivers): test_rm_rugged / test_rm_street / test_rm_oldmoney_student /
 test_rm_minimal; sparse-closet: test_r4_marcus. Local photos: `backend/data/clothing_images/*_fit.jpg`.

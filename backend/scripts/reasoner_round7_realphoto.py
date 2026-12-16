@@ -17,7 +17,7 @@ diet) are unaffected. Per #424 §6, verdict-GOODNESS stays impressionistic and i
 Usage (from backend/):
   python -m scripts.reasoner_round7_realphoto --photo data/clothing_images/grey_fit.jpg \
      --profiles test_rm_rugged,test_rm_street,test_rm_oldmoney_student,test_rm_minimal \
-     --coaching-profiles test_rm_rugged,test_rm_minimal --env <repo>/backend/.env
+     --coaching-profiles test_rm_rugged,test_rm_minimal --env .env
 """
 
 from __future__ import annotations

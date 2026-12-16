@@ -111,8 +111,7 @@ export default {
       // drive those (photos, other user content, product interaction) understated
       // it. This is not cosmetic: App Store Connect's App Privacy questionnaire is
       // cross-checked against this manifest, so the two disagreeing is a rejection.
-      // Answers for that questionnaire are in docs/plans/EXTERNAL_TESTFLIGHT.md and
-      // must be changed together with this block.
+      // The questionnaire answers must be changed together with this block.
       privacyManifests: {
         // No ATT prompt, no IDFA, no NSUserTrackingUsageDescription anywhere in
         // the project. Nothing here is shared with a data broker.

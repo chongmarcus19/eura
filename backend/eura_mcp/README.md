@@ -53,7 +53,7 @@ Add to `claude_desktop_config.json` (adjust the absolute path / Python):
     "eura-profile-injection": {
       "command": "python",
       "args": ["-m", "eura_mcp.server"],
-      "cwd": "<repo>\\backend"
+      "cwd": "<path-to-repo>/backend"
     }
   }
 }

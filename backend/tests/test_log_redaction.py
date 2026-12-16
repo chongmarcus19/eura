@@ -17,8 +17,8 @@ from api.routes.auth import _redact_email
 
 def test_the_local_part_is_not_recoverable():
     out = _redact_email("jane.doe@gmail.com")
-    assert "marcus" not in out
-    assert "chong" not in out
+    assert "jane" not in out
+    assert "doe" not in out
 
 
 def test_the_domain_survives():

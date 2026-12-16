@@ -5,8 +5,8 @@
   "scenario": {},
   "photo": {
     "name": "mens_casual_thoughts_about_my_new_jacket_12.jpg",
-    "drive_id": "DRIVE_ID_PLACEHOLDER",
-    "link": "https://drive.google.com/file/d/DRIVE_ID_PLACEHOLDER/view?usp=drivesdk",
+    "drive_id": "EXAMPLE_FILE_ID",
+    "link": "https://drive.google.com/file/d/EXAMPLE_FILE_ID/view?usp=drivesdk",
     "category": "mens_casual",
     "gender": "men"
   },
@@ -117,8 +117,8 @@
       },
       "photo": {
         "name": "mens_casual_thoughts_about_my_new_jacket_12.jpg",
-        "drive_id": "DRIVE_ID_PLACEHOLDER",
-        "link": "https://drive.google.com/file/d/DRIVE_ID_PLACEHOLDER/view?usp=drivesdk",
+        "drive_id": "EXAMPLE_FILE_ID",
+        "link": "https://drive.google.com/file/d/EXAMPLE_FILE_ID/view?usp=drivesdk",
         "category": "mens_casual",
         "gender": "men"
       },

@@ -26,7 +26,7 @@ try:
     # Fallback to common locations if not found
     if not dotenv_path:
         possible_paths = [
-            Path(__file__).parent.parent.parent / ".env",  # /akanbiwa/Mira/.env
+            Path(__file__).parent.parent.parent / ".env",  # <repo>/.env
             Path(__file__).parent.parent.parent / "backend" / ".env",  # /Mira/backend/.env
         ]
         for path in possible_paths:
