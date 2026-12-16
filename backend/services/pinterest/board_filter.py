@@ -390,45 +390,6 @@ class BoardFilter:
 
         return fashion_boards
 
-    def get_board_classification_summary(self, boards: list[dict[str, Any]]) -> dict[str, Any]:
-        """
-        Get summary of board classification results.
-
-        Args:
-            boards: List of boards (should have is_fashion and fashion_confidence)
-
-        Returns:
-            Summary dict with counts and categorized board names
-        """
-        high_confidence = []
-        medium_confidence = []
-        low_confidence = []
-        excluded = []
-
-        for board in boards:
-            name = board.get("name", "Unknown")
-            is_fashion = board.get("is_fashion", False)
-            confidence = board.get("fashion_confidence", 0)
-
-            if not is_fashion:
-                excluded.append(name)
-            elif confidence >= 0.8:
-                high_confidence.append(name)
-            elif confidence >= 0.5:
-                medium_confidence.append(name)
-            else:
-                low_confidence.append(name)
-
-        return {
-            "total_boards": len(boards),
-            "fashion_boards": len(boards) - len(excluded),
-            "excluded_boards": len(excluded),
-            "high_confidence": high_confidence,
-            "medium_confidence": medium_confidence,
-            "low_confidence": low_confidence,
-            "excluded": excluded,
-        }
-
 
 # Convenience function for quick board checking
 def is_fashion_board(board_name: str, board_description: str = None) -> tuple[bool, float]:

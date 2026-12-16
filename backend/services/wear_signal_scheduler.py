@@ -67,10 +67,6 @@ class WearSignalScheduler:
             self._running = False
             logger.info("Wear signal scheduler stopped")
 
-    def process_now(self) -> dict[str, int]:
-        """Manually trigger processing (for testing or admin use)."""
-        return self._process_scheduled_wears()
-
     def _process_scheduled_wears(self) -> dict[str, int]:
         """
         Find scheduled outfits on past dates that haven't been tracked as worn

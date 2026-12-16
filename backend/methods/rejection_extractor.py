@@ -51,16 +51,6 @@ BARE_REJECTIONS = frozenset({"pass", "no", "nah", "nope", "skip", "next", "meh"}
 _extraction_client = None
 
 
-def get_extraction_client():
-    """Lazy singleton OpenAIClient for rejection extraction."""
-    global _extraction_client
-    if _extraction_client is None:
-        from services.llm import OpenAIClient
-
-        _extraction_client = OpenAIClient()
-    return _extraction_client
-
-
 _EXTRACTION_SYSTEM_MESSAGE = "You are a fashion preference analyst. Extract structured rejection reasons from user feedback. Return valid JSON only."
 
 _EXTRACTION_PROMPT_TEMPLATE = """You are analyzing why a user rejected an outfit suggestion.

@@ -854,12 +854,12 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:582",
+        "api/models.py:539",
         "eura_mcp/profiles.py:428"
       ],
       "readers": [
-        "api/models.py:547",
-        "api/models.py:559",
+        "api/models.py:504",
+        "api/models.py:516",
         "services/closet/profile.py:504",
         "services/memory/session_memory.py:175"
       ],
@@ -886,10 +886,10 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:787"
+        "api/models.py:686"
       ],
       "readers": [
-        "api/models.py:665"
+        "api/models.py:564"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -902,24 +902,16 @@
     },
     "users.colors_i_like": {
       "table": "users",
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
-      "writers": [
-        "api/models.py:640"
-      ],
-      "readers": [
-        "api/models.py:606",
-        "api/models.py:619"
-      ],
+      "writers": [],
+      "readers": [],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
@@ -973,23 +965,20 @@
     },
     "users.dials_initialized_at": {
       "table": "users",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
       "writers": [
-        "api/models.py:516"
+        "api/models.py:473"
       ],
-      "readers": [
-        "api/models.py:458"
-      ],
+      "readers": [],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
@@ -1012,7 +1001,7 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:516"
+        "api/models.py:473"
       ],
       "readers": [],
       "select_star": [
@@ -1026,24 +1015,20 @@
     },
     "users.dials_source": {
       "table": "users",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
       "writers": [
-        "api/models.py:516"
+        "api/models.py:473"
       ],
-      "readers": [
-        "api/models.py:458",
-        "api/models.py:479"
-      ],
+      "readers": [],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
@@ -1116,8 +1101,8 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:760",
-        "api/models.py:773"
+        "api/models.py:659",
+        "api/models.py:672"
       ],
       "readers": [
         "services/memory/session_memory.py:184"
@@ -1207,7 +1192,7 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:760",
+        "api/models.py:659",
         "eura_mcp/profiles.py:286",
         "scripts/phase_a_taste_identity_test.py:286",
         "services/memory/distillation_service.py:626",
@@ -1646,8 +1631,8 @@
         "memory"
       ],
       "writers": [
-        "api/models.py:760",
-        "api/models.py:773",
+        "api/models.py:659",
+        "api/models.py:672",
         "services/storage/closet_db.py:259"
       ],
       "readers": [
@@ -1810,10 +1795,10 @@
         "memory"
       ],
       "writers": [
-        "api/models.py:723"
+        "api/models.py:622"
       ],
       "readers": [
-        "api/models.py:665",
+        "api/models.py:564",
         "services/storage/closet_db.py:233",
         "services/storage/closet_db.py:356",
         "services/storage/closet_db.py:428"
@@ -1829,24 +1814,16 @@
     },
     "users.outfit_feedback_count": {
       "table": "users",
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
       "star_only_in": [
+        "api",
         "memory",
         "storage"
       ],
-      "writers": [
-        "api/models.py:863"
-      ],
-      "readers": [
-        "api/models.py:458",
-        "api/models.py:483"
-      ],
+      "writers": [],
+      "readers": [],
       "select_star": [
         "api/routes/pmf.py",
         "scripts/cleanup_test_users.py",
@@ -1901,11 +1878,10 @@
         "storage"
       ],
       "writers": [
-        "api/models.py:802",
         "api/routes/pinterest.py:380"
       ],
       "readers": [
-        "api/models.py:665",
+        "api/models.py:564",
         "api/routes/pinterest.py:380"
       ],
       "select_star": [
@@ -1961,20 +1937,16 @@
         "api"
       ],
       "read_by": [
-        "api",
         "memory"
       ],
       "star_only_in": [
+        "api",
         "storage"
       ],
       "writers": [
-        "api/models.py:516"
+        "api/models.py:473"
       ],
       "readers": [
-        "api/models.py:458",
-        "api/models.py:471",
-        "api/models.py:837",
-        "api/models.py:846",
         "services/memory/session_memory.py:176"
       ],
       "select_star": [
@@ -2050,14 +2022,12 @@
         "api/models.py:232",
         "api/models.py:241",
         "api/models.py:343",
-        "api/models.py:516",
-        "api/models.py:582",
-        "api/models.py:640",
-        "api/models.py:723",
-        "api/models.py:760",
-        "api/models.py:773",
-        "api/models.py:787",
-        "api/models.py:802",
+        "api/models.py:473",
+        "api/models.py:539",
+        "api/models.py:622",
+        "api/models.py:659",
+        "api/models.py:672",
+        "api/models.py:686",
         "scripts/seed_test_data.py:89",
         "services/storage/closet_db.py:259"
       ],
@@ -2123,20 +2093,14 @@
         "api/models.py:354",
         "api/models.py:364",
         "api/models.py:372",
-        "api/models.py:458",
-        "api/models.py:516",
-        "api/models.py:547",
-        "api/models.py:582",
-        "api/models.py:606",
-        "api/models.py:640",
-        "api/models.py:665",
-        "api/models.py:723",
-        "api/models.py:760",
-        "api/models.py:773",
-        "api/models.py:787",
-        "api/models.py:802",
-        "api/models.py:837",
-        "api/models.py:863",
+        "api/models.py:473",
+        "api/models.py:504",
+        "api/models.py:539",
+        "api/models.py:564",
+        "api/models.py:622",
+        "api/models.py:659",
+        "api/models.py:672",
+        "api/models.py:686",
         "api/routes/pinterest.py:380",
         "api/routes/pmf.py:94",
         "controller/taste_context.py:993",
@@ -4066,7 +4030,7 @@
         "services/storage/closet_db.py:2786",
         "services/storage/closet_db.py:2857",
         "services/storage/closet_db.py:3071",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -4112,7 +4076,7 @@
         "services/storage/closet_db.py:2786",
         "services/storage/closet_db.py:2857",
         "services/storage/closet_db.py:3071",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -4140,21 +4104,14 @@
     },
     "outfit_feedback.action": {
       "table": "outfit_feedback",
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
+      "verdict": "phantom",
+      "written_by": [],
       "read_by": [
         "api"
       ],
       "star_only_in": [],
-      "writers": [
-        "api/models.py:849"
-      ],
+      "writers": [],
       "readers": [
-        "api/models.py:892",
-        "api/models.py:903",
-        "api/models.py:918",
         "api/routes/user.py:265"
       ],
       "select_star": [
@@ -4163,80 +4120,56 @@
     },
     "outfit_feedback.context": {
       "table": "outfit_feedback",
-      "verdict": "live",
-      "written_by": [
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:849"
-      ],
-      "readers": [
-        "api/models.py:892",
-        "api/models.py:903",
-        "api/models.py:919"
-      ],
+      "writers": [],
+      "readers": [],
       "select_star": [
         "api/routes/user.py"
       ]
     },
     "outfit_feedback.created_at": {
       "table": "outfit_feedback",
-      "verdict": "live",
+      "verdict": "dead",
       "written_by": [],
-      "read_by": [
+      "read_by": [],
+      "star_only_in": [
         "api"
       ],
-      "star_only_in": [],
       "writers": [],
-      "readers": [
-        "api/models.py:892",
-        "api/models.py:903"
-      ],
+      "readers": [],
       "select_star": [
         "api/routes/user.py"
       ]
     },
     "outfit_feedback.id": {
       "table": "outfit_feedback",
-      "verdict": "live",
+      "verdict": "dead",
       "written_by": [],
-      "read_by": [
+      "read_by": [],
+      "star_only_in": [
         "api"
       ],
-      "star_only_in": [],
       "writers": [],
-      "readers": [
-        "api/models.py:849",
-        "api/models.py:860",
-        "api/models.py:892",
-        "api/models.py:903",
-        "api/models.py:916"
-      ],
+      "readers": [],
       "select_star": [
         "api/routes/user.py"
       ]
     },
     "outfit_feedback.outfit_id": {
       "table": "outfit_feedback",
-      "verdict": "live",
-      "written_by": [
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:849"
-      ],
-      "readers": [
-        "api/models.py:892",
-        "api/models.py:903"
-      ],
+      "writers": [],
+      "readers": [],
       "select_star": [
         "api/routes/user.py"
       ]
@@ -4257,42 +4190,28 @@
     },
     "outfit_feedback.user_dials_snapshot": {
       "table": "outfit_feedback",
-      "verdict": "live",
-      "written_by": [
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:849"
-      ],
-      "readers": [
-        "api/models.py:892",
-        "api/models.py:903",
-        "api/models.py:920"
-      ],
+      "writers": [],
+      "readers": [],
       "select_star": [
         "api/routes/user.py"
       ]
     },
     "outfit_feedback.user_id": {
       "table": "outfit_feedback",
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
+      "verdict": "phantom",
+      "written_by": [],
       "read_by": [
         "api"
       ],
       "star_only_in": [],
-      "writers": [
-        "api/models.py:849"
-      ],
+      "writers": [],
       "readers": [
-        "api/models.py:892",
-        "api/models.py:903",
         "api/routes/user.py:265"
       ],
       "select_star": [
@@ -4324,13 +4243,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289"
+        "api/models.py:1047"
       ],
       "readers": [
-        "api/models.py:1289",
-        "api/models.py:1304",
-        "api/models.py:1311",
-        "api/models.py:1329"
+        "api/models.py:1047",
+        "api/models.py:1062",
+        "api/models.py:1069",
+        "api/models.py:1087"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4348,16 +4267,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289",
+        "api/models.py:1047",
         "scripts/seed_test_data.py:686"
       ],
       "readers": [
-        "api/models.py:1289",
-        "api/models.py:1303",
-        "api/models.py:1311",
-        "api/models.py:1328",
-        "services/wear_signal_scheduler.py:95",
-        "services/wear_signal_scheduler.py:145"
+        "api/models.py:1047",
+        "api/models.py:1061",
+        "api/models.py:1069",
+        "api/models.py:1086",
+        "services/wear_signal_scheduler.py:91",
+        "services/wear_signal_scheduler.py:141"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4375,13 +4294,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289",
+        "api/models.py:1047",
         "scripts/seed_test_data.py:686"
       ],
       "readers": [
-        "api/models.py:1289",
-        "api/models.py:1311",
-        "services/wear_signal_scheduler.py:95"
+        "api/models.py:1047",
+        "api/models.py:1069",
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4399,14 +4318,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289"
+        "api/models.py:1047"
       ],
       "readers": [
-        "api/models.py:1289",
-        "api/models.py:1311",
-        "api/models.py:1339",
-        "api/models.py:1343",
-        "services/wear_signal_scheduler.py:95"
+        "api/models.py:1047",
+        "api/models.py:1069",
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4424,13 +4341,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289",
+        "api/models.py:1047",
         "scripts/seed_test_data.py:686"
       ],
       "readers": [
-        "api/models.py:1289",
-        "api/models.py:1311",
-        "services/wear_signal_scheduler.py:95"
+        "api/models.py:1047",
+        "api/models.py:1069",
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4448,14 +4365,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1289",
+        "api/models.py:1047",
         "scripts/seed_test_data.py:686"
       ],
       "readers": [
-        "api/models.py:1311",
-        "api/models.py:1339",
+        "api/models.py:1069",
         "scripts/seed_test_data.py:729",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": [
         "scripts/seed_test_data.py"
@@ -4470,7 +4386,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:941"
+        "api/models.py:712"
       ],
       "readers": [],
       "select_star": []
@@ -4486,11 +4402,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:941"
+        "api/models.py:712"
       ],
       "readers": [
-        "api/models.py:958",
-        "api/models.py:1007"
+        "api/models.py:729",
+        "api/models.py:778"
       ],
       "select_star": []
     },
@@ -4505,13 +4421,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:981",
-        "api/models.py:994"
+        "api/models.py:752",
+        "api/models.py:765"
       ],
       "readers": [
-        "api/models.py:958",
-        "api/models.py:994",
-        "api/models.py:1007"
+        "api/models.py:729",
+        "api/models.py:765",
+        "api/models.py:778"
       ],
       "select_star": []
     },
@@ -4526,11 +4442,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:941"
+        "api/models.py:712"
       ],
       "readers": [
-        "api/models.py:958",
-        "api/models.py:981"
+        "api/models.py:729",
+        "api/models.py:752"
       ],
       "select_star": []
     },
@@ -4555,11 +4471,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:941"
+        "api/models.py:712"
       ],
       "readers": [
-        "api/models.py:958",
-        "api/models.py:994"
+        "api/models.py:729",
+        "api/models.py:765"
       ],
       "select_star": []
     },
@@ -4572,7 +4488,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1042"
+        "api/models.py:813"
       ],
       "readers": [],
       "select_star": []
@@ -4588,10 +4504,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1042"
+        "api/models.py:813"
       ],
       "readers": [
-        "api/models.py:1061"
+        "api/models.py:832"
       ],
       "select_star": []
     },
@@ -4606,11 +4522,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1042"
+        "api/models.py:813"
       ],
       "readers": [
-        "api/models.py:1061",
-        "api/models.py:1079"
+        "api/models.py:832",
+        "api/models.py:850"
       ],
       "select_star": []
     },
@@ -4635,12 +4551,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1034",
-        "api/models.py:1079"
+        "api/models.py:805",
+        "api/models.py:850"
       ],
       "readers": [
-        "api/models.py:1034",
-        "api/models.py:1061"
+        "api/models.py:805",
+        "api/models.py:832"
       ],
       "select_star": []
     },
@@ -4655,11 +4571,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1042"
+        "api/models.py:813"
       ],
       "readers": [
-        "api/models.py:1034",
-        "api/models.py:1061"
+        "api/models.py:805",
+        "api/models.py:832"
       ],
       "select_star": []
     },
@@ -4674,13 +4590,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1105"
+        "api/models.py:876"
       ],
       "readers": [
-        "api/models.py:1105",
-        "api/models.py:1120",
-        "api/models.py:1140",
-        "api/models.py:1173"
+        "api/models.py:876",
+        "api/models.py:891",
+        "api/models.py:911",
+        "api/models.py:944"
       ],
       "select_star": []
     },
@@ -4695,34 +4611,29 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1105"
+        "api/models.py:876"
       ],
       "readers": [
-        "api/models.py:1105",
-        "api/models.py:1120",
-        "api/models.py:1140",
-        "api/models.py:1233",
-        "api/models.py:1246"
+        "api/models.py:876",
+        "api/models.py:891",
+        "api/models.py:911",
+        "api/models.py:1004"
       ],
       "select_star": []
     },
     "conversations.ended_at": {
       "table": "conversations",
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
+      "verdict": "phantom",
+      "written_by": [],
       "read_by": [
         "api"
       ],
       "star_only_in": [],
-      "writers": [
-        "api/models.py:1233"
-      ],
+      "writers": [],
       "readers": [
-        "api/models.py:1105",
-        "api/models.py:1120",
-        "api/models.py:1140"
+        "api/models.py:876",
+        "api/models.py:891",
+        "api/models.py:911"
       ],
       "select_star": []
     },
@@ -4737,12 +4648,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1105"
+        "api/models.py:876"
       ],
       "readers": [
-        "api/models.py:1105",
-        "api/models.py:1120",
-        "api/models.py:1140"
+        "api/models.py:876",
+        "api/models.py:891",
+        "api/models.py:911"
       ],
       "select_star": []
     },
@@ -4757,12 +4668,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1105"
+        "api/models.py:876"
       ],
       "readers": [
-        "api/models.py:1105",
-        "api/models.py:1120",
-        "api/models.py:1140"
+        "api/models.py:876",
+        "api/models.py:891",
+        "api/models.py:911"
       ],
       "select_star": []
     },
@@ -4777,11 +4688,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4796,11 +4707,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4815,12 +4726,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1140",
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:911",
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4835,11 +4746,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1140",
-        "api/models.py:1218"
+        "api/models.py:911",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4854,12 +4765,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1140",
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:911",
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4874,11 +4785,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4893,11 +4804,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -4912,12 +4823,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1193"
+        "api/models.py:964"
       ],
       "readers": [
-        "api/models.py:1140",
-        "api/models.py:1193",
-        "api/models.py:1218"
+        "api/models.py:911",
+        "api/models.py:964",
+        "api/models.py:989"
       ],
       "select_star": []
     },
@@ -5134,7 +5045,7 @@
         "api/routes/tracking.py:279",
         "api/routes/tracking.py:306",
         "api/routes/tracking.py:339",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -5201,7 +5112,7 @@
         "api/routes/tracking.py:274",
         "api/routes/tracking.py:306",
         "api/routes/tracking.py:334",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -5249,7 +5160,7 @@
         "api/routes/tracking.py:231",
         "api/routes/tracking.py:246",
         "api/routes/tracking.py:306",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -5302,7 +5213,7 @@
         "api/routes/tracking.py:278",
         "api/routes/tracking.py:306",
         "api/routes/tracking.py:338",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -5325,7 +5236,7 @@
         "api/routes/tracking.py:231",
         "api/routes/tracking.py:246",
         "api/routes/tracking.py:306",
-        "services/wear_signal_scheduler.py:95"
+        "services/wear_signal_scheduler.py:91"
       ],
       "select_star": []
     },
@@ -5400,13 +5311,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5421,13 +5331,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5441,10 +5350,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5458,12 +5366,10 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2168",
-        "api/models.py:2232",
-        "api/models.py:2248"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845",
+        "api/models.py:1890"
       ],
       "select_star": []
     },
@@ -5478,14 +5384,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232",
-        "api/models.py:2258"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5500,13 +5404,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5521,13 +5424,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5542,13 +5444,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5563,15 +5464,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:2077"
+        "api/models.py:1799"
       ],
       "readers": [
-        "api/models.py:2077",
-        "api/models.py:2112",
-        "api/models.py:2123",
-        "api/models.py:2232",
-        "api/models.py:2248",
-        "api/models.py:2258"
+        "api/models.py:1799",
+        "api/models.py:1834",
+        "api/models.py:1845"
       ],
       "select_star": []
     },
@@ -5686,11 +5584,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1652",
-        "api/models.py:1778"
+        "api/models.py:1398",
+        "api/models.py:1524"
       ],
       "readers": [
-        "api/models.py:1698"
+        "api/models.py:1444"
       ],
       "select_star": [
         "api/models.py"
@@ -5706,7 +5604,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1652"
+        "api/models.py:1398"
       ],
       "select_star": [
         "api/models.py"
@@ -5736,7 +5634,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1707"
+        "api/models.py:1453"
       ],
       "select_star": [
         "api/models.py"
@@ -5767,10 +5665,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1757"
+        "api/models.py:1503"
       ],
       "readers": [
-        "api/models.py:1706"
+        "api/models.py:1452"
       ],
       "select_star": [
         "api/models.py"
@@ -5786,9 +5684,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1652",
-        "api/models.py:1676",
-        "api/models.py:1701"
+        "api/models.py:1398",
+        "api/models.py:1422",
+        "api/models.py:1447"
       ],
       "select_star": [
         "api/models.py"
@@ -5804,9 +5702,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1652",
-        "api/models.py:1675",
-        "api/models.py:1702"
+        "api/models.py:1398",
+        "api/models.py:1421",
+        "api/models.py:1448"
       ],
       "select_star": [
         "api/models.py"
@@ -5822,7 +5720,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1703"
+        "api/models.py:1449"
       ],
       "select_star": [
         "api/models.py"
@@ -5839,10 +5737,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1652"
+        "api/models.py:1398"
       ],
       "readers": [
-        "api/models.py:1696"
+        "api/models.py:1442"
       ],
       "select_star": [
         "api/models.py"
@@ -5859,10 +5757,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1652"
+        "api/models.py:1398"
       ],
       "readers": [
-        "api/models.py:1697"
+        "api/models.py:1443"
       ],
       "select_star": [
         "api/models.py"
@@ -5879,11 +5777,11 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1652",
-        "api/models.py:1778"
+        "api/models.py:1398",
+        "api/models.py:1524"
       ],
       "readers": [
-        "api/models.py:1699"
+        "api/models.py:1445"
       ],
       "select_star": [
         "api/models.py"
@@ -5899,7 +5797,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1705"
+        "api/models.py:1451"
       ],
       "select_star": [
         "api/models.py"
@@ -5916,8 +5814,8 @@
         "api"
       ],
       "writers": [
-        "api/models.py:1652",
-        "api/models.py:1778"
+        "api/models.py:1398",
+        "api/models.py:1524"
       ],
       "readers": [],
       "select_star": [
@@ -5935,9 +5833,9 @@
         "api"
       ],
       "writers": [
-        "api/models.py:1652",
-        "api/models.py:1757",
-        "api/models.py:1778"
+        "api/models.py:1398",
+        "api/models.py:1503",
+        "api/models.py:1524"
       ],
       "readers": [],
       "select_star": [
@@ -5955,15 +5853,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1652"
+        "api/models.py:1398"
       ],
       "readers": [
-        "api/models.py:1652",
-        "api/models.py:1684",
-        "api/models.py:1746",
-        "api/models.py:1757",
-        "api/models.py:1778",
-        "api/models.py:1796"
+        "api/models.py:1398",
+        "api/models.py:1430",
+        "api/models.py:1492",
+        "api/models.py:1503",
+        "api/models.py:1524",
+        "api/models.py:1542"
       ],
       "select_star": [
         "api/models.py"
@@ -5971,103 +5869,73 @@
     },
     "pinterest_board_scans.board_id": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "readers": [
-        "api/models.py:1854"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.board_name": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "readers": [
-        "api/models.py:1855"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.fashion_confidence": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "readers": [
-        "api/models.py:1856"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.pins_failed": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "readers": [
-        "api/models.py:1858"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.pins_scanned": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "write_only",
       "written_by": [
         "api"
       ],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "readers": [
-        "api/models.py:1857"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.scan_id": {
       "table": "pinterest_board_scans",
@@ -6079,27 +5947,19 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "select_star": []
     },
     "pinterest_board_scans.scanned_at": {
       "table": "pinterest_board_scans",
-      "verdict": "live",
+      "verdict": "dead",
       "written_by": [],
-      "read_by": [
-        "api"
-      ],
+      "read_by": [],
       "star_only_in": [],
       "writers": [],
-      "readers": [
-        "api/models.py:1844"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "readers": [],
+      "select_star": []
     },
     "pinterest_board_scans.user_id": {
       "table": "pinterest_board_scans",
@@ -6112,15 +5972,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1827"
+        "api/models.py:1573"
       ],
       "readers": [
-        "api/models.py:1844",
-        "api/models.py:1868"
+        "api/models.py:1590"
       ],
-      "select_star": [
-        "api/models.py"
-      ]
+      "select_star": []
     },
     "style_signals.attributes": {
       "table": "style_signals",
@@ -6134,12 +5991,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1926"
+        "api/models.py:1648"
       ],
       "readers": [
-        "api/models.py:1963",
-        "api/models.py:1989",
-        "api/models.py:2003",
+        "api/models.py:1685",
+        "api/models.py:1711",
+        "api/models.py:1725",
         "services/pinterest/profile_computer.py:44",
         "services/pinterest/profile_computer.py:74"
       ],
@@ -6158,9 +6015,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1926",
-        "api/models.py:1953",
-        "api/models.py:1989",
+        "api/models.py:1648",
+        "api/models.py:1675",
+        "api/models.py:1711",
         "services/pinterest/profile_computer.py:44"
       ],
       "select_star": [
@@ -6178,14 +6035,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1926",
-        "api/models.py:2015"
+        "api/models.py:1648",
+        "api/models.py:1737"
       ],
       "readers": [
-        "api/models.py:1919",
-        "api/models.py:1962",
-        "api/models.py:1989",
-        "api/models.py:2002"
+        "api/models.py:1641",
+        "api/models.py:1684",
+        "api/models.py:1711",
+        "api/models.py:1724"
       ],
       "select_star": [
         "api/models.py"
@@ -6201,11 +6058,11 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1919",
-        "api/models.py:1926",
-        "api/models.py:1989",
-        "api/models.py:2015",
-        "api/models.py:2026"
+        "api/models.py:1641",
+        "api/models.py:1648",
+        "api/models.py:1711",
+        "api/models.py:1737",
+        "api/models.py:1748"
       ],
       "select_star": [
         "api/models.py"
@@ -6222,13 +6079,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1926"
+        "api/models.py:1648"
       ],
       "readers": [
-        "api/models.py:1961",
-        "api/models.py:1989",
-        "api/models.py:2001",
-        "api/models.py:2037"
+        "api/models.py:1683",
+        "api/models.py:1711",
+        "api/models.py:1723",
+        "api/models.py:1759"
       ],
       "select_star": [
         "api/models.py"
@@ -6245,7 +6102,7 @@
         "api"
       ],
       "writers": [
-        "api/models.py:1926"
+        "api/models.py:1648"
       ],
       "readers": [],
       "select_star": [
@@ -6264,17 +6121,17 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1926"
+        "api/models.py:1648"
       ],
       "readers": [
-        "api/models.py:1909",
-        "api/models.py:1919",
-        "api/models.py:1953",
-        "api/models.py:1979",
-        "api/models.py:1989",
-        "api/models.py:2015",
-        "api/models.py:2026",
-        "api/models.py:2037",
+        "api/models.py:1631",
+        "api/models.py:1641",
+        "api/models.py:1675",
+        "api/models.py:1701",
+        "api/models.py:1711",
+        "api/models.py:1737",
+        "api/models.py:1748",
+        "api/models.py:1759",
         "services/pinterest/profile_computer.py:44"
       ],
       "select_star": [
@@ -6730,15 +6587,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607"
+        "api/models.py:1225",
+        "api/models.py:1353"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1389",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1510"
+        "api/models.py:1114",
+        "api/models.py:1135",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1256"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6761,19 +6618,19 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
         "services/storage/closet_db.py:788",
         "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1386",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1507",
+        "api/models.py:1114",
+        "api/models.py:1132",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1253",
         "controller/taste_context.py:159",
         "controller/taste_context.py:228",
         "controller/taste_context.py:233",
@@ -6807,16 +6664,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1390",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1511",
+        "api/models.py:1114",
+        "api/models.py:1136",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1257",
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1747"
       ],
@@ -6835,9 +6692,9 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1464",
-        "api/models.py:1479"
+        "api/models.py:1114",
+        "api/models.py:1210",
+        "api/models.py:1225"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6888,15 +6745,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607"
+        "api/models.py:1225",
+        "api/models.py:1353"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1384",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1505"
+        "api/models.py:1114",
+        "api/models.py:1130",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1251"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6917,16 +6774,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1388",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1509",
+        "api/models.py:1114",
+        "api/models.py:1134",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1255",
         "controller/taste_context.py:228",
         "eura_mcp/profiles.py:757",
         "eura_mcp/profiles.py:786",
@@ -6949,12 +6806,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1607"
+        "api/models.py:1353"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1464",
-        "api/models.py:1479"
+        "api/models.py:1114",
+        "api/models.py:1210",
+        "api/models.py:1225"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -6996,8 +6853,8 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
@@ -7006,11 +6863,11 @@
         "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1387",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1508",
+        "api/models.py:1114",
+        "api/models.py:1133",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1254",
         "services/storage/closet_db.py:762"
       ],
       "select_star": [
@@ -7034,25 +6891,25 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "services/storage/closet_db.py:194",
         "services/storage/closet_db.py:788",
         "services/storage/closet_db.py:825",
         "services/storage/closet_db.py:1268"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1385",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1506",
+        "api/models.py:1114",
+        "api/models.py:1131",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1252",
         "api/routes/user.py:165",
         "controller/taste_context.py:158",
         "methods/retrieval.py:501",
         "scripts/onboarding_drive.py:98",
         "services/closet/profile.py:537",
-        "services/pinterest/sync.py:262",
+        "services/pinterest/sync.py:193",
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1122",
         "services/storage/closet_db.py:1132",
@@ -7076,7 +6933,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1607",
+        "api/models.py:1353",
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
@@ -7086,9 +6943,9 @@
         "services/storage/closet_db.py:1619"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1464",
-        "api/models.py:1479"
+        "api/models.py:1114",
+        "api/models.py:1210",
+        "api/models.py:1225"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -7109,7 +6966,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "api/models.py:1479",
+        "api/models.py:1225",
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",
         "services/storage/closet_db.py:194",
@@ -7119,10 +6976,10 @@
         "services/storage/closet_db.py:1619"
       ],
       "readers": [
-        "api/models.py:1368",
-        "api/models.py:1464",
-        "api/models.py:1479",
-        "api/models.py:1607",
+        "api/models.py:1114",
+        "api/models.py:1210",
+        "api/models.py:1225",
+        "api/models.py:1353",
         "controller/taste_context.py:228",
         "eura_mcp/profiles.py:403",
         "eura_mcp/profiles.py:452",

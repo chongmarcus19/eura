@@ -1448,10 +1448,6 @@ class SessionState:
         self.locked_items = list(set(self.locked_items + item_ids))
         logger.info(f"Locked items: {self.locked_items}")
 
-    def unlock_all_items(self):
-        """Clear all item locks."""
-        self.locked_items = []
-
     def record_item_swap(
         self,
         category: str,

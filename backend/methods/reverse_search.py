@@ -710,59 +710,6 @@ Return only valid JSON, no other text."""
         }
 
 
-def select_best_shoe(segmented_items: list[dict]) -> dict | None:
-    """
-    Select the best shoe from SegFormer output for reverse search.
-
-    Prioritizes:
-    1. Highest weighted_score (visibility + confidence)
-    2. Largest coverage (most complete shoe visible)
-    3. Left shoe over right (arbitrary tiebreaker)
-
-    Args:
-        segmented_items: List of items from SegFormer extract_clothing_items
-
-    Returns:
-        Best shoe item dict or None
-    """
-    # Filter for shoes only
-    shoes = [item for item in segmented_items if item.get("label", "").lower() in ["left-shoe", "right-shoe"]]
-
-    if not shoes:
-        logger.warning("No shoes found in segmented items")
-        return None
-
-    # Sort by weighted_score (primary) then coverage (secondary)
-    shoes.sort(key=lambda x: (x.get("weighted_score", 0), x.get("coverage", 0)), reverse=True)
-
-    best_shoe = shoes[0]
-    logger.info(
-        f"Selected {best_shoe['label']} with weighted_score={best_shoe.get('weighted_score', 0):.2f}, "
-        f"coverage={best_shoe.get('coverage', 0):.2f}"
-    )
-
-    return best_shoe
-
-
 # =============================================================================
 # Convenience Functions
 # =============================================================================
-
-
-def reverse_search_clothing_item(
-    image_path: str, user_id: str, category: str = "shoes", api_key: str = None
-) -> dict[str, Any]:
-    """
-    Convenience function for quick reverse search.
-
-    Args:
-        image_path: Path to clothing item image
-        user_id: owner of the image — scopes the temporary S3 key
-        category: Item category
-        api_key: SerpAPI key (optional)
-
-    Returns:
-        Search results dict
-    """
-    service = ReverseSearchService(api_key=api_key)
-    return service.search_from_path(image_path, user_id, category)

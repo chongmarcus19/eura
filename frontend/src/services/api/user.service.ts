@@ -17,20 +17,6 @@ export interface UserStats {
   favoriteItems: number;
 }
 
-/**
- * Get comprehensive style summary combining all data sources
- */
-export const getStyleSummary = async (): Promise<StyleSummary> => {
-  return await http.get<StyleSummary>("/user/style-summary");
-};
-
-/**
- * Get user statistics (items, outfits, favorites)
- */
-export const getUserStats = async (): Promise<UserStats> => {
-  return await http.get<UserStats>("/user/stats");
-};
-
 // --- weather location -------------------------------------------------------
 //
 // The city Eura uses to resolve weather. Replaces GPS: expo-location was removed

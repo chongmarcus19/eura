@@ -198,19 +198,3 @@ class PhotoGrader:
             final_score = 0.0
 
         return final_score
-
-    def grade_batch(self, images: list) -> list[GradingResult]:
-        """
-        Grade multiple images.
-
-        Args:
-            images: List of image paths or numpy arrays
-
-        Returns:
-            List of GradingResult objects
-        """
-        results = []
-        for img in images:
-            result = self.grade_image(img)
-            results.append(result)
-        return results

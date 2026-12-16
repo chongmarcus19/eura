@@ -99,31 +99,3 @@ export function trackOutfitRegenerated(
     })
     .catch(() => {});
 }
-
-/**
- * Track an item swap during outfit editing.
- *
- * @param outfitItemIds  Current outfit item UUIDs.
- * @param swappedOutId   The item UUID that was swapped out.
- * @param swappedInId    The item UUID that was swapped in (if known).
- */
-export function trackItemSwap(
-  outfitItemIds: string[],
-  swappedOutId: string,
-  swappedInId?: string,
-): void {
-  if (outfitItemIds.length === 0) return;
-  http
-    .post("/tracking/outfits/generations", {
-      outfit_items: outfitItemIds,
-      generation_context: {
-        trigger: "ai",
-        interaction: "item_swap",
-        swapped_out: swappedOutId,
-        swapped_in: swappedInId,
-      },
-      outfit_metadata: {},
-      user_action: "item_swapped",
-    })
-    .catch(() => {});
-}

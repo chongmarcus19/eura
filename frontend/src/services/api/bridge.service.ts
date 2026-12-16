@@ -1,9 +1,8 @@
 /**
  * Bridge Service
- * Handles post-onboarding bridge API calls and pre-generation cache.
+ * Handles post-onboarding bridge API calls.
  */
 
-import { http } from "./client";
 import * as FileSystem from "expo-file-system/legacy";
 import { API_BASE_URL } from "./config";
 import { getAccessToken } from "./client";
@@ -53,52 +52,6 @@ export interface BridgeSwapResponse {
     items: BridgeOutfitItem[];
   };
   comment: string;
-}
-
-// --- Pre-generation cache (module-level, outside React) ---
-// OnboardingScreen sets this; bridge hook consumes it once on mount.
-// Not in React state or nav params — Promises aren't serializable.
-let _preGenPromise: Promise<BridgeOutfitResponse> | null = null;
-
-export function setPreGeneratedOutfit(promise: Promise<BridgeOutfitResponse>) {
-  _preGenPromise = promise;
-}
-
-export function consumePreGeneratedOutfit(): Promise<BridgeOutfitResponse> | null {
-  const p = _preGenPromise;
-  _preGenPromise = null; // Consume-once — prevents stale promises
-  return p;
-}
-
-// --- API functions ---
-
-export async function generateBridgeOutfit(params: {
-  color_palette: ColorPalette;
-  gender: string;
-  aesthetic_picks: string[];
-  occasion?: string;
-  pinterest_keywords?: string[];
-}): Promise<BridgeOutfitResponse> {
-  return http.post<BridgeOutfitResponse>(`${BRIDGE_API}/generate-outfit`, params);
-}
-
-export async function swapBridgeItem(params: {
-  current_outfit_item_ids: string[];
-  swap_out_item_id: string;
-  color_palette: ColorPalette;
-  gender: string;
-  aesthetic_picks: string[];
-  occasion?: string;
-}): Promise<BridgeSwapResponse> {
-  return http.post<BridgeSwapResponse>(`${BRIDGE_API}/swap-item`, params);
-}
-
-// logBridgeInteraction — DEFERRED to post-TestFlight.
-// TODO: Add POST /bridge/log-interaction when Taste Ledger pipeline
-// supports bridge interaction signals. See Step 3 in plan.
-
-export async function getColorPalette(): Promise<ColorPalette> {
-  return http.get<ColorPalette>("/profile/color-palette");
 }
 
 /**

@@ -690,42 +690,6 @@ def infer_shot_type(segmented_items: list[SegmentedItem], frame_shape: tuple[int
     return ShotType.FULL_BODY
 
 
-def get_expected_categories(shot_type: ShotType, detected_classes: list[int], class_to_category_map: dict) -> set[str]:
-    """
-    Determine which categories to expect based on shot type and detected classes.
-
-    Handles edge cases:
-    - Dress detected → don't expect top or pants
-    - Upper body shot → don't expect pants
-    - Full body shot → expect top+pants OR dress
-    - Unknown shot type → return empty set (don't enforce expectations)
-
-    Args:
-        shot_type: Detected shot type
-        detected_classes: List of detected class IDs
-        class_to_category_map: Mapping from class ID to category
-
-    Returns:
-        Set of expected categories
-    """
-    detected_categories = {class_to_category_map.get(cls) for cls in detected_classes}
-    detected_categories.discard(None)
-
-    # Dress/skirt replaces top+pants expectation
-    if "dress" in detected_categories or "skirt" in detected_categories:
-        return detected_categories  # Don't expect top/pants if dress/skirt present
-
-    if shot_type == ShotType.UPPER_BODY:
-        return {"top"}  # Don't expect pants
-
-    if shot_type == ShotType.FULL_BODY:
-        return {"top", "pants"}
-
-    # CRITICAL: If shot_type == UNKNOWN, return empty set
-    # This prevents false positives when we can't detect shot type
-    return set()
-
-
 def validate_item_mask(
     item: SegmentedItem,
     frame_shape: tuple[int, int],
@@ -939,33 +903,6 @@ def validate_item_mask(
             return False, f"truncated_score_{truncation_score:.2f}_{edges_str}"
 
     return True, ""
-
-
-def assert_fashn_schema(model):
-    """
-    Verify FASHN model schema matches expectations.
-
-    Checks:
-    - num_classes matches (18 expected)
-    - Class IDs map to expected labels (if available from model)
-    - Log full label map at startup
-
-    Fails fast if mismatch detected.
-
-    Args:
-        model: FASHN model instance
-
-    Raises:
-        AssertionError if schema doesn't match
-    """
-    try:
-        # FASHN doesn't use HuggingFace config - skip for now
-        # Will verify by checking output shape and classes
-        logger.info("FASHN schema verification: output will be validated at runtime")
-
-    except Exception as e:
-        logger.error(f"FASHN schema verification failed: {e}")
-        raise
 
 
 # ============================================================================
@@ -1441,41 +1378,6 @@ class ClothingSegmentor:
             self.fallback_segmentor = None
 
         logger.info(f"ClothingSegmentor initialized with {model_name} (fallback: {enable_fallback})")
-
-    def segment_clothing(self, image_path: str) -> tuple[Image.Image, np.ndarray, np.ndarray]:
-        """
-        Legacy interface: Returns (image, segmentation_map, colored_seg)
-
-        Args:
-            image_path: Path to image file
-
-        Returns:
-            (original_image, segmentation_map, colored_segmentation)
-        """
-        # Load image
-        image = Image.open(image_path).convert("RGB")
-
-        # Run segmentation with fallback
-        items, frame_metadata = segment_with_fallback(
-            image=image,
-            primary_segmentor=self.primary_segmentor,
-            fallback_segmentor=self.fallback_segmentor,
-            validation_config=None,
-            person_bbox=None,
-        )
-
-        # Create segmentation map for backward compatibility
-        segmentation_map = np.zeros((image.height, image.width), dtype=np.uint8)
-
-        for item in items:
-            # Place mask in segmentation map with class ID
-            mask_binary = (item.mask > 0).astype(bool)
-            segmentation_map[mask_binary] = item.class_id
-
-        # Create colored segmentation (placeholder - use B2 colors)
-        colored_seg = self._create_colored_segmentation(segmentation_map)
-
-        return image, segmentation_map, colored_seg
 
     def _create_colored_segmentation(self, segmentation_map: np.ndarray) -> np.ndarray:
         """Create colored segmentation map (simplified)"""

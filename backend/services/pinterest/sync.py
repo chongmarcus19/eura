@@ -118,75 +118,6 @@ class PinterestSyncService:
                 fashionclip=fashionclip, openai_client=openai_client, default_clusters=DEFAULT_CLUSTERS
             )
 
-    async def _get_image_embedding(self, image_url: str) -> np.ndarray | None:
-        """
-        Get FashionCLIP embedding for an image URL.
-
-        Args:
-            image_url: URL of the image
-
-        Returns:
-            512-dim numpy array or None if failed
-        """
-        if not self.fashionclip:
-            return None
-
-        try:
-            # Download image
-            import httpx
-
-            async with httpx.AsyncClient() as client:
-                response = await client.get(image_url, timeout=15.0)
-                if response.status_code != 200:
-                    return None
-                image_bytes = response.content
-
-            # Generate embedding using FashionCLIP
-            # Note: The actual implementation depends on your FashionCLIP wrapper
-            embedding = await self.fashionclip.get_image_embedding(image_bytes)
-
-            return embedding
-
-        except Exception as e:
-            logger.warning(f"Failed to get embedding for {image_url}: {e}")
-            return None
-
-    async def _verify_fashion_content(self, embedding: np.ndarray, threshold: float = 0.3) -> bool:
-        """
-        Verify that an embedding represents fashion content.
-
-        Uses FashionCLIP text similarity to check if image
-        is clothing-related.
-
-        Args:
-            embedding: Image embedding
-            threshold: Minimum similarity threshold
-
-        Returns:
-            True if content appears to be fashion-related
-        """
-        if not self.fashionclip:
-            return True  # Assume fashion if we can't verify
-
-        try:
-            # Compare against fashion-related text queries
-            fashion_queries = [
-                "clothing outfit",
-                "fashion clothes",
-                "dress shirt pants",
-            ]
-
-            max_similarity = 0.0
-            for query in fashion_queries:
-                similarity = await self.fashionclip.text_image_similarity(query, embedding)
-                max_similarity = max(max_similarity, similarity)
-
-            return max_similarity >= threshold
-
-        except Exception as e:
-            logger.warning(f"Fashion verification failed: {e}")
-            return True  # Include by default
-
     async def _store_style_dna(
         self, user_id: str, embedding: np.ndarray, source: str, pin_count: int, preferences: dict[str, Any] = None
     ):
@@ -321,57 +252,6 @@ class PinterestSyncService:
 
             traceback.print_exc()
 
-    async def get_sync_status(self, user_id: str) -> dict[str, Any]:
-        """
-        Get Pinterest sync status from style DNA (no token storage).
-
-        Args:
-            user_id: Mira user ID
-
-        Returns:
-            Status dict with last_sync, item_count, confidence, etc.
-        """
-        if not self.db:
-            return {"connected": False, "last_sync": None, "board_count": 0, "pin_count": 0, "style_dna_ready": False}
-
-        try:
-            style_dna_model = StyleDNAModel(db=self.db)
-            style_dna = style_dna_model.get_style_dna(user_id)
-
-            if not style_dna:
-                return {
-                    "connected": False,
-                    "last_sync": None,
-                    "board_count": 0,
-                    "pin_count": 0,
-                    "style_dna_ready": False,
-                }
-
-            # Check if Pinterest data exists
-            source = style_dna.get("source", "")
-            has_pinterest = source in ["pinterest", "merged"]
-
-            return {
-                "connected": has_pinterest,
-                "last_sync": style_dna.get("lastSyncedAt"),
-                "board_count": 0,  # Not tracked anymore (simplified)
-                "pin_count": style_dna.get("itemCount", 0) if has_pinterest else 0,
-                "style_dna_ready": has_pinterest and style_dna.get("confidence", 0) >= 0.5,
-                "source": source,
-                "confidence": style_dna.get("confidence", 0.0),
-            }
-
-        except Exception as e:
-            logger.error(f"Failed to get sync status: {e}")
-            return {
-                "connected": False,
-                "last_sync": None,
-                "board_count": 0,
-                "pin_count": 0,
-                "style_dna_ready": False,
-                "error": str(e),
-            }
-
     async def disconnect_pinterest(self, user_id: str) -> bool:
         """
         Remove Pinterest data from style DNA (no tokens stored).
@@ -415,25 +295,6 @@ class PinterestSyncService:
 
     # Note: Token storage methods removed - using one-time OAuth flow
     # Tokens are used once during callback and discarded
-
-    async def get_selected_boards(self, user_id: str) -> list[str]:
-        """
-        Get list of board IDs (not implemented - auto-selecting fashion boards).
-
-        Returns empty list to trigger automatic fashion board selection.
-        """
-        # Not storing board selections anymore - auto-select during sync
-        return []
-
-    async def update_board_selection(self, user_id: str, board_ids: list[str]) -> bool:
-        """
-        Update board selection (not implemented - auto-selecting fashion boards).
-
-        Returns True to indicate success, but doesn't store anything.
-        """
-        # Not storing board selections anymore - auto-select during sync
-        logger.info(f"Board selection update requested for user {user_id} (auto-select enabled)")
-        return True
 
 
 # =============================================================================

@@ -2507,15 +2507,6 @@ def _is_duplicate_purchase(phrase: str, owned: ItemState, sentence: str = "", po
         return False
 
 
-def dropped_user_items(states: dict[str, ItemState]) -> list[str]:
-    """Items the USER named that Eura has never picked up (A6's uptake half)."""
-    return [
-        st.name
-        for st in states.values()
-        if st.raised_by == "user" and st.stance == UNCONSIDERED and st.ownership == OWNED
-    ]
-
-
 def recap_items(states: dict[str, ItemState], occasion: str | None = None) -> list[ItemState]:
     """The pieces that belong in a final recap (A5), in the order they were settled.
 

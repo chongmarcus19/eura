@@ -452,47 +452,6 @@ class ScorecardGates:
             },
         )
 
-    def check_required_layers(self, items: list[ScorecardItemView], required_categories: list[str]) -> GateResult:
-        """
-        Gate 4: Required Layers.
-
-        Triggers if outfit is missing required categories.
-        Used primarily for rating endpoint (not generation).
-
-        Caps score at 5.0 (incomplete outfit).
-
-        Args:
-            items: Outfit items
-            required_categories: Categories that must be present (e.g., ['top', 'bottom'])
-
-        Returns:
-            GateResult
-        """
-        present_categories = {item.category.lower() for item in items}
-        missing = []
-
-        for required in required_categories:
-            required_lower = required.lower()
-            # Check if any item matches this required category (including aliases)
-            if not any(matches_category(item.category, required_lower) for item in items):
-                missing.append(required)
-
-        triggered = bool(missing)
-
-        return GateResult(
-            gate_name=GateName.REQUIRED_LAYERS,
-            triggered=triggered,
-            score_cap=5.0 if triggered else 10.0,
-            reason=(
-                f"Missing required categories: {', '.join(missing)}" if triggered else "All required categories present"
-            ),
-            metadata={
-                "required_categories": required_categories,
-                "missing_categories": missing,
-                "present_categories": list(present_categories),
-            },
-        )
-
     def get_active_gate_cap(self, gate_results: list[GateResult]) -> float:
         """
         Get the most restrictive score cap from triggered gates.

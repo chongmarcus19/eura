@@ -522,19 +522,3 @@ class SearchService:
         ]
 
         return mock_products
-
-
-# Convenience function
-def search_gap_products(gap, max_results: int = 10) -> list[dict[str, Any]]:
-    """
-    Search for products matching a gap definition.
-
-    Args:
-        gap: GapDefinition object
-        max_results: Maximum results to return
-
-    Returns:
-        List of product dictionaries
-    """
-    service = SearchService()
-    return service.search_products(query=gap.get_search_query(), brands=gap.brands, max_results=max_results)

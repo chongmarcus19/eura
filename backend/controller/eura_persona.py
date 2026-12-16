@@ -1517,34 +1517,6 @@ def get_system_prompt(
     return "\n\n".join(parts)
 
 
-def get_voice_greeting(user_name: str | None = None) -> str:
-    """First-impression greeting for voice sessions."""
-    if user_name:
-        return (
-            f"Hey {user_name}! I'm {EURA_NAME}, your stylist. "
-            "Talk to me or snap a photo — let's see what we're working with."
-        )
-    return f"Hey! I'm {EURA_NAME}, your stylist. Talk to me or snap a photo — let's see what we're working with."
-
-
-def get_uncertainty_prefix(confidence: str, reason: str) -> str:
-    """
-    Return a natural-language uncertainty prefix to prepend to a response.
-
-    Not yet called from production handlers — currently the LLM embeds uncertainty
-    via confidence_note in the JSON schema. This helper is available for handlers
-    that need to inject uncertainty programmatically (e.g. when user data is missing).
-
-    Args:
-        confidence: "low" or "medium".
-        reason: Brief explanation (e.g. "poor lighting", "partial outfit visible").
-    """
-    if confidence == "low":
-        return f"I'm not fully confident here — {reason}. But from what I can see: "
-    # medium — tell the user what you'll do, not just the limitation
-    return f"Heads up, {reason}, so I'll focus on what I can see: "
-
-
 def get_combiner_voice() -> str:
     """Return preservative personality instructions for the response combiner."""
     return _COMBINER_VOICE

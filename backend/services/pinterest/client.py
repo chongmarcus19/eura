@@ -216,48 +216,6 @@ class PinterestClient:
         logger.info(f"Fetched {len(boards)} Pinterest boards")
         return boards
 
-    async def get_board(self, board_id: str) -> dict[str, Any]:
-        """
-        Get a specific board by ID.
-
-        Args:
-            board_id: Pinterest board ID
-
-        Returns:
-            Board dict with id, name, description, pin_count, etc.
-        """
-        response = await self._request("GET", f"/boards/{board_id}")
-        return response
-
-    async def get_board_sections(self, board_id: str) -> list[dict[str, Any]]:
-        """
-        Get sections within a board.
-
-        Args:
-            board_id: Pinterest board ID
-
-        Returns:
-            List of section dicts with id, name
-        """
-        sections = []
-        bookmark = None
-
-        while True:
-            params = {"page_size": 25}
-            if bookmark:
-                params["bookmark"] = bookmark
-
-            response = await self._request("GET", f"/boards/{board_id}/sections", params=params)
-
-            items = response.get("items", [])
-            sections.extend(items)
-
-            bookmark = response.get("bookmark")
-            if not bookmark or not items:
-                break
-
-        return sections
-
     # ==================== PINS ====================
 
     async def get_board_pins(self, board_id: str, page_size: int = 25) -> AsyncGenerator[dict[str, Any], None]:

@@ -151,4 +151,4 @@ def test_image_processing_has_no_fixed_temp_path():
 
     assert "/tmp/mira_temp_frame.jpg" not in source
     assert "cv2.imwrite" not in source, "frames must not be written to disk on the CLIPSeg fallback"
-    assert source.count("image_rgb=frame_rgb") == 2, "both CLIPSeg fallbacks should pass the frame in memory"
+    assert source.count("image_rgb=frame_rgb") == 1, "the CLIPSeg fallback should pass the frame in memory"

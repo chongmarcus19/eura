@@ -124,59 +124,13 @@ export async function disconnectPinterest(): Promise<{ message: string }> {
 // Manual Sync (Milestone 2)
 // =============================================================================
 
-/**
- * Trigger manual sync of the Mira Style board (returns 202).
- * Frontend should poll getPinterestStatus() for completion.
- */
-export async function triggerSync(): Promise<void> {
-  await http.post("/pinterest/sync");
-}
-
-/**
- * Create the Mira Style board on Pinterest if it doesn't exist.
- * Returns immediately — board creation happens in background.
- */
-export async function createMiraBoard(): Promise<{ message: string; mira_board_id?: string }> {
-  const response = await http.post<{ message: string; mira_board_id?: string }>(
-    "/pinterest/create-board",
-  );
-  return response;
-}
-
 // =============================================================================
 // Taste Profile (source-agnostic)
 // =============================================================================
 
-/**
- * Get the canonical taste profile (from ALL signals + closet).
- */
-export async function getTasteProfile(): Promise<TasteProfile> {
-  // http.get auto-unwraps {success, data} → returns the TasteProfile directly
-  const profile = await http.get<TasteProfile>("/style/profile");
-  return profile;
-}
-
 // =============================================================================
 // Style Signals
 // =============================================================================
-
-/**
- * Get all style signals for the user.
- */
-export async function getStyleSignals(): Promise<{
-  signals: StyleSignal[];
-  count: number;
-  cap: number;
-}> {
-  return await http.get("/style/signals");
-}
-
-/**
- * Delete a specific style signal.
- */
-export async function deleteStyleSignal(signalId: string): Promise<void> {
-  await http.delete(`/style/signals/${signalId}`);
-}
 
 // =============================================================================
 // Deep Link Handler

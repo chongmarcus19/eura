@@ -440,49 +440,6 @@ class UserModel:
     # Styling Profile Methods (V1.5)
     # ============================================
 
-    def get_style_dials(self, user_id: str) -> dict | None:
-        """
-        Get user's style dials.
-
-        Returns:
-            Dict with dial values and metadata, or None if user not found
-            {
-                "style_dials": {"structured_relaxed": 5.0, ...},
-                "dials_source": "pinterest" | "default" | "manual",
-                "dials_initialized_at": "2026-02-04T12:00:00",
-                "outfit_feedback_count": 10
-            }
-        """
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT style_dials, dials_source, dials_initialized_at, outfit_feedback_count
-                FROM users WHERE user_id = %s
-            """,
-                (user_id,),
-            )
-            row = cursor.fetchone()
-
-            if not row:
-                return None
-
-            return {
-                "style_dials": row["style_dials"]
-                or {
-                    "structured_relaxed": 5.0,
-                    "minimal_maximal": 5.0,
-                    "quiet_loud": 5.0,
-                    "classic_experimental": 5.0,
-                    "contrast": 5.0,
-                },
-                "dials_source": row["dials_source"],
-                "dials_initialized_at": row["dials_initialized_at"].isoformat()
-                if row["dials_initialized_at"]
-                else None,
-                "outfit_feedback_count": row["outfit_feedback_count"] or 0,
-            }
-
     def update_style_dials(self, user_id: str, dials: dict[str, float], source: str = "manual") -> bool:
         """
         Update user's style dials.
@@ -587,64 +544,6 @@ class UserModel:
                 WHERE user_id = %s
             """,
                 (json.dumps(palette_with_metadata), user_id),
-            )
-            conn.commit()
-            return cursor.rowcount > 0
-
-    def get_colors_i_like(self, user_id: str) -> list[str] | None:
-        """
-        Get user's manually selected favorite colors.
-
-        Args:
-            user_id: User ID
-
-        Returns:
-            List of color names or None if not set
-        """
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT colors_i_like
-                FROM users WHERE user_id = %s
-            """,
-                (user_id,),
-            )
-            row = cursor.fetchone()
-
-            if not row or not row["colors_i_like"]:
-                return None
-
-            # Handle both array format ['color1', 'color2'] and object format {"colors": [...]}
-            colors_data = row["colors_i_like"]
-            if isinstance(colors_data, list):
-                return colors_data if colors_data else None
-            elif isinstance(colors_data, dict):
-                return colors_data.get("colors", None)
-            else:
-                return None
-
-    def update_colors_i_like(self, user_id: str, colors: list[str]) -> bool:
-        """
-        Update user's manually selected favorite colors.
-
-        Args:
-            user_id: User ID
-            colors: List of color names ["black", "navy", "olive"]
-
-        Returns:
-            True if updated successfully
-        """
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE users
-                SET colors_i_like = %s,
-                    updated_at = NOW()
-                WHERE user_id = %s
-            """,
-                (json.dumps({"colors": colors}), user_id),
             )
             conn.commit()
             return cursor.rowcount > 0
@@ -794,134 +693,6 @@ class UserModel:
                 (user_id,),
             )
             return cursor.rowcount > 0
-
-    def set_pinterest_connected(self, user_id: str) -> bool:
-        """Mark Pinterest connection step as completed. Idempotent."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE users
-                SET pinterest_connected_at = COALESCE(pinterest_connected_at, NOW()),
-                    updated_at = NOW()
-                WHERE user_id = %s
-            """,
-                (user_id,),
-            )
-            return cursor.rowcount > 0
-
-    def track_outfit_feedback(self, user_id: str, outfit_id: str, action: str, context: str | None = None) -> int:
-        """
-        Track user's feedback on an outfit (save/reject/like/dislike).
-
-        Args:
-            user_id: User ID
-            outfit_id: Outfit ID
-            action: 'save' | 'reject' | 'like' | 'dislike'
-            context: Optional context string ('office', 'date', 'casual')
-
-        Returns:
-            Feedback ID
-
-        Raises:
-            ValueError: If action is not valid
-        """
-        # Validate action
-        valid_actions = ["save", "reject", "like", "dislike"]
-        if action not in valid_actions:
-            raise ValueError(f"Invalid action '{action}'. Must be one of: {valid_actions}")
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-
-            # Get current dials for snapshot (inline query to avoid nested connection)
-            cursor.execute(
-                """
-                SELECT style_dials
-                FROM users
-                WHERE user_id = %s
-            """,
-                (user_id,),
-            )
-            dial_row = cursor.fetchone()
-            current_dials = dial_row["style_dials"] if dial_row else {}
-
-            # Insert feedback
-            cursor.execute(
-                """
-                INSERT INTO outfit_feedback (
-                    user_id, outfit_id, action, context, user_dials_snapshot
-                )
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id
-            """,
-                (user_id, outfit_id, action, context, json.dumps(current_dials)),
-            )
-
-            feedback_id = cursor.fetchone()["id"]
-
-            # Increment feedback count
-            cursor.execute(
-                """
-                UPDATE users
-                SET outfit_feedback_count = outfit_feedback_count + 1
-                WHERE user_id = %s
-            """,
-                (user_id,),
-            )
-
-            conn.commit()
-
-        return feedback_id
-
-    def get_outfit_feedback(self, user_id: str, limit: int = 50, action: str | None = None) -> list[dict]:
-        """
-        Get user's outfit feedback history.
-
-        Args:
-            user_id: User ID
-            limit: Max number of feedback items to return
-            action: Filter by action ('save', 'reject', 'like', 'dislike')
-
-        Returns:
-            List of feedback dicts
-        """
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-
-            if action:
-                cursor.execute(
-                    """
-                    SELECT id, outfit_id, action, context, user_dials_snapshot, created_at
-                    FROM outfit_feedback
-                    WHERE user_id = %s AND action = %s
-                    ORDER BY created_at DESC
-                    LIMIT %s
-                """,
-                    (user_id, action, limit),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT id, outfit_id, action, context, user_dials_snapshot, created_at
-                    FROM outfit_feedback
-                    WHERE user_id = %s
-                    ORDER BY created_at DESC
-                    LIMIT %s
-                """,
-                    (user_id, limit),
-                )
-
-            return [
-                {
-                    "id": row["id"],
-                    "outfit_id": str(row["outfit_id"]),
-                    "action": row["action"],
-                    "context": row["context"],
-                    "user_dials_snapshot": row["user_dials_snapshot"] or {},
-                    "created_at": row["created_at"].isoformat(),
-                }
-                for row in cursor.fetchall()
-            ]
 
 
 class TokenModel:
@@ -1226,19 +997,6 @@ class ConversationModel:
             )
             return [self._row_to_message_dict(row) for row in cursor.fetchall()]
 
-    def end_conversation(self, conversation_id: str) -> bool:
-        """Mark conversation as ended."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE conversations SET ended_at = %s 
-                WHERE conversation_id = %s
-            """,
-                (datetime.now(timezone.utc), conversation_id),
-            )
-            return cursor.rowcount > 0
-
     def delete_conversation(self, conversation_id: str) -> bool:
         """Delete a conversation and all its messages."""
         with self.db.get_connection() as conn:
@@ -1330,18 +1088,6 @@ class ScheduledOutfitModel:
                 }
                 for row in cursor.fetchall()
             ]
-
-    def delete_scheduled_outfit(self, schedule_id: str, user_id: str = None) -> bool:
-        """Delete a scheduled outfit. If user_id is provided, only delete if owned by that user."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            if user_id:
-                cursor.execute(
-                    "DELETE FROM scheduled_outfits WHERE schedule_id = %s AND user_id = %s", (schedule_id, user_id)
-                )
-            else:
-                cursor.execute("DELETE FROM scheduled_outfits WHERE schedule_id = %s", (schedule_id,))
-            return cursor.rowcount > 0
 
 
 class StyleDNAModel:
@@ -1837,30 +1583,6 @@ class PinterestBoardScanModel:
             conn.commit()
             return str(row["scan_id"]) if row else None
 
-    def get_scans_for_user(self, user_id: str) -> list[dict]:
-        """Get all board scans for a user."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT * FROM pinterest_board_scans
-                WHERE user_id = %s ORDER BY scanned_at DESC
-            """,
-                (user_id,),
-            )
-            return [
-                {
-                    "scan_id": str(row["scan_id"]),
-                    "board_id": row["board_id"],
-                    "board_name": row["board_name"],
-                    "fashion_confidence": row["fashion_confidence"],
-                    "pins_scanned": row["pins_scanned"],
-                    "pins_failed": row["pins_failed"],
-                    "scanned_at": row["scanned_at"].isoformat() if row["scanned_at"] else None,
-                }
-                for row in cursor.fetchall()
-            ]
-
     def delete_scans_for_user(self, user_id: str) -> int:
         """Delete all board scans for a user (on disconnect). Returns rows deleted."""
         with self.db.get_connection() as conn:
@@ -2201,65 +1923,6 @@ class UserMemoryModel:
                 lines.append(f"  - {fb}")
 
         return "\n".join(lines)
-
-    def update_memory(
-        self,
-        memory_id: str,
-        user_id: str,
-        content: str | None = None,
-        confidence: float | None = None,
-        metadata: dict | None = None,
-    ) -> dict | None:
-        """Update an existing memory's content, confidence, or metadata."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            sets = ["updated_at = NOW()"]
-            params: list = []
-            if content is not None:
-                sets.append("content = %s")
-                params.append(content)
-            if confidence is not None:
-                sets.append("confidence = %s")
-                params.append(confidence)
-            if metadata is not None:
-                sets.append("metadata = %s")
-                params.append(json.dumps(metadata))
-
-            if len(sets) == 1:
-                return None  # Nothing to update
-
-            params.extend([memory_id, user_id])
-            cursor.execute(
-                f"""
-                UPDATE user_memories
-                SET {", ".join(sets)}
-                WHERE id = %s AND user_id = %s
-                RETURNING id, user_id, memory_type, content, source, confidence, metadata, created_at, updated_at
-            """,
-                params,
-            )
-            row = cursor.fetchone()
-            return self._row_to_dict(row) if row else None
-
-    def delete_memory(self, memory_id: str, user_id: str) -> bool:
-        """Delete a specific memory. Returns True if deleted."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM user_memories WHERE id = %s AND user_id = %s",
-                (memory_id, user_id),
-            )
-            return cursor.rowcount > 0
-
-    def delete_memories_by_type(self, user_id: str, memory_type: str) -> int:
-        """Delete all memories of a given type for a user. Returns count deleted."""
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "DELETE FROM user_memories WHERE user_id = %s AND memory_type = %s",
-                (user_id, memory_type),
-            )
-            return cursor.rowcount
 
     @staticmethod
     def _row_to_dict(row) -> dict:

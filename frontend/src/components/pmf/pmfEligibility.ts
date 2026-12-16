@@ -23,13 +23,6 @@
 
 export const pmfSurveySeenKey = (userId: string) => `pmfSurveySeen:${userId}`;
 
-/** The shape `GET /pmf/eligibility` returns. */
-export interface PmfEligibility {
-  eligible: boolean;
-  answered: boolean;
-  sessions: number;
-}
-
 export interface PmfPresentInput {
   /** What the server said. `null` = not asked yet, or the call failed. */
   serverEligible: boolean | null;

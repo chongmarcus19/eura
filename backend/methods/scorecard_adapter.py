@@ -417,63 +417,6 @@ def build_canonical_targets(occasion: str, season: str, weather: str, formality:
     }
 
 
-def scorecard_to_legacy_response(result) -> dict[str, Any]:
-    """
-    Convert OutfitScore to legacy response format.
-
-    This is the SINGLE place where field mapping happens.
-    Unit test this thoroughly before integration.
-
-    Args:
-        result: OutfitScore from scorecard evaluation
-
-    Returns:
-        Legacy-compatible dict with score, reasoning, strengths, improvements
-    """
-    # Map dimensions to strengths (high-scoring dimensions)
-    strengths = [d.reasoning for d in result.dimensions if d.adjusted_score >= 7.0 and d.reasoning]
-
-    # Map suggested_fix to improvements (it's singular, not a list)
-    improvements = []
-    if result.suggested_fix:
-        improvements.append(result.suggested_fix)
-
-    # Add gate-triggered issues as improvements
-    for gate in result.gates:
-        if gate.triggered:
-            improvements.append(gate.reason)
-
-    return {
-        # Legacy fields (backward compatible)
-        "score": result.overall_score,
-        "reasoning": _build_reasoning(result),
-        "strengths": strengths[:3],
-        "improvements": improvements[:3],
-        # NEW: Detailed breakdown for enhanced UI
-        "dimensions": {
-            d.dimension.value: {"score": d.adjusted_score, "raw_score": d.raw_score, "reasoning": d.reasoning}
-            for d in result.dimensions
-        },
-        "gates": [
-            {
-                "name": g.gate_name.value,
-                "triggered": g.triggered,
-                "cap": g.score_cap if g.triggered else None,
-                "reason": g.reason,
-            }
-            for g in result.gates
-        ],
-        "penalties": [
-            {"name": p.penalty_name.value, "triggered": p.triggered, "amount": p.penalty_amount, "reason": p.reason}
-            for p in result.penalties
-        ],
-        "suggested_fix": result.suggested_fix,
-        "total_penalty": result.total_penalty,
-        "active_gate_cap": result.active_gate_cap,
-        "weakest_dimension": result.weakest_dimension.value if result.weakest_dimension else None,
-    }
-
-
 def _build_reasoning(result) -> str:
     """Build human-readable reasoning from scorecard result."""
     parts = []

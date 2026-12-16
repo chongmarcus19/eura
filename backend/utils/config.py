@@ -73,20 +73,6 @@ def has_pinterest_access_token() -> bool:
 
 
 # =============================================================================
-# Style DNA Configuration
-# =============================================================================
-STYLE_DNA_CONFIG = {
-    # Maximum pins to process per Pinterest board
-    "max_pins_per_board": int(os.getenv("STYLE_DNA_MAX_PINS_PER_BOARD", "100")),
-    # Maximum boards to process per user
-    "max_boards": int(os.getenv("STYLE_DNA_MAX_BOARDS", "20")),
-    # Minimum confidence for fashion board detection
-    "min_board_confidence": float(os.getenv("STYLE_DNA_MIN_BOARD_CONFIDENCE", "0.3")),
-    # Batch size for FashionCLIP processing
-    "embedding_batch_size": int(os.getenv("STYLE_DNA_BATCH_SIZE", "10")),
-}
-
-# =============================================================================
 # Computer Vision Configuration (FASHN Migration)
 # =============================================================================
 
@@ -122,9 +108,6 @@ def get_cv_config():
         "max_aspect_ratio": float(os.getenv("CV_MAX_ASPECT", "5.0")),
     }
 
-
-# Initialize CV config (call get_cv_config() to get fresh values)
-CV_CONFIG = get_cv_config()
 
 # =============================================================================
 # Non-Worn Segmentation Configuration (Background Removal)

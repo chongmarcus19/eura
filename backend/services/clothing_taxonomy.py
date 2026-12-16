@@ -273,51 +273,6 @@ def classify_clothing_item(item_type: str, formality: int = 5) -> tuple[str, str
     return ("top", "tees")
 
 
-def get_subcategory_examples(category: str, subcategory: str) -> list[str]:
-    """Get example types for a given category/subcategory combination."""
-    if category in CLOTHING_TAXONOMY and subcategory in CLOTHING_TAXONOMY[category]:
-        return CLOTHING_TAXONOMY[category][subcategory][:5]  # Return first 5 examples
-    return []
-
-
-def get_all_types_for_prompt() -> str:
-    """
-    Generate a comprehensive list of specific types for the AI prompt.
-    Returns a formatted string of example types.
-    """
-    examples = []
-    for category, subcategories in CLOTHING_TAXONOMY.items():
-        for subcategory, types in subcategories.items():
-            examples.extend(types[:3])  # Take first 3 from each subcategory
-
-    # Return a curated selection
-    return ", ".join(
-        [
-            "blazer",
-            "dress_shirt",
-            "t-shirt",
-            "tank_top",
-            "hoodie",
-            "cardigan",
-            "jeans",
-            "dress_pants",
-            "chinos",
-            "athletic_shorts",
-            "joggers",
-            "midi_skirt",
-            "puffer_jacket",
-            "trench_coat",
-            "sneakers",
-            "ankle_boots",
-            "sundress",
-            "cocktail_dress",
-            "polo_shirt",
-            "henley",
-            "leggings",
-        ]
-    )
-
-
 def validate_base_type(base_type: str) -> tuple[bool, str | None]:
     """
     Validate that a base_type exists in the taxonomy.

@@ -89,20 +89,6 @@ def get_display_priority(category: str, confidence: float) -> DisplayPriority:
     return rules["primary"]
 
 
-def should_use_canonical(category: str, confidence: float) -> bool:
-    """
-    Check if canonical image should be used for display.
-
-    Args:
-        category: Item category
-        confidence: Reverse search confidence score
-
-    Returns:
-        True if canonical image should be displayed
-    """
-    return get_display_priority(category, confidence) == "canonical"
-
-
 def get_confidence_level(confidence: float) -> Literal["high", "medium", "low"]:
     """
     Classify confidence score into levels.

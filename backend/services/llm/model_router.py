@@ -408,11 +408,6 @@ def get_model_for_task(task: str) -> str:
     return get_route(task)["model"]
 
 
-def get_provider_for_task(task: str) -> str:
-    """Return just the provider name string for a task."""
-    return get_route(task)["provider"]
-
-
 def get_client(task: str, *, timeout: float | None = None) -> Any:
     """
     Return an LLM client configured for the given task.

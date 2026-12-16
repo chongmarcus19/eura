@@ -209,20 +209,3 @@ class S3Uploader:
             else:
                 logger.error(f"❌ S3 error: {e}")
             return False
-
-
-# Convenience function
-def upload_temp_image(image_bytes: bytes, user_id: str, expires_in: int = 300) -> str:
-    """
-    Quick upload function using default configuration.
-
-    Args:
-        image_bytes: Image data
-        user_id: owner — scopes the object key (see S3Uploader.upload_image)
-        expires_in: URL expiration in seconds
-
-    Returns:
-        Presigned URL
-    """
-    uploader = S3Uploader()
-    return uploader.upload_image(image_bytes, user_id, expires_in)

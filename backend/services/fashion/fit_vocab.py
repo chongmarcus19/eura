@@ -199,11 +199,6 @@ def is_cut(value: str) -> bool:
     return value in CUTS
 
 
-def is_sizing(value: str) -> bool:
-    """True if `value` is a canonical sizing term."""
-    return value in SIZING
-
-
 def is_gender_scope(value: str) -> bool:
     """True if `value` is a valid gender scope for a fit rule / profile."""
     return value in GENDER_SCOPES

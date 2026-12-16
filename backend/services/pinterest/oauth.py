@@ -12,7 +12,6 @@ https://developers.pinterest.com/docs/getting-started/authentication/
 """
 
 import base64
-import hashlib
 import logging
 import os
 import secrets
@@ -275,9 +274,3 @@ class PinterestOAuth:
         expired = [s for s, exp in self._pending_states.items() if exp < now]
         for state in expired:
             del self._pending_states[state]
-
-
-# Utility function for token hash (for secure storage)
-def get_pinterest_token_hash(token: str) -> str:
-    """Generate SHA-256 hash of token for secure comparison"""
-    return hashlib.sha256(token.encode()).hexdigest()

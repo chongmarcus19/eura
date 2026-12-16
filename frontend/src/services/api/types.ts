@@ -3,17 +3,6 @@
  * These match the backend API specification
  */
 
-// ============================================
-// Common Types
-// ============================================
-
-export interface ApiResponse<T> {
-  success: boolean;
-  data: T;
-  message?: string;
-  error?: string;
-}
-
 export interface PaginatedResponse<T> {
   success: boolean;
   data: T[];
@@ -61,15 +50,6 @@ export interface User {
   stats?: UserStats;
   createdAt: string;
   updatedAt: string;
-}
-
-// ============================================
-// Authentication Types
-// ============================================
-
-export interface AuthTokens {
-  accessToken: string;
-  refreshToken: string;
 }
 
 export interface LoginRequest {
@@ -246,19 +226,6 @@ export interface OnboardingStatus {
     pinterest: OnboardingStepStatus;
     fit_preference: { completed: boolean };
   };
-}
-
-export interface ColorPaletteAnalysis {
-  season: string;
-  undertone: string;
-  depth: string;
-  chroma: string;
-  best_colors: string[];
-  avoid_colors: string[];
-  confidence: number;
-  quality_note: string;
-  reasoning: string;
-  analyzed_at: string;
 }
 
 /** Rejection info returned on RED tier. */

@@ -88,23 +88,6 @@ def validate_and_filter_metadata(
     return filtered
 
 
-def validate_mart_event_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
-    """Validate and filter Mart event metadata"""
-    return validate_and_filter_metadata(metadata, MART_EVENT_METADATA_WHITELIST, "MartEvent")
-
-
 def validate_outfit_generation_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and filter outfit generation metadata"""
     return validate_and_filter_metadata(metadata, OUTFIT_GENERATION_METADATA_WHITELIST, "OutfitGeneration")
-
-
-def validate_gap_resolution_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
-    """Validate and filter gap resolution metadata"""
-    return validate_and_filter_metadata(metadata, GAP_RESOLUTION_METADATA_WHITELIST, "GapResolution")
-
-
-def validate_style_dna_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
-    """Validate and filter Style DNA snapshot metadata"""
-    # Style DNA snapshots are created internally, so we're more lenient
-    # but still filter out unexpected fields
-    return validate_and_filter_metadata(metadata, STYLE_DNA_SNAPSHOT_METADATA_WHITELIST, "StyleDNASnapshot")

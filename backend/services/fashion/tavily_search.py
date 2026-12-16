@@ -133,12 +133,6 @@ class TavilyFashionSearch:
             search_depth=search_depth,
         )
 
-    def search_general(
-        self, query: str, max_results: int = 5, timeout: float | None = None, search_depth: str = "advanced"
-    ) -> dict:
-        """General fashion search (exclude-only)."""
-        return self._search(query=query, max_results=max_results, timeout=timeout, search_depth=search_depth)
-
     def _search(
         self,
         query: str,
