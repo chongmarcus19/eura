@@ -3,10 +3,6 @@ import { NavigatorScreenParams } from "@react-navigation/native";
 export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList>;
   Onboarding: undefined;
-  // Temporarily decommissioned: no <Stack.Screen> is registered for this, so navigating to it
-  // will not work. The entry stays so TasteProfileScreen keeps compiling while it sits dormant —
-  // see screens/index.ts. Restoring the page means re-registering the route, nothing more.
-  TasteProfile: { autoConnect?: boolean } | undefined;
 };
 
 /**

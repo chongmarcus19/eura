@@ -20,7 +20,6 @@ the model had nowhere to put a fact that belongs to no garment.
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 

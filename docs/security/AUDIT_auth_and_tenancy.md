@@ -39,88 +39,88 @@ the handler body, not from the presence of a dependency.
 | Entry point | file:line | Auth |
 |---|---|---|
 | ~~`EC2ProxyMiddleware.dispatch`~~ | ~~ec2_proxy.py~~ | **DELETED** — proxy and `PersonSegmentor` removed; see F3. |
-| `add_rate_limit_headers` | [main.py:521](backend/api/main.py#L521) | n/a |
-| `log_requests` | [main.py:535](backend/api/main.py#L535) | n/a |
-| `CORSMiddleware` | [main.py:511](backend/api/main.py#L511) | `allow_credentials=False`, origins from env |
+| `add_rate_limit_headers` | [main.py:521](../../backend/api/main.py#L521) | n/a |
+| `log_requests` | [main.py:535](../../backend/api/main.py#L535) | n/a |
+| `CORSMiddleware` | [main.py:511](../../backend/api/main.py#L511) | `allow_credentials=False`, origins from env |
 
 ### Unauthenticated routes
 
 | Route | file:line | Guard |
 |---|---|---|
-| `POST /auth/register` | [auth.py:66](backend/api/routes/auth.py#L66) | rate limit |
-| `POST /auth/login` | [auth.py:133](backend/api/routes/auth.py#L133) | rate limit |
-| `POST /auth/refresh` | [auth.py:196](backend/api/routes/auth.py#L196) | refresh JWT + DB row |
-| `POST /auth/forgot-password` | [auth.py:282](backend/api/routes/auth.py#L282) | rate limit 3/min, no enumeration |
-| `POST /auth/reset-password` | [auth.py:324](backend/api/routes/auth.py#L324) | 32-byte reset token; **no rate limit** |
-| `POST /auth/google` | [auth.py:403](backend/api/routes/auth.py#L403) | Google id_token, audience-bound |
-| `POST /auth/apple` | [auth.py:538](backend/api/routes/auth.py#L538) | Apple JWKS + audience |
-| `POST /waitlist` | [waitlist.py:50](backend/api/routes/waitlist.py#L50) | per-IP rate limit |
-| `GET /onboarding/audio/{audio_key}` | [onboarding.py:217](backend/api/routes/onboarding.py#L217) | key allowlisted, not path-joined |
-| `GET /color-analysis/capture-guidance` | [color_analysis.py:64](backend/api/routes/color_analysis.py#L64) | static content |
-| `POST /api/visual-qa/ingest` | [visual_qa.py:60](backend/api/routes/visual_qa.py#L60) | Twilio HMAC + founder allowlist + flag |
-| `POST /chat/completions` (Hume CLM) | [hume.py:1599](backend/api/routes/hume.py#L1599) | shared `CLM_API_KEY`, fails closed in prod |
-| **`WS /ws/{session_id}` (sidecar)** | [hume.py:1696](backend/api/routes/hume.py#L1696) | **NONE — see F1** |
-| `GET /health` | [main.py:624](backend/api/main.py#L624) | none — see F5 |
-| `GET /` | [main.py:696](backend/api/main.py#L696) | none |
+| `POST /auth/register` | [auth.py:66](../../backend/api/routes/auth.py#L66) | rate limit |
+| `POST /auth/login` | [auth.py:133](../../backend/api/routes/auth.py#L133) | rate limit |
+| `POST /auth/refresh` | [auth.py:196](../../backend/api/routes/auth.py#L196) | refresh JWT + DB row |
+| `POST /auth/forgot-password` | [auth.py:282](../../backend/api/routes/auth.py#L282) | rate limit 3/min, no enumeration |
+| `POST /auth/reset-password` | [auth.py:324](../../backend/api/routes/auth.py#L324) | 32-byte reset token; **no rate limit** |
+| `POST /auth/google` | [auth.py:403](../../backend/api/routes/auth.py#L403) | Google id_token, audience-bound |
+| `POST /auth/apple` | [auth.py:538](../../backend/api/routes/auth.py#L538) | Apple JWKS + audience |
+| `POST /waitlist` | [waitlist.py:50](../../backend/api/routes/waitlist.py#L50) | per-IP rate limit |
+| `GET /onboarding/audio/{audio_key}` | [onboarding.py:217](../../backend/api/routes/onboarding.py#L217) | key allowlisted, not path-joined |
+| `GET /color-analysis/capture-guidance` | [color_analysis.py:64](../../backend/api/routes/color_analysis.py#L64) | static content |
+| `POST /api/visual-qa/ingest` | [visual_qa.py:60](../../backend/api/routes/visual_qa.py#L60) | Twilio HMAC + founder allowlist + flag |
+| `POST /chat/completions` (Hume CLM) | [hume.py:1599](../../backend/api/routes/hume.py#L1599) | shared `CLM_API_KEY`, fails closed in prod |
+| **`WS /ws/{session_id}` (sidecar)** | [hume.py:1696](../../backend/api/routes/hume.py#L1696) | **NONE — see F1** |
+| `GET /health` | [main.py:624](../../backend/api/main.py#L624) | none — see F5 |
+| `GET /` | [main.py:696](../../backend/api/main.py#L696) | none |
 
 ### Custom-auth route
 
 | Route | file:line | Guard |
 |---|---|---|
-| `GET /bridge/items/{item_id}/image` | [bridge.py:33](backend/api/routes/bridge.py#L33) | hand-rolled: JWT from `?token=` **or** header; then hard-pinned to `MOCK_CLOSET_USER_ID` ([bridge.py:69](backend/api/routes/bridge.py#L69)) |
+| `GET /bridge/items/{item_id}/image` | [bridge.py:33](../../backend/api/routes/bridge.py#L33) | hand-rolled: JWT from `?token=` **or** header; then hard-pinned to `MOCK_CLOSET_USER_ID` ([bridge.py:69](../../backend/api/routes/bridge.py#L69)) |
 
 ### `Depends(get_current_user)` routes — tenancy verdict
 
-All 46 read `user_id` from the token ([auth.py:170](backend/api/auth.py#L170)) and
+All 46 read `user_id` from the token ([auth.py:170](../../backend/api/auth.py#L170)) and
 never from client input. Scoping was confirmed by reading each body.
 
 | Route | file:line | Scoped by |
 |---|---|---|
-| `GET/PUT /user/profile`, `/stats`, `/style-profile`, `/style-summary`, `/onboarding-status`×2, `DELETE /user/account` | [user.py:43–443](backend/api/routes/user.py#L43) | token `user_id` |
-| `POST /auth/logout` | [auth.py:262](backend/api/routes/auth.py#L262) | token `user_id` |
-| `POST /conversation/start`, `GET /history` | [conversation.py:247,328](backend/api/routes/conversation.py#L247) | token `user_id` |
-| `POST /conversation/{id}/message` | [conversation.py:350](backend/api/routes/conversation.py#L350) | **explicit owner check** [:386](backend/api/routes/conversation.py#L386) |
-| `GET /conversation/{id}` | [conversation.py:642](backend/api/routes/conversation.py#L642) | **explicit owner check** [:651](backend/api/routes/conversation.py#L651) |
-| `DELETE /conversation/{id}` | [conversation.py:658](backend/api/routes/conversation.py#L658) | **explicit owner check** [:667](backend/api/routes/conversation.py#L667) |
-| `GET/POST /style/signals`, `GET /style/profile` | [style_signals.py:37,69,175](backend/api/routes/style_signals.py#L37) | token `user_id` |
-| `DELETE /style/signals/{signal_id}` | [style_signals.py:151](backend/api/routes/style_signals.py#L151) | `delete_signal(user_id, signal_id)` [:164](backend/api/routes/style_signals.py#L164) |
-| `POST /tracking/mart/events/batch`, `/outfits/generations` | [tracking.py:39,105](backend/api/routes/tracking.py#L39) | token `user_id` |
-| `PATCH /tracking/outfits/generations/{id}` | [tracking.py:175](backend/api/routes/tracking.py#L175) | `WHERE id=%s AND user_id=%s` [:204,:222](backend/api/routes/tracking.py#L204) |
-| `POST /tracking/outfits/{id}/wear` | [tracking.py:253](backend/api/routes/tracking.py#L253) | `WHERE id=%s AND user_id=%s` [:274](backend/api/routes/tracking.py#L274) |
-| `GET /mart/feed`, `POST /signal,/feedback,/drop,/foreground,/view` | [mart.py:175–839](backend/api/routes/mart.py#L175) | token `user_id` |
-| `POST/DELETE/GET /mart/bookmarks*` (5) | [mart.py:839–904](backend/api/routes/mart.py#L839) | `db.*_mart_bookmark(user_id, …)` |
-| `GET /mart/image-proxy` | [mart.py:997](backend/api/routes/mart.py#L997) | auth only — **see F4** |
-| `GET /onboarding/manifest,/state`, `POST /finalize` | [onboarding.py:208,247,280](backend/api/routes/onboarding.py#L208) | token `user_id` |
-| `POST /onboarding/turn` | [onboarding.py:311](backend/api/routes/onboarding.py#L311) | `store.get_run(run_id, user_id)` [:349](backend/api/routes/onboarding.py#L349) |
-| `GET/PUT /profile/color-palette`, `/weather-location`, `/weather-location/search` | [profile.py:74–239](backend/api/routes/profile.py#L74) | token `user_id` |
-| `POST /api/v1/photo-grading/grade` | [photo_grading.py:144](backend/api/routes/photo_grading.py#L144) | auth only, stateless |
-| `POST /color-analysis/analyze` | [color_analysis.py:74](backend/api/routes/color_analysis.py#L74) | token `user_id` + rate limit |
-| `GET /voice/hume-token`, `POST /voice/prepare` | [voice.py:40,74](backend/api/routes/voice.py#L40) | token `user_id` |
-| `POST /bridge/tts` | [bridge.py:113](backend/api/routes/bridge.py#L113) | token `user_id` + rate limit |
-| `GET /pinterest/status,/boards`, `POST /connect,/onboard,/create-board,/sync`, `DELETE /disconnect` | [pinterest.py:232–598](backend/api/routes/pinterest.py#L232) | token `user_id` |
-| `GET /pinterest/callback` | [pinterest.py:309](backend/api/routes/pinterest.py#L309) | HMAC-signed state ([:129](backend/api/routes/pinterest.py#L129)), key = `JWT_SECRET_KEY` |
+| `GET/PUT /user/profile`, `/stats`, `/style-profile`, `/style-summary`, `/onboarding-status`×2, `DELETE /user/account` | [user.py:43–443](../../backend/api/routes/user.py#L43) | token `user_id` |
+| `POST /auth/logout` | [auth.py:262](../../backend/api/routes/auth.py#L262) | token `user_id` |
+| `POST /conversation/start`, `GET /history` | [conversation.py:247,328](../../backend/api/routes/conversation.py#L247) | token `user_id` |
+| `POST /conversation/{id}/message` | [conversation.py:350](../../backend/api/routes/conversation.py#L350) | **explicit owner check** [:386](../../backend/api/routes/conversation.py#L386) |
+| `GET /conversation/{id}` | [conversation.py:642](../../backend/api/routes/conversation.py#L642) | **explicit owner check** [:651](../../backend/api/routes/conversation.py#L651) |
+| `DELETE /conversation/{id}` | [conversation.py:658](../../backend/api/routes/conversation.py#L658) | **explicit owner check** [:667](../../backend/api/routes/conversation.py#L667) |
+| `GET/POST /style/signals`, `GET /style/profile` | [style_signals.py:37,69,175](../../backend/api/routes/style_signals.py#L37) | token `user_id` |
+| `DELETE /style/signals/{signal_id}` | [style_signals.py:151](../../backend/api/routes/style_signals.py#L151) | `delete_signal(user_id, signal_id)` [:164](../../backend/api/routes/style_signals.py#L164) |
+| `POST /tracking/mart/events/batch`, `/outfits/generations` | [tracking.py:39,105](../../backend/api/routes/tracking.py#L39) | token `user_id` |
+| `PATCH /tracking/outfits/generations/{id}` | [tracking.py:175](../../backend/api/routes/tracking.py#L175) | `WHERE id=%s AND user_id=%s` [:204,:222](../../backend/api/routes/tracking.py#L204) |
+| `POST /tracking/outfits/{id}/wear` | [tracking.py:253](../../backend/api/routes/tracking.py#L253) | `WHERE id=%s AND user_id=%s` [:274](../../backend/api/routes/tracking.py#L274) |
+| `GET /mart/feed`, `POST /signal,/feedback,/drop,/foreground,/view` | [mart.py:175–839](../../backend/api/routes/mart.py#L175) | token `user_id` |
+| `POST/DELETE/GET /mart/bookmarks*` (5) | [mart.py:839–904](../../backend/api/routes/mart.py#L839) | `db.*_mart_bookmark(user_id, …)` |
+| `GET /mart/image-proxy` | [mart.py:997](../../backend/api/routes/mart.py#L997) | auth only — **see F4** |
+| `GET /onboarding/manifest,/state`, `POST /finalize` | [onboarding.py:208,247,280](../../backend/api/routes/onboarding.py#L208) | token `user_id` |
+| `POST /onboarding/turn` | [onboarding.py:311](../../backend/api/routes/onboarding.py#L311) | `store.get_run(run_id, user_id)` [:349](../../backend/api/routes/onboarding.py#L349) |
+| `GET/PUT /profile/color-palette`, `/weather-location`, `/weather-location/search` | [profile.py:74–239](../../backend/api/routes/profile.py#L74) | token `user_id` |
+| `POST /api/v1/photo-grading/grade` | [photo_grading.py:144](../../backend/api/routes/photo_grading.py#L144) | auth only, stateless |
+| `POST /color-analysis/analyze` | [color_analysis.py:74](../../backend/api/routes/color_analysis.py#L74) | token `user_id` + rate limit |
+| `GET /voice/hume-token`, `POST /voice/prepare` | [voice.py:40,74](../../backend/api/routes/voice.py#L40) | token `user_id` |
+| `POST /bridge/tts` | [bridge.py:113](../../backend/api/routes/bridge.py#L113) | token `user_id` + rate limit |
+| `GET /pinterest/status,/boards`, `POST /connect,/onboard,/create-board,/sync`, `DELETE /disconnect` | [pinterest.py:232–598](../../backend/api/routes/pinterest.py#L232) | token `user_id` |
+| `GET /pinterest/callback` | [pinterest.py:309](../../backend/api/routes/pinterest.py#L309) | HMAC-signed state ([:129](../../backend/api/routes/pinterest.py#L129)), key = `JWT_SECRET_KEY` |
 
 ### Background task entry points reachable from a request
 
 | Entry point | file:line | Identity it runs as |
 |---|---|---|
-| `spawn_closet_ingest` (WS binary `0x01`/`0x02`) | [hume.py:335,340](backend/api/routes/hume.py#L335) → [closet_ingest.py:160](backend/controller/closet_ingest.py#L160) | `session.user_id` |
-| `spawn_invocation_frame` (WS binary `0x03`) | [hume.py:347](backend/api/routes/hume.py#L347) → [closet_ingest.py:185](backend/controller/closet_ingest.py#L185) | `session.user_id` |
-| `_finalize_session_end` (WS disconnect) | [hume.py:1762](backend/api/routes/hume.py#L1762) | `session.user_id` |
-| `_finalize_quietly` (onboarding) | [onboarding.py:276](backend/api/routes/onboarding.py#L276) | token `user_id` |
-| `visual_qa_service.process_inbound_mms` | [visual_qa.py:101](backend/api/routes/visual_qa.py#L101) | founder allowlist |
+| `spawn_closet_ingest` (WS binary `0x01`/`0x02`) | [hume.py:335,340](../../backend/api/routes/hume.py#L335) → [closet_ingest.py:160](../../backend/controller/closet_ingest.py#L160) | `session.user_id` |
+| `spawn_invocation_frame` (WS binary `0x03`) | [hume.py:347](../../backend/api/routes/hume.py#L347) → [closet_ingest.py:185](../../backend/controller/closet_ingest.py#L185) | `session.user_id` |
+| `_finalize_session_end` (WS disconnect) | [hume.py:1762](../../backend/api/routes/hume.py#L1762) | `session.user_id` |
+| `_finalize_quietly` (onboarding) | [onboarding.py:276](../../backend/api/routes/onboarding.py#L276) | token `user_id` |
+| `visual_qa_service.process_inbound_mms` | [visual_qa.py:101](../../backend/api/routes/visual_qa.py#L101) | founder allowlist |
 
 ### Trust boundaries
 
 | Boundary | file:line | Notes |
 |---|---|---|
 | Client → server (HTTP) | all routes above | JWT bearer, HS256 pinned, no `iss`/`aud` |
-| Client → server (WS) | [hume.py:1696](backend/api/routes/hume.py#L1696) | **unauthenticated** |
-| Hume → server (CLM) | [hume.py:1599](backend/api/routes/hume.py#L1599) | shared key in `Authorization` **or** body `model` |
+| Client → server (WS) | [hume.py:1696](../../backend/api/routes/hume.py#L1696) | **unauthenticated** |
+| Hume → server (CLM) | [hume.py:1599](../../backend/api/routes/hume.py#L1599) | shared key in `Authorization` **or** body `model` |
 | ~~Server → EC2~~ | ~~ec2_proxy.py~~ | **DELETED** — proxy removed; see F3. |
-| Server → Hume TTS/EVI | [voice.py:40](backend/api/routes/voice.py#L40) | account-scoped token |
-| Third party → server | [visual_qa.py:60](backend/api/routes/visual_qa.py#L60), [pinterest.py:309](backend/api/routes/pinterest.py#L309) | Twilio HMAC; HMAC state |
-| Attacker-controlled URL → server | [mart.py:1036](backend/api/routes/mart.py#L1036) | fetched server-side |
+| Server → Hume TTS/EVI | [voice.py:40](../../backend/api/routes/voice.py#L40) | account-scoped token |
+| Third party → server | [visual_qa.py:60](../../backend/api/routes/visual_qa.py#L60), [pinterest.py:309](../../backend/api/routes/pinterest.py#L309) | Twilio HMAC; HMAC state |
+| Attacker-controlled URL → server | [mart.py:1036](../../backend/api/routes/mart.py#L1036) | fetched server-side |
 
 **Inventory is complete for HTTP + WS + request-triggered background tasks.**
 Cron/worker entry points outside the FastAPI app were not enumerated — see §5.
@@ -134,7 +134,7 @@ Cron/worker entry points outside the FastAPI app were not enumerated — see §5
 ### F1 — The voice sidecar WebSocket requires no authentication, and an anonymous socket inherits the identity already on the session
 
 **Severity: 1 — Critical (cross-user data access)**
-[api/routes/hume.py:1696–1727](backend/api/routes/hume.py#L1696)
+[api/routes/hume.py:1696–1727](../../backend/api/routes/hume.py#L1696)
 
 `websocket_endpoint` calls `await websocket.accept()` at line 1698 — before any
 credential is examined. The token is optional (`websocket.query_params.get("token")`,
@@ -144,18 +144,18 @@ rejects a socket with no token at all.
 
 **Attack path**
 1. Attacker learns a live `session_id`. This is Hume's `chat_id`, handed to
-   `connectSidecar(chatId)` at [LiveScreen.tsx:390](frontend/src/screens/LiveScreen.tsx#L390).
+   `connectSidecar(chatId)` at [LiveScreen.tsx:390](../../frontend/src/screens/LiveScreen.tsx#L390).
 2. Attacker opens `wss://api.eura.style/ws/<session_id>` with **no token and no headers**.
 3. `sessions.get_or_create` (line 1699) returns the victim's *existing* `Session`
    object, still carrying `user_id = <victim>`.
 4. Line 1700, `session.websocket = websocket`, **overwrites the victim's socket
    with the attacker's**. Every later `session.send(...)` / `send_binary(...)`
-   ([hume.py:171,183](backend/api/routes/hume.py#L171)) is delivered to the attacker.
-5. Attacker sends frames. `handle_inbound` ([hume.py:279](backend/api/routes/hume.py#L279))
-   and `handle_binary` ([hume.py:322](backend/api/routes/hume.py#L322)) act on
+   ([hume.py:171,183](../../backend/api/routes/hume.py#L171)) is delivered to the attacker.
+5. Attacker sends frames. `handle_inbound` ([hume.py:279](../../backend/api/routes/hume.py#L279))
+   and `handle_binary` ([hume.py:322](../../backend/api/routes/hume.py#L322)) act on
    `session.user_id` — the victim. Binary `0x01`/`0x02`/`0x03` reach
    `spawn_closet_ingest(session, payload)`, which reads `session.user_id`
-   ([closet_ingest.py:166](backend/controller/closet_ingest.py#L166)) and writes the
+   ([closet_ingest.py:166](../../backend/controller/closet_ingest.py#L166)) and writes the
    attacker's uploaded image into the **victim's** closet.
 6. On attacker disconnect, lines 1758–1763 run `sessions.remove()` and
    `_finalize_session_end(<victim>, …)` — the attacker force-ends the victim's
@@ -169,7 +169,7 @@ The attacker writes arbitrary images into the victim's `closet_items` under thei
 silent (its socket is orphaned) but the session keeps running as them.
 
 **Verification: VERIFIED.** The repo's own test
-[tests/test_clm_identity_resolution.py:321](backend/tests/test_clm_identity_resolution.py#L321)
+[tests/test_clm_identity_resolution.py:321](../../backend/tests/test_clm_identity_resolution.py#L321)
 asserts the bad-token case as intended behaviour, and passes. I additionally drove
 the no-token case against the real router:
 
@@ -197,11 +197,11 @@ if `payload.sub != session.user_id` on an already-stamped session.
 ### F2 — An unresolved voice turn is attributed to a *different live user*, or pooled into one shared `test-user` identity that shares a MiraController
 
 **Severity: 1 — Critical (cross-user data access)**
-[api/routes/hume.py:1074–1100](backend/api/routes/hume.py#L1074), consumed at
-[hume.py:1212](backend/api/routes/hume.py#L1212)
+[api/routes/hume.py:1074–1100](../../backend/api/routes/hume.py#L1074), consumed at
+[hume.py:1212](../../backend/api/routes/hume.py#L1212)
 
 The shipping app sends no JWT on the CLM URL — confirmed at
-[useHumeEVI.ts:504–524](frontend/src/hooks/useHumeEVI.ts#L504), which appends only
+[useHumeEVI.ts:504–524](../../frontend/src/hooks/useHumeEVI.ts#L504), which appends only
 `access_token`, `config_id`, `lat`/`lon`, `first_session`. So every voice turn's
 identity comes from `custom_session_id` matching a live sidecar, or from the two
 fallbacks below.
@@ -217,7 +217,7 @@ sidecar, an unresolved turn is attributed to them.
    re-registers." During the victim's reconnect their sidecar is momentarily down —
    which is precisely the window where `live_users == {attacker}`.
 4. `_resolve_turn_user_id` returns the **attacker's** id with `source="borrow"`.
-5. That id is passed to `_acquire_live_controller` ([hume.py:819](backend/api/routes/hume.py#L819)),
+5. That id is passed to `_acquire_live_controller` ([hume.py:819](../../backend/api/routes/hume.py#L819)),
    which caches on `_controllers[user_id]` (lines 828, 844, 848).
 
    *Correction, 2026-09-03:* the first draft of this finding named
@@ -234,7 +234,7 @@ sidecar, an unresolved turn is attributed to them.
 **Path B — the shared bucket (lines 1098–1100).** With 2+ distinct live users the
 borrow correctly refuses, and falls to `os.getenv("DEV_USER_ID") or "test-user"`.
 **There is no production guard on this line.** `_controllers` is keyed by `user_id`
-([hume.py:558](backend/api/routes/hume.py#L558), [:804](backend/api/routes/hume.py#L804)),
+([hume.py:558](../../backend/api/routes/hume.py#L558), [:804](../../backend/api/routes/hume.py#L804)),
 so every unresolved turn from every user collapses onto **one shared MiraController
 instance** holding one conversation state. User A's transcript is in the context
 window when user B's turn is answered.
@@ -308,7 +308,7 @@ Deletion eliminates both the exposure and the risk of accidental reactivation.
 ### F4 — `/mart/image-proxy` validates the URL you give it, then follows redirects to one it never validates
 
 **Severity: 4 — Medium**
-[api/routes/mart.py:941–971](backend/api/routes/mart.py#L941) and [:1036](backend/api/routes/mart.py#L1036)
+[api/routes/mart.py:941–971](../../backend/api/routes/mart.py#L941) and [:1036](../../backend/api/routes/mart.py#L1036)
 
 `_is_safe_url` resolves the hostname and rejects private, loopback, link-local and
 reserved addresses (lines 962–969). It is called once, on the caller-supplied URL,
@@ -334,7 +334,7 @@ route to user data on its own — the constrained response is what holds this at
 Medium rather than higher.
 
 **Verification: VERIFIED by code reading** (no `allow_redirects=False` anywhere in
-[mart.py](backend/api/routes/mart.py), `requests` defaults to `True`). I did **not**
+[mart.py](../../backend/api/routes/mart.py), `requests` defaults to `True`). I did **not**
 stand up a redirecting host to execute it.
 
 **Fix direction:** `allow_redirects=False` on line 1036 — one line.
@@ -344,23 +344,23 @@ stand up a redirecting host to execute it.
 ### F5 — Bearer tokens are written to the application log on every sidecar connection and every bridge image fetch
 
 **Severity: 3 — Medium/High (secrets recoverable)**
-[useEuraSidecar.ts:162](frontend/src/hooks/useEuraSidecar.ts#L162), [bridge.py:36](backend/api/routes/bridge.py#L36)
+[useEuraSidecar.ts:162](../../frontend/src/hooks/useEuraSidecar.ts#L162), [bridge.py:36](../../backend/api/routes/bridge.py#L36)
 
 The sidecar URL is built as `${base}/ws/${sessionId}?token=${jwt}`, and
 `/bridge/items/{item_id}/image` accepts `token: str = Query(None)`. Uvicorn's access
 log writes the **full path including the query string** in both cases:
 
-- HTTP: [`h11_impl.py:486`](backend/venv/lib/python3.12/site-packages/uvicorn/protocols/http/h11_impl.py#L486) → `get_path_with_query_string(self.scope)`
-- WebSocket accept: [`websockets_impl.py:270–273`](backend/venv/lib/python3.12/site-packages/uvicorn/protocols/websockets/websockets_impl.py#L270) → `'%s - "WebSocket %s" [accepted]'`, same helper
+- HTTP: `h11_impl.py:486` → `get_path_with_query_string(self.scope)`
+- WebSocket accept: `websockets_impl.py:270–273` → `'%s - "WebSocket %s" [accepted]'`, same helper
 
 The container starts uvicorn with no `--no-access-log`
-([backend/Dockerfile:32](backend/Dockerfile#L32)), so access logging is on by default.
+([backend/Dockerfile:32](../../backend/Dockerfile#L32)), so access logging is on by default.
 
 **Attack path:** anyone with read access to the Railway log stream — or to any
 destination those logs are shipped to, or a support/contractor account, or a future
 log-aggregation integration — greps `?token=` and gets live 30-minute access tokens.
 Replay them against any `Depends(get_current_user)` route; `get_current_user` checks
-the signature and expiry only ([auth.py:147](backend/api/auth.py#L147)), never
+the signature and expiry only ([auth.py:147](../../backend/api/auth.py#L147)), never
 revocation, so a logged-out user's token still works until it expires.
 
 **Blast radius:** full account takeover for every user whose session appears in a
@@ -378,7 +378,7 @@ short-lived single-use ticket, and drop the `?token=` channel on the bridge rout
 ### F6 — `/health` publishes the deployed commit and the retrieval feature-flag map to anyone
 
 **Severity: 5 — Low**
-[api/main.py:624–691](backend/api/main.py#L624)
+[api/main.py:624–691](../../backend/api/main.py#L624)
 
 Unauthenticated. Returns `commit` (the Railway git SHA), `reasoner_models`
 (the exact model identifiers in production), and `retrieval` — eleven internal
@@ -403,24 +403,24 @@ Railway's poller.
    Railway dashboard → Observability → log drains.
 
 3. **Does `handle_binary`'s closet write actually land for a hijacked session?**
-   `CLOSET_INGEST_ENABLED` gates it ([closet_ingest.py:164](backend/controller/closet_ingest.py#L164))
+   `CLOSET_INGEST_ENABLED` gates it ([closet_ingest.py:164](../../backend/controller/closet_ingest.py#L164))
    and lives only in Railway. If it is off, F1 step 5 is inert — but steps 3, 4 and 6
    (socket theft, acting as the victim, forced session-end) are not gated by anything.
 
-4. **Apple email linking without `email_verified`.** [auth.py:608–613](backend/api/routes/auth.py#L608)
+4. **Apple email linking without `email_verified`.** [auth.py:608–613](../../backend/api/routes/auth.py#L608)
    links an Apple identity to an existing account by email with no verification claim,
-   deliberately, with the reasoning written out at [auth.py:471–479](backend/api/routes/auth.py#L471).
+   deliberately, with the reasoning written out at [auth.py:471–479](../../backend/api/routes/auth.py#L471).
    The Google side refuses this exact pattern. I could not establish whether Apple's
    "Sign in with Apple at Work" can assert an arbitrary address to a consumer client id.
    Settle it against Apple's current docs before external TestFlight.
 
-5. **`/auth/reset-password` has no rate limit** ([auth.py:324](backend/api/routes/auth.py#L324)),
+5. **`/auth/reset-password` has no rate limit** ([auth.py:324](../../backend/api/routes/auth.py#L324)),
    unlike `/forgot-password`. Tokens are `secrets.token_urlsafe(32)`
-   ([api/models.py:1027](backend/api/models.py#L1027)), so brute force is infeasible and
+   ([api/models.py:1027](../../backend/api/models.py#L1027)), so brute force is infeasible and
    I am **not** promoting this to a finding. Add a limit anyway when convenient.
 
 6. **`/api/v1/photo-grading/grade` has no rate limit and no image size cap**
-   ([photo_grading.py:144](backend/api/routes/photo_grading.py#L144)) while running
+   ([photo_grading.py:144](../../backend/api/routes/photo_grading.py#L144)) while running
    `PersonSegmentor` on caller-supplied base64. Any one authenticated user can pin CPU.
    Not a tenancy issue; confirm whether `DETECTOR_AVAILABLE` is even true in prod
    (it is False locally — `No module named 'detectron2'`).
@@ -430,13 +430,13 @@ Railway's poller.
 ## 4. Out of scope, noticed anyway
 
 - `get_current_user` never checks that the user still exists or that the token was not
-  revoked ([auth.py:147–180](backend/api/auth.py#L147)) — `POST /auth/logout` and
+  revoked ([auth.py:147–180](../../backend/api/auth.py#L147)) — `POST /auth/logout` and
   `DELETE /user/account` leave access tokens working for up to 30 minutes.
 - `photo_grading`'s `config_overrides` does `setattr(config, key, value)` for any
-  existing attribute ([photo_grading.py:180–184](backend/api/routes/photo_grading.py#L180)) — bounded, revalidated, but it is client-driven attribute assignment.
-- The waitlist rate limit keys on `req.client.host` ([waitlist.py:52](backend/api/routes/waitlist.py#L52)),
+  existing attribute ([photo_grading.py:180–184](../../backend/api/routes/photo_grading.py#L180)) — bounded, revalidated, but it is client-driven attribute assignment.
+- The waitlist rate limit keys on `req.client.host` ([waitlist.py:52](../../backend/api/routes/waitlist.py#L52)),
   which behind Railway's proxy is the proxy — making 10/min a *global* cap one attacker can exhaust.
-- `CLM_API_KEY` is accepted in the request body as `model` ([hume.py:124](backend/api/routes/hume.py#L124));
+- `CLM_API_KEY` is accepted in the request body as `model` ([hume.py:124](../../backend/api/routes/hume.py#L124));
   the docstring acknowledges this puts a shared credential into logs.
 - Prior audit markers (`SEC-1`, `S5`, `F5`, `F6`) appear throughout, so parts of this
   repo *have* been security-reviewed before, contrary to the brief's assumption.
@@ -464,11 +464,11 @@ The remaining ~1,500 lines of `hume.py` outside the four functions I read.
 - Everything downstream of `_resolve_turn_user_id` — F2's *write* is asserted from the
   module's docstring, not executed.
 - Whether S3 object keys are scoped per user. `s3_storage.user_prefix(user_id)` exists
-  ([user.py:484](backend/api/routes/user.py#L484)) but I never opened `s3_storage`, so
+  ([user.py:484](../../backend/api/routes/user.py#L484)) but I never opened `s3_storage`, so
   **"can user A read user B's garment crops from S3" is an open question this pass did
   not answer** — and given the stakes, it should be the next pass.
 - Whether S3 crop URLs are presigned, time-boxed, or public. `bridge.py` 302-redirects
-  to a raw `s3_url` ([bridge.py:81](backend/api/routes/bridge.py#L81)) without any
+  to a raw `s3_url` ([bridge.py:81](../../backend/api/routes/bridge.py#L81)) without any
   signing step visible, which is a thread worth pulling.
 - The Railway edge: whether anything sits in front of the app, what it strips, and
   whether `/ws/` is even exposed. I assumed direct exposure.

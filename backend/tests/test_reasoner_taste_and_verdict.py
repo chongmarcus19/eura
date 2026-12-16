@@ -11,7 +11,6 @@ from services.reasoner.config import (
     COLLAPSE_AB,
     FIT_MODEL,
     PERCEPTION_MODEL,
-    VERDICT_MODEL,
     VERDICT_SEES_IMAGE,
 )
 from services.reasoner.phases import _media_type

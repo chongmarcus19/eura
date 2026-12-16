@@ -11,7 +11,6 @@ which asks him to send the photo again.
 
 from __future__ import annotations
 
-import pytest
 
 from controller.look_state import (
     LookState,

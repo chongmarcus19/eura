@@ -35,7 +35,6 @@ fixing or marking stale rather than quietly ignoring.
 | `fashion_knowledge/` (3) | Archetypes and knowledge-layer notes; `archetypes.md` is referenced from code. |
 | `design/` (1) | Design notes. |
 | `audits/` (1) | |
-| `archive/` (15) | Superseded material, mostly frozen at 2026-04-04. |
 
 ## Local-only by design (gitignored, will not be on another machine)
 

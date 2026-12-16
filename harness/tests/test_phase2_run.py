@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from harness.phase2.checks import check_run
-from harness.phase2.run import profile_for, run_matrix, run_session, user_turns
+from harness.phase2.run import profile_for, run_session, user_turns
 from harness.phase2.seeds import CASUAL, CODED, PERSONAS
 
 

@@ -16,7 +16,6 @@ reasoner_ms ~10s, spoke ~7-10s.
 
 from __future__ import annotations
 
-import pytest
 
 from controller.handlers.rating_handlers import RatingHandlersMixin
 

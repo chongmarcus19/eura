@@ -11,9 +11,8 @@ Flow:
       ├── for SEEN products: bump last_seen_at + times_shown
       └── products with blank/invalid image_url are skipped
 
-Over time product_library fills with real-world search results. The
-candidate assembly service (services/outfit_candidates/) can then search
-the library via pgvector instead of hitting SerpAPI for every request,
+Over time product_library fills with real-world search results, which can
+be searched via pgvector instead of hitting SerpAPI for every request,
 amortizing cost.
 
 Staleness: products not surfaced in 60+ days should probably be refreshed

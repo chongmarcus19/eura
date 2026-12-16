@@ -20,7 +20,7 @@
         "controller/item_state.py:2018",
         "controller/response_formatter.py:619",
         "controller/shop_correction.py:175",
-        "methods/generation/inspo.py:179",
+        "methods/generation/inspo.py:178",
         "prompts/fashion_reasoning.py:172",
         "prompts/fashion_reasoning.py:202"
       ]
@@ -68,7 +68,7 @@
         "api/routes/profile.py:333",
         "controller/ambient_context.py:124",
         "controller/handlers/rating_handlers.py:2047",
-        "methods/generation/inspo.py:173",
+        "methods/generation/inspo.py:172",
         "methods/generation/targets.py:930"
       ]
     },
@@ -356,7 +356,7 @@
         "services/mart/harness/feed.py:563",
         "services/mart/harness/looks_resolver.py:264",
         "services/mart/search_service.py:398",
-        "services/mart_cache/pipeline.py:361",
+        "services/mart_cache/pipeline.py:360",
         "services/shopify/feed_hook.py:54"
       ]
     },
@@ -1199,8 +1199,8 @@
         "api/models.py:2271",
         "controller/response_rewriter.py:1281",
         "methods/generation/core.py:226",
-        "methods/generation/inspo.py:184",
-        "methods/generation/inspo.py:891",
+        "methods/generation/inspo.py:183",
+        "methods/generation/inspo.py:890",
         "methods/reverse_search.py:339"
       ]
     },
@@ -1605,8 +1605,8 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "125 production functions are defined and never referenced",
-      "detail": "Concentrated in other (35), coaching (26), storage (17), api (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "title": "126 production functions are defined and never referenced",
+      "detail": "Concentrated in other (36), coaching (26), storage (17), api (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/models.py:424 get_user_with_style_dna",
         "api/models.py:443 get_style_dials",

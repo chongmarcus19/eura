@@ -1,7 +1,6 @@
 import { AppText as Text } from "./AppText";
 import React from "react";
 import { Modal, View, Pressable, ModalProps, TouchableOpacity } from "react-native";
-import { BlurView } from "@react-native-community/blur";
 import { X } from "lucide-react-native";
 import { cn } from "../../utils/cn";
 import { useTheme } from "../../theme/ThemeContext";

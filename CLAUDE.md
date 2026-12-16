@@ -80,7 +80,7 @@ Hume EVI Voice
       FastAPI app — what Railway runs). This is the only implementation; the standalone
       hume/ variant on port 8100 was removed (verified gone).
     → CLM wraps MiraController.process_user_request()
-    → Coaching LLM is Claude Sonnet 4.6 (not GPT-4o, not Gemini — see services/llm/model_router.py)
+    → Coaching LLM is OpenAI gpt-5.6-terra, with Claude Sonnet 4.6 as the rollback (see services/llm/model_router.py)
     → Hume handles STT/TTS/VAD as a single service
 ```
 
@@ -115,7 +115,7 @@ Current phase priorities. Where work is happening now:
 - **Weather** — `services/weather/`, migrations 065/066, `WeatherGlance.tsx`.
 - **Reasoner + verdict artifacts** — `services/reasoner/`, `prompts/reasoner_advisor.py`,
   migrations 055-059. The verdict went from an offline instrument to wired and narrated.
-- **Security/audit round** — PRs #713, #718, #720; see `backend/docs/security/`.
+- **Security/audit round** — PRs #713, #718, #720; see `docs/security/`.
 
 ## Key Product Decisions
 Resolved decisions that should shape suggestions and design:
@@ -297,7 +297,7 @@ The daily `local_products` sync (`backend/scripts/sync_shopify_products.py`) ran
 
 ### Engineering principles
 - Instrument before optimizing — add logging before changing thresholds.
-- Try a better prompt before a more expensive model. Coaching runs on Claude Sonnet 4.6 (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08, then Claude Haiku 4.5 until 2026-06-18); camera scoring on gpt-4o-mini (invocation-only). Don't reach for a heavier model on the coaching path without a strong reason.
+- Try a better prompt before a more expensive model. Coaching runs on OpenAI gpt-5.6-terra (task-routed via `services/llm/model_router.py`; was Gemini 2.5 Flash until 2026-05-08, Claude Haiku 4.5 until 2026-06-18, then Claude Sonnet 4.6 until 2026-09-17); photo reading on gpt-4o. Don't reach for a heavier model on the coaching path without a strong reason.
 - Taste Ledger extraction is explicitly conservative — never infer preferences from occasion requests.
 - Voice layer changes must ship with session-position verbosity awareness (first outfit = full explanation, subsequent = abbreviated, rapid iteration = minimal).
 

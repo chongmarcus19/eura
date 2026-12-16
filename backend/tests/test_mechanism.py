@@ -12,7 +12,6 @@ both directions: detected as a mechanism, AND grounded when its entry is present
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 

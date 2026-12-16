@@ -2,8 +2,6 @@
  * API Configuration for Mira Backend
  */
 
-import { Platform } from "react-native";
-
 // Determine the API base URL based on environment
 const getApiBaseUrl = (): string => {
   // Check for environment variable (from .env or EAS build)

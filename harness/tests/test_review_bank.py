@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from harness.review_bank import AUDIT_POOL, Photo, PhotoBank, ensure_backend_env
+from harness.review_bank import AUDIT_POOL, PhotoBank, ensure_backend_env
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 

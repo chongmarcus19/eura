@@ -27,7 +27,6 @@ from controller.coaching_keywords import (
     expresses_doubt,
     focal_target,
     is_change_request,
-    is_focal_query,
     occasion_scope,
 )
 from prompts.reasoner_advisor import compute_lead

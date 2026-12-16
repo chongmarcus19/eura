@@ -18,7 +18,7 @@ import pytest
 from harness.mcp_client import MCPClient
 from harness.persona_driver import PersonaDriver
 from harness.review_bank import Photo
-from harness.review_loop import ReviewRun, ReviewTurn, run_review_loop
+from harness.review_loop import run_review_loop
 from harness.scenario import Persona
 
 PHOTO = Photo(name="mens_casual_x_01.jpg", drive_id="drive123", link="http://l", category="mens_casual")

@@ -20,7 +20,6 @@ that tests the tier by passing `refused=` itself is testing the tier and not the
 
 from __future__ import annotations
 
-import json
 
 import pytest
 

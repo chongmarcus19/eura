@@ -52,7 +52,7 @@ The extra time buys us:
 
 ### Tier 1: Launch Safely (MUST complete before TestFlight)
 
-Everything in the [Pre-Launch Audit](../PRE_LAUNCH_AUDIT.md). The audit found **13 launch-blocking issues** and **23 high-priority issues**. Some were fixed in commit `c5f9234`, but remaining work includes:
+Everything in the Pre-Launch Audit. The audit found **13 launch-blocking issues** and **23 high-priority issues**. Some were fixed in commit `c5f9234`, but remaining work includes:
 
 - Prompt injection sanitization across 9+ LLM call sites
 - Schema drift / migration issues (crashes on fresh deployment)
@@ -74,7 +74,7 @@ This is where the taste engine vision becomes real for testers. Priority order:
 **Why:** The single biggest shift in perceived intelligence. An agent that forgets you every 15 minutes isn't an agent. Memory alone makes Eura feel like she *knows* you.
 - User preferences, events, feedback patterns persist across sessions
 - Eura recalls context: "you mentioned a wedding in April," "you prefer fitted silhouettes"
-- See [Agentic Roadmap Phase 2](EURA_AGENTIC_ROADMAP.md) for schema and implementation details
+- See Agentic Roadmap Phase 2 for schema and implementation details
 
 #### 2. Complete the Action Space (Phase 1 TODOs)
 **Why:** When a user says "remove my blue jacket" and it hits a dead end, the illusion breaks. Completing these is small effort, big impact.
@@ -134,5 +134,5 @@ For mid-April, we get the first four. That's enough to make testers feel like th
 
 ## Reference Documents
 
-- [Pre-Launch Audit](../PRE_LAUNCH_AUDIT.md) — full security/infrastructure findings
-- [Agentic Roadmap](EURA_AGENTIC_ROADMAP.md) — 5-phase technical roadmap for agentic architecture
+- Pre-Launch Audit — full security/infrastructure findings
+- Agentic Roadmap — 5-phase technical roadmap for agentic architecture

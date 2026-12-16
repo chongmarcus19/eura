@@ -69,25 +69,25 @@ vendor-side transport that determines whether it can appear in a URL or a log.
 
 | Secret | Read at | Transport to vendor | Can appear in a URL? |
 |---|---|---|---|
-| `OPENAI_API_KEY` | [main.py:89](backend/api/main.py#L89), [model_router.py:42](backend/services/llm/model_router.py#L42) | SDK, `Authorization` header | No |
+| `OPENAI_API_KEY` | [main.py:89](../../backend/api/main.py#L89), [model_router.py:42](../../backend/services/llm/model_router.py#L42) | SDK, `Authorization` header | No |
 | `ANTHROPIC_API_KEY` | `services/llm/`, `services/reasoner/` | SDK, header | No |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | `services/research/`, visualization | SDK, `x-goog-api-key` header | No |
 | `MISTRAL_API_KEY` | `services/llm/` | SDK, header | No |
-| **`SERPAPI_KEY`** | [search_service.py:128](backend/services/mart/search_service.py#L128), [reverse_search.py:96](backend/methods/reverse_search.py#L96) | **`api_key` query parameter** | **Yes — see K3** |
-| `TAVILY_API_KEY` | [tavily_search.py:80](backend/services/fashion/tavily_search.py#L80) | `TavilyClient` SDK, body/header | No |
-| `HUME_API_KEY` + `HUME_SECRET_KEY` | [access_token.py:38,68](backend/services/hume/access_token.py#L38) | HTTP Basic on the OAuth2-CC mint | No |
-| `CLM_API_KEY` | [hume.py:64](backend/api/routes/hume.py#L64) | inbound; accepted in header **or** body `model` | prior H2 |
-| `JWT_SECRET_KEY` | [auth.py:28](backend/api/auth.py#L28) | never leaves | No |
-| `DATABASE_URL` / `DB_PASSWORD` | [config.py:19,40](backend/utils/config.py#L19) | psycopg2 | No |
-| `PINTEREST_APP_SECRET`, `PINTEREST_ACCESS_TOKEN` | [config.py:52,61](backend/utils/config.py#L52) | OAuth body / header | No |
+| **`SERPAPI_KEY`** | [search_service.py:128](../../backend/services/mart/search_service.py#L128), [reverse_search.py:96](../../backend/methods/reverse_search.py#L96) | **`api_key` query parameter** | **Yes — see K3** |
+| `TAVILY_API_KEY` | [tavily_search.py:80](../../backend/services/fashion/tavily_search.py#L80) | `TavilyClient` SDK, body/header | No |
+| `HUME_API_KEY` + `HUME_SECRET_KEY` | [access_token.py:38,68](../../backend/services/hume/access_token.py#L38) | HTTP Basic on the OAuth2-CC mint | No |
+| `CLM_API_KEY` | [hume.py:64](../../backend/api/routes/hume.py#L64) | inbound; accepted in header **or** body `model` | prior H2 |
+| `JWT_SECRET_KEY` | [auth.py:28](../../backend/api/auth.py#L28) | never leaves | No |
+| `DATABASE_URL` / `DB_PASSWORD` | [config.py:19,40](../../backend/utils/config.py#L19) | psycopg2 | No |
+| `PINTEREST_APP_SECRET`, `PINTEREST_ACCESS_TOKEN` | [config.py:52,61](../../backend/utils/config.py#L52) | OAuth body / header | No |
 | `APPLE_SIGN_IN_PRIVATE_KEY`, `APPLE_SIGN_IN_KEY_ID` | `services/apple/signin.py` | signs a client secret | No |
 | `TWILIO_AUTH_TOKEN` | `services/visual_qa_service.py` | inbound HMAC verify | No |
 | `SENDGRID_API_KEY`, `TOMORROW_IO_API_KEY`, `SHOPIFY_CATALOG_CLIENT_SECRET`, `GOOGLE_OAUTH_CLIENT_SECRET`/`_REFRESH_TOKEN`, `GOOGLE_SA_CREDENTIALS`, `AWS_SECRET_ACCESS_KEY`, `SENTRY_DSN` | various | header / SDK | No |
 
 All 24 are `os.getenv(...)` with an empty-string default. **There is not one
 hardcoded credential fallback in first-party code** — the only `getenv` calls with
-a non-empty default are three integers ([auth.py:43-44](backend/api/auth.py#L43),
-[scoring.py:128](backend/methods/generation/scoring.py#L128)).
+a non-empty default are three integers ([auth.py:43-44](../../backend/api/auth.py#L43),
+[scoring.py:128](../../backend/methods/generation/scoring.py#L128)).
 
 ### 1b. Credential egress surfaces
 
@@ -96,13 +96,13 @@ a non-empty default are three integers ([auth.py:43-44](backend/api/auth.py#L43)
 | E1 | git history | 3,705 commits / 24,488 blobs | any committed secret | **Yes — none found, §3** |
 | E2 | Expo JS bundle | `EXPO_PUBLIC_*` inlined at build | 6 names, §4 | **Yes — none is a credential** |
 | E3 | iOS build inputs | `GoogleService-Info.plist`, `eas.json`, `app.config.js` | client ids | **Yes — public identifiers only** |
-| E4 | Docker image layer | [Dockerfile:29](backend/Dockerfile#L29) `COPY . .` | `backend/.env` | **No — K1** |
+| E4 | Docker image layer | [Dockerfile:29](../../backend/Dockerfile#L29) `COPY . .` | `backend/.env` | **No — K1** |
 | E5 | uvicorn access log | URL query strings | `?token=`, `?voice_ticket=` | **Partial — K2** |
 | E6 | application log tracebacks | `exc_info=True` × 130 sites | any exception carrying a URL | **No — K3** |
 | E7 | Sentry | `sentry_sdk` 2.64.0 | log records + exception objects | **Partial — K3** |
 | E8 | Hume (third party) | EVI WS URL query | our `voice_ticket` | **No — K4** |
-| E9 | HTTP response body | [main.py:594](backend/api/main.py#L594) | exception text | **Yes — generic string, §4** |
-| E10 | S3 object URL | [s3_storage.py:64](backend/services/storage/s3_storage.py#L64) | durable unsigned URL | **inert today, §4** |
+| E9 | HTTP response body | [main.py:594](../../backend/api/main.py#L594) | exception text | **Yes — generic string, §4** |
+| E10 | S3 object URL | [s3_storage.py:64](../../backend/services/storage/s3_storage.py#L64) | durable unsigned URL | **inert today, §4** |
 | E11 | device storage | `expo-secure-store` | access + refresh JWT | **Yes — iOS Keychain, §4** |
 | E12 | CI | `.github/workflows/` | `secrets.DATABASE_URL` | see §5.4 |
 
@@ -119,7 +119,7 @@ none of which is readable from this repository. Those are §5.
 ### K1 — The two `.dockerignore` files disagree about `.env`, and the one that governs the production build is the permissive one
 
 **Severity: 3 — Medium/High, conditional on how the image is built**
-[backend/.dockerignore](backend/.dockerignore) vs [.dockerignore](.dockerignore) · [backend/Dockerfile:29](backend/Dockerfile#L29)
+[backend/.dockerignore](../../backend/.dockerignore) vs [.dockerignore](../../.dockerignore) · [backend/Dockerfile:29](../../backend/Dockerfile#L29)
 
 The repository root's `.dockerignore` excludes `.env`, `.env.local`, `.env.*.local`,
 `.git/` and `docs/`. `backend/.dockerignore` — 60 lines, recently extended for
@@ -159,12 +159,12 @@ Essentially the whole credential set, plus the production database URL.
 
 **Attack path — and the honest condition on it.**
 1. **A Railway build sourced from GitHub is safe.** `backend/.env` is gitignored
-   ([.gitignore:306](.gitignore#L306)) and untracked, so a git checkout has no
+   ([.gitignore:306](../../.gitignore#L306)) and untracked, so a git checkout has no
    `.env` to copy. This is the same reasoning pass 2 used for H5, and it holds.
 2. **A build sourced from a laptop is not.** `railway up` uploads the local
    directory as the build context and applies `.dockerignore` — **not**
-   `.gitignore`. So does a local `docker build`, which the repo's own archived docs
-   still instruct ([V1.md:1079](docs/archive/V1.md#L1079)). Either one bakes
+   `.gitignore`. So does a local `docker build`, which the repo's archived setup docs
+   instructed at the time. Either one bakes
    `/app/.env` into an image layer that persists in Railway's registry and in the
    local Docker cache, readable by anything that can pull or `docker history` it,
    and by anyone who reaches a shell inside a running container.
@@ -190,7 +190,7 @@ one reads as protection that is not in force.
 ### K2 — `voice_ticket=` is a live 30-minute credential in a URL, and the filter that redacts the JWT next to it on the same log line does not match it
 
 **Severity: 3 — Medium/High (session credential recoverable from logs)**
-[api/log_redaction.py:28-34](backend/api/log_redaction.py#L28) · [useEuraSidecar.ts:165](frontend/src/hooks/useEuraSidecar.ts#L165) · [hume.py:1824,1915](backend/api/routes/hume.py#L1824)
+[api/log_redaction.py:28-34](../../backend/api/log_redaction.py#L28) · [useEuraSidecar.ts:165](../../frontend/src/hooks/useEuraSidecar.ts#L165) · [hume.py:1824,1915](../../backend/api/routes/hume.py#L1824)
 
 F2's fix introduced voice tickets: opaque 32-byte tokens, DB-backed, that
 authoritatively bind a Hume voice turn to a `user_id`. The phone appends one to
@@ -218,19 +218,19 @@ LEAK  INFO: … - "POST /chat/completions?voice_ticket=VT_abcdef0123456789 HTTP/
 ```
 
 The JWT on line 1 is redacted; the ticket beside it is not. Uvicorn's access
-logging is on by default in the container ([Dockerfile:32](backend/Dockerfile#L32),
+logging is on by default in the container ([Dockerfile:32](../../backend/Dockerfile#L32),
 no `--no-access-log`), and the app additionally writes to a 250 MB
-`RotatingFileHandler` on the container filesystem ([main.py:44](backend/api/main.py#L44)).
+`RotatingFileHandler` on the container filesystem ([main.py:44](../../backend/api/main.py#L44)).
 
 **What a stolen ticket does.** It is a bearer credential, not a hint:
-- `resolve_voice_ticket` ([voice_ticket.py:63](backend/services/voice/voice_ticket.py#L63))
+- `resolve_voice_ticket` ([voice_ticket.py:63](../../backend/services/voice/voice_ticket.py#L63))
   is a single `SELECT user_id … WHERE ticket = %s AND expires_at > NOW()`.
 - It is the **preferred** identity on the sidecar WebSocket
-  ([hume.py:1915](backend/api/routes/hume.py#L1915)) and the **first** branch of the
-  CLM turn resolver ([hume.py:1162](backend/api/routes/hume.py#L1162)), ahead of the JWT.
+  ([hume.py:1915](../../backend/api/routes/hume.py#L1915)) and the **first** branch of the
+  CLM turn resolver ([hume.py:1162](../../backend/api/routes/hume.py#L1162)), ahead of the JWT.
 - Its own docstring records the two properties that matter here: *"Reusable until
   expiry, not single-use"* and *"30-min TTL"*
-  ([voice_ticket.py:21-23](backend/services/voice/voice_ticket.py#L21)). There is no
+  ([voice_ticket.py:21-23](../../backend/services/voice/voice_ticket.py#L21)). There is no
   revocation path and no binding to a device, IP, or chat id.
 
 So an attacker holding a logged ticket connects to the sidecar as the victim — which
@@ -259,7 +259,7 @@ ticket cannot simply move to a header on the Hume leg (K4).
 ### K3 — The redaction filter rewrites the log message and not the traceback, and Sentry captures the exception object independently of it
 
 **Severity: 4 — Medium (mechanism verified; no live instance demonstrated)**
-[api/log_redaction.py:47-58](backend/api/log_redaction.py#L47) · [api/main.py:597](backend/api/main.py#L597)
+[api/log_redaction.py:47-58](../../backend/api/log_redaction.py#L47) · [api/main.py:597](../../backend/api/main.py#L597)
 
 `RedactSecretsFilter.filter` operates on `record.getMessage()` and writes back
 `record.msg`/`record.args`. It never touches `record.exc_info`. The traceback is
@@ -269,9 +269,9 @@ rendered later, by the `Formatter` at handler-emit time, from the untouched
 For most vendors this is harmless: OpenAI, Anthropic, Gemini, Tavily, Hume and
 Pinterest all carry their credential in a header or SDK body, so no exception
 string contains it. **`SERPAPI_KEY` is the exception** — SerpAPI takes
-`api_key` as a query parameter ([search_service.py:129](backend/services/mart/search_service.py#L129),
-[:254](backend/services/mart/search_service.py#L254),
-[reverse_search.py:215,466](backend/methods/reverse_search.py#L215)) — and
+`api_key` as a query parameter ([search_service.py:129](../../backend/services/mart/search_service.py#L129),
+[:254](../../backend/services/mart/search_service.py#L254),
+[reverse_search.py:215,466](../../backend/methods/reverse_search.py#L215)) — and
 `requests`' `HTTPError` from `raise_for_status()` embeds the full request URL in
 its message.
 
@@ -288,7 +288,7 @@ The message is redacted in both cases. The traceback line the third case emitted
 via `exc_info=True` is not.
 
 **The Sentry half.** `sentry_sdk` 2.64.0 monkeypatches `logging.Logger.callHandlers`
-([integrations/logging.py:157-192](backend/venv/lib/python3.12/site-packages/sentry_sdk/integrations/logging.py#L157)).
+(integrations/logging.py:157-192).
 The patch calls `old_callhandlers(self, record)` first and does its own work in the
 `finally`, so by the time Sentry reads the record our filter has already mutated
 `record.msg` in place — **log messages reach Sentry redacted, which is a genuine
@@ -317,7 +317,7 @@ exception values. Neither changes what is logged, only what the logged text says
 ### K4 — Our voice ticket is handed to Hume in a URL, so a third party's request logs hold a credential that authenticates to `api.eura.style`
 
 **Severity: 4 — Medium (credential held by a vendor)**
-[useHumeEVI.ts:702-709](frontend/src/hooks/useHumeEVI.ts#L702)
+[useHumeEVI.ts:702-709](../../frontend/src/hooks/useHumeEVI.ts#L702)
 
 ```ts
 let wsUrl = `${HUME_EVI_WS_URL}?access_token=${accessToken}&config_id=${HUME_CONFIG_ID}…`;
@@ -327,7 +327,7 @@ wsUrl += `&voice_ticket=${encodeURIComponent(voiceTicket)}`;
 
 This is deliberate and documented — Hume forwards the query parameter to the CLM,
 which is the whole mechanism by which F2's fix identifies the speaker
-([voice_ticket.py:11-16](backend/services/voice/voice_ticket.py#L11)). The
+([voice_ticket.py:11-16](../../backend/services/voice/voice_ticket.py#L11)). The
 consequence is that a credential which authenticates against **our** API is
 transmitted to, and processed by, **Hume's** infrastructure as a URL parameter, on
 every voice connect and every reconnect.
@@ -342,7 +342,7 @@ but it places a live credential inside a vendor boundary we do not control, and 
 compounds pass 2's H4 (Hume already holds the conversation records).
 
 **Verification: VERIFIED by code reading** on both ends — the client appends it, and
-[hume.py:1824](backend/api/routes/hume.py#L1824) reads `voice_ticket` off the CLM
+[hume.py:1824](../../backend/api/routes/hume.py#L1824) reads `voice_ticket` off the CLM
 request's query params, which is only possible if Hume forwarded it. **NOT VERIFIED:**
 Hume's actual request-log retention, and whether their CLM forwarding would accept
 a header instead. That determines whether there is a fix or only a disclosure.
@@ -357,7 +357,7 @@ ticket TTL is the only lever we hold unilaterally.
 ### K5 — Every authenticated user is handed an account-scoped Hume token
 
 **Severity: 5 — Low (cost, not user data)**
-[api/routes/voice.py:44-80](backend/api/routes/voice.py#L44) · [services/hume/access_token.py:30-36](backend/services/hume/access_token.py#L30)
+[api/routes/voice.py:44-80](../../backend/api/routes/voice.py#L44) · [services/hume/access_token.py:30-36](../../backend/services/hume/access_token.py#L30)
 
 `GET /voice/hume-token` is correctly authenticated, and the S5 fix it implements —
 minting a 30-minute OAuth2 client-credentials token server-side instead of shipping
@@ -369,7 +369,7 @@ user-scoped, so one cached token serves every caller."*
 So any registered user can take the token out of the app and use it directly against
 `api.hume.ai` — other EVI configs, Octave TTS — on our account, for 30 minutes,
 renewable by calling the endpoint again. Registration is open
-([auth.py:66](backend/api/routes/auth.py#L66)).
+([auth.py:66](../../backend/api/routes/auth.py#L66)).
 
 **Blast radius.** Hume spend, not user data. Related to but distinct from pass 2's
 H2, which concerned the CLM key and our own Anthropic/Tavily spend; this is the Hume
@@ -391,21 +391,21 @@ Each was a hypothesis in the brief. Each was checked and could not be substantia
 
 | Hypothesis | Result | Evidence |
 |---|---|---|
-| **A key is in git history** | **None. This is the pass's main result.** All 3,705 commits across every ref, 24,488 non-binary blobs (excluding `node_modules/`, `venv/`, images, lockfiles), scanned for 14 provider key formats — `sk-ant-api*`, `sk-proj-*`, `sk-[40+]`, `tvly-*`, `AKIA/ASIA`, `AIza*`, `ghp_*`, `github_pat_*`, `SG.*`, `xox[baprs]-*`, `hf_*`, PEM private keys — plus DB URLs carrying passwords. Three candidates, all benign: two `sk-` substrings inside a base64 image URL in a frozen SerpAPI fixture (`sandbox_frozen/search.json`), `AKIAIOSFODNN7EXAMPLE` (AWS's own documentation example, in a since-deleted `AWS_S3_SETUP.md`), and a P-256 key labelled *"Generated for this test file; not a credential"* ([test_apple_signin_revoke.py:29](backend/tests/test_apple_signin_revoke.py#L29)). | §3 method |
+| **A key is in git history** | **None. This is the pass's main result.** All 3,705 commits across every ref, 24,488 non-binary blobs (excluding `node_modules/`, `venv/`, images, lockfiles), scanned for 14 provider key formats — `sk-ant-api*`, `sk-proj-*`, `sk-[40+]`, `tvly-*`, `AKIA/ASIA`, `AIza*`, `ghp_*`, `github_pat_*`, `SG.*`, `xox[baprs]-*`, `hf_*`, PEM private keys — plus DB URLs carrying passwords. Three candidates, all benign: two `sk-` substrings inside a base64 image URL in a frozen SerpAPI fixture (`sandbox_frozen/search.json`), `AKIAIOSFODNN7EXAMPLE` (AWS's own documentation example, in a since-deleted `AWS_S3_SETUP.md`), and a P-256 key labelled *"Generated for this test file; not a credential"* ([test_apple_signin_revoke.py:29](../../backend/tests/test_apple_signin_revoke.py#L29)). | §3 method |
 | A `.env` was committed and later removed | **No.** The only env files ever added in history are five `.env.example`s (`backend/`, `frontend/`, `hume/`, `livekit/`, `mira_mart/`), all placeholder-valued. | `git log --all --diff-filter=A --name-only` |
-| A credential is inlined into the Expo bundle | **No.** Six `EXPO_PUBLIC_*` names exist in client source: `API_URL`, `HUME_CONFIG_ID`, `GOOGLE_IOS_CLIENT_ID`, `SENTRY_DSN`, `VOICE_PREPARE_POLICY`, and `HUME_API_KEY` — the last surviving **only in two comments and `.env.example`**, with no code reading it since [0f641fc1](https://github.com/) (2026-08-25). Expo inlines by replacing `process.env.EXPO_PUBLIC_X` occurrences, so an unreferenced name does not ship. None of the five live values is a credential. | [app.config.js:34](frontend/app.config.js#L34), [voice.service.ts:1-19](frontend/src/services/api/voice.service.ts#L1) |
-| `eas.json` or `app.config.js` carries a secret | **No.** `eas.json` holds build profiles and `submit.production` identifiers (Apple ID, `ascAppId`, team id). `app.config.js` holds the EAS project id, the Google OAuth iOS client id, and the privacy manifest. All are public identifiers by design. | [eas.json](frontend/eas.json), [app.config.js](frontend/app.config.js) |
-| `GoogleService-Info.plist` carries a Firebase API key | **No.** Four keys only — `CLIENT_ID`, `REVERSED_CLIENT_ID`, `PLIST_VERSION`, `BUNDLE_ID`. No `API_KEY` field. Gitignored ([.gitignore:316](.gitignore#L316)) and supplied to EAS as a file secret. | `plistlib` dump |
-| `ios/sentry.properties` carries a Sentry auth token | **No.** It contains `defaults.url` and three comments deferring to `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` env vars. `frontend/ios` and `frontend/android` are both gitignored ([frontend/.gitignore:40-41](frontend/.gitignore#L40)). | file read + `git check-ignore` |
-| Auth tokens sit in AsyncStorage on the device | **No.** Access and refresh JWTs are in the iOS Keychain via `expo-secure-store`, with a one-time migration that copies any legacy AsyncStorage value across and **deletes the insecure copy**. AsyncStorage holds only the profile cache and onboarding flags. | [secureStorage.ts](frontend/src/services/api/secureStorage.ts), [client.ts:39-68](frontend/src/services/api/client.ts#L39) |
+| A credential is inlined into the Expo bundle | **No.** Six `EXPO_PUBLIC_*` names exist in client source: `API_URL`, `HUME_CONFIG_ID`, `GOOGLE_IOS_CLIENT_ID`, `SENTRY_DSN`, `VOICE_PREPARE_POLICY`, and `HUME_API_KEY` — the last surviving **only in two comments and `.env.example`**, with no code reading it since [0f641fc1](https://github.com/) (2026-08-25). Expo inlines by replacing `process.env.EXPO_PUBLIC_X` occurrences, so an unreferenced name does not ship. None of the five live values is a credential. | [app.config.js:34](../../frontend/app.config.js#L34), [voice.service.ts:1-19](../../frontend/src/services/api/voice.service.ts#L1) |
+| `eas.json` or `app.config.js` carries a secret | **No.** `eas.json` holds build profiles and `submit.production` identifiers (Apple ID, `ascAppId`, team id). `app.config.js` holds the EAS project id, the Google OAuth iOS client id, and the privacy manifest. All are public identifiers by design. | [eas.json](../../frontend/eas.json), [app.config.js](../../frontend/app.config.js) |
+| `GoogleService-Info.plist` carries a Firebase API key | **No.** Four keys only — `CLIENT_ID`, `REVERSED_CLIENT_ID`, `PLIST_VERSION`, `BUNDLE_ID`. No `API_KEY` field. Gitignored ([.gitignore:316](../../.gitignore#L316)) and supplied to EAS as a file secret. | `plistlib` dump |
+| `ios/sentry.properties` carries a Sentry auth token | **No.** It contains `defaults.url` and three comments deferring to `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` env vars. `frontend/ios` and `frontend/android` are both gitignored ([frontend/.gitignore:40-41](../../frontend/.gitignore#L40)). | file read + `git check-ignore` |
+| Auth tokens sit in AsyncStorage on the device | **No.** Access and refresh JWTs are in the iOS Keychain via `expo-secure-store`, with a one-time migration that copies any legacy AsyncStorage value across and **deletes the insecure copy**. AsyncStorage holds only the profile cache and onboarding flags. | [secureStorage.ts](../../frontend/src/services/api/secureStorage.ts), [client.ts:39-68](../../frontend/src/services/api/client.ts#L39) |
 | The client logs a token | **No.** Five `console.error` sites mention tokens; every one logs the error object, never the value. | grep over `frontend/src` |
 | A hardcoded credential literal in source | **No.** Every high-entropy (≥28-char) string literal in first-party backend and frontend source is an env-var name, a flag name, a function name, or the known `MOCK_CLOSET_USER_ID` UUID (prior pass). | `git grep -oE '"[A-Za-z0-9+/_-]{28,}"'` |
-| CI leaks real credentials | **No.** `ci.yml` runs on `OPENAI_API_KEY: sk-test-fake-key`, `JWT_SECRET_KEY: test-secret-key-for-ci`, `SENTRY_DSN: ""` and a throwaway Postgres. Only `shopify-sync.yml` uses a real `secrets.DATABASE_URL` — see §5.4. | [ci.yml:154-170](.github/workflows/ci.yml#L154) |
-| An error response returns a vendor key to the phone | **No.** `general_exception_handler` returns a fixed `"An unexpected error occurred"`; the validation handler returns formatted field errors; the HTTP handler returns `exc.detail`, which is author-written. The only vendor token in any response body is the intended Hume access token at [voice.py:74](backend/api/routes/voice.py#L74). | [main.py:552-600](backend/api/main.py#L552) |
-| Log messages reach Sentry unredacted | **No.** `sentry_sdk` 2.64.0 runs its capture in the `finally` **after** `old_callhandlers`, so our filter has already rewritten `record.msg`. (The exception path is the gap — K3.) | [integrations/logging.py:157-192](backend/venv/lib/python3.12/site-packages/sentry_sdk/integrations/logging.py#L157) |
-| Garment-crop URLs are guessable | **No.** The key is `closet/{user_id}/{item_id}/{variant}.jpg` where both ids are `uuid_generate_v4()` PKs ([schema.sql:45-46](backend/services/storage/schema.sql#L45), [closet_db.py:1866](backend/services/storage/closet_db.py#L1866)) and `variant` is allowlisted. No client-supplied string reaches a key. Enumeration is not feasible. | [s3_storage.py:92](backend/services/storage/s3_storage.py#L92) |
-| Crop URLs leak to clients | **No.** No route returns `closet_items.image_url` for a real user. `/bridge/items/{id}/image` 302s to one, but only after asserting the item belongs to `MOCK_CLOSET_USER_ID` ([bridge.py:69](backend/api/routes/bridge.py#L69)). The `image_url` reads in `mart.py`, `conversation.py` and `hume.py` are product-card images, not closet crops. | grep over `api/routes/` |
-| Reverse-search images are durable and public | **No.** That path presigns with an expiry (`generate_presigned_url(… ExpiresIn=expires_in)`), keys under `reverse-search/{user_id}/`, and deletes in a `finally`. It is the closet path that is durable and unsigned — §4. | [utils/s3_uploader.py:150](backend/utils/s3_uploader.py#L150) |
+| CI leaks real credentials | **No.** `ci.yml` runs on `OPENAI_API_KEY: sk-test-fake-key`, `JWT_SECRET_KEY: test-secret-key-for-ci`, `SENTRY_DSN: ""` and a throwaway Postgres. Only `shopify-sync.yml` uses a real `secrets.DATABASE_URL` — see §5.4. | [ci.yml:154-170](../../.github/workflows/ci.yml#L154) |
+| An error response returns a vendor key to the phone | **No.** `general_exception_handler` returns a fixed `"An unexpected error occurred"`; the validation handler returns formatted field errors; the HTTP handler returns `exc.detail`, which is author-written. The only vendor token in any response body is the intended Hume access token at [voice.py:74](../../backend/api/routes/voice.py#L74). | [main.py:552-600](../../backend/api/main.py#L552) |
+| Log messages reach Sentry unredacted | **No.** `sentry_sdk` 2.64.0 runs its capture in the `finally` **after** `old_callhandlers`, so our filter has already rewritten `record.msg`. (The exception path is the gap — K3.) | integrations/logging.py:157-192 |
+| Garment-crop URLs are guessable | **No.** The key is `closet/{user_id}/{item_id}/{variant}.jpg` where both ids are `uuid_generate_v4()` PKs ([schema.sql:45-46](../../backend/services/storage/schema.sql#L45), [closet_db.py:1866](../../backend/services/storage/closet_db.py#L1866)) and `variant` is allowlisted. No client-supplied string reaches a key. Enumeration is not feasible. | [s3_storage.py:92](../../backend/services/storage/s3_storage.py#L92) |
+| Crop URLs leak to clients | **No.** No route returns `closet_items.image_url` for a real user. `/bridge/items/{id}/image` 302s to one, but only after asserting the item belongs to `MOCK_CLOSET_USER_ID` ([bridge.py:69](../../backend/api/routes/bridge.py#L69)). The `image_url` reads in `mart.py`, `conversation.py` and `hume.py` are product-card images, not closet crops. | grep over `api/routes/` |
+| Reverse-search images are durable and public | **No.** That path presigns with an expiry (`generate_presigned_url(… ExpiresIn=expires_in)`), keys under `reverse-search/{user_id}/`, and deletes in a `finally`. It is the closet path that is durable and unsigned — §4. | [utils/s3_uploader.py:150](../../backend/utils/s3_uploader.py#L150) |
 | Committed demo/reviewer account credentials | **None found.** No password-shaped assignment in `docs/`, `backend/scripts/`, or any markdown. The TestFlight release notes recorded the reviewer demo account as not yet existing. | `git grep` over docs and scripts |
 | `git add -A` would sweep a secret into a commit | **No.** Every secret-shaped file on disk is ignored: `backend/.env`, `frontend/.env`, `.env.harness`, `livekit/.env`, `frontend/GoogleService-Info.plist`, `frontend/ios/`, `frontend/android/`, `frontend/.expo/`. Zero untracked non-ignored files match a secret name pattern. (The `git add -A` hazard in this repo remains the ~300 untracked eval artifacts, which is a different problem.) | `git status --porcelain -uall` + `git check-ignore` |
 
@@ -458,7 +458,7 @@ out because the brief asked specifically about the bundle and about crop URLs.
 **The bundle.** The one credential that was ever in it — `EXPO_PUBLIC_HUME_API_KEY`,
 the raw Hume account key, additionally sent as a URL query parameter — was removed
 by `0f641fc1` on **2026-08-25T22:58 MDT**, replaced by the server-minted token flow
-([access_token.py](backend/services/hume/access_token.py), K5). `app.config.js:34`
+([access_token.py](../../backend/services/hume/access_token.py), K5). `app.config.js:34`
 now carries a standing instruction not to add it back, and a build-time preflight
 that fails loudly on a missing required `EXPO_PUBLIC_*` rather than shipping `""`.
 
@@ -475,12 +475,12 @@ presigned**: `_object_url` returns a durable virtual-hosted URL whose own docstr
 says *"Assumes the bucket policy grants the intended reader access … Bucket-access
 posture is a deployment decision"*. And today they **do not exist**: pass 2's S1
 established that Railway sets neither `S3_BUCKET_NAME` nor `AWS_S3_BUCKET` and holds
-no AWS credentials, so [closet_db.py:1866](backend/services/storage/closet_db.py#L1866)
+no AWS credentials, so [closet_db.py:1866](../../backend/services/storage/closet_db.py#L1866)
 skips the S3 branch and every crop lands as a Postgres BYTEA blob. I did not re-audit
 that; I confirmed the code path from this side and add one thing pass 2 did not say:
 **the day S3 is switched on, these URLs are permanent and unrevocable by
 construction**, and they will be written into `closet_items.image_url` and logged at
-[s3_storage.py:106](backend/services/storage/s3_storage.py#L106). Whoever enables it
+[s3_storage.py:106](../../backend/services/storage/s3_storage.py#L106). Whoever enables it
 should presign, or front it with CloudFront, in the same change.
 
 **Device storage.** Keychain, correctly (§2 table). One nuance: `expo-secure-store`
@@ -507,7 +507,7 @@ distributed build carried it (§4). Close it properly:
   `HUME_API_KEY`/`HUME_SECRET_KEY` in the Hume dashboard and in Railway.
 
 **5.2 — Is `SENTRY_DSN` set on the Railway backend?** It decides whether K3's second
-sink is live. The backend reads it at [main.py:73](backend/api/main.py#L73); it is
+sink is live. The backend reads it at [main.py:73](../../backend/api/main.py#L73); it is
 absent from the local `.env`, and `ci.yml` sets it empty.
 ```
 railway variables --service <backend> | grep -E 'SENTRY_DSN|SENTRY_TRACES_RATE'

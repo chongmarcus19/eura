@@ -16,11 +16,9 @@ import logging
 
 # Import StyleDNAModel and UserModel for database operations
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import httpx
 import numpy as np
 
 from .board_filter import BoardFilter

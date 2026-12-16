@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, View, Animated } from "react-native";
+import { Pressable, Animated } from "react-native";
 import { cn } from "../../utils/cn";
 import { selectionHaptic } from "../../utils/haptics";
 

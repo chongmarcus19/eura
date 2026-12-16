@@ -454,7 +454,6 @@ class TestAFailingRunStopsInsteadOfFillingAFile:
         """The single-cell verification fire died on `McpError: Connection closed` — a
         TRANSPORT failure, not a tool error — which walked past an MCPToolError-only guard
         and killed the trial on rep 1, before the first checkpoint had been written."""
-        from harness.trials.common import TrialSession
 
         s = self._session()
 

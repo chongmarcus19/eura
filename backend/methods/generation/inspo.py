@@ -24,7 +24,6 @@ import logging
 import random
 from typing import Any
 
-import numpy as np
 
 from services.product_library.constants import AESTHETIC_ADJACENCY
 

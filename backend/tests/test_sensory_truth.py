@@ -277,7 +277,6 @@ class TestTheRulePredicatesInIsolation:
 # direction this module could not see.
 # ---------------------------------------------------------------------------
 
-import re as _re  # noqa: E402
 
 from controller.sensory_truth import false_affirmation_claims  # noqa: E402
 

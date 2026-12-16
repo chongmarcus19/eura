@@ -3,7 +3,7 @@
 Founder-side research pipeline that mines **grounded styling knowledge** from Pinterest photos to
 feed Eura's coaching knowledge layer. Not a user-facing feature.
 
-**Start here → [`handoff_to_marcus.md`](handoff_to_marcus.md)** — the full sync: what's built, the
+**Start here → `handoff_to_marcus.md`** — the full sync: what's built, the
 strategy and why, current state, how we collaborate, and what's next.
 
 ## Layout

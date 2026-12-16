@@ -78,8 +78,7 @@ function emailProblem(email: string): string | null {
  *
  * This used to be a 4-step wizard (auth -> selfie palette -> style -> Pinterest).
  * Beats 2-5 now run as an overlay on LiveScreen, so everything past auth left
- * this file. The selfie/palette step is deferred to a post-session-1 deepener —
- * ColorPaletteStep still exists and is still used by ColorPaletteScreen.
+ * this file.
  *
  * Auth is first because Eura has no anonymous mode: memory, taste identity and
  * the closet all write against a stable user_id from turn one.

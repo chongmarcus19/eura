@@ -982,4 +982,4 @@ The system prioritizes:
 
 ---
 
-*For implementation details, see [generation.py](backend/methods/generation.py) and [rating.py](backend/methods/rating.py)*
+*For implementation details, see generation.py and [rating.py](../../backend/methods/rating.py)*

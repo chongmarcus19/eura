@@ -38,7 +38,7 @@ export interface OutfitItem {
  *
  * THE TYPE MOVED to services/api/types.ts when the text door started sending the same payload —
  * it is the backend's card contract now, not this hook's private shape. Re-exported here so the
- * existing importers (LiveScreen, ShopProductStrip) are unaffected.
+ * existing importers (LiveScreen) are unaffected.
  */
 export type { LookBoard, LookBoardSlot, ShopProduct, ReferenceCard } from "../services/api/types";
 

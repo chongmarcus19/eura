@@ -632,7 +632,7 @@ async def run_floor(
     not explicitly expected" — it read the outfit, inferred a lenient occasion from it, and judged
     the outfit against that. There is deliberately no image parameter here to pass.
     """
-    from .floors import FloorSpec, OccasionFloor, find_override, fires
+    from .floors import OccasionFloor, find_override, fires
 
     if not occasion or not occasion.strip():
         return None, None

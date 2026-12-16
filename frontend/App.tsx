@@ -147,7 +147,7 @@ function AppContent() {
 
           if (result.success) {
             console.log("[App] Pinterest OAuth successful");
-            // No Alert — TasteProfileScreen and PinterestStep handle the callback UX
+            // No Alert — PinterestStep handles the callback UX
           } else {
             Alert.alert("Pinterest Error", result.message);
           }

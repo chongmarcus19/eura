@@ -1,16 +1,14 @@
 /**
  * ShopProductCard — one product pick, rendered identically wherever it appears.
  *
- * Eura surfaces the same card on two completely different surfaces: the voice strip that slides
- * up while she names her picks out loud (`live/ShopProductStrip`), and inline in a text-chat
- * bubble when the same search happens through the text door (`chat/MessageBubble`). The backend
- * already sends ONE payload to both (services/mart/card_contract.py), so the phone renders it
- * with one component — a second copy would drift on exactly the details that matter here: which
- * URLs are safe to open, which browser opens them, and what a missing image looks like.
+ * Eura surfaces product picks inline in a text-chat bubble when a search happens through the
+ * text door (`chat/MessageBubble`). The backend sends one card payload
+ * (services/mart/card_contract.py), so the phone renders it with one component — a second copy
+ * would drift on exactly the details that matter here: which URLs are safe to open, which
+ * browser opens them, and what a missing image looks like.
  *
- * Sized by the caller. The voice strip is a bottom sheet with room for 140pt cards; a chat
- * bubble is ~280pt wide and fits two. That is a layout decision belonging to each surface — the
- * card itself only needs to know how wide it has been made.
+ * Sized by the caller: a chat bubble is ~280pt wide and fits two. The card itself only needs to
+ * know how wide it has been made.
  */
 
 import React, { useCallback } from "react";

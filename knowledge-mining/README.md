@@ -33,7 +33,7 @@ backend — has its own dependencies and lives entirely under
      skipped with a logged reason.
    - **Local transcripts** — for any source you've already grabbed text for
      (PBS videos, podcasts, scanned articles, etc.). Drop the `.txt` under
-     [sources/transcripts/](sources/transcripts/) and reference it from
+     sources/transcripts/ and reference it from
      `urls.txt` as `transcript:<filename>` (e.g.
      `transcript:streetwear-origins-pbs.txt`). The first lines of the file
      must be YAML frontmatter giving the source's original `url`, plus

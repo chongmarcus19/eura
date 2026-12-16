@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
 
 #: Words that carry no product identity. A row matches on the tokens LEFT after these come out,
 #: so "hoodie" cannot resolve a stash of five hoodies and "the" cannot resolve anything.

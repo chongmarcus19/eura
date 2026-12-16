@@ -2,7 +2,7 @@
   "counts": {
     "tables": 50,
     "columns": 524,
-    "files_parsed": 1091
+    "files_parsed": 1087
   },
   "schema": {
     "users": {
@@ -848,8 +848,7 @@
       "read_by": [
         "api",
         "mart",
-        "memory",
-        "other"
+        "memory"
       ],
       "star_only_in": [
         "storage"
@@ -862,9 +861,7 @@
         "api/models.py:547",
         "api/models.py:559",
         "services/closet/profile.py:504",
-        "services/memory/session_memory.py:175",
-        "services/outfit_candidates/preferences.py:92",
-        "services/outfit_candidates/preferences.py:95"
+        "services/memory/session_memory.py:175"
       ],
       "select_star": [
         "api/routes/pmf.py",
@@ -2186,7 +2183,6 @@
         "services/memory/session_memory.py:69",
         "services/onboarding/voice/finalize.py:354",
         "services/onboarding/voice/finalize.py:360",
-        "services/outfit_candidates/preferences.py:92",
         "services/sim/harness/state_store.py:249",
         "services/storage/closet_db.py:182",
         "services/storage/closet_db.py:213",
@@ -6786,7 +6782,6 @@
         "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:517",
         "services/closet/profile.py:537",
-        "services/outfit_candidates/preferences.py:111",
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1122",
         "services/storage/closet_db.py:1133",
@@ -7057,8 +7052,7 @@
         "methods/retrieval.py:501",
         "scripts/onboarding_drive.py:98",
         "services/closet/profile.py:537",
-        "services/outfit_candidates/preferences.py:71",
-        "services/pinterest/sync.py:264",
+        "services/pinterest/sync.py:262",
         "services/storage/closet_db.py:762",
         "services/storage/closet_db.py:1122",
         "services/storage/closet_db.py:1132",
@@ -7846,8 +7840,7 @@
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [],
@@ -7855,7 +7848,6 @@
         "scripts/retag_and_seed.py:84",
         "scripts/retag_and_seed.py:96",
         "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
       "select_star": [
@@ -7871,21 +7863,19 @@
         "mart"
       ],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [
         "scripts/retag_and_seed.py:149",
         "scripts/test_inspo_routes.py:183",
-        "services/mart_cache/pipeline.py:140"
+        "services/mart_cache/pipeline.py:139"
       ],
       "readers": [
         "scripts/retag_and_seed.py:373",
         "scripts/retag_and_seed.py:383",
         "scripts/test_persona_outfits.py:156",
-        "services/mart_cache/gap_mapper.py:85",
-        "services/outfit_candidates/discovery.py:154"
+        "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7895,18 +7885,15 @@
     },
     "product_library.brand": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7919,8 +7906,7 @@
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [],
@@ -7929,8 +7915,7 @@
         "scripts/test_gemini_flatlay.py:86",
         "scripts/test_persona_outfits.py:156",
         "scripts/test_persona_outfits.py:217",
-        "services/mart_cache/gap_mapper.py:85",
-        "services/outfit_candidates/discovery.py:154"
+        "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7940,18 +7925,15 @@
     },
     "product_library.color": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7984,18 +7966,15 @@
     },
     "product_library.currency": {
       "table": "product_library",
-      "verdict": "live",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -8014,7 +7993,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/mart_cache/pipeline.py:268"
+        "services/mart_cache/pipeline.py:267"
       ],
       "readers": [
         "scripts/retag_and_seed.py:373",
@@ -8050,8 +8029,7 @@
       "verdict": "live",
       "written_by": [],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [],
@@ -8068,9 +8046,8 @@
         "scripts/test_inspo_routes.py:197",
         "scripts/test_persona_outfits.py:156",
         "scripts/test_persona_outfits.py:217",
-        "services/mart_cache/pipeline.py:140",
-        "services/mart_cache/pipeline.py:268",
-        "services/outfit_candidates/discovery.py:154",
+        "services/mart_cache/pipeline.py:139",
+        "services/mart_cache/pipeline.py:267",
         "services/product_library/products.py:93",
         "services/product_library/products.py:102",
         "services/product_library/products.py:122",
@@ -8103,19 +8080,16 @@
     },
     "product_library.image_url": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
         "scripts/retag_and_seed.py:118",
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -8180,14 +8154,12 @@
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [],
       "readers": [
         "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
       "select_star": [
@@ -8201,8 +8173,7 @@
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [],
@@ -8214,7 +8185,6 @@
         "scripts/test_persona_outfits.py:156",
         "scripts/test_persona_outfits.py:217",
         "scripts/test_persona_outfits.py:227",
-        "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
       "select_star": [
@@ -8225,18 +8195,15 @@
     },
     "product_library.price": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -8298,18 +8265,15 @@
     },
     "product_library.style": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -8319,18 +8283,15 @@
     },
     "product_library.subcategory": {
       "table": "product_library",
-      "verdict": "opaque",
+      "verdict": "sim_only",
       "written_by": [],
-      "read_by": [
-        "other"
-      ],
+      "read_by": [],
       "star_only_in": [
         "mart"
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -8377,8 +8338,7 @@
         "mart"
       ],
       "read_by": [
-        "mart",
-        "other"
+        "mart"
       ],
       "star_only_in": [],
       "writers": [
@@ -8386,7 +8346,6 @@
       ],
       "readers": [
         "scripts/test_persona_outfits.py:156",
-        "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
       "select_star": [
@@ -12240,7 +12199,7 @@
       "context": "_sync_load_tier1",
       "subsystem": "memory"
     },
-    "requested": {
+    "ranked": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",
@@ -12248,7 +12207,7 @@
       "context": "batch_query_local_products",
       "subsystem": "other"
     },
-    "ranked": {
+    "requested": {
       "file": "services/shopify/query.py",
       "line": 249,
       "layer": "prod",

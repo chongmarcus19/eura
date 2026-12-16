@@ -39,7 +39,7 @@ LiveScreen  — mounts useHumeEVI ONCE
 |---|---|
 | [`hooks/useOnboardingBeats.ts`](../../frontend/src/hooks/useOnboardingBeats.ts) | The beat state machine. Owns gender/chips, sequences clips, pre-connects Hume, persists. |
 | [`components/onboarding/OnboardingBeats.tsx`](../../frontend/src/components/onboarding/OnboardingBeats.tsx) | Full-bleed overlay shell hosting Beats 2–5. |
-| [`utils/onboardingClips.ts`](../../frontend/src/utils/onboardingClips.ts) | `readbackClipKeyFor(chips)` — declarative rule table, order-independent. |
+| `utils/onboardingClips.ts` | `readbackClipKeyFor(chips)` — declarative rule table, order-independent. |
 | [`utils/persistWithRetry.ts`](../../frontend/src/utils/persistWithRetry.ts) | Bounded background retry. Used for both Beat 3 writes. |
 | [`assets/euraAudio.ts`](../../frontend/src/assets/euraAudio.ts) | Clip registry + a `__DEV__` parity guard. |
 | [`components/onboarding/StyleStep.tsx`](../../frontend/src/components/onboarding/StyleStep.tsx) | Beat 3 UI. **Reused**, converted to controlled. |
