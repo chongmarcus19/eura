@@ -1,9 +1,9 @@
 # Eura
 
-Eura was a voice-first, taste-first AI style coach for iOS, built by Marcus Chong and Wahab Akanbi
-and shut down in December 2026. Users tapped a button to talk to her, and she looked through the
-camera only when invited ("Eura, look at this"). She learned taste through conversation; there is
-no user-facing closet (Eura keeps an internal wardrobe model she never surfaces).
+Eura is a voice-first, taste-first AI style coach for iOS, built by Marcus Chong and Wahab Akanbi.
+Users tap a button to talk to her, and she looks through the camera only when invited ("Eura, look
+at this"). She learns taste through conversation; there is no user-facing closet (Eura keeps an
+internal wardrobe model she never surfaces).
 
 This file is the engineering guide for the codebase: architecture, conventions, and the product
 rules that code comments cite by name. Folder-level `CLAUDE.md` files hold package-specific detail.
