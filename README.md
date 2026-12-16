@@ -2,7 +2,7 @@
 
 **A voice-first AI style coach for iOS.** You tap a button and talk to Eura about what to wear. When you ask her to ("Eura, look at this"), she looks through the camera and gives a stylist's read of the outfit. She learns your taste from conversation, not from a closet you have to catalogue.
 
-Built by **Marcus Chong** and **Wahab Akanbi**, September 2025 – December 2026. Eura ran as an external TestFlight beta and is now shut down. This repository is the full codebase, kept as a record of the work. It no longer runs against live services: the API keys are revoked and the backend is offline.
+Built by **Marcus Chong** and **Wahab Akanbi**, September 2025 – December 2026.
 
 <p align="center">
   <img src="docs/media/eura-voice.gif" width="240" alt="Voice coaching: tap the orb and talk to Eura">
@@ -130,13 +130,6 @@ cd frontend && npx expo run:ios
 # Tests
 make gates
 ```
-
-## What we'd do differently
-
-- **Split the controller earlier.** `eura_controller.py`, `response_rewriter.py` and the chat handler each grew past 4,500 lines. Behaviour was added where the turn already was, and the files became the place everything met.
-- **Fix the model, not the output.** `response_rewriter.py` and `coaching_keywords.py` post-process every reply with thousands of lines of rules. Each rule answered a real failure, but none had an exit condition. We would tie each rule to a measured failure rate and delete it once the prompt or model fixed the failure at the source.
-- **Narrower error handling.** Background work on the voice path catches broad exceptions on purpose, so a failed card never costs a spoken turn. The same pattern spread to code where a crash would have been the more useful signal.
-- **Keep planning references out of code.** Many comments still cite a private planning board ("board #163") or an internal test round. They made sense to the two of us and mean nothing to anyone else.
 
 ## Credits
 
